@@ -65,11 +65,21 @@ void ws_reap_children(void)
 	sigaction(SIGCHLD, &sa, NULL);
 }
 
+/* A child starts with no signals blocked: the event loop blocks the ones
+ * it reads with signalfd, and exec would keep them blocked. */
+static void child_signals(void)
+{
+	sigset_t none;
+	sigemptyset(&none);
+	sigprocmask(SIG_SETMASK, &none, NULL);
+	signal(SIGCHLD, SIG_DFL);
+}
+
 int ws_spawn(const char *cmd)
 {
 	pid_t pid = fork();
 	if (pid == 0) {
-		signal(SIGCHLD, SIG_DFL);
+		child_signals();
 		setsid();
 		execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
 		_exit(127);
@@ -86,6 +96,7 @@ int ws_system(const char *cmd)
 	sigaction(SIGCHLD, &dfl, &old);
 	pid_t pid = fork();
 	if (pid == 0) {
+		child_signals();
 		execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
 		_exit(127);
 	}
@@ -101,7 +112,7 @@ int ws_spawn_argv(char *const argv[])
 {
 	pid_t pid = fork();
 	if (pid == 0) {
-		signal(SIGCHLD, SIG_DFL);
+		child_signals();
 		setsid();
 		execvp(argv[0], argv);
 		_exit(111);

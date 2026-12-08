@@ -14,6 +14,7 @@ const config = @import("config/defaults.zig");
 const gnustep_paths = @import("config/gnustep_paths.zig");
 const dock = @import("dock.zig");
 const hooks = @import("hooks.zig");
+const settings_mod = @import("settings.zig");
 
 const gpa = std.heap.c_allocator;
 const log = std.log.scoped(.session);
@@ -83,6 +84,7 @@ fn statePath(s: *Server) ![]u8 {
 /// restore the session unless restarting, autolaunch, return to the
 /// saved workspace and run the autostart script.
 pub fn startup(s: *Server) void {
+    installSignals(s);
     restoreState(s);
     if (flags.restarting == 0 and !flags.dont_restore) restoreSession(s);
     if (!flags.no_autolaunch) log.info("not implemented: wDockDoAutoLaunch", .{});
@@ -473,6 +475,30 @@ fn saveStateTo(s: *Server) !void {
     var cwd = std.Io.Dir.cwd();
     cwd.createDirPath(s.opts.io, dir) catch {};
     try st.writeToFile(s.opts.io, cwd, path);
+}
+
+// ---- signals ----
+
+/// handleExitSig: SIGTERM, SIGINT and SIGHUP exit as the Exit command
+/// does, SIGUSR1 restarts and SIGUSR2 reads the defaults again.
+fn installSignals(s: *Server) void {
+    for ([_]c_int{ c.SIGTERM, c.SIGINT, c.SIGHUP, c.SIGUSR1, c.SIGUSR2 }) |sig|
+        _ = c.wl_event_loop_add_signal(s.loop, sig, onSignal, s);
+}
+
+fn onSignal(sig: c_int, data: ?*anyopaque) callconv(.c) c_int {
+    const s: *Server = @ptrCast(@alignCast(data));
+    if (sig == c.SIGUSR1) {
+        log.warn("got signal {d} - restarting", .{sig});
+        restart(s, null);
+    } else if (sig == c.SIGUSR2) {
+        log.warn("got signal {d} - rereading defaults", .{sig});
+        settings_mod.apply(s, s.settings.checkDomains());
+    } else {
+        log.warn("got signal {d} - exiting...", .{sig});
+        shutdown(s, .exit);
+    }
+    return 0;
 }
 
 // ---- shutdown and restart ----
