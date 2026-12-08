@@ -51,9 +51,20 @@ XI="$T/xinput"
 C="$BIN/waystepctl"
 TITLE_LONG="A window whose title is much too long to fit"
 
-# The root menu opened at (400, 300): its entries are 20 pixels apart.
+# The root menu opened at (400, 300), and its first two entries, whose
+# centres (y=332 and 352) hold whatever the menu font's height.
 menu() {
 	echo "$XI motion 400 300 sleep 100 down 3 sleep 400 motion 340 $1 sleep 300 up 3 sleep 800"
+}
+
+# keymenu KEYS N: the menu KEYS opens (F12 the root menu, Control+Escape
+# the focused window's), whose first entry is selected, and the entry N
+# from the end chosen with Up and Return, whatever the menu font's height.
+keymenu() {
+	ups=
+	i=0
+	while [ $i -lt "$2" ]; do ups="$ups key Up sleep 100"; i=$((i + 1)); done
+	echo "$XI motion 400 300 sleep 100 $1 sleep 400$ups key Return sleep 800"
 }
 
 # ref_hook NAME: the reference's hook script body.
@@ -67,15 +78,14 @@ ref_hook() {
 		echo "$XI keydown Alt_L sleep 100 key Tab sleep 500"
 		;;
 	run) menu 352 ;;
-	info) menu 452 ;;
-	exit) menu 492 ;;
+	info) keymenu "key F12" 3 ;;
+	exit) keymenu "key F12" 1 ;;
 	legal) menu 352 ;;
 	kill)
 		echo "$X -a Demo -t Victim >/dev/null 2>&1 &"
 		echo "sleep 1"
-		# The window menu's last entry, Kill, from the centred window's
-		# titlebar.
-		echo "$XI motion 510 267 sleep 100 down 3 sleep 400 motion 480 528 sleep 300 up 3 sleep 800"
+		# The window menu's last entry, Kill.
+		keymenu "keydown Control_L key Escape keyup Control_L" 1
 		;;
 	balloon)
 		echo "$X -a Demo -g 200x150 -t '$TITLE_LONG' >/dev/null 2>&1 &"
