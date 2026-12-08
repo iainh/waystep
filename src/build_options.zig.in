@@ -1,0 +1,12 @@
+//! Build settings. build.zig fills this in with the install locations
+//! once it knows the prefix.
+
+/// The version in build.zig.zon.
+pub const version = "@version@";
+/// Window Maker's PKGDATADIR: Icons, Pixmaps, Styles, Themes, menus.
+pub const pkgdatadir = "@pkgdatadir@";
+/// Window Maker's PIXMAPDIR, the last entry of the default IconPath.
+pub const pixmapdir = "@pixmapdir@";
+/// Window Maker's PKGCONFDIR: the global defaults (WindowMaker,
+/// WMWindowAttributes, WMState, WMRootMenu, WMGLOBAL).
+pub const pkgconfdir = "@pkgconfdir@";

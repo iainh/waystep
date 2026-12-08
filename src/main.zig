@@ -111,7 +111,7 @@ pub fn main(init: std.process.Init) u8 {
         } else if (is(arg, &.{ "-nodrawer", "--no-drawer" })) {
             session.flags.no_drawer = true;
         } else if (is(arg, &.{ "-version", "--version" })) {
-            out("Window Maker 0.96.0\n");
+            out("waystep " ++ build_options.version ++ " (Window Maker 0.96.0)\n");
             return 0;
         } else if (is(arg, &.{"--global_defaults_path"})) {
             printOut("{s}\n", .{session.pkgconfdir(init.environ_map)});

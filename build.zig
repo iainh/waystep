@@ -66,14 +66,28 @@ pub fn build(b: *std.Build) void {
     exe_mod.addCSourceFile(.{ .file = b.path("src/shim.c"), .flags = &.{"-DWLR_USE_UNSTABLE"} });
     exe_mod.addCSourceFile(.{ .file = b.path("src/render/raster/codec.c") });
 
-    // Where Window Maker's data (Icons, Pixmaps) and global defaults are.
-    const wm_prefix = b.option([]const u8, "wmaker-prefix", "Install prefix of Window Maker 0.96.0's data") orelse
-        (b.root.joinString(b.allocator, "deps/wmaker-prefix") catch @panic("OOM"));
-    const build_options = b.addOptions();
-    build_options.addOption([]const u8, "pkgdatadir", b.pathJoin(&.{ wm_prefix, "share", "WindowMaker" }));
-    build_options.addOption([]const u8, "pixmapdir", b.pathJoin(&.{ wm_prefix, "share", "pixmaps" }));
-    build_options.addOption([]const u8, "pkgconfdir", b.pathJoin(&.{ wm_prefix, "etc", "WindowMaker" }));
-    exe_mod.addOptions("build_options", build_options);
+    // Window Maker's data (Icons, Pixmaps, Styles, Themes, menus) and
+    // global defaults install under the prefix, as PKGDATADIR and
+    // PKGCONFDIR do for wmaker, in "waystep" directories so they do not
+    // clash with an installed Window Maker.
+    const datadir = b.option([]const u8, "datadir", "Data directory, relative to the prefix (default: share)") orelse "share";
+    const sysconfdir = b.option([]const u8, "sysconfdir", "Configuration directory, relative to the prefix (default: etc)") orelse "etc";
+    const pkgdatadir = b.pathJoin(&.{ datadir, "waystep" });
+    const pkgconfdir = b.pathJoin(&.{ sysconfdir, "waystep" });
+    const pixmapdir = b.pathJoin(&.{ datadir, "pixmaps" });
+
+    // The compiled-in paths are where the files are deployed (the prefix
+    // without DESTDIR), made absolute, and known only when the build runs.
+    const build_options = subst(b, b.path("src/build_options.zig.in"), "build_options.zig", &.{
+        .{ "@version@", .{ .text = zon.version } },
+        .{ "@pkgdatadir@", deployed(b, pkgdatadir) },
+        .{ "@pixmapdir@", deployed(b, pixmapdir) },
+        .{ "@pkgconfdir@", deployed(b, pkgconfdir) },
+    });
+    const build_options_mod = b.createModule(.{ .root_source_file = build_options });
+    exe_mod.addImport("build_options", build_options_mod);
+
+    installData(b, pkgdatadir, pkgconfdir, pixmapdir, datadir);
 
     const exe = b.addExecutable(.{ .name = "waystep", .root_module = exe_mod });
     b.installArtifact(exe);
@@ -102,9 +116,91 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "c", .module = c_mod }},
     });
     for (system_libs) |lib| test_mod.linkSystemLibrary(lib, .{});
-    test_mod.addOptions("build_options", build_options);
+    test_mod.addImport("build_options", build_options_mod);
     test_mod.addCSourceFile(.{ .file = b.path("src/render/raster/codec.c") });
     const tests = b.addTest(.{ .root_module = test_mod });
     const run_tests = b.addRunArtifact(tests);
     b.step("test", "Run unit tests").dependOn(&run_tests.step);
+}
+
+const zon = @import("build.zig.zon");
+
+/// A replacement for `subst`: fixed text, or a path under the deployed
+/// prefix.
+const Value = union(enum) { text: []const u8, path: std.Build.LazyPath };
+const Replacement = struct { []const u8, Value };
+
+fn deployed(b: *std.Build, sub_path: []const u8) Value {
+    return .{ .path = b.graph.path(.deployed_prefix, sub_path) };
+}
+
+/// `sed -e s:PLACEHOLDER:VALUE:` over `source`, as Window Maker's
+/// Makefiles fill in its .in files: the first match on each line.
+fn subst(b: *std.Build, source: std.Build.LazyPath, basename: []const u8, replacements: []const Replacement) std.Build.LazyPath {
+    const sed = b.addSystemCommand(&.{"sed"});
+    for (replacements) |r| switch (r[1]) {
+        .text => |text| sed.addArgs(&.{ "-e", b.fmt("s|{s}|{s}|", .{ r[0], text }) }),
+        .path => |path| {
+            sed.addArg("-e");
+            sed.addDirectoryArg2(path, .{ .prefix = b.fmt("s|{s}|", .{r[0]}), .suffix = "|", .make_absolute = true });
+        },
+    };
+    sed.addFileArg(source);
+    return sed.captureStdOut(.{ .basename = basename });
+}
+
+/// Window Maker's menus with #wprefs# or #wmdatadir# (GENERATED_MENUS in
+/// WindowMaker/Makefile.am); data/WindowMaker has them as NAME.in.
+const generated_menus = [_][]const u8{
+    "appearance.menu", "appearance.menu.fy", "appearance.menu.nl", "menu",
+    "menu.bg",         "menu.fi",            "menu.fy",            "menu.hu",
+    "menu.ko",         "menu.nl",            "menu.ro",            "menu.sk",
+    "menu.zh_TW",      "plmenu",             "plmenu.bg",          "plmenu.es",
+    "plmenu.fi",       "plmenu.fy",          "plmenu.ja",          "plmenu.ko",
+    "plmenu.nl",       "plmenu.pl",          "plmenu.ro",          "plmenu.sk",
+    "plmenu.zh_CN",    "plmenu.zh_TW",       "wmmacros",
+};
+
+/// What `make install` puts in Window Maker's PKGDATADIR and PKGCONFDIR,
+/// and the wayland-sessions entry.
+fn installData(b: *std.Build, pkgdatadir: []const u8, pkgconfdir: []const u8, pixmapdir: []const u8, datadir: []const u8) void {
+    const replacements: []const Replacement = &.{
+        .{ "#pkgdatadir#", deployed(b, pkgdatadir) },
+        .{ "#wmdatadir#", deployed(b, pkgdatadir) },
+        .{ "#pixmapdir#", deployed(b, pixmapdir) },
+        // waystep has no WPrefs; Window Maker's runs under Xwayland when it
+        // is on PATH.
+        .{ "#wprefs#", .{ .text = "WPrefs" } },
+        // The raster port reads XPM, not TIFF (configure's ICONEXT).
+        .{ "#extension#", .{ .text = "xpm" } },
+    };
+    const install = b.getInstallStep();
+
+    b.installDirectory(.{
+        .source_dir = b.path("data/WindowMaker"),
+        .install_dir = .{ .custom = pkgdatadir },
+        .install_subdir = "",
+        .exclude_extensions = &.{".in"},
+    });
+    for (generated_menus) |name| {
+        const out = subst(b, b.path(b.fmt("data/WindowMaker/{s}.in", .{name})), name, replacements);
+        install.dependOn(&b.addInstallFileWithDir(out, .{ .custom = pkgdatadir }, name).step);
+        if (std.mem.eql(u8, name, "plmenu"))
+            install.dependOn(&b.addInstallFileWithDir(out, .{ .custom = pkgconfdir }, "WMRootMenu").step);
+    }
+
+    for ([_][]const u8{ "WindowMaker", "WMWindowAttributes", "WMState" }) |name| {
+        const out = subst(b, b.path(b.fmt("src/config/defaults/{s}.in", .{name})), name, replacements);
+        install.dependOn(&b.addInstallFileWithDir(out, .{ .custom = pkgconfdir }, name).step);
+        if (std.mem.eql(u8, name, "WMWindowAttributes")) {
+            // IconSets/Makefile.am: the Icon lines of WMWindowAttributes.
+            const iconset = b.addSystemCommand(&.{ "sh", "-c", "echo '{' && grep Icon \"$1\" && echo '}'", "sh" });
+            iconset.addFileArg(out);
+            const set = iconset.captureStdOut(.{ .basename = "Default.iconset" });
+            install.dependOn(&b.addInstallFileWithDir(set, .{ .custom = pkgdatadir }, "IconSets/Default.iconset").step);
+        }
+    }
+    install.dependOn(&b.addInstallFileWithDir(b.path("src/config/defaults/WMGLOBAL"), .{ .custom = pkgconfdir }, "WMGLOBAL").step);
+
+    install.dependOn(&b.addInstallFileWithDir(b.path("data/waystep.desktop"), .{ .custom = datadir }, "wayland-sessions/waystep.desktop").step);
 }

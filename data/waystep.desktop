@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=waystep
+Comment=Window Maker on Wayland
+Exec=waystep
+TryExec=waystep
+Type=Application
+DesktopNames=waystep

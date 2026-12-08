@@ -6,7 +6,7 @@
 //!
 //! Each domain is the user file (`$GNUSTEP_USER_ROOT/Defaults/<domain>`,
 //! normally ~/GNUstep/Defaults) merged over the global one
-//! (`<wmaker-prefix>/etc/WindowMaker/<domain>`).
+//! (`<prefix>/etc/waystep/<domain>`, Window Maker's PKGCONFDIR).
 //!
 //! Window Maker compares whole-second mtimes; this compares nanoseconds, so
 //! two saves within one second both reload. It reloads on IN_MODIFY only;
