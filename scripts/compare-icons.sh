@@ -12,6 +12,8 @@
 #   launch      the seeded Dock; double-click the docked xsolid
 #   twoapps     two applications and their icons
 #   hideothers  twoapps, then Alt+double-click the first one's icon
+#   ws-mini     a miniwindow, then a new workspace 2 from the Clip
+#   ws-back     ws-mini, then back to workspace 1
 #   settings-edit  the Dock icon's Docked Application Settings: Start,
 #               Lock and a middle-click command, then OK
 #
@@ -126,6 +128,18 @@ ours icons appsettings 1 autolaunch=yes lock=yes paste=xy
 motion 500 400
 EOF
 		;;
+	ws-mini|ws-back)
+		# Miniaturize, then Control-click the Clip's right arrow: a new
+		# workspace 2 without the miniwindow and with its own Clip;
+		# ws-back clicks the left arrow to return to workspace 1.
+		CLIENT="$CLIENT -a xsolid"
+		{
+			printf 'motion 370 266\ndown 1\nup 1\nsleep 300\n'
+			printf 'motion 60 3\nkeydown Control_L\ndown 1\nup 1\nkeyup Control_L\nsleep 2500\n'
+			[ "$1" = ws-mini ] || printf 'motion 3 60\ndown 1\nup 1\nsleep 2500\n'
+			printf 'motion 500 400\n'
+		} >"$s"
+		;;
 	twoapps)
 		CLIENT="-t First -c ffffff -a appa"
 		printf "client -g 200x150 -t Second -c 80c0ff -a appb\nmotion 500 400\n" >"$s"
@@ -141,7 +155,7 @@ EOF
 	esac
 }
 
-[ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit
+[ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit ws-mini ws-back
 result=0
 for name in "$@"; do
 	scenario "$name"
