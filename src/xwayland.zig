@@ -477,7 +477,10 @@ pub const XView = struct {
     }
 
     fn onSetTitle(self: *XView, _: ?*anyopaque) void {
-        if (self.view) |v| v.frame.setTitle(self.xs.title);
+        if (self.view) |v| {
+            v.frame.setTitle(self.xs.title);
+            v.server.protocols.syncView(v);
+        }
     }
 
     // ---- wManageWindow ----

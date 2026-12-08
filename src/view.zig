@@ -69,6 +69,8 @@ pub const View = struct {
     /// flags.maximized, old_geometry and the rest of the maximize state.
     max: maximize_mod.State = .{},
     fullscreen: bool = false,
+    /// Its handle for taskbars (foreign-toplevel).
+    foreign: ?*@import("protocols.zig").Foreign = null,
     /// bfs_geometry: the frame position and client size before fullscreen.
     bfs: moveres.Rect = .{},
     /// The stacking level (ChangeStackingLevel).
@@ -279,6 +281,7 @@ pub const View = struct {
 
     fn onSetTitle(v: *View, _: ?*anyopaque) void {
         v.frame.setTitle(v.shell.xdg.title);
+        v.server.protocols.syncView(v);
     }
 
     fn onRequestMove(v: *View, _: ?*anyopaque) void {
