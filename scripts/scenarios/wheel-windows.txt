@@ -1,0 +1,13 @@
+# MouseWheelTiltAction SwitchWindows: tilting left on the root window
+# focuses the window focused least recently, tilting right the one before
+# the current one; each is raised.
+defaults MouseWheelTiltAction SwitchWindows
+client -g 200x150 -t Second -c ffcc00
+client -g 150x100 -t Third -c 00cc66
+motion 600 440
+down 6
+up 6
+sleep 300
+down 7
+up 7
+sleep 300

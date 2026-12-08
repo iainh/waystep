@@ -1,0 +1,9 @@
+# MouseBackwardButtonAction and MouseForwardButtonAction on the root
+# window: forward makes and goes to the next workspace, back returns.
+defaults MouseBackwardButtonAction MoveToPrevWorkspace
+defaults MouseForwardButtonAction MoveToNextWindow
+client -g 200x150 -t Second -c ffcc00
+motion 600 440
+down 9
+up 9
+sleep 300

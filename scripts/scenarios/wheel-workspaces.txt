@@ -1,0 +1,18 @@
+# MouseWheelAction SwitchWorkspaces: the wheel on the root window changes
+# workspace, up to the next and down to the previous. A wheel step over
+# the window goes to it instead.
+defaults MouseWheelAction SwitchWorkspaces
+motion 60 3
+keydown Control_L
+down 1
+up 1
+keyup Control_L
+sleep 1500
+motion 600 440
+down 5
+up 5
+sleep 1500
+motion 300 250
+down 4
+up 4
+sleep 1500

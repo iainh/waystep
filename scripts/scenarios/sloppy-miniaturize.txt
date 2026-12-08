@@ -1,0 +1,17 @@
+# Sloppy focus: miniaturizing the focused window focuses none.
+defaults FocusMode Sloppy
+defaults CloseKey "Mod1+W"
+client -g 200x150 -t Second -c ffcc00
+motion 250 150
+sleep 200
+keydown Alt_L
+key w
+keyup Alt_L
+sleep 500
+client -g 120x80 -t Third -c 00cc66
+motion 620 300
+sleep 200
+keydown Alt_L
+key m
+keyup Alt_L
+sleep 1000

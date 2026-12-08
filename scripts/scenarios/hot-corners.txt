@@ -1,0 +1,13 @@
+# HotCorners: resting in the bottom left corner for HotCornerDelay runs
+# its HotCornerActions command; passing through the bottom right corner
+# faster does not.
+defaults HotCorners YES
+defaults HotCornerDelay 300
+defaults HotCornerActions (None, None, "@SOLID@ -g 120x80 -t Corner -c ff0000", "@SOLID@ -g 120x80 -t Missed -c 0000ff")
+motion 600 300
+motion 638 478
+sleep 100
+motion 600 300
+sleep 400
+motion 1 478
+sleep 1500

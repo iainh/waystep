@@ -1,0 +1,18 @@
+# Sloppy focus on a workspace change: the window under the pointer gets
+# the focus, not the one focused last on that workspace.
+defaults FocusMode Sloppy
+client -g 200x150 -t Second -c ffcc00
+motion 60 3
+keydown Control_L
+down 1
+up 1
+keyup Control_L
+sleep 300
+motion 400 300
+sleep 200
+keydown Alt_L
+keydown Control_L
+key Left
+keyup Control_L
+keyup Alt_L
+sleep 1500
