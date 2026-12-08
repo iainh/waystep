@@ -1,0 +1,1084 @@
+//! The compositor: wlroots backend, scene graph with Window Maker's stacking
+//! levels, outputs, xdg-shell, seat and input, Window Maker's click handling
+//! (window.c and framewin.c), headless captures and the control socket.
+
+const std = @import("std");
+const c = @import("c");
+const wl = @import("wl.zig");
+const view_mod = @import("view.zig");
+const View = view_mod.View;
+const frame_mod = @import("frame.zig");
+const placement = @import("wm/placement.zig");
+const ipc_mod = @import("ipc.zig");
+
+const gpa = std.heap.c_allocator;
+
+/// Window Maker's stacking levels (WindowMaker.h), bottom to top, each a
+/// scene tree.
+pub const Level = enum(u8) {
+    desktop, // WMDesktopLevel -1000: workspace background
+    sunken, // -1
+    normal, // 0
+    floating, // 3
+    dock, // 5
+    submenu, // 15
+    main_menu, // 20
+    status, // 21
+    fullscreen, // 50
+    modal, // 100
+    popup, // 101
+    screensaver, // 1000
+    overlay, // drag outlines, geometry display, cursor-attached feedback
+};
+const level_count = std.enums.values(Level).len;
+
+pub const Options = struct {
+    headless: ?struct { w: u32, h: u32 } = null,
+    capture_file: ?[:0]const u8 = null,
+    capture_delay_ms: u32 = 500,
+    startup_cmds: []const [:0]const u8 = &.{},
+};
+
+// X modifier masks. wlroots' WLR_MODIFIER_* bits are the same values.
+const ShiftMask: u32 = 1 << 0;
+const LockMask: u32 = 1 << 1;
+const ControlMask: u32 = 1 << 2;
+const Mod1Mask: u32 = 1 << 3;
+const Mod4Mask: u32 = 1 << 6;
+/// ModifierKey = Mod1.
+const MOD_MASK = Mod1Mask;
+/// w_global.shortcut.modifiers_mask after startup.c.
+const modifiers_mask: u32 = 0xff & ~LockMask;
+
+/// DoubleClickTime.
+const dblclick_time = 250;
+
+const background_colour = [4]f32{ 0x50.0 / 255.0, 0x50.0 / 255.0, 0x75.0 / 255.0, 1 };
+
+const CursorMode = enum { passthrough, move, resize, button };
+
+/// X button number for an evdev button code (0 for others).
+fn xButton(code: u32) u32 {
+    return switch (code) {
+        c.BTN_LEFT => 1,
+        c.BTN_MIDDLE => 2,
+        c.BTN_RIGHT => 3,
+        else => 0,
+    };
+}
+
+fn nowMs() u32 {
+    var ts: c.struct_timespec = undefined;
+    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
+    const ms = @as(u64, @intCast(ts.tv_sec)) * 1000 + @as(u64, @intCast(ts.tv_nsec)) / 1_000_000;
+    return @truncate(ms);
+}
+
+fn nonNull(p: anytype) !@TypeOf(p) {
+    if (p == null) return error.WlrootsFailed;
+    return p;
+}
+
+pub const Output = struct {
+    server: *Server,
+    wlr_output: *c.struct_wlr_output,
+    scene_output: *c.struct_wlr_scene_output,
+    frame: c.struct_wl_listener = .{},
+    request_state: c.struct_wl_listener = .{},
+    destroy: c.struct_wl_listener = .{},
+
+    fn onFrame(o: *Output, _: ?*anyopaque) void {
+        const s = o.server;
+        if (s.capture_path != null) {
+            s.captureFrame(o);
+        } else {
+            _ = c.wlr_scene_output_commit(o.scene_output, null);
+        }
+        var ts: c.struct_timespec = undefined;
+        _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
+        c.wlr_scene_output_send_frame_done(o.scene_output, &ts);
+    }
+
+    fn onRequestState(o: *Output, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_output_event_request_state = @ptrCast(@alignCast(data));
+        _ = c.wlr_output_commit_state(o.wlr_output, ev.state);
+    }
+
+    fn onDestroy(o: *Output, _: ?*anyopaque) void {
+        wl.disconnect(&o.frame);
+        wl.disconnect(&o.request_state);
+        wl.disconnect(&o.destroy);
+        const list = &o.server.outputs;
+        for (list.items, 0..) |x, i| if (x == o) {
+            _ = list.orderedRemove(i);
+            break;
+        };
+        gpa.destroy(o);
+    }
+};
+
+pub const Keyboard = struct {
+    server: *Server,
+    wlr_keyboard: *c.struct_wlr_keyboard,
+    modifiers: c.struct_wl_listener = .{},
+    key: c.struct_wl_listener = .{},
+    destroy: c.struct_wl_listener = .{},
+
+    fn init(kb: *Keyboard, server: *Server, wlr_keyboard: *c.struct_wlr_keyboard) !void {
+        kb.* = .{ .server = server, .wlr_keyboard = wlr_keyboard };
+        const ctx = c.xkb_context_new(c.XKB_CONTEXT_NO_FLAGS) orelse return error.XkbFailed;
+        defer c.xkb_context_unref(ctx);
+        const keymap = c.xkb_keymap_new_from_names(ctx, null, c.XKB_KEYMAP_COMPILE_NO_FLAGS) orelse return error.XkbFailed;
+        defer c.xkb_keymap_unref(keymap);
+        _ = c.wlr_keyboard_set_keymap(wlr_keyboard, keymap);
+        c.wlr_keyboard_set_repeat_info(wlr_keyboard, 25, 600);
+        wl.connect(&wlr_keyboard.events.modifiers, Keyboard, "modifiers", kb, onModifiers);
+        wl.connect(&wlr_keyboard.events.key, Keyboard, "key", kb, onKey);
+        wl.connect(&wlr_keyboard.base.events.destroy, Keyboard, "destroy", kb, onDestroy);
+        c.wlr_seat_set_keyboard(server.seat, wlr_keyboard);
+    }
+
+    fn deinit(kb: *Keyboard) void {
+        wl.disconnect(&kb.modifiers);
+        wl.disconnect(&kb.key);
+        wl.disconnect(&kb.destroy);
+    }
+
+    fn onModifiers(kb: *Keyboard, _: ?*anyopaque) void {
+        c.wlr_seat_set_keyboard(kb.server.seat, kb.wlr_keyboard);
+        c.wlr_seat_keyboard_notify_modifiers(kb.server.seat, &kb.wlr_keyboard.modifiers);
+    }
+
+    fn onKey(kb: *Keyboard, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_keyboard_key_event = @ptrCast(@alignCast(data));
+        c.wlr_seat_set_keyboard(kb.server.seat, kb.wlr_keyboard);
+        c.wlr_seat_keyboard_notify_key(kb.server.seat, ev.time_msec, ev.keycode, ev.state);
+    }
+
+    fn onDestroy(kb: *Keyboard, _: ?*anyopaque) void {
+        kb.deinit();
+        const list = &kb.server.keyboards;
+        for (list.items, 0..) |x, i| if (x == kb) {
+            _ = list.orderedRemove(i);
+            break;
+        };
+        gpa.destroy(kb);
+    }
+};
+
+const Popup = struct {
+    xdg_popup: *c.struct_wlr_xdg_popup,
+    commit: c.struct_wl_listener = .{},
+    destroy: c.struct_wl_listener = .{},
+
+    fn onCommit(p: *Popup, _: ?*anyopaque) void {
+        if (p.xdg_popup.base.*.initial_commit) _ = c.wlr_xdg_surface_schedule_configure(p.xdg_popup.base);
+    }
+
+    fn onDestroy(p: *Popup, _: ?*anyopaque) void {
+        wl.disconnect(&p.commit);
+        wl.disconnect(&p.destroy);
+        gpa.destroy(p);
+    }
+};
+
+/// What a point on the screen is.
+const Hit = struct {
+    tag: ?*frame_mod.NodeTag = null,
+    surface: ?*c.struct_wlr_surface = null,
+    sx: f64 = 0,
+    sy: f64 = 0,
+};
+
+pub const Server = struct {
+    opts: Options,
+    display: *c.struct_wl_display,
+    loop: *c.struct_wl_event_loop,
+    backend: *c.struct_wlr_backend,
+    renderer: *c.struct_wlr_renderer,
+    allocator: *c.struct_wlr_allocator,
+    scene: *c.struct_wlr_scene,
+    scene_layout: *c.struct_wlr_scene_output_layout,
+    output_layout: *c.struct_wlr_output_layout,
+    levels: [level_count]*c.struct_wlr_scene_tree,
+    background: *c.struct_wlr_scene_rect,
+    xdg_shell: *c.struct_wlr_xdg_shell,
+    xdg_deco: *c.struct_wlr_xdg_decoration_manager_v1,
+    cursor: *c.struct_wlr_cursor,
+    cursor_mgr: ?*c.struct_wlr_xcursor_manager,
+    seat: *c.struct_wlr_seat,
+    socket_name: [:0]const u8 = "",
+
+    outputs: std.ArrayList(*Output) = .empty,
+    keyboards: std.ArrayList(*Keyboard) = .empty,
+    /// A keyboard without a device: clients always get wl_keyboard, and the
+    /// control socket's `key` command types on it.
+    vkbd: c.struct_wlr_keyboard = .{},
+    vkbd_handler: Keyboard = undefined,
+
+    frame_theme: frame_mod.Theme = .{},
+    /// Mapped views in focus order: the last one was focused last.
+    views: std.ArrayList(*View) = .empty,
+    focused: ?*View = null,
+    cascade_index: i32 = 0,
+
+    cursor_mode: CursorMode = .passthrough,
+    grab_view: ?*View = null,
+    grab_tag: ?*frame_mod.NodeTag = null,
+    grab_x: f64 = 0,
+    grab_y: f64 = 0,
+    grab_box: c.struct_wlr_box = .{},
+    resize_edges: u32 = 0,
+    /// The evdev button that ends the grab (0: any).
+    grab_button: u32 = 0,
+    /// Buttons whose press the window manager kept from the client, so their
+    /// release is kept too (bit per X button number).
+    consumed_buttons: u32 = 0,
+
+    // IsDoubleClick state (WScreen).
+    last_click_time: u32 = 0,
+    last_click_button: u32 = 0,
+    last_click_window: ?*const anyopaque = null,
+    next_click_is_not_double: bool = false,
+
+    ipc: ipc_mod.Ipc = undefined,
+    /// Modifiers set with the control socket's `mods` command.
+    ipc_mods: u32 = 0,
+    capture_path: ?[:0]u8 = null,
+    capture_waiters: std.ArrayList(*ipc_mod.Client) = .empty,
+    exit_after_capture: bool = false,
+    capture_timer: ?*c.struct_wl_event_source = null,
+
+    new_output: c.struct_wl_listener = .{},
+    new_input: c.struct_wl_listener = .{},
+    new_xdg_toplevel: c.struct_wl_listener = .{},
+    new_xdg_popup: c.struct_wl_listener = .{},
+    new_decoration: c.struct_wl_listener = .{},
+    cursor_motion: c.struct_wl_listener = .{},
+    cursor_motion_absolute: c.struct_wl_listener = .{},
+    cursor_button: c.struct_wl_listener = .{},
+    cursor_axis: c.struct_wl_listener = .{},
+    cursor_frame: c.struct_wl_listener = .{},
+    request_cursor: c.struct_wl_listener = .{},
+    request_set_selection: c.struct_wl_listener = .{},
+    request_set_primary_selection: c.struct_wl_listener = .{},
+
+    pub fn create(opts: Options) !*Server {
+        const s = try gpa.create(Server);
+        errdefer gpa.destroy(s);
+
+        const display = c.wl_display_create() orelse return error.DisplayFailed;
+        const loop = c.wl_display_get_event_loop(display) orelse return error.DisplayFailed;
+        const backend = if (opts.headless != null) blk: {
+            _ = c.setenv("WLR_RENDERER", "pixman", 1);
+            break :blk try nonNull(c.wlr_headless_backend_create(loop));
+        } else try nonNull(c.wlr_backend_autocreate(loop, null));
+        const renderer = try nonNull(c.wlr_renderer_autocreate(backend));
+        _ = c.wlr_renderer_init_wl_display(renderer, display);
+        const allocator = try nonNull(c.wlr_allocator_autocreate(backend, renderer));
+
+        _ = try nonNull(c.wlr_compositor_create(display, 6, renderer));
+        _ = try nonNull(c.wlr_subcompositor_create(display));
+        _ = try nonNull(c.wlr_data_device_manager_create(display));
+        _ = try nonNull(c.wlr_primary_selection_v1_device_manager_create(display));
+        _ = try nonNull(c.wlr_viewporter_create(display));
+        _ = try nonNull(c.wlr_single_pixel_buffer_manager_v1_create(display));
+        _ = try nonNull(c.wlr_fractional_scale_manager_v1_create(display, 1));
+        _ = try nonNull(c.wlr_screencopy_manager_v1_create(display));
+        _ = try nonNull(c.wlr_data_control_manager_v1_create(display));
+        _ = try nonNull(c.wlr_presentation_create(display, backend, 2));
+        const output_layout = try nonNull(c.wlr_output_layout_create(display));
+        _ = try nonNull(c.wlr_xdg_output_manager_v1_create(display, output_layout));
+
+        const scene = try nonNull(c.wlr_scene_create());
+        const scene_layout = c.wlr_scene_attach_output_layout(scene, output_layout) orelse return error.WlrootsFailed;
+        var levels: [level_count]*c.struct_wlr_scene_tree = undefined;
+        for (&levels) |*l| l.* = try nonNull(c.wlr_scene_tree_create(&scene.*.tree));
+        const background = try nonNull(c.wlr_scene_rect_create(levels[@intFromEnum(Level.desktop)], 0, 0, &background_colour));
+
+        const ssd = try nonNull(c.wlr_server_decoration_manager_create(display));
+        c.wlr_server_decoration_manager_set_default_mode(ssd, c.WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
+
+        const cursor = try nonNull(c.wlr_cursor_create());
+        c.wlr_cursor_attach_output_layout(cursor, output_layout);
+
+        s.* = .{
+            .opts = opts,
+            .display = display,
+            .loop = loop,
+            .backend = backend,
+            .renderer = renderer,
+            .allocator = allocator,
+            .scene = scene,
+            .scene_layout = scene_layout,
+            .output_layout = output_layout,
+            .levels = levels,
+            .background = background,
+            .xdg_shell = try nonNull(c.wlr_xdg_shell_create(display, 6)),
+            .xdg_deco = try nonNull(c.wlr_xdg_decoration_manager_v1_create(display)),
+            .cursor = cursor,
+            // Headless captures must match XGetImage, which has no cursor.
+            .cursor_mgr = if (opts.headless == null) c.wlr_xcursor_manager_create(null, 24) else null,
+            .seat = try nonNull(c.wlr_seat_create(display, "seat0")),
+        };
+
+        wl.connect(&backend.*.events.new_output, Server, "new_output", s, onNewOutput);
+        wl.connect(&backend.*.events.new_input, Server, "new_input", s, onNewInput);
+        wl.connect(&s.xdg_shell.events.new_toplevel, Server, "new_xdg_toplevel", s, onNewToplevel);
+        wl.connect(&s.xdg_shell.events.new_popup, Server, "new_xdg_popup", s, onNewPopup);
+        wl.connect(&s.xdg_deco.events.new_toplevel_decoration, Server, "new_decoration", s, onNewDecoration);
+        wl.connect(&cursor.*.events.motion, Server, "cursor_motion", s, onCursorMotion);
+        wl.connect(&cursor.*.events.motion_absolute, Server, "cursor_motion_absolute", s, onCursorMotionAbsolute);
+        wl.connect(&cursor.*.events.button, Server, "cursor_button", s, onCursorButton);
+        wl.connect(&cursor.*.events.axis, Server, "cursor_axis", s, onCursorAxis);
+        wl.connect(&cursor.*.events.frame, Server, "cursor_frame", s, onCursorFrame);
+        wl.connect(&s.seat.events.request_set_cursor, Server, "request_cursor", s, onRequestCursor);
+        wl.connect(&s.seat.events.request_set_selection, Server, "request_set_selection", s, onRequestSetSelection);
+        wl.connect(&s.seat.events.request_set_primary_selection, Server, "request_set_primary_selection", s, onRequestSetPrimarySelection);
+
+        const vkbd_impl = struct {
+            const impl: c.struct_wlr_keyboard_impl = .{ .name = "waystep-virtual-keyboard" };
+        };
+        c.wlr_keyboard_init(&s.vkbd, &vkbd_impl.impl, "waystep-virtual-keyboard");
+        try s.vkbd_handler.init(s, &s.vkbd);
+
+        // Clients get a pointer and a keyboard even with no input device:
+        // the control socket drives both.
+        c.wlr_seat_set_capabilities(s.seat, c.WL_SEAT_CAPABILITY_POINTER | c.WL_SEAT_CAPABILITY_KEYBOARD);
+
+        const socket = c.wl_display_add_socket_auto(display);
+        if (socket == null) return error.SocketFailed;
+        s.socket_name = std.mem.span(socket);
+        if (!c.wlr_backend_start(backend)) return error.BackendFailed;
+        if (opts.headless) |h| _ = try nonNull(c.wlr_headless_add_output(backend, h.w, h.h));
+        _ = c.setenv("WAYLAND_DISPLAY", socket, 1);
+
+        const runtime = c.getenv("XDG_RUNTIME_DIR");
+        if (runtime == null) return error.NoRuntimeDir;
+        const path = try std.fmt.allocPrintSentinel(gpa, "{s}/waystep-{s}.sock", .{ std.mem.span(runtime), s.socket_name }, 0);
+        defer gpa.free(path);
+        try s.ipc.init(s, loop, path);
+        _ = c.setenv("WAYSTEP_SOCKET", path.ptr, 1);
+
+        if (opts.capture_file) |file| {
+            s.exit_after_capture = true;
+            s.capture_timer = c.wl_event_loop_add_timer(loop, onCaptureTimer, s);
+            _ = c.wl_event_source_timer_update(s.capture_timer, @intCast(@max(opts.capture_delay_ms, 1)));
+            _ = file;
+        }
+        for (opts.startup_cmds) |cmd| _ = c.ws_spawn(cmd.ptr);
+        return s;
+    }
+
+    pub fn level(s: *Server, l: Level) *c.struct_wlr_scene_tree {
+        return s.levels[@intFromEnum(l)];
+    }
+
+    pub fn run(s: *Server) void {
+        var buf: [256]u8 = undefined;
+        const msg = std.fmt.bufPrintSentinel(&buf, "Running on WAYLAND_DISPLAY={s}", .{s.socket_name}, 0) catch "Running";
+        c.ws_log(c.WLR_INFO, msg.ptr);
+        c.wl_display_run(s.display);
+    }
+
+    pub fn destroy(s: *Server) void {
+        c.wl_display_destroy_clients(s.display);
+        s.ipc.deinit();
+        if (s.capture_timer) |t| _ = c.wl_event_source_remove(t);
+        inline for (.{ "new_output", "new_input", "new_xdg_toplevel", "new_xdg_popup", "new_decoration", "cursor_motion", "cursor_motion_absolute", "cursor_button", "cursor_axis", "cursor_frame", "request_cursor", "request_set_selection", "request_set_primary_selection" }) |f|
+            wl.disconnect(&@field(s, f));
+        s.vkbd_handler.deinit();
+        c.wlr_keyboard_finish(&s.vkbd);
+        c.wlr_scene_node_destroy(&s.scene.tree.node);
+        if (s.cursor_mgr) |m| c.wlr_xcursor_manager_destroy(m);
+        c.wlr_cursor_destroy(s.cursor);
+        c.wlr_backend_destroy(s.backend);
+        c.wlr_allocator_destroy(s.allocator);
+        c.wlr_renderer_destroy(s.renderer);
+        c.wl_display_destroy(s.display);
+        s.views.deinit(gpa);
+        s.outputs.deinit(gpa);
+        s.keyboards.deinit(gpa);
+        s.capture_waiters.deinit(gpa);
+        gpa.destroy(s);
+    }
+
+    // ---- outputs ----
+
+    fn onNewOutput(s: *Server, data: ?*anyopaque) void {
+        const wlr_output: *c.struct_wlr_output = @ptrCast(@alignCast(data));
+        _ = c.wlr_output_init_render(wlr_output, s.allocator, s.renderer);
+        var state: c.struct_wlr_output_state = undefined;
+        c.wlr_output_state_init(&state);
+        defer c.wlr_output_state_finish(&state);
+        c.wlr_output_state_set_enabled(&state, true);
+        const mode = c.wlr_output_preferred_mode(wlr_output);
+        if (mode != null) c.wlr_output_state_set_mode(&state, mode);
+        _ = c.wlr_output_commit_state(wlr_output, &state);
+
+        const o = gpa.create(Output) catch return;
+        const l_output = c.wlr_output_layout_add_auto(s.output_layout, wlr_output);
+        const scene_output = c.wlr_scene_output_create(s.scene, wlr_output);
+        if (l_output == null or scene_output == null) {
+            gpa.destroy(o);
+            return;
+        }
+        o.* = .{ .server = s, .wlr_output = wlr_output, .scene_output = scene_output };
+        c.wlr_scene_output_layout_add_output(s.scene_layout, l_output, scene_output);
+        wl.connect(&wlr_output.events.frame, Output, "frame", o, Output.onFrame);
+        wl.connect(&wlr_output.events.request_state, Output, "request_state", o, Output.onRequestState);
+        wl.connect(&wlr_output.events.destroy, Output, "destroy", o, Output.onDestroy);
+        s.outputs.append(gpa, o) catch {};
+
+        var box: c.struct_wlr_box = undefined;
+        c.wlr_output_layout_get_box(s.output_layout, null, &box);
+        c.wlr_scene_node_set_position(&s.background.node, box.x, box.y);
+        c.wlr_scene_rect_set_size(s.background, box.width, box.height);
+    }
+
+    /// The usable area of the head under the pointer (no struts yet).
+    pub fn usableArea(s: *Server) placement.Area {
+        var out = c.wlr_output_layout_output_at(s.output_layout, s.cursor.x, s.cursor.y);
+        if (out == null and s.outputs.items.len > 0) out = s.outputs.items[0].wlr_output;
+        var box: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(s.output_layout, out, &box);
+        return .{ .x1 = box.x, .y1 = box.y, .x2 = box.x + box.width, .y2 = box.y + box.height };
+    }
+
+    // ---- input ----
+
+    fn onNewInput(s: *Server, data: ?*anyopaque) void {
+        const dev: *c.struct_wlr_input_device = @ptrCast(@alignCast(data));
+        switch (dev.type) {
+            c.WLR_INPUT_DEVICE_KEYBOARD => {
+                const kb = gpa.create(Keyboard) catch return;
+                kb.init(s, c.wlr_keyboard_from_input_device(dev)) catch {
+                    gpa.destroy(kb);
+                    return;
+                };
+                s.keyboards.append(gpa, kb) catch {};
+            },
+            c.WLR_INPUT_DEVICE_POINTER => c.wlr_cursor_attach_input_device(s.cursor, dev),
+            else => {},
+        }
+    }
+
+    fn onRequestCursor(s: *Server, data: ?*anyopaque) void {
+        if (s.cursor_mgr == null) return;
+        const ev: *c.struct_wlr_seat_pointer_request_set_cursor_event = @ptrCast(@alignCast(data));
+        if (s.seat.pointer_state.focused_client == ev.seat_client)
+            c.wlr_cursor_set_surface(s.cursor, ev.surface, ev.hotspot_x, ev.hotspot_y);
+    }
+
+    fn onRequestSetSelection(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_seat_request_set_selection_event = @ptrCast(@alignCast(data));
+        c.wlr_seat_set_selection(s.seat, ev.source, ev.serial);
+    }
+
+    fn onRequestSetPrimarySelection(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_seat_request_set_primary_selection_event = @ptrCast(@alignCast(data));
+        c.wlr_seat_set_primary_selection(s.seat, ev.source, ev.serial);
+    }
+
+    fn onCursorMotion(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_pointer_motion_event = @ptrCast(@alignCast(data));
+        c.wlr_cursor_move(s.cursor, &ev.pointer.*.base, ev.delta_x, ev.delta_y);
+        s.processMotion(ev.time_msec);
+    }
+
+    fn onCursorMotionAbsolute(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_pointer_motion_absolute_event = @ptrCast(@alignCast(data));
+        c.wlr_cursor_warp_absolute(s.cursor, &ev.pointer.*.base, ev.x, ev.y);
+        s.processMotion(ev.time_msec);
+    }
+
+    fn onCursorButton(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_pointer_button_event = @ptrCast(@alignCast(data));
+        s.handleButton(ev.time_msec, ev.button, ev.state == c.WL_POINTER_BUTTON_STATE_PRESSED);
+    }
+
+    fn onCursorAxis(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_pointer_axis_event = @ptrCast(@alignCast(data));
+        c.wlr_seat_pointer_notify_axis(s.seat, ev.time_msec, ev.orientation, ev.delta, ev.delta_discrete, ev.source, ev.relative_direction);
+    }
+
+    fn onCursorFrame(s: *Server, _: ?*anyopaque) void {
+        c.wlr_seat_pointer_notify_frame(s.seat);
+    }
+
+    /// The modifiers pointer bindings see: the seat keyboard's and the
+    /// control socket's.
+    fn modifiers(s: *Server) u32 {
+        var m = s.ipc_mods;
+        const kb = c.wlr_seat_get_keyboard(s.seat);
+        if (kb != null) m |= c.wlr_keyboard_get_modifiers(kb);
+        return m;
+    }
+
+    fn hitTest(s: *Server, lx: f64, ly: f64) Hit {
+        var hit: Hit = .{};
+        const node = c.wlr_scene_node_at(&s.scene.tree.node, lx, ly, &hit.sx, &hit.sy);
+        if (node == null) return hit;
+        if (node.*.type == c.WLR_SCENE_NODE_BUFFER) {
+            const ss = c.wlr_scene_surface_try_from_buffer(c.wlr_scene_buffer_from_node(node));
+            if (ss != null) hit.surface = ss.*.surface;
+        }
+        var n: *c.struct_wlr_scene_node = node;
+        while (true) {
+            if (n.data) |d| {
+                hit.tag = @ptrCast(@alignCast(d));
+                break;
+            }
+            const parent = n.parent;
+            if (parent == null) break;
+            n = &parent.*.node;
+        }
+        return hit;
+    }
+
+    fn processMotion(s: *Server, time: u32) void {
+        switch (s.cursor_mode) {
+            .move => {
+                const v = s.grab_view.?;
+                v.moveTo(@intFromFloat(@floor(s.cursor.x - s.grab_x)), @intFromFloat(@floor(s.cursor.y - s.grab_y)));
+                return;
+            },
+            .resize => return s.processResize(),
+            .button => {
+                // buttonMouseDown: the button looks pushed while the pointer
+                // is over it.
+                const hit = s.hitTest(s.cursor.x, s.cursor.y);
+                const v = s.grab_view.?;
+                v.frame.setPushed(if (hit.tag == s.grab_tag) s.grab_tag.?.part else null);
+                return;
+            },
+            .passthrough => {},
+        }
+        const hit = s.hitTest(s.cursor.x, s.cursor.y);
+        if (hit.surface) |surf| {
+            c.wlr_seat_pointer_notify_enter(s.seat, surf, hit.sx, hit.sy);
+            c.wlr_seat_pointer_notify_motion(s.seat, time, hit.sx, hit.sy);
+        } else {
+            c.wlr_seat_pointer_clear_focus(s.seat);
+            if (s.cursor_mgr) |m| c.wlr_cursor_set_xcursor(s.cursor, m, "default");
+        }
+    }
+
+    fn processResize(s: *Server) void {
+        const v = s.grab_view.?;
+        const dx: i32 = @intFromFloat(s.cursor.x - s.grab_x);
+        const dy: i32 = @intFromFloat(s.cursor.y - s.grab_y);
+        const b = s.grab_box;
+        var x = b.x;
+        var y = b.y;
+        var w = b.width;
+        var h = b.height;
+        if (s.resize_edges & c.WLR_EDGE_LEFT != 0) {
+            w = @max(b.width - dx, 1);
+            x = b.x + b.width - w;
+        } else if (s.resize_edges & c.WLR_EDGE_RIGHT != 0) w = @max(b.width + dx, 1);
+        if (s.resize_edges & c.WLR_EDGE_TOP != 0) {
+            h = @max(b.height - dy, 1);
+            y = b.y + b.height - h;
+        } else if (s.resize_edges & c.WLR_EDGE_BOTTOM != 0) h = @max(b.height + dy, 1);
+        v.configure(x, y, w, h);
+    }
+
+    fn endGrab(s: *Server) void {
+        s.cursor_mode = .passthrough;
+        s.grab_view = null;
+        s.grab_tag = null;
+        s.grab_button = 0;
+    }
+
+    pub fn beginMove(s: *Server, v: *View, button: u32) void {
+        s.cursor_mode = .move;
+        s.grab_view = v;
+        s.grab_button = button;
+        s.grab_x = s.cursor.x - @as(f64, @floatFromInt(v.frame_x));
+        s.grab_y = s.cursor.y - @as(f64, @floatFromInt(v.frame_y));
+        c.wlr_seat_pointer_clear_focus(s.seat);
+    }
+
+    pub fn beginResize(s: *Server, v: *View, edges: u32, button: u32) void {
+        s.cursor_mode = .resize;
+        s.grab_view = v;
+        s.grab_button = button;
+        s.resize_edges = edges;
+        s.grab_x = s.cursor.x;
+        s.grab_y = s.cursor.y;
+        s.grab_box = .{ .x = v.frame_x, .y = v.frame_y, .width = v.client_w, .height = v.client_h };
+        c.wlr_seat_pointer_clear_focus(s.seat);
+    }
+
+    // ---- clicks (event.c handleButtonPress, window.c, framewin.c) ----
+
+    /// IsDoubleClick.
+    fn isDoubleClick(s: *Server, time: u32, xb: u32, window: *const anyopaque) bool {
+        if (s.last_click_time > 0 and time -% s.last_click_time <= dblclick_time and
+            xb == s.last_click_button and window == s.last_click_window)
+        {
+            s.next_click_is_not_double = true;
+            s.last_click_time = 0;
+            s.last_click_window = window;
+            return true;
+        }
+        return false;
+    }
+
+    fn saveClick(s: *Server, time: u32, xb: u32, window: *const anyopaque) void {
+        if (s.next_click_is_not_double) {
+            s.next_click_is_not_double = false;
+        } else {
+            s.last_click_time = time;
+            s.last_click_button = xb;
+            s.last_click_window = window;
+        }
+    }
+
+    fn handleButton(s: *Server, time: u32, button: u32, pressed: bool) void {
+        const xb = xButton(button);
+        const bit: u32 = if (xb != 0) @as(u32, 1) << @intCast(xb) else 0;
+        if (!pressed) {
+            switch (s.cursor_mode) {
+                .button => if (button == s.grab_button) s.buttonRelease(xb),
+                .move, .resize => if (s.grab_button == 0 or button == s.grab_button) {
+                    s.endGrab();
+                    s.processMotion(time);
+                },
+                .passthrough => {},
+            }
+            if (s.consumed_buttons & bit != 0) {
+                s.consumed_buttons &= ~bit;
+            } else {
+                _ = c.wlr_seat_pointer_notify_button(s.seat, time, button, c.WL_POINTER_BUTTON_STATE_RELEASED);
+            }
+            return;
+        }
+
+        if (s.cursor_mode != .passthrough) {
+            // Presses during a grab belong to the grab.
+            s.consumed_buttons |= bit;
+            return;
+        }
+        const hit = s.hitTest(s.cursor.x, s.cursor.y);
+        const mods = s.modifiers() & modifiers_mask;
+        var forward = true;
+        if (hit.tag) |tag| {
+            const v = View.fromFrame(tag.frame);
+            switch (tag.part) {
+                .client => {
+                    // The passive grabs of wWindowResetMouseGrabs: any button
+                    // on an unfocused window, Mod+any button, Ctrl+wheel.
+                    const grabbed = !v.focused or mods & MOD_MASK != 0;
+                    if (grabbed) {
+                        s.frameMouseDown(v, xb, mods, button);
+                        // ReplayPointer unless a modifier was held.
+                        forward = mods & (MOD_MASK | ControlMask) == 0;
+                        s.saveClick(time, xb, tag);
+                    }
+                },
+                .titlebar => {
+                    forward = false;
+                    s.titlebarMouseDown(v, tag, time, xb, mods, button);
+                    s.saveClick(time, xb, tag);
+                },
+                .left_button, .right_button => {
+                    forward = false;
+                    s.buttonMouseDown(v, tag, time, xb, button);
+                    s.saveClick(time, xb, tag);
+                },
+                .resizebar => {
+                    forward = false;
+                    s.resizebarMouseDown(v, xb, mods, button);
+                    s.saveClick(time, xb, tag);
+                },
+            }
+        } else {
+            // The root window: its menus are not ported yet.
+            s.saveClick(time, xb, s);
+        }
+        if (forward) {
+            _ = c.wlr_seat_pointer_notify_button(s.seat, time, button, c.WL_POINTER_BUTTON_STATE_PRESSED);
+        } else {
+            s.consumed_buttons |= bit;
+        }
+    }
+
+    /// frameMouseDown (window.c), for clicks in the client area.
+    fn frameMouseDown(s: *Server, v: *View, xb: u32, mods: u32, button: u32) void {
+        if (mods & ControlMask == 0) s.focusView(v);
+        if (xb == 1) v.raise();
+        if (mods & MOD_MASK != 0) {
+            if (xb == 3) {
+                // wMouseResizeWindow picks the edges nearest the pointer.
+                const cx = s.cursor.x - @as(f64, @floatFromInt(v.frame_x));
+                const cy = s.cursor.y - @as(f64, @floatFromInt(v.frame_y));
+                var edges: u32 = 0;
+                edges |= if (cx < @as(f64, @floatFromInt(v.frame.width)) / 2) c.WLR_EDGE_LEFT else c.WLR_EDGE_RIGHT;
+                edges |= if (cy < @as(f64, @floatFromInt(v.frame.height)) / 2) c.WLR_EDGE_TOP else c.WLR_EDGE_BOTTOM;
+                s.beginResize(v, edges, button);
+            } else if (xb == 1 or xb == 2) {
+                s.beginMove(v, button);
+            }
+        }
+    }
+
+    /// framewin.c titlebarMouseDown, then window.c titlebarMouseDown or
+    /// titlebarDblClick.
+    fn titlebarMouseDown(s: *Server, v: *View, tag: *frame_mod.NodeTag, time: u32, xb: u32, mods: u32, button: u32) void {
+        if (s.isDoubleClick(time, xb, tag)) return s.titlebarDblClick(v, xb, mods);
+        if (mods & ControlMask == 0) s.focusView(v);
+        if (xb == 1 or xb == 2) {
+            if (xb == 1) {
+                if (mods & MOD_MASK != 0) v.lower() else v.raise();
+            }
+            // Shift without Ctrl selects the window (not ported yet).
+            if (mods & ShiftMask != 0 and mods & ControlMask == 0) return;
+            s.beginMove(v, button);
+        }
+        // Button3 opens the window menu, which is not ported yet.
+    }
+
+    /// titlebarDblClick (window.c) with DoubleClickFullscreen = NO.
+    fn titlebarDblClick(s: *Server, v: *View, xb: u32, mods: u32) void {
+        _ = s;
+        if (xb != 1) return; // Button2 selects; Button3 with Mod hides others.
+        if (mods == 0) {
+            if (v.shaded) v.unshade() else v.shade();
+        }
+        var dir: u32 = 0;
+        if (mods & ControlMask != 0) dir |= view_mod.MAX_VERTICAL;
+        if (mods & ShiftMask != 0) dir |= view_mod.MAX_HORIZONTAL;
+        if (dir != 0) v.toggleMaximize(dir);
+    }
+
+    /// buttonMouseDown (framewin.c): the button draws pushed while it is
+    /// held and fires on release over it.
+    fn buttonMouseDown(s: *Server, v: *View, tag: *frame_mod.NodeTag, time: u32, xb: u32, button: u32) void {
+        if (s.isDoubleClick(time, xb, tag)) {
+            // windowCloseDblClick: the close button closes on a double click.
+            if (tag.part == .right_button and xb >= 1 and xb <= 3) v.close();
+            return;
+        }
+        v.frame.setPushed(tag.part);
+        s.cursor_mode = .button;
+        s.grab_view = v;
+        s.grab_tag = tag;
+        s.grab_button = button;
+        c.wlr_seat_pointer_clear_focus(s.seat);
+    }
+
+    fn buttonRelease(s: *Server, xb: u32) void {
+        const v = s.grab_view.?;
+        const part = s.grab_tag.?.part;
+        const execute = v.frame.pushed != null;
+        v.frame.setPushed(null);
+        s.endGrab();
+        if (!execute or xb < 1 or xb > 3) return;
+        const mods = s.modifiers() & modifiers_mask;
+        if (part == .left_button) {
+            // windowIconifyClick. Ctrl or Button3 hides the application,
+            // which needs application icons.
+            if (mods & ControlMask != 0 or xb == 3) return;
+            if (mods == 0) v.iconify();
+        } else {
+            // windowCloseClick: Ctrl kills the client.
+            if (mods & ControlMask != 0) v.kill() else if (mods == 0) v.close();
+        }
+    }
+
+    /// resizebarMouseDown (window.c).
+    fn resizebarMouseDown(s: *Server, v: *View, xb: u32, mods: u32, button: u32) void {
+        if (mods & ControlMask == 0) s.focusView(v);
+        if (xb == 1) v.raise();
+        if (mods & MOD_MASK != 0) return s.beginMove(v, button);
+        const core_x: i32 = @as(i32, @intFromFloat(@floor(s.cursor.x))) - v.frame_x - s.frame_theme.border_width;
+        const edges: u32 = switch (v.frame.resizebarSection(core_x)) {
+            -1 => c.WLR_EDGE_BOTTOM | c.WLR_EDGE_LEFT,
+            1 => c.WLR_EDGE_BOTTOM | c.WLR_EDGE_RIGHT,
+            else => c.WLR_EDGE_BOTTOM,
+        };
+        s.beginResize(v, edges, button);
+    }
+
+    // ---- views and focus ----
+
+    fn onNewToplevel(s: *Server, data: ?*anyopaque) void {
+        const toplevel: *c.struct_wlr_xdg_toplevel = @ptrCast(@alignCast(data));
+        _ = View.create(s, toplevel) catch return;
+    }
+
+    fn onNewPopup(s: *Server, data: ?*anyopaque) void {
+        _ = s;
+        const xdg_popup: *c.struct_wlr_xdg_popup = @ptrCast(@alignCast(data));
+        const parent = c.wlr_xdg_surface_try_from_wlr_surface(xdg_popup.parent);
+        if (parent == null or parent.*.data == null) return;
+        const parent_tree: *c.struct_wlr_scene_tree = @ptrCast(@alignCast(parent.*.data));
+        const p = gpa.create(Popup) catch return;
+        p.* = .{ .xdg_popup = xdg_popup };
+        xdg_popup.base.*.data = c.wlr_scene_xdg_surface_create(parent_tree, xdg_popup.base);
+        wl.connect(&xdg_popup.base.*.surface.*.events.commit, Popup, "commit", p, Popup.onCommit);
+        wl.connect(&xdg_popup.events.destroy, Popup, "destroy", p, Popup.onDestroy);
+    }
+
+    fn onNewDecoration(s: *Server, data: ?*anyopaque) void {
+        _ = s;
+        const deco: *c.struct_wlr_xdg_toplevel_decoration_v1 = @ptrCast(@alignCast(data));
+        // The toplevel's surface tree carries its view's client tag.
+        const tree_ptr = deco.toplevel.*.base.*.data orelse return;
+        const tree: *c.struct_wlr_scene_tree = @ptrCast(@alignCast(tree_ptr));
+        const tag: *frame_mod.NodeTag = @ptrCast(@alignCast(tree.node.data orelse return));
+        View.fromFrame(tag.frame).setDecoration(deco);
+    }
+
+    /// PlaceWindow for a new window of the given client size.
+    pub fn placeWindow(s: *Server, v: *View, width: i32, height: i32) placement.Point {
+        var others: std.ArrayList(placement.Other) = .empty;
+        defer others.deinit(gpa);
+        for (s.views.items) |o| {
+            if (o != v) others.append(gpa, o.placementInfo()) catch {};
+        }
+        return placement.place(.{
+            .area = s.usableArea(),
+            .border_width = s.frame_theme.border_width,
+            .title_height = s.frame_theme.titleHeight(),
+            .cascade_index = &s.cascade_index,
+        }, others.items, .{}, width, height);
+    }
+
+    fn removeFromFocusList(s: *Server, v: *View) void {
+        for (s.views.items, 0..) |x, i| if (x == v) {
+            _ = s.views.orderedRemove(i);
+            break;
+        };
+    }
+
+    /// wSetFocusTo.
+    pub fn focusView(s: *Server, v: *View) void {
+        if (s.focused != v) {
+            if (s.focused) |old| old.setFocused(false);
+            s.removeFromFocusList(v);
+            s.views.append(gpa, v) catch {};
+            s.focused = v;
+        }
+        if (!v.focused) v.setFocused(true);
+        const surface = v.toplevel.base.*.surface;
+        const kb = c.wlr_seat_get_keyboard(s.seat);
+        if (kb != null) {
+            c.wlr_seat_keyboard_notify_enter(s.seat, surface, &kb.*.keycodes, kb.*.num_keycodes, &kb.*.modifiers);
+        } else {
+            c.wlr_seat_keyboard_notify_enter(s.seat, surface, null, 0, null);
+        }
+    }
+
+    /// Focuses the most recently focused visible window, or nothing.
+    fn focusNext(s: *Server) void {
+        s.focused = null;
+        var i = s.views.items.len;
+        while (i > 0) {
+            i -= 1;
+            const v = s.views.items[i];
+            if (v.mapped and !v.hidden) return s.focusView(v);
+        }
+        c.wlr_seat_keyboard_clear_focus(s.seat);
+    }
+
+    pub fn viewMapped(s: *Server, v: *View) void {
+        // Added at the start of the focus list, then raised and focused
+        // (AutoFocus = YES).
+        s.removeFromFocusList(v);
+        s.views.insert(gpa, 0, v) catch {};
+        v.raise();
+        s.focusView(v);
+        s.processMotion(nowMs());
+    }
+
+    fn forgetView(s: *Server, v: *View) void {
+        if (s.grab_view == v) s.endGrab();
+        // The view's frame parts may be the last clicked window.
+        if (s.last_click_window) |w| {
+            const addr = @intFromPtr(w);
+            if (addr >= @intFromPtr(v) and addr < @intFromPtr(v) + @sizeOf(View)) {
+                s.last_click_time = 0;
+                s.last_click_window = null;
+            }
+        }
+    }
+
+    pub fn viewUnmapped(s: *Server, v: *View) void {
+        s.forgetView(v);
+        s.removeFromFocusList(v);
+        if (s.focused == v) {
+            v.focused = false;
+            s.focusNext();
+        }
+    }
+
+    pub fn viewHidden(s: *Server, v: *View) void {
+        if (s.grab_view == v) s.endGrab();
+        if (s.focused == v) {
+            v.setFocused(false);
+            s.focusNext();
+        }
+    }
+
+    pub fn viewDestroyed(s: *Server, v: *View) void {
+        s.viewUnmapped(v);
+    }
+
+    // ---- captures ----
+
+    fn onCaptureTimer(data: ?*anyopaque) callconv(.c) c_int {
+        const s: *Server = @ptrCast(@alignCast(data));
+        s.requestCapture(s.opts.capture_file.?, null) catch {
+            c.ws_log(c.WLR_ERROR, "capture failed");
+            c.wl_display_terminate(s.display);
+        };
+        return 0;
+    }
+
+    /// Writes the next frame of the first output to `path`, then replies
+    /// to `waiter` if there is one.
+    pub fn requestCapture(s: *Server, path: []const u8, waiter: ?*ipc_mod.Client) !void {
+        if (s.outputs.items.len == 0) return error.NoOutput;
+        if (waiter) |w| try s.capture_waiters.append(gpa, w);
+        if (s.capture_path) |old| gpa.free(old);
+        s.capture_path = try gpa.dupeSentinel(u8, path, 0);
+        // Damage the whole screen so the next frame renders everything.
+        c.wlr_scene_node_set_enabled(&s.background.node, false);
+        c.wlr_scene_node_set_enabled(&s.background.node, true);
+        c.wlr_output_schedule_frame(s.outputs.items[0].wlr_output);
+    }
+
+    fn captureFrame(s: *Server, o: *Output) void {
+        const path = s.capture_path.?;
+        var state: c.struct_wlr_output_state = undefined;
+        c.wlr_output_state_init(&state);
+        defer c.wlr_output_state_finish(&state);
+        if (!c.wlr_scene_output_build_state(o.scene_output, &state, null) or state.buffer == null) {
+            // Nothing rendered yet: try the next frame.
+            c.wlr_output_schedule_frame(o.wlr_output);
+            return;
+        }
+        var ok = false;
+        var ptr: ?*anyopaque = null;
+        var format: u32 = 0;
+        var stride: usize = 0;
+        if (c.wlr_buffer_begin_data_ptr_access(state.buffer, c.WLR_BUFFER_DATA_PTR_ACCESS_READ, &ptr, &format, &stride)) {
+            if (format == c.DRM_FORMAT_XRGB8888 or format == c.DRM_FORMAT_ARGB8888)
+                ok = c.ws_write_png_xrgb(path.ptr, @ptrCast(@alignCast(ptr)), state.buffer.*.width, state.buffer.*.height, @intCast(stride)) == 0;
+            c.wlr_buffer_end_data_ptr_access(state.buffer);
+        }
+        _ = c.wlr_output_commit_state(o.wlr_output, &state);
+        gpa.free(path);
+        s.capture_path = null;
+        for (s.capture_waiters.items) |w| w.reply(if (ok) "ok" else "error: capture failed");
+        s.capture_waiters.clearRetainingCapacity();
+        if (s.exit_after_capture) {
+            if (!ok) c.ws_log(c.WLR_ERROR, "capture failed");
+            c.wl_display_terminate(s.display);
+        }
+    }
+
+    // ---- control socket ----
+
+    /// Runs one control socket command. Returns the reply, or null when the
+    /// reply comes later through `client.reply`.
+    pub fn runCommand(s: *Server, line: []const u8, client: *ipc_mod.Client) ?[]const u8 {
+        var it = std.mem.tokenizeAny(u8, line, " \t");
+        const cmd = it.next() orelse return "error: empty command";
+        if (std.mem.eql(u8, cmd, "motion")) {
+            const x = std.fmt.parseFloat(f64, it.next() orelse return "error: usage: motion X Y") catch return "error: bad X";
+            const y = std.fmt.parseFloat(f64, it.next() orelse return "error: usage: motion X Y") catch return "error: bad Y";
+            c.wlr_cursor_warp_closest(s.cursor, null, x, y);
+            s.processMotion(nowMs());
+            c.wlr_seat_pointer_notify_frame(s.seat);
+            return "ok";
+        } else if (std.mem.eql(u8, cmd, "button")) {
+            const n = std.fmt.parseInt(u32, it.next() orelse return "error: usage: button N press|release|click", 10) catch return "error: bad button";
+            const code: u32 = switch (n) {
+                1 => c.BTN_LEFT,
+                2 => c.BTN_MIDDLE,
+                3 => c.BTN_RIGHT,
+                else => return "error: button must be 1, 2 or 3",
+            };
+            const action = it.next() orelse "click";
+            const press = std.mem.eql(u8, action, "press") or std.mem.eql(u8, action, "click");
+            const release = std.mem.eql(u8, action, "release") or std.mem.eql(u8, action, "click");
+            if (!press and !release) return "error: action must be press, release or click";
+            if (press) {
+                s.handleButton(nowMs(), code, true);
+                c.wlr_seat_pointer_notify_frame(s.seat);
+            }
+            if (release) {
+                s.handleButton(nowMs(), code, false);
+                c.wlr_seat_pointer_notify_frame(s.seat);
+            }
+            return "ok";
+        } else if (std.mem.eql(u8, cmd, "mods")) {
+            var m: u32 = 0;
+            while (it.next()) |name| {
+                if (std.mem.eql(u8, name, "shift")) m |= ShiftMask else if (std.mem.eql(u8, name, "ctrl")) m |= ControlMask else if (std.mem.eql(u8, name, "alt")) m |= Mod1Mask else if (std.mem.eql(u8, name, "logo")) m |= Mod4Mask else if (!std.mem.eql(u8, name, "none")) return "error: modifiers are shift, ctrl, alt, logo or none";
+            }
+            s.ipc_mods = m;
+            s.setVirtualMods(m);
+            return "ok";
+        } else if (std.mem.eql(u8, cmd, "key")) {
+            const name = it.next() orelse return "error: usage: key KEYSYM";
+            return s.typeKey(name);
+        } else if (std.mem.eql(u8, cmd, "capture")) {
+            const path = it.next() orelse return "error: usage: capture FILE";
+            s.requestCapture(path, client) catch return "error: capture failed";
+            return null;
+        } else if (std.mem.eql(u8, cmd, "quit")) {
+            c.wl_display_terminate(s.display);
+            return "ok";
+        }
+        return "error: unknown command";
+    }
+
+    /// Sets the virtual keyboard's depressed modifiers (WLR_MODIFIER_* bits).
+    fn setVirtualMods(s: *Server, mods: u32) void {
+        var mask: u32 = 0;
+        for (0..8) |i| {
+            if (mods & (@as(u32, 1) << @intCast(i)) != 0) {
+                const idx = s.vkbd.mod_indexes[i];
+                if (idx < 32) mask |= @as(u32, 1) << @intCast(idx);
+            }
+        }
+        c.wlr_keyboard_notify_modifiers(&s.vkbd, mask, 0, 0, 0);
+    }
+
+    /// Presses and releases the key that produces `name` on the virtual
+    /// keyboard, with Shift when the keysym needs it.
+    fn typeKey(s: *Server, name_: []const u8) []const u8 {
+        var buf: [64]u8 = undefined;
+        const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{name_}, 0) catch return "error: keysym too long";
+        var sym = c.xkb_keysym_from_name(name.ptr, c.XKB_KEYSYM_NO_FLAGS);
+        if (sym == 0) sym = c.xkb_keysym_from_name(name.ptr, c.XKB_KEYSYM_CASE_INSENSITIVE);
+        if (sym == 0) return "error: unknown keysym";
+        const keymap = s.vkbd.keymap;
+        var kc = c.xkb_keymap_min_keycode(keymap);
+        const max = c.xkb_keymap_max_keycode(keymap);
+        while (kc <= max) : (kc += 1) {
+            for (0..2) |lvl| {
+                var syms: [*c]const c.xkb_keysym_t = null;
+                const n = c.xkb_keymap_key_get_syms_by_level(keymap, kc, 0, @intCast(lvl), &syms);
+                if (n < 1) continue;
+                for (syms[0..@intCast(n)]) |x| if (x == sym) {
+                    const shift: u32 = if (lvl == 1) ShiftMask else 0;
+                    s.setVirtualMods(s.ipc_mods | shift);
+                    var ev: c.struct_wlr_keyboard_key_event = .{ .time_msec = nowMs(), .keycode = kc - 8, .update_state = false, .state = c.WL_KEYBOARD_KEY_STATE_PRESSED };
+                    c.wlr_keyboard_notify_key(&s.vkbd, &ev);
+                    ev.time_msec = nowMs();
+                    ev.state = c.WL_KEYBOARD_KEY_STATE_RELEASED;
+                    c.wlr_keyboard_notify_key(&s.vkbd, &ev);
+                    s.setVirtualMods(s.ipc_mods);
+                    return "ok";
+                };
+            }
+        }
+        return "error: no key produces that keysym";
+    }
+};

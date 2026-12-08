@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <wlr/util/log.h>
 
 void ws_log_init(int verbosity)
@@ -45,4 +46,16 @@ int ws_write_png_xrgb(const char *path, const uint32_t *pixels, int width, int h
 void ws_ignore_sigchld(void)
 {
 	signal(SIGCHLD, SIG_IGN);
+}
+
+int ws_spawn(const char *cmd)
+{
+	pid_t pid = fork();
+	if (pid == 0) {
+		signal(SIGCHLD, SIG_DFL);
+		setsid();
+		execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
+		_exit(127);
+	}
+	return pid < 0 ? -1 : 0;
 }

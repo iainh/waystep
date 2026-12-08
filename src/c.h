@@ -6,6 +6,11 @@
 #include <time.h>
 #include <signal.h>
 #include <setjmp.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <linux/input-event-codes.h>
 #include <wayland-server-core.h>
 #include <xkbcommon/xkbcommon.h>
 #include <pixman.h>
@@ -16,6 +21,7 @@
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/interfaces/wlr_buffer.h>
+#include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>

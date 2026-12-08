@@ -14,5 +14,8 @@ void ws_log(int level, const char *msg);
 int ws_write_png_xrgb(const char *path, const uint32_t *pixels, int width, int height, int stride);
 /* signal(SIGCHLD, SIG_IGN). */
 void ws_ignore_sigchld(void);
+/* Runs `/bin/sh -c cmd` in a new session with default SIGCHLD handling.
+ * Returns 0 once forked, -1 on failure. */
+int ws_spawn(const char *cmd);
 
 #endif
