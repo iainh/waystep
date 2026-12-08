@@ -101,7 +101,7 @@ pub fn destroy(icons: *Icons, d: *Dock) void {
     gpa.destroy(d);
 }
 
-fn stopTimers(d: *Dock) void {
+pub fn stopTimers(d: *Dock) void {
     inline for (.{ "auto_raise_timer", "auto_lower_timer", "auto_expand_timer", "auto_collapse_timer" }) |f| {
         if (@field(d, f)) |t| _ = c.wl_event_source_remove(t);
         @field(d, f) = null;
@@ -439,7 +439,7 @@ pub fn snapIcon(icons: *Icons, d: *Dock, ai: *AppIcon, req_x: i32, req_y: i32, r
             if (neighbours and (at == null or (redocking and at == ai))) return .{ ex_x, ex_y };
             return null;
         },
-        .drawer => return icons_mod.drawerSnap(icons, d, ai, ex_x, ex_y, redocking),
+        .drawer => return icons_mod.drawers.snap(icons, d, ai, ex_x, ex_y, redocking),
     }
 }
 
@@ -598,7 +598,7 @@ fn yes(v: ?*PropList) bool {
     return std.ascii.eqlIgnoreCase(s, "YES");
 }
 
-fn scan2(s: []const u8) ?[2]i32 {
+pub fn scan2(s: []const u8) ?[2]i32 {
     var it = std.mem.splitScalar(u8, std.mem.trim(u8, s, " "), ',');
     const a = std.fmt.parseInt(i32, std.mem.trim(u8, it.next() orelse return null, " "), 10) catch return null;
     const b = std.fmt.parseInt(i32, std.mem.trim(u8, it.next() orelse return null, " "), 10) catch return null;
@@ -606,7 +606,7 @@ fn scan2(s: []const u8) ?[2]i32 {
 }
 
 /// restore_icon_state.
-fn restoreIconState(icons: *Icons, info: *PropList, kind: Kind, index: i32) ?*AppIcon {
+pub fn restoreIconState(icons: *Icons, info: *PropList, kind: Kind, index: i32) ?*AppIcon {
     if (!info.isDictionary()) return null;
     const cmd = info.getStr("Command") orelse return null;
     const cmd_s = cmd.getString() orelse return null;

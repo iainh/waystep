@@ -29,6 +29,7 @@ const proplist = @import("config/proplist.zig");
 const PropList = proplist.PropList;
 const dock_tiles = @import("dock.zig");
 pub const docks = @import("docks.zig");
+pub const drawers = @import("drawers.zig");
 pub const Dock = docks.Dock;
 
 const gpa = std.heap.c_allocator;
@@ -174,7 +175,7 @@ const Grab = union(enum) {
     none,
     mini: struct { v: *View, dx: i32, dy: i32, x: i32, y: i32, grabbed: bool, moved: bool, button: u32 },
     appicon: AppIconMove,
-    dock_move: struct { dock: *Dock, ai: *AppIcon, ofs_x: i32, ofs_y: i32, grabbed: bool, prev_right: bool, prev_x: i32, button: u32 },
+    dock_move: struct { dock: *Dock, ai: *AppIcon, ofs_x: i32, ofs_y: i32, grabbed: bool, prev_right: bool, prev_x: i32, button: u32, shad: [2]i32 },
 };
 
 /// wHandleAppIconMove's state between events.
@@ -435,14 +436,7 @@ pub const Icons = struct {
         p.hidden_dot = if (ai.owner) |o| if (o.iconic.app) |a| a.hidden else false else false;
         p.omnipresent = ai.omnipresent;
         p.launching = ai.launching;
-        ic.repaint(&ai.icon);
-        if (ai.kind == .drawer_main) ic.paintDrawerArrow(ai);
-    }
-
-    fn paintDrawerArrow(ic: *Icons, ai: *AppIcon) void {
-        // wDrawerIconPaint's arrow is drawn on top of the icon by the
-        // drawers code; it repaints the whole buffer itself.
-        drawerArrowHook(ic, ai);
+        if (ai.kind == .drawer_main) drawers.paint(ic, ai) else ic.repaint(&ai.icon);
     }
 
     // ---- images (wdefaults.c, icon.c) ----
@@ -868,7 +862,7 @@ pub const Icons = struct {
             const d = ai.dock.?;
             ai.app = null;
             ai.owner = null;
-            if (d.kind == .drawer) drawerFillGapHook(ic, d, ai, true);
+            if (d.kind == .drawer) drawers.fillTheGap(ic, d, ai, true);
             docks.detach(ic, d, ai);
         } else {
             ic.destroyAppIcon(ai);
@@ -1262,9 +1256,7 @@ pub const Icons = struct {
     }
 
     pub fn drawerAt(ic: *Icons, y_index: i32) ?*Dock {
-        const dk = ic.dock orelse return null;
-        for (ic.drawers.items) |dr| if (dr.y_pos - dk.y_pos == y_index * ic.iconSize()) return dr;
-        return null;
+        return drawers.at(ic, y_index);
     }
 
     fn uniqueDrawerName(ic: *Icons) []const u8 {
@@ -1332,7 +1324,7 @@ pub const Icons = struct {
             _ = ic.mainIconCreate(undefined, .clip, null) catch null;
             docks.clipRestoreState(ic, st.getStr("Clip"));
         }
-        if (!ic.prefs.no_drawer and ic.dock != null) drawersRestoreHook(ic, st);
+        if (!ic.prefs.no_drawer and ic.dock != null) drawers.restoreState(ic, st);
         ic.restoreWorkspaces(st);
         if (ic.currentClip()) |cl| {
             if (ic.clip_icon) |ci| {
@@ -1437,7 +1429,7 @@ pub const Icons = struct {
         if (!ic.prefs.no_drawer) {
             const all = try PropList.createArray(gpa);
             defer all.release();
-            try drawersSaveHook(ic, all);
+            try drawers.saveState(ic, all);
             try st.putStr("Drawers", all);
         } else if (old) |o| if (o.getStr("Drawers")) |v| try st.putStr("Drawers", v);
 
@@ -1639,7 +1631,8 @@ pub const Icons = struct {
     }
 
     fn beginDockMove(ic: *Icons, d: *Dock, ai: *AppIcon, lx: i32, ly: i32, button: u32) void {
-        ic.grab = .{ .dock_move = .{ .dock = d, .ai = ai, .ofs_x = lx, .ofs_y = ly, .grabbed = false, .prev_right = d.on_right_side, .prev_x = d.x_pos, .button = button } };
+        ic.grab = .{ .dock_move = .{ .dock = d, .ai = ai, .ofs_x = lx, .ofs_y = ly, .grabbed = false, .prev_right = d.on_right_side, .prev_x = d.x_pos, .button = button, .shad = .{ ai.x_pos, ai.y_pos } } };
+        if (d.kind == .drawer) ic.showShadow(ai, ai.x_pos, ai.y_pos);
     }
 
     /// The start of wHandleAppIconMove.
@@ -1671,7 +1664,7 @@ pub const Icons = struct {
 
     /// scr->dock_shadow: with Superfluous, a ghost of the icon (the icon
     /// cleared towards white, MakeGhostIcon); else white.
-    fn showShadow(ic: *Icons, ai: *AppIcon, x: i32, y: i32) void {
+    pub fn showShadow(ic: *Icons, ai: *AppIcon, x: i32, y: i32) void {
         if (ic.dock_shadow == null) {
             const sh = gpa.create(Icon) catch return;
             sh.* = ic.newIcon(ai.icon.node().parent) catch {
@@ -1702,8 +1695,12 @@ pub const Icons = struct {
         setMiniMapped(sh, true);
     }
 
-    fn hideShadow(ic: *Icons) void {
+    pub fn hideShadow(ic: *Icons) void {
         if (ic.dock_shadow) |sh| setMiniMapped(sh, false);
+    }
+
+    pub fn moveShadow(ic: *Icons, x: i32, y: i32) void {
+        if (ic.dock_shadow) |sh| c.wlr_scene_node_set_position(sh.node(), x, y);
     }
 
     fn ghost(cv: font.Canvas) void {
@@ -1777,7 +1774,7 @@ pub const Icons = struct {
             if (g.original != null and new_dock == null and (ai.launching or ai.lock or ai.running)) new_dock = g.last;
         }
         if (g.last) |last| if (last != new_dock) {
-            if (last.kind == .drawer) drawerFillGapHook(ic, last, ai, last == g.original);
+            if (last.kind == .drawer) drawers.fillTheGap(ic, last, ai, last == g.original);
             if (g.collapsed) {
                 last.collapsed = true;
                 docks.hideIcons(ic, last);
@@ -1832,7 +1829,7 @@ pub const Icons = struct {
                 docks.keepInside(ic, &x, &y, ic.iconSize(), ic.iconSize());
                 docks.moveDock(ic, d, d.x_pos, y);
             },
-            .drawer => drawerMoveMotionHook(ic, d, g.ai, x, y),
+            .drawer => drawers.moveMotion(ic, d, g.ai, x, y, &g.shad),
         }
     }
 
@@ -1861,7 +1858,7 @@ pub const Icons = struct {
             .dock_move => |g| {
                 if (g.button != button) return true;
                 ic.grab = .none;
-                if (g.dock.kind == .drawer) drawerMoveReleaseHook(ic, g.dock);
+                if (g.dock.kind == .drawer) drawers.moveRelease(ic, g.dock, g.shad);
             },
         }
         return true;
@@ -1877,7 +1874,7 @@ pub const Icons = struct {
             if (g.original == null) {
                 docked = docks.attachIcon(ic, last, ai, g.ix, g.iy, false);
                 if (!docked) {
-                    if (last.kind == .drawer) drawerFillGapHook(ic, last, ai, false);
+                    if (last.kind == .drawer) drawers.fillTheGap(ic, last, ai, false);
                     ic.moveAppIcon(ai, g.old_x, g.old_y);
                 }
             } else if (g.original == last) {
@@ -1888,7 +1885,7 @@ pub const Icons = struct {
                 const orig = g.original.?;
                 docked = docks.moveIconBetweenDocks(ic, orig, last, ai, g.ix, g.iy);
                 if (!docked) {
-                    if (last.kind == .drawer) drawerFillGapHook(ic, last, ai, false);
+                    if (last.kind == .drawer) drawers.fillTheGap(ic, last, ai, false);
                     ic.moveAppIcon(ai, g.old_x, g.old_y);
                     docks.reattachIcon(ic, orig, ai, ai.xindex, ai.yindex);
                 } else {
@@ -1939,52 +1936,13 @@ pub const Icons = struct {
     }
 };
 
-// ---- drawers ----
-// Drawers are added in drawers.zig; until then these do nothing.
-
-fn drawerArrowHook(ic: *Icons, ai: *AppIcon) void {
-    _ = ic;
-    _ = ai;
-}
-fn drawerFillGapHook(ic: *Icons, d: *Dock, ai: *AppIcon, redocking: bool) void {
-    _ = ic;
-    _ = d;
-    _ = ai;
-    _ = redocking;
-}
-fn drawersRestoreHook(ic: *Icons, st: *PropList) void {
-    _ = ic;
-    _ = st;
-}
-fn drawersSaveHook(ic: *Icons, all: *PropList) !void {
-    _ = ic;
-    _ = all;
-}
-fn drawerMoveMotionHook(ic: *Icons, d: *Dock, ai: *AppIcon, x: i32, y: i32) void {
-    _ = ai;
-    docks.moveDock(ic, d, x, y);
-}
-fn drawerMoveReleaseHook(ic: *Icons, d: *Dock) void {
-    _ = ic;
-    _ = d;
-}
-pub fn drawerSnap(ic: *Icons, d: *Dock, ai: *AppIcon, ex_x: i32, ex_y: i32, redocking: bool) ?[2]i32 {
-    _ = ic;
-    _ = d;
-    _ = ai;
-    _ = ex_x;
-    _ = ex_y;
-    _ = redocking;
-    return null;
-}
-
 // ---- the `icons` control command ----
 
 /// waystepctl icons iconify|deiconify|hide|hideothers|unhide|showall|
-/// hideall|arrange|save: the actions on the focused window, or for
+/// hideall|arrange|adddrawer|removedrawer N|save: the actions on the focused window, or for
 /// deiconify and unhide, the most recently focused hidden one.
 pub fn runCommand(ic: *Icons, it: anytype) []const u8 {
-    const sub = it.next() orelse return "error: usage: icons iconify|deiconify|hide|hideothers|unhide|showall|hideall|arrange|save";
+    const sub = it.next() orelse return "error: usage: icons iconify|deiconify|hide|hideothers|unhide|showall|hideall|arrange|adddrawer|removedrawer N|save";
     const s = ic.server;
     const eql = std.mem.eql;
     if (eql(u8, sub, "iconify")) {
@@ -2016,6 +1974,12 @@ pub fn runCommand(ic: *Icons, it: anytype) []const u8 {
         ic.hideAll();
     } else if (eql(u8, sub, "arrange")) {
         ic.arrange(true);
+    } else if (eql(u8, sub, "adddrawer")) {
+        if (!drawers.add(ic)) return "error: no room for a drawer";
+    } else if (eql(u8, sub, "removedrawer")) {
+        const n = std.fmt.parseInt(usize, it.next() orelse "0", 10) catch return "error: bad drawer index";
+        if (n >= ic.drawers.items.len) return "error: no such drawer";
+        drawers.remove(ic, ic.drawers.items[n]);
     } else if (eql(u8, sub, "save")) {
         ic.saveState();
     } else return "error: unknown icons command";
