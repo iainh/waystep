@@ -18,6 +18,7 @@ const gnustep_paths = @import("config/gnustep_paths.zig");
 const build_options = @import("build_options");
 const shrinkString = @import("frame.zig").shrinkString;
 const hooks = @import("hooks.zig");
+const wl = @import("wl.zig");
 const server_mod = @import("server.zig");
 const Server = server_mod.Server;
 const Level = server_mod.Level;
@@ -125,6 +126,12 @@ pub const Menus = struct {
     /// list to run it again. main.zig execs it after shutting down.
     restart: ?[]const [:0]const u8 = null,
 
+    // The workspaces' changed, created, destroyed and renamed signals.
+    ws_changed: c.struct_wl_listener = .{},
+    ws_created: c.struct_wl_listener = .{},
+    ws_destroyed: c.struct_wl_listener = .{},
+    ws_renamed: c.struct_wl_listener = .{},
+
     pub fn init(m: *Menus, s: *Server) !void {
         m.* = .{ .server = s, .ctx = .{ .gpa = gpa, .style = undefined, .hooks = hooksFor(m) } };
         try m.loadStyle();
@@ -141,12 +148,18 @@ pub const Menus = struct {
             .actions = .{ .ctx = m, .run = runRootCommand, .workspace_menu = makeRootWorkspaceMenu, .windows_menu = makeRootWindowsMenu, .warn = warn },
         });
         m.loadPrefs();
+        const ev = &s.workspaces.events;
+        wl.connect(&ev.changed, Menus, "ws_changed", m, onWorkspaces);
+        wl.connect(&ev.created, Menus, "ws_created", m, onWorkspaces);
+        wl.connect(&ev.destroyed, Menus, "ws_destroyed", m, onWorkspaces);
+        wl.connect(&ev.renamed, Menus, "ws_renamed", m, onWorkspaces);
         menu.track_hooks = .{ .switch_menu_button3 = switchMenuButton3, .edit_entry = editEntry };
     }
 
     /// Destroys every menu. Run after the clients are gone, before the
     /// scene is.
     pub fn deinit(m: *Menus) void {
+        inline for (.{ "ws_changed", "ws_created", "ws_destroyed", "ws_renamed" }) |f| wl.disconnect(&@field(m, f));
         m.loader.deinit();
         if (m.window_menu) |w| w.destroy(true);
         if (m.switch_menu) |w| w.destroy(true);
@@ -798,7 +811,7 @@ pub const Menus = struct {
     /// UpdateSwitchMenu(ACTION_ADD).
     fn switchAdd(m: *Menus, v: *View) void {
         const sm = m.switch_menu orelse return;
-        if (v.attributes.contains(.skip_window_list) or m.switchIndex(v) != null) return;
+        if (v.flags.skip_window_list or m.switchIndex(v) != null) return;
         const t = m.windowTitle(v) orelse return;
         defer gpa.free(t);
         const idx: i32 = if (hooks.isOmnipresent(v)) -1 else menuIndexForWindow(sm, v, 0);
@@ -843,6 +856,7 @@ pub const Menus = struct {
     /// shading and miniaturization change the indicators.
     fn refreshSwitchStates(m: *Menus) void {
         const sm = m.switch_menu orelse return;
+        m.refreshSwitchWorkspaces(sm);
         var changed = false;
         for (sm.entries()) |e| {
             const v = viewOf(e) orelse continue;
@@ -868,6 +882,45 @@ pub const Menus = struct {
         }
     }
 
+    /// UpdateSwitchMenu(ACTION_CHANGE_WORKSPACE) and the workspace name
+    /// observer for every entry whose workspace label is out of date: a
+    /// window moved, became omnipresent or its workspace was renamed.
+    fn refreshSwitchWorkspaces(m: *Menus, sm: *Menu) void {
+        var any = false;
+        var i: i32 = 0;
+        while (i < sm.count()) : (i += 1) {
+            const e = sm.entry(i);
+            const v = viewOf(e) orelse continue;
+            const rt = m.workspaceRtext(v) orelse continue;
+            if (e.rtext != null and std.mem.eql(u8, e.rtext.?, rt)) {
+                gpa.free(rt);
+                continue;
+            }
+            any = true;
+            const text = gpa.dupe(u8, e.text) catch {
+                gpa.free(rt);
+                continue;
+            };
+            defer gpa.free(text);
+            const it = e.indicator_type;
+            const ion = e.indicator_on;
+            const idx: i32 = if (hooks.isOmnipresent(v)) -1 else menuIndexForWindow(sm, v, i);
+            sm.removeItem(i);
+            const ne = sm.insertCallback(idx, text, focusWindow, @intFromPtr(v)) catch {
+                gpa.free(rt);
+                continue;
+            };
+            ne.setRtext(gpa, rt);
+            ne.indicator = true;
+            ne.indicator_type = it;
+            ne.indicator_on = ion;
+        }
+        if (any) {
+            sm.realize() catch {};
+            checkVisibility(sm);
+        }
+    }
+
     /// The "bring it to a visible place" check after an update.
     fn checkVisibility(sm: *Menu) void {
         const tmp = sm.top_width + 5;
@@ -890,7 +943,7 @@ pub const Menus = struct {
         if (v.hidden) {
             hooks.deiconifyWindow(v);
         } else {
-            if (!v.attributes.contains(.no_focusable)) s.focusView(v);
+            if (!v.flags.no_focusable) s.focusView(v);
             v.raise();
         }
     }
@@ -898,13 +951,13 @@ pub const Menus = struct {
     /// The root menu's WINDOWS_MENU (addWindowsMenu).
     fn makeRootWindowsMenu(ctx: *anyopaque) ?*Menu {
         const m = self(ctx);
-        const wl = Menu.create(&m.ctx, "Window List", false) catch return null;
+        const list = Menu.create(&m.ctx, "Window List", false) catch return null;
         // A standalone "Windows" menu gives way; one inside the old root
         // menu goes with it.
         if (m.switch_menu) |old| if (old.parent == null) old.destroy(true);
-        m.switch_menu = wl;
+        m.switch_menu = list;
         m.fillSwitchMenu();
-        return wl;
+        return list;
     }
 
     /// The window list's Button3 on an entry: that window's menu
@@ -1139,9 +1192,10 @@ pub const Menus = struct {
 
         // Wayland clients have no application (wApplicationOf is NULL).
         wm.setEnabled(@intFromEnum(MC.hide), false);
-        wm.setEnabled(@intFromEnum(MC.close), true);
+        // DELETE_WINDOW and not NoClosable; Kill stays for the rest.
+        wm.setEnabled(@intFromEnum(MC.close), !v.flags.kill_close and !v.flags.no_closable);
         e(wm, .miniaturize).setText(gpa, if (mini) "Deminiaturize" else "Miniaturize") catch {};
-        wm.setEnabled(@intFromEnum(MC.miniaturize), !v.attributes.contains(.no_miniaturizable));
+        wm.setEnabled(@intFromEnum(MC.miniaturize), !v.flags.no_miniaturizable);
         if (v.max.maximized != 0) {
             e(wm, .maximize).setText(gpa, "Unmaximize") catch {};
             e(wm, .maximize).setRtext(gpa, m.unmaximizeLabel(v.max.maximized));
@@ -1152,7 +1206,7 @@ pub const Menus = struct {
         wm.setEnabled(@intFromEnum(MC.maximize), v.isResizable());
         wm.setEnabled(@intFromEnum(MC.moveresize), v.isResizable() and !mini);
         e(wm, .shade).setText(gpa, if (v.shaded) "Unshade" else "Shade") catch {};
-        wm.setEnabled(@intFromEnum(MC.shade), !mini);
+        wm.setEnabled(@intFromEnum(MC.shade), !v.flags.no_shadeable and !mini);
         e(wm, .select).setText(gpa, if (v.selected) "Deselect" else "Select") catch {};
         wm.setEnabled(@intFromEnum(MC.changewkspc), !omni);
         wm.setEnabled(@intFromEnum(MC.properties), true);
@@ -1310,14 +1364,12 @@ pub const Menus = struct {
     /// calls this.
     pub fn workspacesChanged(m: *Menus) void {
         if (m.workspace_menu) |ws| m.updateWorkspaceMenu(ws);
-        if (m.switch_menu) |sm| {
-            for (sm.entries()) |e| {
-                const v = viewOf(e) orelse continue;
-                e.setRtext(gpa, m.workspaceRtext(v));
-            }
-            sm.realize() catch {};
-        }
+        // sync() brings the window list's workspace names up to date.
         m.sync();
+    }
+
+    fn onWorkspaces(m: *Menus, _: ?*anyopaque) void {
+        m.workspacesChanged();
     }
 
     fn newWorkspaceCommand(mm: *Menu, _: *Entry) void {

@@ -106,39 +106,40 @@ pub fn lastWorkspace(s: *Server) i32 {
 }
 
 /// scr->workspaces[i]->name. Returns the name written to `buf`.
-pub fn workspaceName(_: *Server, i: i32, buf: []u8) []const u8 {
-    return std.fmt.bufPrint(buf, "Workspace {d}", .{i + 1}) catch "";
+pub fn workspaceName(s: *Server, i: i32, buf: []u8) []const u8 {
+    if (i < 0 or i >= workspaceCount(s)) return std.fmt.bufPrint(buf, "Workspace {d}", .{i + 1}) catch "";
+    return s.workspaces.name(@intCast(i));
 }
 
 /// wWorkspaceNew: the new workspace's number, or null when none was made.
-pub fn workspaceNew(_: *Server) ?i32 {
-    missing("wWorkspaceNew");
-    return null;
+pub fn workspaceNew(s: *Server) ?i32 {
+    const w = s.workspaces.create() orelse return null;
+    return @intCast(w);
 }
 
 /// wWorkspaceDelete.
-pub fn workspaceDelete(_: *Server, _: i32) void {
-    missing("wWorkspaceDelete");
+pub fn workspaceDelete(s: *Server, workspace: i32) void {
+    if (workspace >= 0) _ = s.workspaces.delete(@intCast(workspace));
 }
 
 /// wWorkspaceRename.
-pub fn workspaceRename(_: *Server, _: i32, _: []const u8) void {
-    missing("wWorkspaceRename");
+pub fn workspaceRename(s: *Server, workspace: i32, name: []const u8) void {
+    if (workspace >= 0) s.workspaces.rename(@intCast(workspace), name);
 }
 
 /// wwin->frame->workspace.
-pub fn windowWorkspace(_: *View) i32 {
-    return 0;
+pub fn windowWorkspace(v: *View) i32 {
+    return @intCast(v.workspace);
 }
 
 /// IS_OMNIPRESENT(wwin).
 pub fn isOmnipresent(v: *View) bool {
-    return v.attributes.contains(.omnipresent);
+    return v.omnipresent;
 }
 
 /// wWindowSetOmnipresent.
-pub fn setOmnipresent(_: *View, _: bool) void {
-    missing("wWindowSetOmnipresent");
+pub fn setOmnipresent(v: *View, on: bool) void {
+    v.omnipresent = on;
 }
 
 /// wWorkspaceChange.

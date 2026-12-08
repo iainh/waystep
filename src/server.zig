@@ -729,8 +729,11 @@ pub const Server = struct {
         if (s.pager.handleButton(button, pressed)) return;
         const xb = xButton(button);
         const bit: u32 = if (xb != 0) @as(u32, 1) << @intCast(xb) else 0;
-        // Open menus take their clicks before the panels do.
-        if (s.cursor_mode == .passthrough and !s.interact.active() and s.menus.button(time, xb, s.modifiers() & modifiers_mask, pressed)) {
+        // Open menus take their clicks before the panels do, and end their
+        // grabs; nothing opens while the session is locked.
+        if (s.cursor_mode == .passthrough and !s.interact.active() and (!pressed or !s.protocols.locked) and
+            s.menus.button(time, xb, s.modifiers() & modifiers_mask, pressed))
+        {
             if (pressed) s.consumed_buttons |= bit else s.consumed_buttons &= ~bit;
             return;
         }

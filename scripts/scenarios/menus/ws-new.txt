@@ -1,0 +1,14 @@
+# Workspaces > New creates and switches to workspace 2; the wait lets the
+# workspace name fade out.
+motion 400 200
+down 3
+up 3
+sleep 200
+motion 410 293
+down 1
+up 1
+sleep 200
+motion 500 293
+down 1
+up 1
+sleep 3000
