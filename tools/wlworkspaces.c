@@ -8,6 +8,8 @@
  *   activate NAME    activate the workspace named NAME
  *   create NAME      create a workspace named NAME in the first group
  *   remove NAME      remove the workspace named NAME
+ *   deactivate NAME  deactivate the workspace named NAME
+ *   assign NAME      assign the workspace named NAME to the first group
  * Each command is committed and followed by two roundtrips. Exit status 1
  * for an unknown NAME or a failure, 2 for a bad command.
  */
@@ -239,6 +241,14 @@ int main(int argc, char **argv)
 			ext_workspace_handle_v1_activate(find(arg)->handle);
 		} else if (strcmp(cmd, "remove") == 0) {
 			ext_workspace_handle_v1_remove(find(arg)->handle);
+		} else if (strcmp(cmd, "deactivate") == 0) {
+			ext_workspace_handle_v1_deactivate(find(arg)->handle);
+		} else if (strcmp(cmd, "assign") == 0) {
+			if (!group) {
+				fprintf(stderr, "wlworkspaces: no workspace group\n");
+				return 1;
+			}
+			ext_workspace_handle_v1_assign(find(arg)->handle, group);
 		} else if (strcmp(cmd, "create") == 0) {
 			if (!group) {
 				fprintf(stderr, "wlworkspaces: no workspace group\n");

@@ -175,39 +175,41 @@ pub const Workspaces = struct {
         while (i < n) : (i += 1) _ = self.create();
     }
 
-    /// wWorkspaceDelete. Refuses the first workspace and one with windows
-    /// on it. Window Maker only deletes the last workspace; deleting
-    /// another one (through ext-workspace-v1) moves the later ones down.
+    /// wWorkspaceDelete on the last workspace, the only one Window Maker
+    /// deletes. Refuses the first workspace, and one with windows on it
+    /// with Window Maker's error dialog.
     pub fn delete(self: *Workspaces, index: u32) bool {
-        if (index == 0 or index >= self.count()) return false;
+        if (index == 0 or index + 1 != self.count()) return false;
         for (self.server.views.items) |v| {
             if (!v.omnipresent and v.workspace == index) {
-                // wMessageDialog, until dialogs exist.
-                log.warn("Workspace \"{s}\" in use; cannot delete", .{self.name(index)});
+                var buf: [256]u8 = undefined;
+                const msg = std.fmt.bufPrint(&buf, "Workspace \"{s}\" in use; cannot delete", .{self.name(index)}) catch buf[0..];
+                @import("hooks.zig").messageDialog(self.server, "Error", msg, "OK", null, null, ignoreAnswer, null);
                 return false;
             }
         }
-        var w = self.list.orderedRemove(index);
+        var w = self.list.pop().?;
         if (w.handle) |h| c.wlr_ext_workspace_handle_v1_destroy(h);
         w.deinit();
-        for (self.server.views.items) |v| {
-            if (v.workspace > index) v.workspace -= 1;
-        }
-        const deleted_current = index == self.current;
-        if (self.current > index) self.current -= 1;
-        if (self.last > index) self.last -= 1;
         self.extSync();
-        emit(&self.events.destroyed, self.count() - 1);
-        if (self.current >= self.count()) {
-            self.switchTo(self.count() - 1);
-        } else if (deleted_current) {
-            self.forceChange(self.current);
-        } else {
-            self.paintClip();
-        }
+        emit(&self.events.destroyed, self.count());
+        if (self.current >= self.count()) self.switchTo(self.count() - 1);
         if (self.last >= self.count()) self.last = 0;
         return true;
     }
+
+    /// processClientMessage's _NET_NUMBER_OF_DESKTOPS decrease, which an
+    /// ext-workspace-v1 remove request stands for: deletes the
+    /// workspaces from the last down to `index`, stopping at the first
+    /// one that is refused.
+    pub fn deleteFrom(self: *Workspaces, index: u32) void {
+        if (index == 0) return;
+        while (self.count() > index) {
+            if (!self.delete(self.count() - 1)) break;
+        }
+    }
+
+    fn ignoreAnswer(_: ?*anyopaque, _: @import("ui/dialog.zig").Answer) void {}
 
     /// wWorkspaceRename.
     pub fn rename(self: *Workspaces, index: u32, new_name: []const u8) void {
@@ -654,7 +656,8 @@ pub const Workspaces = struct {
         var idbuf: [32]u8 = undefined;
         const id = std.fmt.bufPrintSentinel(&idbuf, "waystep-{d}", .{self.ext_serial}, 0) catch return;
         self.ext_serial += 1;
-        const caps = c.EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_ACTIVATE | c.EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_REMOVE;
+        const caps = c.EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_ACTIVATE | c.EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_DEACTIVATE |
+            c.EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_REMOVE | c.EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_ASSIGN;
         const h = c.wlr_ext_workspace_handle_v1_create(m, id.ptr, caps) orelse return;
         c.wlr_ext_workspace_handle_v1_set_group(h, self.ext_group);
         h.*.data = self;
@@ -696,10 +699,19 @@ pub const Workspaces = struct {
                 },
                 c.WLR_EXT_WORKSPACE_V1_REQUEST_ACTIVATE => if (self.indexOfHandle(req.unnamed_0.activate.workspace)) |i| self.switchTo(i),
                 c.WLR_EXT_WORKSPACE_V1_REQUEST_REMOVE => if (self.indexOfHandle(req.unnamed_0.remove.workspace)) |i| {
-                    _ = self.delete(i);
+                    self.deleteFrom(i);
                 },
-                // One group, and a workspace is deactivated by activating
-                // another.
+                // Window Maker always shows one workspace: deactivating the
+                // current one goes back to the last one used, as the
+                // workspace menu's "Last used" does.
+                c.WLR_EXT_WORKSPACE_V1_REQUEST_DEACTIVATE => if (self.indexOfHandle(req.unnamed_0.deactivate.workspace)) |i| {
+                    if (i == self.current) self.switchToLast();
+                },
+                // Every workspace is in the one group already.
+                c.WLR_EXT_WORKSPACE_V1_REQUEST_ASSIGN => if (self.indexOfHandle(req.unnamed_0.assign.workspace)) |i| {
+                    const g = req.unnamed_0.assign.group;
+                    if (g != null and g == self.ext_group) c.wlr_ext_workspace_handle_v1_set_group(self.list.items[i].handle, g);
+                },
                 else => {},
             }
         }

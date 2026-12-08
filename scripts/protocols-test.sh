@@ -16,7 +16,7 @@ CTL=$ROOT/zig-out/bin/waystepctl
 
 if [ "${1:-}" != --inner ]; then
 	[ -x "$ROOT/zig-out/bin/waystep" ] || { echo "missing zig-out/bin/waystep; run zig build" >&2; exit 2; }
-	for t in wlproto wlsolid; do
+	for t in wlproto wlsolid wlworkspaces; do
 		[ -x "$T/$t" ] || { echo "missing tools/$t; run make -C tools" >&2; exit 2; }
 	done
 	mkdir -p "$ART"
@@ -152,5 +152,26 @@ OUTS=$("$T/wlproto" outputs 100 0 2>&1 || true); echo "$OUTS" >"$TMP/outs"; cp "
 check "output move" "succeeded" "$(echo "$OUTS" | sed -n 2p)"
 check "output moved" "+100+0" "$(echo "$OUTS" | sed -n 3p | sed 's/.*\(+[0-9]*+[0-9]*\)$/\1/')"
 "$T/wlproto" outputs 0 0 >/dev/null 2>&1 || true
+
+# 10. ext-workspace-v1: deactivating the current workspace goes back to
+#     the last one used; assigning to the one group changes nothing; a
+#     remove deletes from the last workspace down to it, and stops at one
+#     with a window on it.
+W=$T/wlworkspaces
+"$W" create two create three create four activate three >/dev/null
+check "ws deactivate" "0 Workspace 1|1 two|2 three [active]|3 four|" "$("$W" list | tr '\n' '|')"
+"$W" activate two deactivate two >/dev/null
+check "ws deactivated" "0 Workspace 1|1 two|2 three [active]|3 four|" "$("$W" list | tr '\n' '|')"
+"$W" assign four >/dev/null
+check "ws assign" "0 Workspace 1|1 two|2 three [active]|3 four|" "$("$W" list | tr '\n' '|')"
+"$T/wlproto" toplevels activate A >/dev/null
+"$CTL" workspace move 4 >/dev/null
+"$W" remove two >/dev/null
+check "ws remove in use" "0 Workspace 1|1 two|2 three [active]|3 four|" "$("$W" list | tr '\n' '|')"
+capture ws-in-use
+"$CTL" key Return >/dev/null
+"$CTL" workspace move 1 >/dev/null
+"$W" remove two >/dev/null
+check "ws remove" "0 Workspace 1 [active]|" "$("$W" list | tr '\n' '|')"
 
 kill "$PANEL" "$A" 2>/dev/null || true
