@@ -1020,11 +1020,10 @@ const Win = struct {
             var len = adx;
             while (len > 0) : (len -= 1) {
                 w.put(x1, y1, col);
-                e += e1;
                 if (e >= 0) {
                     y1 += sy;
                     e += e2;
-                }
+                } else e += e1;
                 x1 += sx;
             }
         } else {
@@ -1036,11 +1035,10 @@ const Win = struct {
             var len = ady;
             while (len > 0) : (len -= 1) {
                 w.put(x1, y1, col);
-                e += e1;
                 if (e >= 0) {
                     x1 += sx;
                     e += e2;
-                }
+                } else e += e1;
                 y1 += sy;
             }
         }
