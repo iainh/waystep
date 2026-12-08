@@ -24,7 +24,7 @@ const icon_paint = @import("wm/icon.zig");
 const iconyard = @import("wm/iconyard.zig");
 const config = @import("config/defaults.zig");
 const window_attributes = config.window_attributes;
-const gnustep_paths = @import("config/gnustep_paths.zig");
+const session = @import("session.zig");
 const proplist = @import("config/proplist.zig");
 const PropList = proplist.PropList;
 const dock_tiles = @import("dock.zig");
@@ -235,7 +235,8 @@ pub const Icons = struct {
     apps: std.ArrayList(*Application) = .empty,
     active_app: ?*Application = null,
     def_image: ?*raster.Image = null,
-    session_state: ?*PropList = null,
+    /// wDockDoAutoLaunch asked for before the screen was ready.
+    autolaunch_pending: bool = false,
     dock_shadow: ?*Icon = null,
     watches: std.ArrayList(*Watch) = .empty,
     grab: Grab = .none,
@@ -263,9 +264,11 @@ pub const Icons = struct {
             .auto_arrange = d.boolean("AutoArrangeIcons"),
             .highlight_active_app = d.boolean("HighlightActiveApp"),
             .single_click = d.boolean("SingleClickLaunch"),
-            .no_dock = d.boolean("DisableDock"),
-            .no_clip = d.boolean("DisableClip"),
-            .no_drawer = d.boolean("DisableDrawers"),
+            // The Disable options, --no-dock, --no-clip, --no-drawer and
+            // ClipMergedInDock.
+            .no_dock = d.flags.nodock,
+            .no_clip = d.flags.noclip,
+            .no_drawer = d.flags.nodrawer,
             .no_miniwindows = d.boolean("DisableMiniwindows"),
             .superfluous = d.boolean("Superfluous"),
             .auto_raise_delay = d.int("ClipAutoraiseDelay"),
@@ -343,7 +346,6 @@ pub const Icons = struct {
             gpa.destroy(sh);
         }
         if (ic.def_image) |i| i.release();
-        if (ic.session_state) |st| st.release();
         ic.look.deinit();
         the_icons = null;
     }
@@ -1330,26 +1332,13 @@ pub const Icons = struct {
 
     // ---- startup and WMState ----
 
-    fn statePath(ic: *Icons) ![]u8 {
-        const env = ic.server.opts.env;
-        return gnustep_paths.defaultsPathForDomain(gpa, env, gnustep_paths.homeDir(env), "WMState");
-    }
-
     /// wScreenRestoreState, run once the first output exists: the Dock,
     /// the Clip, drawers and the workspace Clips.
     pub fn screenReady(ic: *Icons, width: i32, height: i32) void {
         if (ic.ready) return;
         ic.scr_width = width;
         ic.scr_height = height;
-        const path = ic.statePath() catch return;
-        defer gpa.free(path);
-        ic.session_state = config.readDomainFile(gpa, ic.server.opts.io, path, config.logWarning) catch null;
-        if (ic.session_state) |st| if (!st.isDictionary()) {
-            st.release();
-            ic.session_state = null;
-        };
-        if (ic.session_state == null) ic.session_state = PropList.createDictionary(gpa) catch null;
-        const st = ic.session_state orelse return;
+        const st = session.loadState(ic.server) orelse return;
 
         // The Dock's tile is drawn here from now on.
         if (ic.server.tiles) |*t| if (t.dock) |b| {
@@ -1376,7 +1365,18 @@ pub const Icons = struct {
         ic.listenToWorkspaces();
         // Windows that mapped before the screen was ready.
         for (ic.server.views.items) |v| if (v.mapped) ic.viewMapped(v);
-        // wDockDoAutoLaunch.
+        if (ic.autolaunch_pending) ic.autoLaunchAll();
+    }
+
+    /// wDockDoAutoLaunch for the Dock, the current Clip and the drawers,
+    /// which session startup runs; waits for the screen when it comes
+    /// first.
+    pub fn autoLaunchAll(ic: *Icons) void {
+        if (!ic.ready) {
+            ic.autolaunch_pending = true;
+            return;
+        }
+        ic.autolaunch_pending = false;
         if (ic.dock) |d| ic.autoLaunch(d);
         if (ic.currentClip()) |d| ic.autoLaunch(d);
         for (ic.drawers.items) |d| ic.autoLaunch(d);
@@ -1385,14 +1385,73 @@ pub const Icons = struct {
     fn autoLaunch(ic: *Icons, d: *Dock) void {
         for (d.icon_array) |slot| {
             const btn = slot orelse continue;
-            if (!btn.auto_launch or btn.command == null or btn.running or btn.launching) continue;
-            btn.pid = docks.execCommand(btn.command.?);
-            if (btn.pid > 0 and !btn.forced_dock and !btn.buggy_app) {
-                btn.launching = true;
-                ic.paintAppIcon(btn);
-                ic.watchProcess(btn.pid, d);
-            }
+            if (btn.auto_launch) _ = ic.launchWithState(btn);
         }
+    }
+
+    /// wDockLaunchWithState: starts a docked application that is not
+    /// running. Returns its pid, or 0 when nothing started.
+    pub fn launchWithState(ic: *Icons, btn: *AppIcon) c.pid_t {
+        const cmd = btn.command orelse return 0;
+        if (btn.running or btn.launching) return 0;
+        btn.pid = docks.execCommand(cmd);
+        if (btn.pid <= 0) return 0;
+        if (!btn.forced_dock and !btn.buggy_app) {
+            btn.launching = true;
+            ic.paintAppIcon(btn);
+            if (btn.dock) |d| ic.watchProcess(btn.pid, d);
+        }
+        return btn.pid;
+    }
+
+    /// The Dock key of makeWindowState: "Dock", the workspace name of a
+    /// Clip, or a drawer's name, for a window whose appicon is docked.
+    pub fn sessionDockName(ic: *Icons, v: *const View) ?[]const u8 {
+        const app = v.iconic.app orelse return null;
+        const ai = app.app_icon orelse return null;
+        const d = ai.dock orelse return null;
+        if (d == ic.dock) return "Dock";
+        for (ic.clips.items, 0..) |cl, i| if (cl == d) return ic.server.workspaces.name(@intCast(i));
+        const main_icon = d.main() orelse return null;
+        return main_icon.wm_instance;
+    }
+
+    /// The window's application is hidden (WApplication.flags.hidden).
+    pub fn appHidden(v: *const View) bool {
+        const app = v.iconic.app orelse return false;
+        return app.hidden;
+    }
+
+    /// wSessionRestoreState's search of the dock an entry names ("Dock",
+    /// a workspace name, a drawer name, or a number: 0 for the Dock, N
+    /// for the Clip of workspace N) for an icon with the same instance,
+    /// class and command that is not launching.
+    pub fn dockedIcon(ic: *Icons, dock_name: []const u8, instance: ?[]const u8, class: ?[]const u8, command: []const u8) ?*AppIcon {
+        const d = ic.dockNamed(dock_name) orelse return null;
+        for (d.icon_array) |slot| {
+            const btn = slot orelse continue;
+            if (sameName(instance, btn.wm_instance) and sameName(class, btn.wm_class) and
+                sameName(command, btn.command) and !btn.launching) return btn;
+        }
+        return null;
+    }
+
+    fn dockNamed(ic: *Icons, name: []const u8) ?*Dock {
+        if (session.scanInt(name)) |n| {
+            if (n == 0) return ic.dock;
+            if (n > 0 and n <= ic.clips.items.len) return ic.clips.items[@intCast(n - 1)];
+            return null;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "DOCK")) if (ic.dock) |d| return d;
+        for (ic.clips.items, 0..) |cl, i| if (std.mem.eql(u8, ic.server.workspaces.name(@intCast(i)), name)) return cl;
+        for (ic.drawers.items) |d| if (d.main()) |m| if (m.wm_instance) |w| if (std.mem.eql(u8, w, name)) return d;
+        return null;
+    }
+
+    /// is_same: both null, or equal strings.
+    fn sameName(a: ?[]const u8, b: ?[]const u8) bool {
+        if (a == null or b == null) return a == null and b == null;
+        return std.mem.eql(u8, a.?, b.?);
     }
 
     /// The Clip part of wWorkspaceRestoreState and wWorkspaceNew: one Clip
@@ -1503,21 +1562,16 @@ pub const Icons = struct {
         setMiniMapped(m, ic.stickyOrPresent(v) and !st.hidden);
     }
 
-    /// wScreenSaveState: the Dock, Clip, Workspaces and Drawers parts,
-    /// written to ~/GNUstep/Defaults/WMState.
-    pub fn saveState(ic: *Icons) void {
-        if (!ic.ready) return;
-        ic.writeState() catch |e| log("could not save session state: {s}", .{@errorName(e)});
-    }
-
-    fn writeState(ic: *Icons) !void {
-        const old = ic.session_state;
-        const st = try PropList.createDictionary(gpa);
-        errdefer st.release();
-        const was = proplist.case_sensitive;
-        proplist.setCaseSensitive(true);
-        defer proplist.setCaseSensitive(was);
-
+    /// wScreenSaveState's Dock, Clip, Workspaces and Drawers keys, put in
+    /// the new state `st` in that order; `old` is the state they replace.
+    /// Before the screen is ready the old keys are kept.
+    pub fn putState(ic: *Icons, old: ?*PropList, st: *PropList) !void {
+        if (!ic.ready) {
+            inline for (.{ "Dock", "Clip", "Workspaces", "Drawers" }) |key| {
+                if (old) |o| if (o.getStr(key)) |v| try st.putStr(key, v);
+            }
+            return;
+        }
         if (ic.dock != null) {
             const ds = try docks.dockSaveState(ic, if (old) |o| o.getStr("Dock") else null);
             defer ds.release();
@@ -1558,21 +1612,6 @@ pub const Icons = struct {
             try drawers.saveState(ic, all);
             try st.putStr("Drawers", all);
         } else if (old) |o| if (o.getStr("Drawers")) |v| try st.putStr("Drawers", v);
-
-        // SaveSessionOnExit = NO: keep what the last session saved.
-        if (old) |o| {
-            if (o.getStr("Applications")) |v| try st.putStr("Applications", v);
-            if (o.getStr("Workspace")) |v| try st.putStr("Workspace", v);
-            // wMenuSaveState belongs to the menus area; keep its entry.
-            if (o.getStr("Menus")) |v| try st.putStr("Menus", v);
-        }
-        proplist.setCaseSensitive(was);
-
-        const path = try ic.statePath();
-        defer gpa.free(path);
-        try st.writeToFile(ic.server.opts.io, .cwd(), path);
-        if (old) |o| o.release();
-        ic.session_state = st;
     }
 
     // ---- input ----
@@ -2132,7 +2171,7 @@ pub fn runCommand(ic: *Icons, it: anytype) []const u8 {
         // The Browse button's chooser; the choice is logged.
         _ = dockedapp.browse(ic, logChoice, null) catch return "error: no file chooser";
     } else if (eql(u8, sub, "save")) {
-        ic.saveState();
+        session.saveState(ic.server);
     } else return "error: unknown icons command";
     return "ok";
 }

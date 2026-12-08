@@ -8,6 +8,7 @@ const c = @import("c");
 const build_options = @import("build_options");
 const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
+const Icons = @import("icons.zig").Icons;
 const PropList = @import("config/proplist.zig").PropList;
 const proplist = @import("config/proplist.zig");
 const config = @import("config/defaults.zig");
@@ -87,15 +88,20 @@ pub fn startup(s: *Server) void {
     installSignals(s);
     restoreState(s);
     if (flags.restarting == 0 and !flags.dont_restore) restoreSession(s);
-    if (!flags.no_autolaunch) log.info("not implemented: wDockDoAutoLaunch", .{});
+    if (!flags.no_autolaunch) s.icons.autoLaunchAll();
     restoreLastWorkspace(s);
     execScript(s, "autostart", false);
 }
 
-/// wScreenRestoreState's read of WMState.
+/// wScreenRestoreState's read of WMState, done once: by the Dock when
+/// the first screen comes before startup, else by startup.
+pub fn loadState(s: *Server) ?*PropList {
+    if (session_state == null) restoreState(s);
+    return session_state;
+}
+
 fn restoreState(s: *Server) void {
-    if (session_state) |old| old.release();
-    session_state = null;
+    if (session_state != null) return;
     if (statePath(s)) |path| {
         defer gpa.free(path);
         session_state = config.readDomainFile(gpa, s.opts.io, path, config.logWarning) catch null;
@@ -119,7 +125,7 @@ fn getBool(dict: *const PropList, key: []const u8) bool {
 }
 
 /// sscanf "%i": decimal, or octal after 0, or hexadecimal after 0x.
-fn scanInt(text: []const u8) ?i32 {
+pub fn scanInt(text: []const u8) ?i32 {
     const t = std.mem.trimStart(u8, text, " \t\n");
     var i: usize = 0;
     var neg = false;
@@ -205,11 +211,10 @@ fn restoreSession(s: *Server) void {
         const name = getString(info, "Name") orelse continue;
         const inst, const class = parseWindowName(name);
         if (inst == null and class == null) continue;
-        if (info.getStr("Dock") != null) {
-            log.info("not implemented: restoring {s} into its dock", .{name});
-            continue;
-        }
-        if (execCommand(command) > 0) {
+        // An application saved in a dock starts from its docked icon.
+        const btn = if (getString(info, "Dock")) |d| s.icons.dockedIcon(d, inst, class, command) else null;
+        const pid = if (btn) |b| s.icons.launchWithState(b) else execCommand(command);
+        if (pid > 0) {
             saved_states.append(gpa, windowState(s, info, inst, class)) catch {};
         }
     }
@@ -435,12 +440,12 @@ fn windowStateOf(a: std.mem.Allocator, s: *Server, v: *View) !?*PropList {
     try putString(d, "Command", command);
     try putString(d, "Workspace", hooks.workspaceName(s, hooks.currentWorkspace(s)));
     try putString(d, "Shaded", if (v.shaded) "Yes" else "No");
-    // Iconified windows are hidden until miniwindows exist.
-    try putString(d, "Miniaturized", if (v.hidden) "Yes" else "No");
+    try putString(d, "Miniaturized", if (v.iconic.miniaturized) "Yes" else "No");
     try putString(d, "Maximized", try std.fmt.allocPrint(a, "0x{X:0>4}", .{v.max.maximized}));
-    try putString(d, "Hidden", "No");
+    try putString(d, "Hidden", if (Icons.appHidden(v)) "Yes" else "No");
     try putString(d, "Shortcut", "0");
     try putString(d, "Geometry", try std.fmt.allocPrint(a, "{d}x{d}+{d}+{d}", .{ v.client_w, v.client_h, v.frame_x, v.frame_y }));
+    if (s.icons.sessionDockName(v)) |in_dock| try putString(d, "Dock", in_dock);
     return d;
 }
 
@@ -484,11 +489,7 @@ fn saveStateTo(s: *Server) !void {
     session_state = st;
     proplist.setCaseSensitive(true);
     defer proplist.setCaseSensitive(false);
-    // The Dock, Clip, workspaces and drawers save their own keys; until
-    // they do, the old values are kept.
-    inline for (.{ "Dock", "Clip", "Workspaces", "Drawers" }) |key| {
-        if (old) |o| if (o.getStr(key)) |v| try st.putStr(key, v);
-    }
+    try s.icons.putState(old, st);
     if (s.ui.prefs.save_session_on_exit) {
         try saveSession(s, st);
     } else if (old) |o| {

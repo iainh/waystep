@@ -488,8 +488,9 @@ pub const Server = struct {
     }
 
     pub fn destroy(s: *Server) void {
-        // Saved while the docked applications still run.
-        s.icons.saveState();
+        // Saved while the docked applications still run, also when the
+        // display stopped without Shutdown (quit, captures).
+        wm_session.saveState(s);
         if (s.xwayland) |x| {
             s.xwayland = null;
             x.destroy();
