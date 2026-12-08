@@ -1,0 +1,15 @@
+# WindowSnapping: dragging to the left edge shows the half-screen outline.
+ref wdwrite WindowMaker WindowSnapping YES; sleep 1.1; d=$HOME/GNUstep/Defaults/WindowMaker; echo >> $d
+ours wm set WindowSnapping yes
+sleep 2500
+motion 250 123
+down 1
+sleep 50
+motion 200 123
+sleep 50
+motion 100 200
+sleep 50
+motion 0 200
+sleep 50
+motion 0 210
+sleep 100

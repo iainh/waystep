@@ -117,10 +117,11 @@ while IFS= read -r line || [ -n "$line" ]; do
 		if [ -z "$m" ]; then
 			[ "$cmd" = keyup ] || echo "\"\$C\" key $1 >/dev/null" >>"$OURS"
 		elif [ "$cmd" = keydown ]; then
+			# The modifier's own key press comes first, without the
+			# modifier, as in X; sessions in progress see it.
+			echo "\"\$C\" key $1 >/dev/null" >>"$OURS"
 			MODS="$MODS $m"
 			setmods
-			# The modifier's own key press, which moves and resizes see.
-			[ "$m" != shift ] || echo "\"\$C\" key $1 >/dev/null" >>"$OURS"
 		else
 			MODS=$(echo "$MODS" | sed "s/ $m//")
 			setmods

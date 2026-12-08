@@ -1,0 +1,19 @@
+# MoveResizeKey, then arrows (100 ms apart, so no acceleration), held
+# open: the outline and the position display.
+ref wdwrite WindowMaker MoveResizeKey Mod1+F6; sleep 1.1; d=$HOME/GNUstep/Defaults/WindowMaker; echo >> $d
+sleep 2500
+keydown Alt_L
+ref "$XINPUT" key F6
+keyup Alt_L
+ours wm action move_resize
+sleep 200
+key Right
+sleep 100
+key Right
+sleep 100
+key Down
+sleep 100
+key Left
+sleep 100
+key Down
+sleep 200

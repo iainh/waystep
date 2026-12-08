@@ -1,0 +1,13 @@
+# OpaqueResize: the window follows a resizebar drag.
+ref wdwrite WindowMaker OpaqueResize YES; sleep 1.1; d=$HOME/GNUstep/Defaults/WindowMaker; echo >> $d
+ours wm set OpaqueResize yes
+sleep 2500
+motion 300 339
+down 1
+sleep 50
+motion 300 350
+sleep 50
+motion 310 400
+sleep 50
+motion 320 430
+sleep 200

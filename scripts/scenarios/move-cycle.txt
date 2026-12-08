@@ -1,0 +1,14 @@
+# Shift during a drag cycles the position display: floating, none, center.
+motion 250 123
+down 1
+sleep 50
+motion 270 140
+sleep 50
+motion 300 170
+sleep 50
+key Shift_L
+sleep 50
+key Shift_L
+sleep 50
+motion 310 180
+sleep 100

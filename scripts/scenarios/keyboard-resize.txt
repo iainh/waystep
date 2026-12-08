@@ -1,0 +1,22 @@
+# MoveResizeKey, then Ctrl+arrows resize, then Return applies.
+ref wdwrite WindowMaker MoveResizeKey Mod1+F6; sleep 1.1; d=$HOME/GNUstep/Defaults/WindowMaker; echo >> $d
+sleep 2500
+keydown Alt_L
+ref "$XINPUT" key F6
+keyup Alt_L
+ours wm action move_resize
+sleep 200
+keydown Control_L
+key Right
+sleep 20
+key Right
+sleep 20
+key Right
+sleep 20
+key Down
+sleep 20
+key Down
+sleep 200
+keyup Control_L
+key Return
+sleep 300

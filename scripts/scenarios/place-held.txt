@@ -1,0 +1,10 @@
+# Manual placement: the new window follows the pointer as an outline.
+ref wdwrite WindowMaker WindowPlacement manual; sleep 1.1; d=$HOME/GNUstep/Defaults/WindowMaker; echo >> $d
+ours wm set WindowPlacement manual
+sleep 2500
+motion 300 300
+client -g 160x100 -t Placed -c 4080ff
+motion 320 310
+sleep 50
+motion 350 330
+sleep 200
