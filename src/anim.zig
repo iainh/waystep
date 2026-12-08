@@ -47,6 +47,10 @@ pub const Animator = struct {
     start: i64 = 0,
     capture_dir: ?[]u8 = null,
     capture_n: u32 = 0,
+    /// What `anim capture` records, as animcap's modes: the steps of this
+    /// animator (sleep), the moves of timer driven ones (move), or both.
+    capture_steps: bool = true,
+    capture_moves: bool = false,
     /// The window being shaded or unshaded.
     shade_view: ?*View = null,
     delay_ms: ?u32 = null,
@@ -143,6 +147,10 @@ pub const Animator = struct {
     }
 
     fn captureStep(a: *Animator) void {
+        if (a.capture_steps) a.captureNow();
+    }
+
+    fn captureNow(a: *Animator) void {
         const dir = a.capture_dir orelse return;
         var buf: [4096]u8 = undefined;
         const path = std.fmt.bufPrintSentinel(&buf, "{s}/{d:0>4}.png", .{ dir, a.capture_n }, 0) catch return;
@@ -153,24 +161,27 @@ pub const Animator = struct {
     /// Captures a step of an animation not driven by this animator (the
     /// application icon bounce, which moves from a timer of its own).
     pub fn captureExternal(a: *Animator) void {
-        a.captureStep();
+        if (a.capture_moves) a.captureNow();
     }
 
-    /// `anim capture DIR|off` and `anim delay MS|default`.
+    /// `anim capture DIR [sleep|move|both]|off` and `anim delay MS|default`.
     pub fn command(a: *Animator, it: anytype) []const u8 {
-        const sub = it.next() orelse return "error: usage: anim capture DIR|off | delay MS|default";
+        const sub = it.next() orelse return "error: usage: anim capture DIR [sleep|move|both]|off | delay MS|default";
         const val = it.next() orelse return "error: missing value";
         if (std.mem.eql(u8, sub, "capture")) {
             if (a.capture_dir) |d| gpa.free(d);
             a.capture_dir = null;
             a.capture_n = 0;
+            const mode = it.next() orelse "sleep";
+            a.capture_steps = !std.mem.eql(u8, mode, "move");
+            a.capture_moves = !std.mem.eql(u8, mode, "sleep");
             if (!std.mem.eql(u8, val, "off")) a.capture_dir = gpa.dupe(u8, val) catch return "error: out of memory";
             return "ok";
         } else if (std.mem.eql(u8, sub, "delay")) {
             a.delay_ms = if (std.mem.eql(u8, val, "default")) null else std.fmt.parseInt(u32, val, 10) catch return "error: bad delay";
             return "ok";
         }
-        return "error: usage: anim capture DIR|off | delay MS|default";
+        return "error: usage: anim capture DIR [sleep|move|both]|off | delay MS|default";
     }
 };
 

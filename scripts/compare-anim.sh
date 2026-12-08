@@ -21,10 +21,11 @@
 #                     menu's Arrange Icons through the keyboard
 #   launch            double-click a docked application: its icon slides
 #                     from the icon yard to the Dock
-#   slideback         drag a docked application's icon off the Dock and
-#                     back, without a command: it slides back
-#   bounce            an X application that sets the urgency hint while
-#                     another window has the focus: its icon bounces
+#   urgent            an X window sets the UrgencyHint: its icon bounces
+#   bounce, bounce-raise, bounce-none
+#                     a second application starts and its icon bounces;
+#                     with RaiseAppIconsWhenBouncing over a window that
+#                     covers it, or not at all with DoNotMakeAppIconsBounce
 #
 # Writes .amp/in/artifacts/anim-NAME-NNNN-{ref,ours,diff}.png for frames
 # that differ and prints each scenario's frame counts and differing frames.
@@ -126,6 +127,29 @@ scenario() {
 		CLIENT="-g 200x150 -t Other -c 80c0ff"
 		printf 'motion 500 700\nsleep 100\nanim on\nclient -g 300x200 -t Untitled -c ffffff -a xsolid\nsleep 1500\nanim off\n' >"$s"
 		;;
+	urgent)
+		# An X application whose window sets the UrgencyHint once its
+		# first bounce is over: it bounces again (both sides run xsolid,
+		# waystep through XWayland).
+		XMODE=-x
+		CLIENT="$CLIENT -a xsolid -U 4000"
+		printf 'motion 500 700\nsleep 1500\nanim on move\nsleep 3500\nanim off\n' >"$s"
+		;;
+	bounce | bounce-raise | bounce-none)
+		# A second application starts: its new icon bounces up from the
+		# icon yard (captured at every move). bounce-raise raises it
+		# above the first window, which covers the yard; bounce-none sets
+		# DoNotMakeAppIconsBounce.
+		CLIENT="$CLIENT -a xsolid"
+		case "$1" in
+		bounce-raise)
+			SETUP=$(seed raise RaiseAppIconsWhenBouncing YES)
+			CLIENT="-g 1000x730 -t Untitled -c ffffff -a xsolid"
+			;;
+		bounce-none) SETUP=$(seed nobounce DoNotMakeAppIconsBounce YES) ;;
+		esac
+		printf 'motion 500 700\nsleep 100\nanim on move\nclient -g 200x150 -t Second -c 80c0ff -a appb\nsleep 1500\nanim off\n' >"$s"
+		;;
 	*)
 		echo "unknown scenario: $1" >&2
 		exit 2
@@ -139,6 +163,12 @@ run() {
 	scenario "$name"
 	d=$TMP/$name
 	mkdir -p "$d/ref" "$d/ours" "$d/oursh"
+	OURCLIENT=wlsolid
+	XOPT=--no-xwayland
+	if [ -n "$XMODE" ]; then
+		OURCLIENT=xsolid
+		XOPT=
+	fi
 	REF=$d/ref.sh
 	OURS=$d/ours.sh
 	{
@@ -152,7 +182,7 @@ run() {
 		echo "C='$CTL'"
 		echo "X='$T'"
 		echo 'exec >/dev/null 2>&1'
-		echo "\$X/wlsolid $CLIENT &"
+		echo "\$X/$OURCLIENT $CLIENT &"
 		echo 'sleep 1'
 	} >"$OURS"
 	while IFS= read -r line || [ -n "$line" ]; do
@@ -187,7 +217,7 @@ run() {
 		anim)
 			if [ "$1" = on ]; then
 				echo "echo ${2:-sleep} >'$d/ref/on'" >>"$REF"
-				echo "\$C anim capture '$d/ours'" >>"$OURS"
+				echo "\$C anim capture '$d/ours' ${2:-sleep}" >>"$OURS"
 			else
 				echo "rm -f '$d/ref/on'" >>"$REF"
 				echo "\$C anim capture off" >>"$OURS"
@@ -195,7 +225,7 @@ run() {
 			;;
 		client)
 			echo "\$X/xsolid $* >/dev/null 2>&1 & sleep 1" >>"$REF"
-			echo "\$X/wlsolid $* & sleep 1" >>"$OURS"
+			echo "\$X/$OURCLIENT $* & sleep 1" >>"$OURS"
 			;;
 		ref) echo "$*" >>"$REF" ;;
 		ours) echo "\$C $*" >>"$OURS" ;;
@@ -209,7 +239,7 @@ run() {
 		"$ROOT/scripts/ref-capture.sh" "$d/ref-final.png" 1024 768 "$REF" >/dev/null
 	HOME=$d/oursh "$SETUP"
 	env -u DISPLAY HOME="$d/oursh" timeout 120 "$ROOT/zig-out/bin/waystep" --headless 1024x768 --system-fontconfig \
-		--no-xwayland -s "exec '$OURS'" >"$d/waystep.log" 2>&1 || { tail -n 20 "$d/waystep.log" >&2; echo "$name: error"; return 2; }
+		$XOPT -s "exec '$OURS'" >"$d/waystep.log" 2>&1 || { tail -n 20 "$d/waystep.log" >&2; echo "$name: error"; return 2; }
 
 	nr=$(ls "$d/ref" | grep -c '\.png$' || true)
 	no=$(ls "$d/ours" | grep -c '\.png$' || true)
@@ -234,7 +264,8 @@ run() {
 	[ "$nr" -eq "$no" ] && [ $bad -eq 0 ]
 }
 
-[ $# -gt 0 ] || set -- zoom twist flip none disabled shade shade-slow hide arrange launch
+[ $# -gt 0 ] || set -- zoom twist flip none disabled shade shade-slow hide arrange launch \
+	bounce bounce-raise bounce-none urgent
 status=0
 for n in "$@"; do
 	r=0

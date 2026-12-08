@@ -91,6 +91,9 @@ pub const View = struct {
     pending_serial: ?u32 = null,
     /// flags.skip_next_animation for shading.
     skip_next_animation: bool = false,
+    /// flags.urgent: an X UrgencyHint, or an xdg-activation request made
+    /// without user input until the window is focused.
+    urgent: bool = false,
     /// flags.omnipresent: shown on every workspace.
     omnipresent: bool = false,
     /// The WMWindowAttributes the window got when first mapped

@@ -28,6 +28,7 @@ const window_attributes = config.window_attributes;
 const session = @import("session.zig");
 const iconmenus = @import("iconmenus.zig");
 const proplist = @import("config/proplist.zig");
+const bounce = @import("bounce.zig");
 const PropList = proplist.PropList;
 const dock_tiles = @import("dock.zig");
 const wl = @import("wl.zig");
@@ -72,7 +73,7 @@ pub const Icon = struct {
     /// The dockapp whose icon window this tile shows (icon->icon_win).
     dockapp: ?*DockApp = null,
 
-    fn node(ic: *Icon) *c.struct_wlr_scene_node {
+    pub fn node(ic: *Icon) *c.struct_wlr_scene_node {
         return &ic.buf.node;
     }
 
@@ -162,6 +163,9 @@ pub const Application = struct {
     last_workspace: usize = 0,
     /// flags.skip_next_animation.
     skip_next_animation: bool = false,
+    /// flags.bouncing: a wAppBounce holds a reference (bounce.zig).
+    bouncing: bool = false,
+    urgent_timer: ?*c.struct_wl_event_source = null,
 };
 
 /// The menus the menus area opens on icons (openDockMenu,
@@ -194,6 +198,10 @@ pub const Prefs = struct {
     /// DisableAnimations.
     no_animations: bool = false,
     iconification_style: iconyard.Style = .zoom,
+    bounce_when_urgent: bool = true,
+    raise_when_bouncing: bool = false,
+    /// DoNotMakeAppIconsBounce.
+    no_bounce: bool = false,
 };
 
 const Watch = struct {
@@ -308,6 +316,9 @@ pub const Icons = struct {
             .sticky_icons = d.boolean("StickyIcons"),
             .no_animations = d.boolean("DisableAnimations"),
             .iconification_style = d.enumeration("IconificationStyle", config.IconificationStyle),
+            .bounce_when_urgent = d.boolean("BounceAppIconsWhenUrgent"),
+            .raise_when_bouncing = d.boolean("RaiseAppIconsWhenBouncing"),
+            .no_bounce = d.boolean("DoNotMakeAppIconsBounce"),
         };
     }
 
@@ -458,13 +469,14 @@ pub const Icons = struct {
 
     /// wAppIconMove.
     pub fn moveAppIcon(ic: *Icons, ai: *AppIcon, x: i32, y: i32) void {
-        _ = ic;
         ai.x_pos = x;
         ai.y_pos = y;
         ai.icon.x = x;
         ai.icon.y = y;
         c.wlr_scene_node_set_position(ai.icon.node(), x, y);
         syncDockApp(ai);
+        // XMoveWindow, for `anim capture DIR move`.
+        ic.server.anim.captureExternal();
     }
 
     pub fn setIconMapped(ic: *Icons, ai: *AppIcon, on: bool) void {
@@ -803,8 +815,9 @@ pub const Icons = struct {
         if (ic.appOf(key)) |a| {
             a.refcount += 1;
             v.iconic.app = a;
+            if (v.urgent) bounce.whileUrgent(ic, a);
             if (a.app_icon) |ai| if (ai.docked and ai.relaunching) ic.finishLaunch(ai);
-            return;
+            return ic.bounceApp(a);
         }
         const a = gpa.create(Application) catch return;
         const ident = instanceClass(v);
@@ -821,6 +834,32 @@ pub const Icons = struct {
         ic.apps.append(gpa, a) catch {};
         v.iconic.app = a;
         if (!v.attributes.contains(.no_appicon)) ic.createAppIconFor(a);
+        ic.bounceApp(a);
+    }
+
+    /// wAppBounce, after a launch slide whose end gives the application
+    /// its docked icon.
+    fn bounceApp(ic: *Icons, a: *Application) void {
+        if (!ic.server.anim.running()) return bounce.bounce(ic, a);
+        ic.server.anim.then(bounceLater, a);
+    }
+
+    fn bounceLater(ctx: ?*anyopaque) void {
+        const a: *Application = @ptrCast(@alignCast(ctx));
+        const ic = the_icons orelse return;
+        for (ic.apps.items) |x| if (x == a) return bounce.bounce(ic, a);
+    }
+
+    /// wApplicationDestroy's reference drop, for a reference other than a
+    /// window's.
+    pub fn releaseApplication(ic: *Icons, a: *Application) void {
+        a.refcount -|= 1;
+        if (a.refcount == 0) ic.destroyApplication(a);
+    }
+
+    /// A window's urgency changed: wAppBounceWhileUrgent.
+    pub fn urgencyChanged(ic: *Icons, v: *View) void {
+        if (v.iconic.app) |a| bounce.whileUrgent(ic, a);
     }
 
     /// create_appicon_for_application.
@@ -1032,6 +1071,12 @@ pub const Icons = struct {
     /// The end of wApplicationDestroy, once no window holds the
     /// application.
     pub fn destroyApplication(ic: *Icons, a: *Application) void {
+        bounce.stopUrgent(a);
+        // The bounce's last tick destroys it.
+        if (a.bouncing) {
+            a.refcount = 1;
+            return;
+        }
         ic.server.anim.finishNow();
         if (ic.active_app == a) ic.active_app = null;
         ic.removeAppIconFor(a);

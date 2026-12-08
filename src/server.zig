@@ -1019,6 +1019,11 @@ pub const Server = struct {
             s.focused = v;
             s.icons.focusChanged(v);
         }
+        // An xdg-activation request has been answered.
+        if (v.urgent and v.shell == .xdg) {
+            v.urgent = false;
+            s.icons.urgencyChanged(v);
+        }
         focus.windowFocus(v, old);
         if (v.surface()) |surface| s.keyboardEnter(surface);
         s.protocols.focusChanged();
@@ -1071,10 +1076,11 @@ pub const Server = struct {
         // Taskbars list windows on every workspace.
         s.protocols.viewMapped(v);
         if (!v.isVisible()) return;
-        v.raise();
         // A launch slide runs before the window maps (wManageWindow).
         c.wlr_scene_node_set_enabled(&v.tree.node, false);
         s.icons.viewMapped(v);
+        // Above the application icon wApplicationCreate made.
+        v.raise();
         if (s.anim.running()) return s.anim.then(viewMappedRest, v);
         viewMappedRest(v);
     }
