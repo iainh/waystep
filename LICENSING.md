@@ -44,7 +44,7 @@ Parts of wrlib carry their own origins, which the port keeps:
 
 ## Data files
 
-- `src/render/raster/color_names.zig` and `src/config/defaults/rgb.txt` hold the X colour names from xorg's `rgb.txt` (app/rgb):
+- `src/render/raster/color_names.zig` holds the X colour names from xorg's `rgb.txt` (app/rgb):
 
   > Copyright 1985, 1989, 1998 The Open Group
   >
