@@ -91,6 +91,8 @@ pub const Frame = struct {
     title_rect: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     /// wSelectWindow: the border is drawn in FrameSelectedBorderColor.
     selected: bool = false,
+    /// wWindowUpdateButtonImages: kill_close windows show the kill image.
+    kill_image: bool = false,
 
     pub fn init(f: *Frame, parent: *c.struct_wlr_scene_tree, style: *const Style) !void {
         const tree: *c.struct_wlr_scene_tree = c.wlr_scene_tree_create(parent) orelse return error.OutOfMemory;
@@ -405,7 +407,7 @@ pub const Frame = struct {
         const tex = f.titleTexture();
         const pb = PixelBuffer.create(@intCast(r.w), @intCast(r.h)) catch return;
         const cv = pb.canvas();
-        const image = if (part == .left_button) &theme.button_iconify else &theme.button_close;
+        const image = if (part == .left_button) &theme.button_iconify else if (f.kill_image) &theme.button_kill else &theme.button_close;
         const pushed = f.pushed == part;
         const white = raster.Color.rgb(0xff, 0xff, 0xff);
         const black = raster.Color.rgb(0, 0, 0);

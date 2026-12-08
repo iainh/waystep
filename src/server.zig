@@ -10,6 +10,8 @@ const View = view_mod.View;
 const frame_mod = @import("frame.zig");
 const placement = @import("wm/placement.zig");
 const ipc_mod = @import("ipc.zig");
+const xwayland_mod = @import("xwayland.zig");
+const focus = @import("focus.zig");
 const Interact = @import("interact.zig").Interact;
 const font = @import("render/font.zig");
 const wm_theme = @import("wm/theme.zig");
@@ -44,6 +46,8 @@ pub const Options = struct {
     capture_file: ?[:0]const u8 = null,
     capture_delay_ms: u32 = 500,
     startup_cmds: []const [:0]const u8 = &.{},
+    /// Run X clients through XWayland.
+    xwayland: bool = true,
     /// Ignore the user's fontconfig files, as a fresh HOME does.
     system_fontconfig: bool = false,
     io: std.Io,
@@ -234,6 +238,7 @@ pub const Server = struct {
     style: frame_mod.Style = undefined,
     clip_font: *font.WMFont = undefined,
     tiles: ?dock.Tiles = null,
+    xwayland: ?*xwayland_mod.XWayland = null,
     /// Interactive move, resize, placement and selection.
     interact: Interact = undefined,
     keys: keybind.State = .{},
@@ -293,7 +298,7 @@ pub const Server = struct {
         _ = c.wlr_renderer_init_wl_display(renderer, display);
         const allocator = try nonNull(c.wlr_allocator_autocreate(backend, renderer));
 
-        _ = try nonNull(c.wlr_compositor_create(display, 6, renderer));
+        const compositor = try nonNull(c.wlr_compositor_create(display, 6, renderer));
         _ = try nonNull(c.wlr_subcompositor_create(display));
         _ = try nonNull(c.wlr_data_device_manager_create(display));
         _ = try nonNull(c.wlr_primary_selection_v1_device_manager_create(display));
@@ -386,8 +391,17 @@ pub const Server = struct {
             _ = file;
         }
         s.settings.watch(s);
-        for (opts.startup_cmds) |cmd| _ = c.ws_spawn(cmd.ptr);
+        // X clients among the startup commands wait for XWayland.
+        if (opts.xwayland) s.xwayland = xwayland_mod.XWayland.create(s, compositor) catch blk: {
+            c.ws_log(c.WLR_ERROR, "XWayland is not available");
+            break :blk null;
+        };
+        if (s.xwayland == null) s.runStartup();
         return s;
+    }
+
+    pub fn runStartup(s: *Server) void {
+        for (s.opts.startup_cmds) |cmd| _ = c.ws_spawn(cmd.ptr);
     }
 
     /// The defaults domains, the theme they describe and its fonts.
@@ -427,6 +441,10 @@ pub const Server = struct {
     }
 
     pub fn destroy(s: *Server) void {
+        if (s.xwayland) |x| {
+            s.xwayland = null;
+            x.destroy();
+        }
         c.wl_display_destroy_clients(s.display);
         s.interact.deinit();
         s.ipc.deinit();
@@ -770,7 +788,7 @@ pub const Server = struct {
     fn buttonMouseDown(s: *Server, v: *View, tag: *frame_mod.NodeTag, time: u32, xb: u32, button: u32) void {
         if (s.isDoubleClick(time, xb, tag)) {
             // windowCloseDblClick: the close button closes on a double click.
-            if (tag.part == .right_button and xb >= 1 and xb <= 3) v.close();
+            if (tag.part == .right_button and xb >= 1 and xb <= 3) v.closeDblClick();
             return;
         }
         v.frame.setPushed(tag.part);
@@ -876,20 +894,33 @@ pub const Server = struct {
 
     /// wSetFocusTo.
     pub fn focusView(s: *Server, v: *View) void {
-        if (s.focused != v) {
-            if (s.focused) |old| old.setFocused(false);
+        // Windows that take no input lose the keyboard and keep their look.
+        if (v.flags.no_focusable) return c.wlr_seat_keyboard_clear_focus(s.seat);
+        const old = s.focused;
+        if (old != v) {
             s.removeFromFocusList(v);
             s.views.append(gpa, v) catch {};
             s.focused = v;
         }
-        if (!v.focused) v.setFocused(true);
-        const surface = v.toplevel.base.*.surface;
+        focus.windowFocus(v, old);
+        if (v.surface()) |surface| s.keyboardEnter(surface);
+    }
+
+    /// Gives `surface` the keyboard.
+    pub fn keyboardEnter(s: *Server, surface: *c.struct_wlr_surface) void {
         const kb = c.wlr_seat_get_keyboard(s.seat);
         if (kb != null) {
             c.wlr_seat_keyboard_notify_enter(s.seat, surface, &kb.*.keycodes, kb.*.num_keycodes, &kb.*.modifiers);
         } else {
             c.wlr_seat_keyboard_notify_enter(s.seat, surface, null, 0, null);
         }
+    }
+
+    /// Gives the keyboard back to the focused window after a surface that
+    /// took it (an override-redirect window) went away.
+    pub fn restoreKeyboard(s: *Server) void {
+        if (s.focused) |v| if (v.focused) if (v.surface()) |surface| return s.keyboardEnter(surface);
+        c.wlr_seat_keyboard_clear_focus(s.seat);
     }
 
     /// Focuses the most recently focused visible window, or nothing.
@@ -910,7 +941,7 @@ pub const Server = struct {
         s.removeFromFocusList(v);
         s.views.insert(gpa, 0, v) catch {};
         v.raise();
-        s.focusView(v);
+        if (!v.flags.no_focusable) s.focusView(v);
         s.processMotion(nowMs());
     }
 

@@ -1,0 +1,749 @@
+//! X11 clients through XWayland: wManageWindow for X windows, with Window
+//! Maker's reading of WM_NORMAL_HINTS, WM_HINTS, WM_PROTOCOLS,
+//! WM_TRANSIENT_FOR, WM_CLASS, _NET_WM_WINDOW_TYPE, _NET_WM_STATE and
+//! _MOTIF_WM_HINTS (the decisions are in wm/client.zig), and
+//! wClientConfigure. Override-redirect windows are shown unframed.
+//!
+//! Properties are read over the XWM's own connection when the window is
+//! managed: wlroots refreshes its copies only when the surface is
+//! associated, after the MapRequest.
+
+const std = @import("std");
+const c = @import("c");
+const wl = @import("wl.zig");
+const server_mod = @import("server.zig");
+const Server = server_mod.Server;
+const Level = server_mod.Level;
+const View = @import("view.zig").View;
+const client = @import("wm/client.zig");
+const moveres = @import("wm/moveres.zig");
+const config = @import("config/defaults.zig");
+
+const gpa = std.heap.c_allocator;
+
+/// How long the startup commands wait for XWayland at most.
+const ready_timeout_ms = 3000;
+
+const atom_names = [_][]const u8{
+    "WM_PROTOCOLS",
+    "WM_DELETE_WINDOW",
+    "WM_TAKE_FOCUS",
+    "WM_CLIENT_LEADER",
+    "_NET_WM_NAME",
+    "UTF8_STRING",
+    "_NET_WM_STATE",
+    "_NET_WM_STATE_ABOVE",
+    "_NET_WM_STATE_BELOW",
+    "_NET_WM_WINDOW_TYPE",
+    "_MOTIF_WM_HINTS",
+};
+const Atom = enum {
+    wm_protocols,
+    wm_delete_window,
+    wm_take_focus,
+    wm_client_leader,
+    net_wm_name,
+    utf8_string,
+    net_wm_state,
+    net_wm_state_above,
+    net_wm_state_below,
+    net_wm_window_type,
+    motif_wm_hints,
+};
+const window_types = std.enums.values(client.WindowType);
+
+pub const XWayland = struct {
+    server: *Server,
+    wlr: *c.struct_wlr_xwayland,
+    atoms: [atom_names.len]c.xcb_atom_t = @splat(0),
+    type_atoms: [window_types.len]c.xcb_atom_t = @splat(0),
+    root: c.xcb_window_t = 0,
+    /// Every X window wlroots knows.
+    xviews: std.ArrayList(*XView) = .empty,
+    ready_timer: ?*c.struct_wl_event_source = null,
+    started: bool = false,
+
+    ready: c.struct_wl_listener = .{},
+    new_surface: c.struct_wl_listener = .{},
+
+    /// Starts Xwayland now and sets DISPLAY. The server's startup commands
+    /// run once it is ready, or after a timeout.
+    pub fn create(server: *Server, compositor: *c.struct_wlr_compositor) !*XWayland {
+        const wlr: *c.struct_wlr_xwayland = c.wlr_xwayland_create(server.display, compositor, false) orelse return error.XWaylandFailed;
+        const self = try gpa.create(XWayland);
+        self.* = .{ .server = server, .wlr = wlr };
+        c.wlr_xwayland_set_seat(wlr, server.seat);
+        wl.connect(&wlr.events.ready, XWayland, "ready", self, onReady);
+        wl.connect(&wlr.events.new_surface, XWayland, "new_surface", self, onNewSurface);
+        self.ready_timer = c.wl_event_loop_add_timer(server.loop, onReadyTimeout, self);
+        if (self.ready_timer) |t| _ = c.wl_event_source_timer_update(t, ready_timeout_ms);
+        _ = c.setenv("DISPLAY", wlr.display_name, 1);
+        return self;
+    }
+
+    pub fn destroy(self: *XWayland) void {
+        if (self.ready_timer) |t| _ = c.wl_event_source_remove(t);
+        wl.disconnect(&self.ready);
+        wl.disconnect(&self.new_surface);
+        c.wlr_xwayland_destroy(self.wlr);
+        // Destroying the server destroys every surface, and so every XView.
+        self.xviews.deinit(gpa);
+        gpa.destroy(self);
+    }
+
+    pub fn conn(self: *const XWayland) ?*c.xcb_connection_t {
+        return c.wlr_xwayland_get_xwm_connection(self.wlr);
+    }
+
+    fn atom(self: *const XWayland, a: Atom) c.xcb_atom_t {
+        return self.atoms[@intFromEnum(a)];
+    }
+
+    fn onReady(self: *XWayland, _: ?*anyopaque) void {
+        const xc = self.conn() orelse return self.start();
+        var cookies: [atom_names.len + window_types.len]c.xcb_intern_atom_cookie_t = undefined;
+        for (atom_names, 0..) |n, i| cookies[i] = c.xcb_intern_atom(xc, 0, @intCast(n.len), n.ptr);
+        inline for (window_types, 0..) |t, i| {
+            const n = "_NET_WM_WINDOW_TYPE_" ++ comptime t.atomSuffix();
+            cookies[atom_names.len + i] = c.xcb_intern_atom(xc, 0, n.len, n.ptr);
+        }
+        for (cookies, 0..) |ck, i| {
+            const r = c.xcb_intern_atom_reply(xc, ck, null) orelse continue;
+            defer c.free(r);
+            if (i < atom_names.len) self.atoms[i] = r.*.atom else self.type_atoms[i - atom_names.len] = r.*.atom;
+        }
+        self.root = c.xcb_setup_roots_iterator(c.xcb_get_setup(xc)).data.*.root;
+        var buf: [64]u8 = undefined;
+        const msg = std.fmt.bufPrintSentinel(&buf, "XWayland ready on DISPLAY={s}", .{std.mem.span(self.wlr.display_name)}, 0) catch "XWayland ready";
+        c.ws_log(c.WLR_INFO, msg.ptr);
+        self.start();
+    }
+
+    fn onReadyTimeout(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *XWayland = @ptrCast(@alignCast(data));
+        c.ws_log(c.WLR_ERROR, "XWayland did not become ready");
+        self.start();
+        return 0;
+    }
+
+    fn start(self: *XWayland) void {
+        if (self.ready_timer) |t| _ = c.wl_event_source_remove(t);
+        self.ready_timer = null;
+        if (self.started) return;
+        self.started = true;
+        self.server.runStartup();
+    }
+
+    fn onNewSurface(self: *XWayland, data: ?*anyopaque) void {
+        const xs: *c.struct_wlr_xwayland_surface = @ptrCast(@alignCast(data));
+        XView.create(self, xs) catch c.ws_log(c.WLR_ERROR, "cannot track an X window");
+    }
+
+    /// wWindowFor: the managed window of an X window.
+    pub fn viewFor(self: *const XWayland, window: c.xcb_window_t) ?*View {
+        if (window == 0) return null;
+        for (self.xviews.items) |xv| if (xv.xs.window_id == window) return xv.view;
+        return null;
+    }
+
+    // ---- properties ----
+
+    const Props = struct {
+        x: i32 = 0,
+        y: i32 = 0,
+        width: i32 = 1,
+        height: i32 = 1,
+        delete_window: bool = false,
+        take_focus: bool = false,
+        normal: client.NormalHints = .{},
+        hints: ?c.xcb_icccm_wm_hints_t = null,
+        /// WM_TRANSIENT_FOR as XGetTransientForHint and wManageWindow
+        /// read it: None or the window itself becomes the root.
+        transient_for: c.xcb_window_t = 0,
+        window_type: ?client.WindowType = null,
+        state_above: bool = false,
+        state_below: bool = false,
+        mwm: ?client.MWMHints = null,
+        client_leader: c.xcb_window_t = 0,
+        title: ?[:0]u8 = null,
+        instance: ?[]u8 = null,
+        class: ?[]u8 = null,
+
+        fn deinit(p: *Props) void {
+            inline for (.{ "title", "instance", "class" }) |f| if (@field(p, f)) |s| gpa.free(s);
+        }
+    };
+
+    fn getProperty(xc: *c.xcb_connection_t, window: c.xcb_window_t, prop: c.xcb_atom_t, typ: c.xcb_atom_t, len: u32) c.xcb_get_property_cookie_t {
+        return c.xcb_get_property(xc, 0, window, prop, typ, 0, len);
+    }
+
+    /// A property's 32-bit items if it has the given type and format 32.
+    fn items32(r: *c.xcb_get_property_reply_t, typ: c.xcb_atom_t) []const u32 {
+        if (r.type != typ or r.format != 32) return &.{};
+        const n: usize = @intCast(c.xcb_get_property_value_length(r));
+        const p: [*]const u32 = @ptrCast(@alignCast(c.xcb_get_property_value(r)));
+        return p[0 .. n / 4];
+    }
+
+    fn text8(r: *c.xcb_get_property_reply_t) ?[:0]u8 {
+        if (r.type == 0 or r.format != 8) return null;
+        const n: usize = @intCast(c.xcb_get_property_value_length(r));
+        const p: [*]const u8 = @ptrCast(c.xcb_get_property_value(r));
+        return gpa.dupeSentinel(u8, p[0..n], 0) catch null;
+    }
+
+    /// Everything wManageWindow reads from the client, in one round trip.
+    fn readProps(self: *XWayland, window: c.xcb_window_t) Props {
+        var p: Props = .{};
+        const xc = self.conn() orelse return p;
+        const geo_ck = c.xcb_get_geometry(xc, window);
+        const prot_ck = c.xcb_icccm_get_wm_protocols(xc, window, self.atom(.wm_protocols));
+        const nh_ck = c.xcb_icccm_get_wm_normal_hints(xc, window);
+        const wh_ck = c.xcb_icccm_get_wm_hints(xc, window);
+        const tf_ck = c.xcb_icccm_get_wm_transient_for(xc, window);
+        const class_ck = c.xcb_icccm_get_wm_class(xc, window);
+        // wmaker reads one item of _NET_WM_STATE and _NET_WM_WINDOW_TYPE.
+        const state_ck = getProperty(xc, window, self.atom(.net_wm_state), c.XCB_ATOM_ATOM, 1);
+        const type_ck = getProperty(xc, window, self.atom(.net_wm_window_type), c.XCB_ATOM_ATOM, 1);
+        const mwm_ck = getProperty(xc, window, self.atom(.motif_wm_hints), self.atom(.motif_wm_hints), 5);
+        const leader_ck = getProperty(xc, window, self.atom(.wm_client_leader), c.XCB_ATOM_WINDOW, 1);
+        const netname_ck = getProperty(xc, window, self.atom(.net_wm_name), self.atom(.utf8_string), 4096);
+        const name_ck = getProperty(xc, window, c.XCB_ATOM_WM_NAME, c.XCB_GET_PROPERTY_TYPE_ANY, 4096);
+
+        if (c.xcb_get_geometry_reply(xc, geo_ck, null)) |g| {
+            defer c.free(g);
+            p.x = g.*.x;
+            p.y = g.*.y;
+            p.width = g.*.width;
+            p.height = g.*.height;
+        }
+        var prot: c.xcb_icccm_get_wm_protocols_reply_t = undefined;
+        if (c.xcb_icccm_get_wm_protocols_reply(xc, prot_ck, &prot, null) != 0) {
+            for (prot.atoms[0..prot.atoms_len]) |a| {
+                if (a == self.atom(.wm_delete_window)) p.delete_window = true;
+                if (a == self.atom(.wm_take_focus)) p.take_focus = true;
+            }
+            c.xcb_icccm_get_wm_protocols_reply_wipe(&prot);
+        }
+        var nh: c.xcb_size_hints_t = undefined;
+        if (c.xcb_icccm_get_wm_normal_hints_reply(xc, nh_ck, &nh, null) != 0) p.normal = .{
+            .flags = nh.flags,
+            .x = nh.x,
+            .y = nh.y,
+            .min_width = nh.min_width,
+            .min_height = nh.min_height,
+            .max_width = nh.max_width,
+            .max_height = nh.max_height,
+            .width_inc = nh.width_inc,
+            .height_inc = nh.height_inc,
+            .min_aspect_x = nh.min_aspect_num,
+            .min_aspect_y = nh.min_aspect_den,
+            .max_aspect_x = nh.max_aspect_num,
+            .max_aspect_y = nh.max_aspect_den,
+            .base_width = nh.base_width,
+            .base_height = nh.base_height,
+            .win_gravity = nh.win_gravity,
+        };
+        var wh: c.xcb_icccm_wm_hints_t = undefined;
+        if (c.xcb_icccm_get_wm_hints_reply(xc, wh_ck, &wh, null) != 0) p.hints = wh;
+        var tf: c.xcb_window_t = 0;
+        if (c.xcb_icccm_get_wm_transient_for_reply(xc, tf_ck, &tf, null) != 0)
+            p.transient_for = if (tf == 0 or tf == window) self.root else tf;
+        var class: c.xcb_icccm_get_wm_class_reply_t = undefined;
+        if (c.xcb_icccm_get_wm_class_reply(xc, class_ck, &class, null) != 0) {
+            p.instance = gpa.dupe(u8, std.mem.span(class.instance_name)) catch null;
+            p.class = gpa.dupe(u8, std.mem.span(class.class_name)) catch null;
+            c.xcb_icccm_get_wm_class_reply_wipe(&class);
+        }
+        if (c.xcb_get_property_reply(xc, state_ck, null)) |r| {
+            defer c.free(r);
+            for (items32(r, c.XCB_ATOM_ATOM)) |a| {
+                if (a == self.atom(.net_wm_state_above)) p.state_above = true;
+                if (a == self.atom(.net_wm_state_below)) p.state_below = true;
+            }
+        }
+        if (c.xcb_get_property_reply(xc, type_ck, null)) |r| {
+            defer c.free(r);
+            const t = items32(r, c.XCB_ATOM_ATOM);
+            if (t.len > 0) for (self.type_atoms, 0..) |a, i| {
+                if (a != 0 and a == t[0]) p.window_type = window_types[i];
+            };
+        }
+        if (c.xcb_get_property_reply(xc, mwm_ck, null)) |r| {
+            defer c.free(r);
+            // PropGetCheckProperty fails on the wrong type or format.
+            if (r.*.type == self.atom(.motif_wm_hints) and r.*.format == 32)
+                p.mwm = client.mwmHintsFromProperty(items32(r, self.atom(.motif_wm_hints)));
+        }
+        if (c.xcb_get_property_reply(xc, leader_ck, null)) |r| {
+            defer c.free(r);
+            const l = items32(r, c.XCB_ATOM_WINDOW);
+            if (l.len > 0) p.client_leader = l[0];
+        }
+        // wNETWMGetWindowName, else wFetchName.
+        if (c.xcb_get_property_reply(xc, netname_ck, null)) |r| {
+            defer c.free(r);
+            p.title = text8(r);
+        }
+        if (c.xcb_get_property_reply(xc, name_ck, null)) |r| {
+            defer c.free(r);
+            if (p.title == null) p.title = text8(r);
+        }
+        return p;
+    }
+
+    /// wlroots reads properties synchronously when it associates a surface,
+    /// outside its X event loop, and X events that arrive meanwhile (such
+    /// as another window's WL_SURFACE_SERIAL) wait in xcb's queue until the
+    /// socket becomes readable again. A round trip makes it readable.
+    fn kick(self: *XWayland) void {
+        const xc = self.conn() orelse return;
+        c.xcb_discard_reply(xc, c.xcb_get_input_focus(xc).sequence);
+        _ = c.xcb_flush(xc);
+    }
+};
+
+/// The level tree for a Window Maker window level.
+fn levelFor(l: i32) Level {
+    if (l <= client.DESKTOP_LEVEL) return .desktop;
+    if (l < client.NORMAL_LEVEL) return .sunken;
+    if (l < client.FLOATING_LEVEL) return .normal;
+    if (l < client.DOCK_LEVEL) return .floating;
+    if (l < client.SUBMENU_LEVEL) return .dock;
+    if (l < client.MAIN_MENU_LEVEL) return .submenu;
+    if (l < 21) return .main_menu;
+    if (l < client.FULLSCREEN_LEVEL) return .status;
+    if (l < 100) return .fullscreen;
+    if (l < client.POPUP_LEVEL) return .modal;
+    if (l < 1000) return .popup;
+    return .screensaver;
+}
+
+/// One X window: managed with a View, unframed (override-redirect), or
+/// left alone (withdrawn dockapps, not managed yet).
+pub const XView = struct {
+    xw: *XWayland,
+    xs: *c.struct_wlr_xwayland_surface,
+    view: ?*View = null,
+    /// The client's surface tree inside its view, while the surface is
+    /// mapped.
+    client_tree: ?*c.struct_wlr_scene_tree = null,
+    /// An override-redirect window's surface tree.
+    unmanaged_tree: ?*c.struct_wlr_scene_tree = null,
+    surface_mapped: bool = false,
+    /// Started withdrawn (a dockapp): not managed.
+    withdrawn: bool = false,
+
+    // What manage read.
+    hints: client.NormalHints = .{},
+    take_focus: bool = false,
+    transient_for: c.xcb_window_t = 0,
+    level: i32 = client.NORMAL_LEVEL,
+    window_type: ?client.WindowType = null,
+    instance: ?[]u8 = null,
+    class: ?[]u8 = null,
+
+    destroy_l: c.struct_wl_listener = .{},
+    associate: c.struct_wl_listener = .{},
+    dissociate: c.struct_wl_listener = .{},
+    map_request: c.struct_wl_listener = .{},
+    request_configure: c.struct_wl_listener = .{},
+    request_activate: c.struct_wl_listener = .{},
+    request_close: c.struct_wl_listener = .{},
+    set_title: c.struct_wl_listener = .{},
+    set_geometry: c.struct_wl_listener = .{},
+    surface_map: c.struct_wl_listener = .{},
+    surface_unmap: c.struct_wl_listener = .{},
+
+    fn create(xw: *XWayland, xs: *c.struct_wlr_xwayland_surface) !void {
+        const self = try gpa.create(XView);
+        errdefer gpa.destroy(self);
+        try xw.xviews.append(gpa, self);
+        self.* = .{ .xw = xw, .xs = xs };
+        const e = &xs.events;
+        wl.connect(&e.destroy, XView, "destroy_l", self, onDestroy);
+        wl.connect(&e.associate, XView, "associate", self, onAssociate);
+        wl.connect(&e.dissociate, XView, "dissociate", self, onDissociate);
+        wl.connect(&e.map_request, XView, "map_request", self, onMapRequest);
+        wl.connect(&e.request_configure, XView, "request_configure", self, onRequestConfigure);
+        wl.connect(&e.request_activate, XView, "request_activate", self, onRequestActivate);
+        wl.connect(&e.request_close, XView, "request_close", self, onRequestClose);
+        wl.connect(&e.set_title, XView, "set_title", self, onSetTitle);
+        wl.connect(&e.set_geometry, XView, "set_geometry", self, onSetGeometry);
+    }
+
+    fn server(self: *const XView) *Server {
+        return self.xw.server;
+    }
+
+    pub fn surface(self: *const XView) ?*c.struct_wlr_surface {
+        return self.xs.surface;
+    }
+
+    pub fn ownerView(self: *const XView) ?*View {
+        if (self.transient_for == self.xw.root) return null;
+        return self.xw.viewFor(self.transient_for);
+    }
+
+    fn onDestroy(self: *XView, _: ?*anyopaque) void {
+        self.unmanage();
+        _ = self.dropUnmanaged();
+        inline for (.{ "destroy_l", "associate", "dissociate", "map_request", "request_configure", "request_activate", "request_close", "set_title", "set_geometry", "surface_map", "surface_unmap" }) |f|
+            wl.disconnect(&@field(self, f));
+        const list = &self.xw.xviews;
+        for (list.items, 0..) |x, i| if (x == self) {
+            _ = list.swapRemove(i);
+            break;
+        };
+        inline for (.{ "instance", "class" }) |f| if (@field(self, f)) |s| gpa.free(s);
+        gpa.destroy(self);
+    }
+
+    // ---- surface association ----
+
+    fn onAssociate(self: *XView, _: ?*anyopaque) void {
+        self.xw.kick();
+        const surf = self.xs.surface orelse return;
+        wl.connect(&surf.*.events.map, XView, "surface_map", self, onSurfaceMap);
+        wl.connect(&surf.*.events.unmap, XView, "surface_unmap", self, onSurfaceUnmap);
+        // Xwayland may attach the first buffer before the serial pairs the
+        // surface; wlroots maps only on a later commit, which may not come.
+        if (surf.*.mapped) {
+            self.onSurfaceMap(null);
+        } else if (c.wlr_surface_has_buffer(surf)) {
+            c.wlr_surface_map(surf);
+        }
+    }
+
+    fn onDissociate(self: *XView, _: ?*anyopaque) void {
+        if (self.surface_mapped) self.onSurfaceUnmap(null);
+        wl.disconnect(&self.surface_map);
+        wl.disconnect(&self.surface_unmap);
+    }
+
+    fn onSurfaceMap(self: *XView, _: ?*anyopaque) void {
+        if (self.surface_mapped) return;
+        const surf = self.xs.surface orelse return;
+        self.surface_mapped = true;
+        const s = self.server();
+        if (self.xs.override_redirect) {
+            const tree = c.wlr_scene_subsurface_tree_create(s.level(.popup), surf) orelse return;
+            self.unmanaged_tree = tree;
+            c.wlr_scene_node_set_position(&tree.*.node, self.xs.x, self.xs.y);
+            if (c.wlr_xwayland_surface_override_redirect_wants_focus(self.xs)) s.keyboardEnter(surf);
+            return;
+        }
+        // Mapped before the XWM took over: manage it now, as
+        // manageAllWindows does at startup.
+        if (self.view == null and !self.withdrawn) self.manage();
+        const v = self.view orelse return;
+        self.client_tree = c.wlr_scene_subsurface_tree_create(v.surface_tree, surf);
+        if (v.focused) {
+            self.activate(true);
+            s.keyboardEnter(surf);
+        }
+        if (v.mapped and !v.hidden) self.restack(true);
+    }
+
+    fn onSurfaceUnmap(self: *XView, _: ?*anyopaque) void {
+        if (!self.surface_mapped) return;
+        self.surface_mapped = false;
+        if (self.dropUnmanaged()) return;
+        // The client withdrew the window: wUnmanageWindow.
+        self.unmanage();
+    }
+
+    /// Removes an override-redirect window's tree. Returns whether there
+    /// was one.
+    fn dropUnmanaged(self: *XView) bool {
+        const tree = self.unmanaged_tree orelse return false;
+        self.unmanaged_tree = null;
+        c.wlr_scene_node_destroy(&tree.*.node);
+        self.server().restoreKeyboard();
+        return true;
+    }
+
+    fn unmanage(self: *XView) void {
+        const v = self.view orelse return;
+        self.view = null;
+        self.client_tree = null;
+        if (v.mapped) v.unmapped();
+        v.destroyView();
+    }
+
+    fn onSetGeometry(self: *XView, _: ?*anyopaque) void {
+        if (self.unmanaged_tree) |t| c.wlr_scene_node_set_position(&t.*.node, self.xs.x, self.xs.y);
+    }
+
+    fn onSetTitle(self: *XView, _: ?*anyopaque) void {
+        if (self.view) |v| v.frame.setTitle(self.xs.title);
+    }
+
+    // ---- wManageWindow ----
+
+    fn onMapRequest(self: *XView, _: ?*anyopaque) void {
+        if (self.xs.override_redirect or self.view != null) return;
+        self.manage();
+    }
+
+    fn screenBox(self: *const XView) c.struct_wlr_box {
+        var box: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(self.server().output_layout, null, &box);
+        return box;
+    }
+
+    /// wGetRectForHead of the head containing a point.
+    fn headAt(self: *const XView, x: f64, y: f64) c.struct_wlr_box {
+        const s = self.server();
+        var out = c.wlr_output_layout_output_at(s.output_layout, x, y);
+        if (out == null and s.outputs.items.len > 0) out = s.outputs.items[0].wlr_output;
+        var box: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(s.output_layout, out, &box);
+        return box;
+    }
+
+    fn iconSize(self: *const XView) i32 {
+        return self.server().settings.defaults.int("IconSize");
+    }
+
+    fn manage(self: *XView) void {
+        const s = self.server();
+        var p = self.xw.readProps(self.xs.window_id);
+        defer p.deinit();
+
+        // wManageWindow treats WithdrawnState and the DockApp class as
+        // dockapps, which are not ported yet: leave them alone.
+        var iconic = false;
+        if (p.hints) |h| if (h.flags & c.XCB_ICCCM_WM_HINT_STATE != 0) {
+            if (h.initial_state == c.XCB_ICCCM_WM_STATE_WITHDRAWN) self.withdrawn = true;
+            if (h.initial_state == c.XCB_ICCCM_WM_STATE_ICONIC) iconic = true;
+        };
+        if (p.class) |cl| if (std.mem.eql(u8, cl, "DockApp")) {
+            self.withdrawn = true;
+        };
+        if (self.withdrawn) return;
+
+        self.instance = p.instance;
+        self.class = p.class;
+        p.instance = null;
+        p.class = null;
+        self.transient_for = p.transient_for;
+        self.take_focus = p.take_focus;
+        self.window_type = p.window_type;
+        const box = self.screenBox();
+        self.hints = client.fixNormalHints(p.normal, box.width, box.height);
+
+        const owner = self.ownerView();
+        const transient = p.transient_for != 0 and p.transient_for != self.xw.root;
+        const input = if (p.hints) |h| h.flags & c.XCB_ICCCM_WM_HINT_INPUT != 0 else false;
+        // wDefaultFillAttributes by WM_CLASS instance and class, twice as
+        // wWindowSetupInitialAttributes does: the first fill (with the "*"
+        // defaults) counts what it turned on as defined, the second only
+        // what the window's own entries define.
+        const wa = config.window_attributes;
+        const all = wa.fill(s.settings.attributes, self.instance, self.class, true, config.logWarning);
+        const own = wa.fill(s.settings.attributes, self.instance, self.class, false, config.logWarning);
+        const attrs = client.setupInitialAttributes(.{
+            .user = .{ .attr = all.attr, .mask = all.attr.unionWith(own.mask) },
+            .delete_window = p.delete_window,
+            .transient = transient,
+            .hints = self.hints,
+            .mwm = p.mwm,
+            .window_type = p.window_type,
+            .above = p.state_above,
+            .below = p.state_below,
+            .owner_level = if (owner) |o| o.shell.xwayland.level else null,
+            .no_input = client.noInput(input, if (p.hints) |h| h.input != 0 else true, p.take_focus),
+        });
+        self.level = attrs.level;
+        // Transients do not start miniaturized if their owners are not.
+        if (owner) |o| if (iconic and !o.hidden) {
+            iconic = false;
+        };
+
+        const v = View.init(s, .{ .xwayland = self }, emptyTree) catch {
+            c.ws_log(c.WLR_ERROR, "cannot manage an X window");
+            return;
+        };
+        self.view = v;
+        const f = attrs.flags;
+        v.flags = f;
+        v.omnipresent = f.omnipresent;
+        v.frame.kill_image = f.kill_close;
+        v.frame.setDecorations(v.decorations());
+        v.level = levelFor(attrs.level);
+        if (v.level != .normal) c.wlr_scene_node_reparent(&v.tree.node, s.level(v.level));
+        v.frame.setTitle(if (p.title) |t| t.ptr else null);
+
+        const size = self.constrain(p.width, p.height);
+        var x = p.x;
+        var y = p.y;
+        if (!iconic and self.hints.flags & (client.USPosition | client.PPosition) == 0) {
+            if (owner != null and owner.?.mapped) {
+                const o = owner.?;
+                const head = self.headAt(@floatFromInt(o.frame_x + @divTrunc(o.frame.width, 2)), @floatFromInt(o.frame_y + @divTrunc(o.frame.height, 2)));
+                const pt = client.transientPosition(
+                    .{ .x = o.frame_x, .y = o.frame_y, .width = o.frame.width, .height = o.frame.height },
+                    o.frame.top_width,
+                    .{ .x = head.x, .y = head.y, .width = head.width, .height = head.height },
+                    size.width,
+                    size.height,
+                );
+                x = pt.x;
+                y = pt.y;
+            } else {
+                const pt = s.placeWindow(v, size.width, size.height);
+                x = pt.x;
+                y = pt.y;
+            }
+        }
+        // wNETWMPositionSplash: centred on the head under the pointer.
+        if (p.window_type == .splash) {
+            const head = self.headAt(s.cursor.x, s.cursor.y);
+            x = head.x + @divTrunc(head.width - size.width, 2);
+            y = head.y + @divTrunc(head.height - size.height, 2);
+        }
+        // With a gravity to the south, account for the frame.
+        if (client.gravityOffsets(self.hints.win_gravity).y > 0)
+            y -= v.frame.top_width + v.frame.bottom_width;
+
+        v.client_w = size.width;
+        v.client_h = size.height;
+        v.frame_x = x;
+        v.frame_y = y;
+        v.placed = true;
+        v.layoutFrame();
+        if (iconic) {
+            // Until miniwindows exist, an iconic window starts hidden.
+            v.hidden = true;
+            v.moveTo(x, y);
+            c.wlr_xwayland_surface_set_minimized(self.xs, true);
+            return;
+        }
+        v.mapped = true;
+        v.show();
+    }
+
+    fn emptyTree(tree: *c.struct_wlr_scene_tree, _: @import("view.zig").Shell) ?*c.struct_wlr_scene_tree {
+        return c.wlr_scene_tree_create(tree);
+    }
+
+    // ---- requests from the client ----
+
+    /// wClientConfigure.
+    fn onRequestConfigure(self: *XView, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_xwayland_surface_configure_event = @ptrCast(@alignCast(data));
+        const v = self.view orelse {
+            // Not managed by us: do what it asks.
+            c.wlr_xwayland_surface_configure(self.xs, ev.x, ev.y, ev.width, ev.height);
+            return;
+        };
+        if (v.shaded) return;
+        const mask = ev.mask;
+        if (mask & (c.XCB_CONFIG_WINDOW_X | c.XCB_CONFIG_WINDOW_Y | c.XCB_CONFIG_WINDOW_WIDTH | c.XCB_CONFIG_WINDOW_HEIGHT) == 0) return;
+        const ofs_y = client.gravityOffsets(self.hints.win_gravity).y;
+        const nx: i32 = if (mask & c.XCB_CONFIG_WINDOW_X != 0) ev.x else v.frame_x;
+        const ny: i32 = if (mask & c.XCB_CONFIG_WINDOW_Y != 0) ev.y - (if (ofs_y < 0) 0 else v.frame.top_width) else v.frame_y;
+        var nw: i32 = if (mask & c.XCB_CONFIG_WINDOW_WIDTH != 0) ev.width else v.client_w;
+        var nh: i32 = if (mask & c.XCB_CONFIG_WINDOW_HEIGHT != 0) ev.height else v.client_h;
+        v.max.maximized &= ~moveres.resizeClearsMax(nw != v.max.old_geometry.width, nh != v.max.old_geometry.height);
+        const size = self.constrain(nw, nh);
+        nw = size.width;
+        nh = size.height;
+        v.configure(nx, ny, nw, nh);
+        v.max.old_geometry = .{ .x = nx, .y = ny, .width = nw, .height = nh };
+    }
+
+    /// _NET_ACTIVE_WINDOW.
+    fn onRequestActivate(self: *XView, _: ?*anyopaque) void {
+        const v = self.view orelse return;
+        if (!v.mapped or v.hidden) return;
+        v.raise();
+        self.server().focusView(v);
+    }
+
+    /// _NET_CLOSE_WINDOW.
+    fn onRequestClose(self: *XView, _: ?*anyopaque) void {
+        const v = self.view orelse return;
+        if (!v.flags.no_closable) v.close();
+    }
+
+    // ---- what View asks of X windows ----
+
+    /// WM_NORMAL_HINTS, fixed as wClientGetNormalHints does, for moveres.
+    pub fn sizeHints(self: *const XView) moveres.Hints {
+        const h = self.hints;
+        return .{
+            .min_w = h.min_width,
+            .min_h = h.min_height,
+            .max_w = h.max_width,
+            .max_h = h.max_height,
+            .w_inc = h.width_inc,
+            .h_inc = h.height_inc,
+            .base_w = h.base_width,
+            .base_h = h.base_height,
+            .aspect = if (h.flags & client.PAspect != 0) .{
+                .min_x = h.min_aspect_x,
+                .min_y = h.min_aspect_y,
+                .max_x = h.max_aspect_x,
+                .max_y = h.max_aspect_y,
+            } else null,
+        };
+    }
+
+    /// wWindowConstrainSize.
+    fn constrain(self: *const XView, w_: i32, h_: i32) struct { width: i32, height: i32 } {
+        const box = self.screenBox();
+        const maximized = if (self.view) |v| v.max.maximized != 0 else false;
+        var w = w_;
+        var h = h_;
+        moveres.constrainSize(self.sizeHints(), maximized, .{ .w = box.width, .h = box.height, .icon_size = self.iconSize() }, &w, &h);
+        return .{ .width = w, .height = h };
+    }
+
+    /// Tells the client where its window is and how big.
+    pub fn syncGeometry(self: *XView) void {
+        const v = self.view orelse return;
+        const clamp = struct {
+            fn pos(n: i32) i16 {
+                return @intCast(std.math.clamp(n, std.math.minInt(i16), std.math.maxInt(i16)));
+            }
+            fn size(n: i32) u16 {
+                return @intCast(std.math.clamp(n, 1, std.math.maxInt(u16)));
+            }
+        };
+        c.wlr_xwayland_surface_configure(self.xs, clamp.pos(v.clientX()), clamp.pos(v.clientY()), clamp.size(v.client_w), clamp.size(v.client_h));
+    }
+
+    pub fn activate(self: *XView, focused: bool) void {
+        if (!self.surface_mapped) return;
+        c.wlr_xwayland_surface_activate(self.xs, focused);
+    }
+
+    pub fn restack(self: *XView, above: bool) void {
+        if (!self.surface_mapped) return;
+        c.wlr_xwayland_surface_restack(self.xs, null, if (above) c.XCB_STACK_MODE_ABOVE else c.XCB_STACK_MODE_BELOW);
+    }
+
+    /// wClientSendProtocol(WM_DELETE_WINDOW).
+    pub fn close(self: *XView) void {
+        const xc = self.xw.conn() orelse return;
+        var ev: c.xcb_client_message_event_t = std.mem.zeroes(c.xcb_client_message_event_t);
+        ev.response_type = c.XCB_CLIENT_MESSAGE;
+        ev.format = 32;
+        ev.window = self.xs.window_id;
+        ev.type = self.xw.atom(.wm_protocols);
+        ev.data.data32[0] = self.xw.atom(.wm_delete_window);
+        ev.data.data32[1] = c.XCB_CURRENT_TIME;
+        _ = c.xcb_send_event(xc, 0, self.xs.window_id, c.XCB_EVENT_MASK_NO_EVENT, @ptrCast(&ev));
+        _ = c.xcb_flush(xc);
+    }
+
+    /// wClientKill.
+    pub fn kill(self: *XView) void {
+        const xc = self.xw.conn() orelse return;
+        _ = c.xcb_kill_client(xc, self.xs.window_id);
+        _ = c.xcb_flush(xc);
+    }
+};

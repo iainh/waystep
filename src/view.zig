@@ -1,5 +1,7 @@
-//! A managed xdg toplevel (Window Maker's WWindow): its frame, geometry and
-//! window state (shade, maximize), and the actions on it.
+//! A managed window (Window Maker's WWindow), an xdg toplevel or an X
+//! window: its frame, geometry and window state (shade, maximize), and the
+//! actions on it. The client's kind is behind `shell`; X windows are
+//! managed by xwayland.zig.
 
 const std = @import("std");
 const c = @import("c");
@@ -12,6 +14,13 @@ const maximize_mod = @import("wm/maximize.zig");
 const moveres = @import("wm/moveres.zig");
 const wattr = @import("config/defaults.zig").window_attributes;
 const Level = @import("server.zig").Level;
+const client = @import("wm/client.zig");
+const XView = @import("xwayland.zig").XView;
+
+pub const Shell = union(enum) {
+    xdg: *c.struct_wlr_xdg_toplevel,
+    xwayland: *XView,
+};
 
 const Max = maximize_mod.Max;
 pub const MAX_HORIZONTAL = Max.horizontal;
@@ -29,10 +38,12 @@ const MIN_WINDOW_SIZE = 5;
 
 pub const View = struct {
     server: *Server,
-    toplevel: *c.struct_wlr_xdg_toplevel,
+    shell: Shell,
     /// Positioned at the frame's outer corner (frame_x, frame_y), on the
-    /// normal level.
+    /// window's level.
     tree: *c.struct_wlr_scene_tree,
+    /// The client's surfaces. An X window's surface tree is added to it
+    /// when the surface maps.
     surface_tree: *c.struct_wlr_scene_tree,
     frame: Frame = undefined,
     client_tag: frame_mod.NodeTag = undefined,
@@ -48,6 +59,10 @@ pub const View = struct {
     /// Ever mapped (placement runs once).
     placed: bool = false,
     focused: bool = false,
+    /// The owner of the focused transient: drawn PFOCUSED.
+    semi_focused: bool = false,
+    /// The client_flags its hints set (X windows only so far).
+    flags: client.ClientFlags = .{},
     shaded: bool = false,
     /// Placeholder for miniaturize until icons exist: the window is hidden.
     hidden: bool = false,
@@ -81,28 +96,39 @@ pub const View = struct {
     deco_request_mode: c.struct_wl_listener = .{},
     deco_destroy: c.struct_wl_listener = .{},
 
-    pub fn create(server: *Server, toplevel: *c.struct_wlr_xdg_toplevel) !*View {
+    /// A view with a frame and an empty, disabled tree on the normal level.
+    /// `surface_tree` builds the client's surface tree under the view's.
+    pub fn init(server: *Server, shell: Shell, comptime surface_tree: fn (*c.struct_wlr_scene_tree, Shell) ?*c.struct_wlr_scene_tree) !*View {
         const v = try std.heap.c_allocator.create(View);
         errdefer std.heap.c_allocator.destroy(v);
         const tree: *c.struct_wlr_scene_tree = c.wlr_scene_tree_create(server.level(.normal)) orelse return error.OutOfMemory;
+        errdefer c.wlr_scene_node_destroy(&tree.node);
         v.* = .{
             .server = server,
-            .toplevel = toplevel,
+            .shell = shell,
             .tree = tree,
             .surface_tree = undefined,
         };
         try v.frame.init(tree, &server.style);
-        v.surface_tree = c.wlr_scene_xdg_surface_create(tree, toplevel.base) orelse return error.OutOfMemory;
+        v.surface_tree = surface_tree(tree, shell) orelse return error.OutOfMemory;
         v.client_tag = .{ .frame = &v.frame, .part = .client };
         v.surface_tree.node.data = &v.client_tag;
-        toplevel.base.*.data = v.surface_tree;
         c.wlr_scene_node_set_enabled(&tree.node, false);
+        return v;
+    }
 
-        const base = toplevel.base;
-        const surface = base.*.surface;
-        wl.connect(&surface.*.events.map, View, "map", v, onMap);
-        wl.connect(&surface.*.events.unmap, View, "unmap", v, onUnmap);
-        wl.connect(&surface.*.events.commit, View, "commit", v, onCommit);
+    fn xdgSurfaceTree(tree: *c.struct_wlr_scene_tree, shell: Shell) ?*c.struct_wlr_scene_tree {
+        return c.wlr_scene_xdg_surface_create(tree, shell.xdg.base);
+    }
+
+    pub fn create(server: *Server, toplevel: *c.struct_wlr_xdg_toplevel) !*View {
+        const v = try init(server, .{ .xdg = toplevel }, xdgSurfaceTree);
+        toplevel.base.*.data = v.surface_tree;
+
+        const surf = toplevel.base.*.surface;
+        wl.connect(&surf.*.events.map, View, "map", v, onMap);
+        wl.connect(&surf.*.events.unmap, View, "unmap", v, onUnmap);
+        wl.connect(&surf.*.events.commit, View, "commit", v, onCommit);
         wl.connect(&toplevel.events.destroy, View, "destroy", v, onDestroy);
         wl.connect(&toplevel.events.request_move, View, "request_move", v, onRequestMove);
         wl.connect(&toplevel.events.request_resize, View, "request_resize", v, onRequestResize);
@@ -120,6 +146,25 @@ pub const View = struct {
         return v.frame.borderWidth();
     }
 
+    // ---- the client, whatever its kind ----
+
+    /// The client's surface, if it has one yet.
+    pub fn surface(v: *const View) ?*c.struct_wlr_surface {
+        return switch (v.shell) {
+            .xdg => |t| t.base.*.surface,
+            .xwayland => |x| x.surface(),
+        };
+    }
+
+    /// The managed window this one is a transient of.
+    pub fn transientOwner(v: *const View) ?*View {
+        return switch (v.shell) {
+            // xdg parents are not ported yet.
+            .xdg => null,
+            .xwayland => |x| x.ownerView(),
+        };
+    }
+
     // ---- xdg-decoration: always server side ----
 
     pub fn setDecoration(v: *View, deco: *c.struct_wlr_xdg_toplevel_decoration_v1) void {
@@ -131,7 +176,7 @@ pub const View = struct {
 
     fn applyDecorationMode(v: *View) void {
         const deco = v.decoration orelse return;
-        if (v.toplevel.base.*.initialized)
+        if (v.shell.xdg.base.*.initialized)
             _ = c.wlr_xdg_toplevel_decoration_v1_set_mode(deco, c.WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
     }
 
@@ -147,15 +192,19 @@ pub const View = struct {
 
     // ---- surface lifecycle ----
 
+    /// The client's window geometry within its surface.
     fn geometry(v: *const View) c.struct_wlr_box {
-        return v.toplevel.base.*.geometry;
+        return switch (v.shell) {
+            .xdg => |t| t.base.*.geometry,
+            .xwayland => .{ .x = 0, .y = 0, .width = v.client_w, .height = v.client_h },
+        };
     }
 
     fn onCommit(v: *View, _: ?*anyopaque) void {
-        const base = v.toplevel.base;
+        const base = v.shell.xdg.base;
         if (base.*.initial_commit) {
             // Let the client choose its size; force server-side decorations.
-            _ = c.wlr_xdg_toplevel_set_size(v.toplevel, 0, 0);
+            _ = c.wlr_xdg_toplevel_set_size(v.shell.xdg, 0, 0);
             v.applyDecorationMode();
             return;
         }
@@ -182,7 +231,7 @@ pub const View = struct {
         const geo = v.geometry();
         v.client_w = geo.width;
         v.client_h = geo.height;
-        v.frame.setTitle(v.toplevel.title);
+        v.frame.setTitle(v.shell.xdg.title);
         if (!v.placed) v.applyAttributes();
         v.mapped = true;
         v.layoutFrame();
@@ -199,28 +248,37 @@ pub const View = struct {
 
     /// Shows a mapped window at its frame position.
     pub fn show(v: *View) void {
-        c.wlr_scene_node_set_position(&v.tree.node, v.frame_x, v.frame_y);
+        v.moveTo(v.frame_x, v.frame_y);
         c.wlr_scene_node_set_enabled(&v.tree.node, true);
         v.server.viewMapped(v);
     }
 
     fn onUnmap(v: *View, _: ?*anyopaque) void {
+        v.unmapped();
+    }
+
+    pub fn unmapped(v: *View) void {
         v.mapped = false;
         c.wlr_scene_node_set_enabled(&v.tree.node, false);
         v.server.viewUnmapped(v);
     }
 
     fn onDestroy(v: *View, _: ?*anyopaque) void {
-        v.server.viewDestroyed(v);
         inline for (.{ "map", "unmap", "commit", "destroy", "request_move", "request_resize", "request_maximize", "request_fullscreen", "set_title", "deco_request_mode", "deco_destroy" }) |f|
             wl.disconnect(&@field(v, f));
+        v.destroyView();
+    }
+
+    /// Forgets the window and frees it with its frame and scene tree.
+    pub fn destroyView(v: *View) void {
+        v.server.viewDestroyed(v);
         v.frame.deinit();
         c.wlr_scene_node_destroy(&v.tree.node);
         std.heap.c_allocator.destroy(v);
     }
 
     fn onSetTitle(v: *View, _: ?*anyopaque) void {
-        v.frame.setTitle(v.toplevel.title);
+        v.frame.setTitle(v.shell.xdg.title);
     }
 
     fn onRequestMove(v: *View, _: ?*anyopaque) void {
@@ -233,20 +291,20 @@ pub const View = struct {
     }
 
     fn onRequestMaximize(v: *View, _: ?*anyopaque) void {
-        if (!v.toplevel.base.*.initialized) return;
+        if (!v.shell.xdg.base.*.initialized) return;
         // Like _NET_WM_STATE maximize requests: both directions.
         if (v.mapped and v.isResizable()) {
-            if (v.toplevel.requested.maximized) {
+            if (v.shell.xdg.requested.maximized) {
                 if (v.max.maximized == 0) v.maximizeTo(MAX_VERTICAL | MAX_HORIZONTAL);
             } else v.unmaximize();
         }
-        _ = c.wlr_xdg_surface_schedule_configure(v.toplevel.base);
+        _ = c.wlr_xdg_surface_schedule_configure(v.shell.xdg.base);
     }
 
     fn onRequestFullscreen(v: *View, _: ?*anyopaque) void {
-        if (!v.toplevel.base.*.initialized) return;
-        if (v.mapped) v.setFullscreen(v.toplevel.requested.fullscreen);
-        _ = c.wlr_xdg_surface_schedule_configure(v.toplevel.base);
+        if (!v.shell.xdg.base.*.initialized) return;
+        if (v.mapped) v.setFullscreen(v.shell.xdg.requested.fullscreen);
+        _ = c.wlr_xdg_surface_schedule_configure(v.shell.xdg.base);
     }
 
     // ---- WMWindowAttributes ----
@@ -255,7 +313,7 @@ pub const View = struct {
     /// hidden buttons, the stacking level and omnipresence. The xdg app_id
     /// stands for both parts of WM_CLASS.
     fn applyAttributes(v: *View) void {
-        const app_id: ?[]const u8 = if (v.toplevel.app_id) |a| std.mem.span(a) else null;
+        const app_id: ?[]const u8 = if (v.shell.xdg.app_id) |a| std.mem.span(a) else null;
         const a = v.server.settings.windowAttributes(app_id, app_id);
         v.attributes = a;
         v.frame.setDecorations(v.decorations());
@@ -264,17 +322,20 @@ pub const View = struct {
     }
 
     /// The frame parts the window has (HAS_TITLEBAR, HAS_RESIZEBAR,
-    /// HAS_BORDER and the hidden buttons): what its attributes allow,
-    /// none when fullscreen, and no resizebar when it cannot be resized.
-    fn decorations(v: *const View) frame_mod.Decorations {
+    /// HAS_BORDER and the hidden buttons): what its attributes and an X
+    /// client's hints allow, none when fullscreen, and no resizebar when
+    /// it cannot be resized. X windows' flags already have the user's
+    /// attributes merged in (WFLAGP).
+    pub fn decorations(v: *const View) frame_mod.Decorations {
         const a = v.attributes;
+        const f = v.flags;
         const deco = !v.fullscreen;
         return .{
-            .titlebar = deco and !a.contains(.no_titlebar),
-            .resizebar = deco and !a.contains(.no_resizebar) and v.isResizable(),
-            .border = deco and !a.contains(.no_border),
-            .hide_left_button = a.contains(.no_miniaturize_button),
-            .hide_right_button = a.contains(.no_close_button),
+            .titlebar = deco and !a.contains(.no_titlebar) and !f.no_titlebar,
+            .resizebar = deco and !a.contains(.no_resizebar) and !f.no_resizebar and v.isResizable(),
+            .border = deco and !a.contains(.no_border) and !f.no_border,
+            .hide_left_button = a.contains(.no_miniaturize_button) or f.no_miniaturize_button,
+            .hide_right_button = a.contains(.no_close_button) or f.no_close_button,
         };
     }
 
@@ -291,7 +352,7 @@ pub const View = struct {
 
     /// Sizes the frame core for the client (or the shaded titlebar) and puts
     /// the client surface below the titlebar.
-    fn layoutFrame(v: *View) void {
+    pub fn layoutFrame(v: *View) void {
         const f = &v.frame;
         const h = if (v.shaded) f.top_width - 1 else f.top_width + v.client_h + f.bottom_width;
         f.configure(v.client_w, h);
@@ -318,6 +379,18 @@ pub const View = struct {
         v.frame_x = x;
         v.frame_y = y;
         c.wlr_scene_node_set_position(&v.tree.node, x, y);
+        // X clients learn their position from a ConfigureNotify.
+        if (v.shell == .xwayland) v.shell.xwayland.syncGeometry();
+    }
+
+    /// The client's position in layout coordinates: inside the border,
+    /// below the titlebar.
+    pub fn clientX(v: *const View) i32 {
+        return v.frame_x + v.bw();
+    }
+
+    pub fn clientY(v: *const View) i32 {
+        return v.frame_y + v.bw() + v.frame.top_width;
     }
 
     /// wWindowConfigure: moves the frame to (x, y) and asks the client for
@@ -334,7 +407,9 @@ pub const View = struct {
             // does; the client follows when it commits.
             v.client_w = width;
             v.client_h = height;
-            v.pending_serial = c.wlr_xdg_toplevel_set_size(v.toplevel, width, height);
+            // X clients take the size at once (moveTo sends it); there is
+            // nothing to acknowledge.
+            if (v.shell == .xdg) v.pending_serial = c.wlr_xdg_toplevel_set_size(v.shell.xdg, width, height);
             v.layoutFrame();
         }
         v.moveTo(x, y);
@@ -342,28 +417,48 @@ pub const View = struct {
 
     // ---- actions (actions.c) ----
 
+    /// Draws the frame focused, unfocused or (for a semi-focused owner)
+    /// PFOCUSED, and tells the client.
     pub fn setFocused(v: *View, focused: bool) void {
         v.focused = focused;
-        v.frame.setState(if (focused) .focused else .unfocused);
-        _ = c.wlr_xdg_toplevel_set_activated(v.toplevel, focused);
+        v.frame.setState(if (focused) .focused else if (v.semi_focused) .pfocused else .unfocused);
+        switch (v.shell) {
+            .xdg => |t| _ = c.wlr_xdg_toplevel_set_activated(t, focused),
+            .xwayland => |xv| xv.activate(focused),
+        }
     }
 
     pub fn raise(v: *View) void {
         c.wlr_scene_node_raise_to_top(&v.tree.node);
+        if (v.shell == .xwayland) v.shell.xwayland.restack(true);
     }
 
     pub fn lower(v: *View) void {
         c.wlr_scene_node_lower_to_bottom(&v.tree.node);
+        if (v.shell == .xwayland) v.shell.xwayland.restack(false);
     }
 
-    /// WM_DELETE_WINDOW.
+    /// windowCloseClick without modifiers: WM_DELETE_WINDOW, for clients
+    /// that support it.
     pub fn close(v: *View) void {
-        c.wlr_xdg_toplevel_send_close(v.toplevel);
+        switch (v.shell) {
+            .xdg => |t| c.wlr_xdg_toplevel_send_close(t),
+            .xwayland => |xv| if (!v.flags.kill_close) xv.close(),
+        }
+    }
+
+    /// windowCloseDblClick: WM_DELETE_WINDOW, or kill the client that does
+    /// not support it.
+    pub fn closeDblClick(v: *View) void {
+        if (v.flags.kill_close) v.kill() else v.close();
     }
 
     /// wClientKill: disconnects the client.
     pub fn kill(v: *View) void {
-        c.wl_client_destroy(c.wl_resource_get_client(v.toplevel.resource));
+        switch (v.shell) {
+            .xdg => |t| c.wl_client_destroy(c.wl_resource_get_client(t.resource)),
+            .xwayland => |xv| xv.kill(),
+        }
     }
 
     /// wIconifyWindow, until miniwindows exist: hides the window.
@@ -391,9 +486,11 @@ pub const View = struct {
 
     // ---- size hints and capabilities ----
 
-    /// The client's size hints: xdg-shell's minimum and maximum sizes.
+    /// The client's size hints: xdg-shell's minimum and maximum sizes, or
+    /// an X window's WM_NORMAL_HINTS.
     pub fn sizeHints(v: *const View) moveres.Hints {
-        const cur = v.toplevel.current;
+        if (v.shell == .xwayland) return v.shell.xwayland.sizeHints();
+        const cur = v.shell.xdg.current;
         var h: moveres.Hints = .{};
         if (cur.min_width > 0 or cur.min_height > 0) {
             h.min_w = @max(cur.min_width, 1);
@@ -475,7 +572,10 @@ pub const View = struct {
         v.max = w.st;
         if (w.configured) v.configure(w.frame_x, w.frame_y, w.client_w, w.client_h);
         const full = Max.horizontal | Max.vertical;
-        _ = c.wlr_xdg_toplevel_set_maximized(v.toplevel, v.max.maximized & full == full);
+        switch (v.shell) {
+            .xdg => |t| _ = c.wlr_xdg_toplevel_set_maximized(t, v.max.maximized & full == full),
+            .xwayland => |xv| c.wlr_xwayland_surface_set_maximized(xv.xs, v.max.maximized & Max.horizontal != 0, v.max.maximized & Max.vertical != 0),
+        }
     }
 
     /// handleMaximize: the maximize keys and window menu entries.
@@ -521,7 +621,10 @@ pub const View = struct {
         if (v.fullscreen == on) return;
         const s = v.server;
         v.fullscreen = on;
-        _ = c.wlr_xdg_toplevel_set_fullscreen(v.toplevel, on);
+        switch (v.shell) {
+            .xdg => |t| _ = c.wlr_xdg_toplevel_set_fullscreen(t, on),
+            .xwayland => |xv| c.wlr_xwayland_surface_set_fullscreen(xv.xs, on),
+        }
         v.configureBorders();
         if (on) {
             v.changeLevel(.fullscreen);
