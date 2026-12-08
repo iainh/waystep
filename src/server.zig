@@ -10,6 +10,7 @@ const View = view_mod.View;
 const frame_mod = @import("frame.zig");
 const placement = @import("wm/placement.zig");
 const ipc_mod = @import("ipc.zig");
+const Interact = @import("interact.zig").Interact;
 const font = @import("render/font.zig");
 const wm_theme = @import("wm/theme.zig");
 const dock = @import("dock.zig");
@@ -66,7 +67,7 @@ const dblclick_time = 250;
 
 const background_colour = [4]f32{ 0x50.0 / 255.0, 0x50.0 / 255.0, 0x75.0 / 255.0, 1 };
 
-const CursorMode = enum { passthrough, move, resize, button };
+const CursorMode = enum { passthrough, button };
 
 /// X button number for an evdev button code (0 for others).
 fn xButton(code: u32) u32 {
@@ -102,6 +103,8 @@ pub const Output = struct {
         const s = o.server;
         if (s.capture_path != null) {
             s.captureFrame(o);
+        } else if (s.interact.overlayActive()) {
+            s.interact.commitFrame(o.wlr_output, o.scene_output);
         } else {
             _ = c.wlr_scene_output_commit(o.scene_output, null);
         }
@@ -163,6 +166,7 @@ pub const Keyboard = struct {
     fn onKey(kb: *Keyboard, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_keyboard_key_event = @ptrCast(@alignCast(data));
         c.wlr_seat_set_keyboard(kb.server.seat, kb.wlr_keyboard);
+        if (kb.server.interact.keyEvent(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED, ev.time_msec)) return;
         c.wlr_seat_keyboard_notify_key(kb.server.seat, ev.time_msec, ev.keycode, ev.state);
     }
 
@@ -236,6 +240,8 @@ pub const Server = struct {
     defaults: config.Defaults = undefined,
     window_attributes: ?*PropList = null,
     tiles: ?dock.Tiles = null,
+    /// Interactive move, resize, placement and selection.
+    interact: Interact = undefined,
     /// Mapped views in focus order: the last one was focused last.
     views: std.ArrayList(*View) = .empty,
     focused: ?*View = null,
@@ -244,10 +250,6 @@ pub const Server = struct {
     cursor_mode: CursorMode = .passthrough,
     grab_view: ?*View = null,
     grab_tag: ?*frame_mod.NodeTag = null,
-    grab_x: f64 = 0,
-    grab_y: f64 = 0,
-    grab_box: c.struct_wlr_box = .{},
-    resize_edges: u32 = 0,
     /// The evdev button that ends the grab (0: any).
     grab_button: u32 = 0,
     /// Buttons whose press the window manager kept from the client, so their
@@ -342,6 +344,7 @@ pub const Server = struct {
         };
 
         try s.loadLook();
+        s.interact = try Interact.init(s);
 
         wl.connect(&backend.*.events.new_output, Server, "new_output", s, onNewOutput);
         wl.connect(&backend.*.events.new_input, Server, "new_input", s, onNewInput);
@@ -444,6 +447,7 @@ pub const Server = struct {
 
     pub fn destroy(s: *Server) void {
         c.wl_display_destroy_clients(s.display);
+        s.interact.deinit();
         s.ipc.deinit();
         if (s.capture_timer) |t| _ = c.wl_event_source_remove(t);
         inline for (.{ "new_output", "new_input", "new_xdg_toplevel", "new_xdg_popup", "new_decoration", "cursor_motion", "cursor_motion_absolute", "cursor_button", "cursor_axis", "cursor_frame", "request_cursor", "request_set_selection", "request_set_primary_selection" }) |f|
@@ -581,7 +585,7 @@ pub const Server = struct {
 
     /// The modifiers pointer bindings see: the seat keyboard's and the
     /// control socket's.
-    fn modifiers(s: *Server) u32 {
+    pub fn modifiers(s: *Server) u32 {
         var m = s.ipc_mods;
         const kb = c.wlr_seat_get_keyboard(s.seat);
         if (kb != null) m |= c.wlr_keyboard_get_modifiers(kb);
@@ -610,13 +614,8 @@ pub const Server = struct {
     }
 
     fn processMotion(s: *Server, time: u32) void {
+        if (s.interact.motion(time)) return;
         switch (s.cursor_mode) {
-            .move => {
-                const v = s.grab_view.?;
-                v.moveTo(@intFromFloat(@floor(s.cursor.x - s.grab_x)), @intFromFloat(@floor(s.cursor.y - s.grab_y)));
-                return;
-            },
-            .resize => return s.processResize(),
             .button => {
                 // buttonMouseDown: the button looks pushed while the pointer
                 // is over it.
@@ -637,51 +636,11 @@ pub const Server = struct {
         }
     }
 
-    fn processResize(s: *Server) void {
-        const v = s.grab_view.?;
-        const dx: i32 = @intFromFloat(s.cursor.x - s.grab_x);
-        const dy: i32 = @intFromFloat(s.cursor.y - s.grab_y);
-        const b = s.grab_box;
-        var x = b.x;
-        var y = b.y;
-        var w = b.width;
-        var h = b.height;
-        if (s.resize_edges & c.WLR_EDGE_LEFT != 0) {
-            w = @max(b.width - dx, 1);
-            x = b.x + b.width - w;
-        } else if (s.resize_edges & c.WLR_EDGE_RIGHT != 0) w = @max(b.width + dx, 1);
-        if (s.resize_edges & c.WLR_EDGE_TOP != 0) {
-            h = @max(b.height - dy, 1);
-            y = b.y + b.height - h;
-        } else if (s.resize_edges & c.WLR_EDGE_BOTTOM != 0) h = @max(b.height + dy, 1);
-        v.configure(x, y, w, h);
-    }
-
     fn endGrab(s: *Server) void {
         s.cursor_mode = .passthrough;
         s.grab_view = null;
         s.grab_tag = null;
         s.grab_button = 0;
-    }
-
-    pub fn beginMove(s: *Server, v: *View, button: u32) void {
-        s.cursor_mode = .move;
-        s.grab_view = v;
-        s.grab_button = button;
-        s.grab_x = s.cursor.x - @as(f64, @floatFromInt(v.frame_x));
-        s.grab_y = s.cursor.y - @as(f64, @floatFromInt(v.frame_y));
-        c.wlr_seat_pointer_clear_focus(s.seat);
-    }
-
-    pub fn beginResize(s: *Server, v: *View, edges: u32, button: u32) void {
-        s.cursor_mode = .resize;
-        s.grab_view = v;
-        s.grab_button = button;
-        s.resize_edges = edges;
-        s.grab_x = s.cursor.x;
-        s.grab_y = s.cursor.y;
-        s.grab_box = .{ .x = v.frame_x, .y = v.frame_y, .width = v.client_w, .height = v.client_h };
-        c.wlr_seat_pointer_clear_focus(s.seat);
     }
 
     // ---- clicks (event.c handleButtonPress, window.c, framewin.c) ----
@@ -715,12 +674,9 @@ pub const Server = struct {
         if (!pressed) {
             switch (s.cursor_mode) {
                 .button => if (button == s.grab_button) s.buttonRelease(xb),
-                .move, .resize => if (s.grab_button == 0 or button == s.grab_button) {
-                    s.endGrab();
-                    s.processMotion(time);
-                },
                 .passthrough => {},
             }
+            if (s.interact.buttonEvent(button, false)) s.processMotion(time);
             if (s.consumed_buttons & bit != 0) {
                 s.consumed_buttons &= ~bit;
             } else {
@@ -729,7 +685,7 @@ pub const Server = struct {
             return;
         }
 
-        if (s.cursor_mode != .passthrough) {
+        if (s.cursor_mode != .passthrough or s.interact.buttonEvent(button, true)) {
             // Presses during a grab belong to the grab.
             s.consumed_buttons |= bit;
             return;
@@ -768,7 +724,10 @@ pub const Server = struct {
                 },
             }
         } else {
-            // The root window: its menus are not ported yet.
+            // The root window: MouseLeftButtonAction = SelectWindows; its
+            // menus are not ported yet.
+            if (xb == 1 and s.defaults.enumeration("MouseLeftButtonAction", config.MouseAction) == .select_windows)
+                s.interact.beginSelect(button);
             s.saveClick(time, xb, s);
         }
         if (forward) {
@@ -784,15 +743,9 @@ pub const Server = struct {
         if (xb == 1) v.raise();
         if (mods & MOD_MASK != 0) {
             if (xb == 3) {
-                // wMouseResizeWindow picks the edges nearest the pointer.
-                const cx = s.cursor.x - @as(f64, @floatFromInt(v.frame_x));
-                const cy = s.cursor.y - @as(f64, @floatFromInt(v.frame_y));
-                var edges: u32 = 0;
-                edges |= if (cx < @as(f64, @floatFromInt(v.frame.width)) / 2) c.WLR_EDGE_LEFT else c.WLR_EDGE_RIGHT;
-                edges |= if (cy < @as(f64, @floatFromInt(v.frame.height)) / 2) c.WLR_EDGE_TOP else c.WLR_EDGE_BOTTOM;
-                s.beginResize(v, edges, button);
+                s.interact.beginResize(v, button, false, mods & ShiftMask != 0);
             } else if (xb == 1 or xb == 2) {
-                s.beginMove(v, button);
+                s.interact.beginMove(v, button);
             }
         }
     }
@@ -806,24 +759,26 @@ pub const Server = struct {
             if (xb == 1) {
                 if (mods & MOD_MASK != 0) v.lower() else v.raise();
             }
-            // Shift without Ctrl selects the window (not ported yet).
-            if (mods & ShiftMask != 0 and mods & ControlMask == 0) return;
-            s.beginMove(v, button);
+            if (mods & ShiftMask != 0 and mods & ControlMask == 0) return s.interact.toggleSelect(v);
+            s.interact.beginMove(v, button);
         }
         // Button3 opens the window menu, which is not ported yet.
     }
 
     /// titlebarDblClick (window.c) with DoubleClickFullscreen = NO.
     fn titlebarDblClick(s: *Server, v: *View, xb: u32, mods: u32) void {
-        _ = s;
-        if (xb != 1) return; // Button2 selects; Button3 with Mod hides others.
+        if (xb == 2) return s.interact.toggleSelect(v);
+        if (xb != 1) return; // Button3 with Mod hides others.
         if (mods == 0) {
             if (v.shaded) v.unshade() else v.shade();
         }
         var dir: u32 = 0;
         if (mods & ControlMask != 0) dir |= view_mod.MAX_VERTICAL;
-        if (mods & ShiftMask != 0) dir |= view_mod.MAX_HORIZONTAL;
-        if (dir != 0) v.toggleMaximize(dir);
+        if (mods & ShiftMask != 0) {
+            dir |= view_mod.MAX_HORIZONTAL;
+            if (mods & ControlMask == 0) s.interact.toggleSelect(v);
+        }
+        if (dir != 0 and v.isResizable()) v.toggleMaximize(dir);
     }
 
     /// buttonMouseDown (framewin.c): the button draws pushed while it is
@@ -865,14 +820,8 @@ pub const Server = struct {
     fn resizebarMouseDown(s: *Server, v: *View, xb: u32, mods: u32, button: u32) void {
         if (mods & ControlMask == 0) s.focusView(v);
         if (xb == 1) v.raise();
-        if (mods & MOD_MASK != 0) return s.beginMove(v, button);
-        const core_x: i32 = @as(i32, @intFromFloat(@floor(s.cursor.x))) - v.frame_x - s.style.borderWidth();
-        const edges: u32 = switch (v.frame.resizebarSection(core_x)) {
-            -1 => c.WLR_EDGE_BOTTOM | c.WLR_EDGE_LEFT,
-            1 => c.WLR_EDGE_BOTTOM | c.WLR_EDGE_RIGHT,
-            else => c.WLR_EDGE_BOTTOM,
-        };
-        s.beginResize(v, edges, button);
+        if (mods & MOD_MASK != 0) return s.interact.beginMove(v, button);
+        s.interact.beginResize(v, button, true, mods & ShiftMask != 0);
     }
 
     // ---- views and focus ----
@@ -969,6 +918,7 @@ pub const Server = struct {
 
     fn forgetView(s: *Server, v: *View) void {
         if (s.grab_view == v) s.endGrab();
+        s.interact.viewGone(v);
         // The view's frame parts may be the last clicked window.
         if (s.last_click_window) |w| {
             const addr = @intFromPtr(w);
@@ -990,6 +940,7 @@ pub const Server = struct {
 
     pub fn viewHidden(s: *Server, v: *View) void {
         if (s.grab_view == v) s.endGrab();
+        s.interact.viewGone(v);
         if (s.focused == v) {
             v.setFocused(false);
             s.focusNext();
@@ -1029,11 +980,14 @@ pub const Server = struct {
         var state: c.struct_wlr_output_state = undefined;
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
+        // Render everything: earlier buffers may hold outlines.
+        c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
         if (!c.wlr_scene_output_build_state(o.scene_output, &state, null) or state.buffer == null) {
             // Nothing rendered yet: try the next frame.
             c.wlr_output_schedule_frame(o.wlr_output);
             return;
         }
+        s.interact.renderOverlay(state.buffer, o.scene_output.x, o.scene_output.y);
         var ok = false;
         var ptr: ?*anyopaque = null;
         var format: u32 = 0;
@@ -1104,6 +1058,8 @@ pub const Server = struct {
             const path = it.next() orelse return "error: usage: capture FILE";
             s.requestCapture(path, client) catch return "error: capture failed";
             return null;
+        } else if (std.mem.eql(u8, cmd, "wm")) {
+            return s.interact.runCommand(&it);
         } else if (std.mem.eql(u8, cmd, "quit")) {
             c.wl_display_terminate(s.display);
             return "ok";

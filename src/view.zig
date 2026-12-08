@@ -8,14 +8,20 @@ const Server = @import("server.zig").Server;
 const frame_mod = @import("frame.zig");
 const Frame = frame_mod.Frame;
 const placement = @import("wm/placement.zig");
+const maximize_mod = @import("wm/maximize.zig");
+const moveres = @import("wm/moveres.zig");
+const Level = @import("server.zig").Level;
 
-pub const MAX_HORIZONTAL = 1 << 0;
-pub const MAX_VERTICAL = 1 << 1;
-pub const MAX_LEFTHALF = 1 << 2;
-pub const MAX_RIGHTHALF = 1 << 3;
-pub const MAX_TOPHALF = 1 << 4;
-pub const MAX_BOTTOMHALF = 1 << 5;
-const MAX_DIRECTIONS = MAX_HORIZONTAL | MAX_VERTICAL | MAX_LEFTHALF | MAX_RIGHTHALF | MAX_TOPHALF | MAX_BOTTOMHALF;
+const Max = maximize_mod.Max;
+pub const MAX_HORIZONTAL = Max.horizontal;
+pub const MAX_VERTICAL = Max.vertical;
+pub const MAX_LEFTHALF = Max.lefthalf;
+pub const MAX_RIGHTHALF = Max.righthalf;
+pub const MAX_TOPHALF = Max.tophalf;
+pub const MAX_BOTTOMHALF = Max.bottomhalf;
+pub const MAX_MAXIMUS = Max.maximus;
+pub const MAX_CENTRAL = Max.central;
+pub const MAX_KEYBOARD = Max.keyboard;
 
 /// MIN_WINDOW_SIZE in wconfig.h.
 const MIN_WINDOW_SIZE = 5;
@@ -44,8 +50,18 @@ pub const View = struct {
     shaded: bool = false,
     /// Placeholder for miniaturize until icons exist: the window is hidden.
     hidden: bool = false,
-    maximized: u32 = 0,
-    old_geometry: struct { x: i32 = 0, y: i32 = 0, width: i32 = 0, height: i32 = 0 } = .{},
+    /// flags.maximized, old_geometry and the rest of the maximize state.
+    max: maximize_mod.State = .{},
+    fullscreen: bool = false,
+    /// bfs_geometry: the frame position and client size before fullscreen.
+    bfs: moveres.Rect = .{},
+    /// The stacking level (ChangeStackingLevel).
+    level: Level = .normal,
+    /// flags.selected.
+    selected: bool = false,
+    /// The serial of the last size asked for; commits before the client
+    /// acknowledges it still have the old size.
+    pending_serial: ?u32 = null,
 
     map: c.struct_wl_listener = .{},
     unmap: c.struct_wl_listener = .{},
@@ -95,7 +111,7 @@ pub const View = struct {
     }
 
     fn bw(v: *const View) i32 {
-        return v.server.style.borderWidth();
+        return v.frame.borderWidth();
     }
 
     // ---- xdg-decoration: always server side ----
@@ -138,6 +154,13 @@ pub const View = struct {
             return;
         }
         if (!v.mapped) return;
+        if (v.pending_serial) |ps| {
+            if (@as(i32, @bitCast(base.*.current.configure_serial -% ps)) < 0) {
+                v.positionSurface();
+                return;
+            }
+            v.pending_serial = null;
+        }
         const geo = v.geometry();
         if (geo.width != v.client_w or geo.height != v.client_h) {
             // The client resized itself, or acknowledged a size we asked for.
@@ -154,14 +177,21 @@ pub const View = struct {
         v.client_w = geo.width;
         v.client_h = geo.height;
         v.frame.setTitle(v.toplevel.title);
+        v.mapped = true;
+        v.layoutFrame();
         if (!v.placed) {
+            v.placed = true;
+            // Manual placement shows the window once the user placed it.
+            if (v.server.interact.beginPlace(v)) return;
             const pt = v.server.placeWindow(v, v.client_w, v.client_h);
             v.frame_x = pt.x;
             v.frame_y = pt.y;
-            v.placed = true;
         }
-        v.mapped = true;
-        v.layoutFrame();
+        v.show();
+    }
+
+    /// Shows a mapped window at its frame position.
+    pub fn show(v: *View) void {
         c.wlr_scene_node_set_position(&v.tree.node, v.frame_x, v.frame_y);
         c.wlr_scene_node_set_enabled(&v.tree.node, true);
         v.server.viewMapped(v);
@@ -187,26 +217,29 @@ pub const View = struct {
     }
 
     fn onRequestMove(v: *View, _: ?*anyopaque) void {
-        // The grab ends on any button release.
-        v.server.beginMove(v, 0);
+        if (v.mapped) v.server.interact.clientMove(v);
     }
 
     fn onRequestResize(v: *View, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_xdg_toplevel_resize_event = @ptrCast(@alignCast(data));
-        v.server.beginResize(v, ev.edges, 0);
+        if (v.mapped) v.server.interact.clientResize(v, ev.edges);
     }
 
     fn onRequestMaximize(v: *View, _: ?*anyopaque) void {
         if (!v.toplevel.base.*.initialized) return;
         // Like _NET_WM_STATE maximize requests: both directions.
-        if (v.toplevel.requested.maximized) {
-            if (v.maximized == 0) v.maximize(MAX_VERTICAL | MAX_HORIZONTAL);
-        } else v.unmaximize();
+        if (v.mapped and v.isResizable()) {
+            if (v.toplevel.requested.maximized) {
+                if (v.max.maximized == 0) v.maximizeTo(MAX_VERTICAL | MAX_HORIZONTAL);
+            } else v.unmaximize();
+        }
         _ = c.wlr_xdg_surface_schedule_configure(v.toplevel.base);
     }
 
     fn onRequestFullscreen(v: *View, _: ?*anyopaque) void {
-        if (v.toplevel.base.*.initialized) _ = c.wlr_xdg_surface_schedule_configure(v.toplevel.base);
+        if (!v.toplevel.base.*.initialized) return;
+        if (v.mapped) v.setFullscreen(v.toplevel.requested.fullscreen);
+        _ = c.wlr_xdg_surface_schedule_configure(v.toplevel.base);
     }
 
     // ---- geometry ----
@@ -251,10 +284,13 @@ pub const View = struct {
         if (resize) {
             if (width < MIN_WINDOW_SIZE) width = MIN_WINDOW_SIZE;
             if (height < MIN_WINDOW_SIZE) height = MIN_WINDOW_SIZE;
-            if (v.shaded) {
-                v.old_geometry.height = height;
-            }
-            _ = c.wlr_xdg_toplevel_set_size(v.toplevel, width, height);
+            if (v.shaded) v.max.old_geometry.height = height;
+            // The frame takes the new size now, as wFrameWindowConfigure
+            // does; the client follows when it commits.
+            v.client_w = width;
+            v.client_h = height;
+            v.pending_serial = c.wlr_xdg_toplevel_set_size(v.toplevel, width, height);
+            v.layoutFrame();
         }
         v.moveTo(x, y);
     }
@@ -308,89 +344,170 @@ pub const View = struct {
         if (v.focused) v.server.focusView(v);
     }
 
-    fn saveOldGeometry(v: *View) void {
-        v.old_geometry = .{ .x = v.frame_x, .y = v.frame_y, .width = v.client_w, .height = v.client_h };
+    // ---- size hints and capabilities ----
+
+    /// The client's size hints: xdg-shell's minimum and maximum sizes.
+    pub fn sizeHints(v: *const View) moveres.Hints {
+        const cur = v.toplevel.current;
+        var h: moveres.Hints = .{};
+        if (cur.min_width > 0 or cur.min_height > 0) {
+            h.min_w = @max(cur.min_width, 1);
+            h.min_h = @max(cur.min_height, 1);
+        }
+        if (cur.max_width > 0) h.max_w = cur.max_width;
+        if (cur.max_height > 0) h.max_h = cur.max_height;
+        return h;
     }
 
-    /// wMaximizeWindow for the direction flags this port supports
-    /// (horizontal, vertical and the halves).
-    pub fn maximize(v: *View, directions_: u32) void {
-        const area = v.server.usableArea();
-        const adj: i32 = 2 * v.bw();
-        if (v.maximized == 0) v.saveOldGeometry();
-        const directions = directions_ & MAX_DIRECTIONS;
-        const half_w = @divTrunc(area.x2 - area.x1, 2);
-        const half_h = @divTrunc(area.y2 - area.y1, 2);
+    /// IS_RESIZABLE: a client whose minimum and maximum sizes are equal
+    /// cannot be resized (and has no resizebar).
+    pub fn isResizable(v: *const View) bool {
+        if (v.fullscreen) return false;
+        const h = v.sizeHints();
+        return !(h.max_w > 0 and h.max_h > 0 and h.min_w == h.max_w and h.min_h == h.max_h);
+    }
 
-        if (v.shaded) v.unshade();
+    /// IS_MOVABLE.
+    pub fn isMovable(v: *const View) bool {
+        return !v.max.no_movable and !v.fullscreen;
+    }
 
-        const og = v.old_geometry;
-        var new_w: i32 = 0;
-        var new_h: i32 = 0;
-        var new_x: i32 = 0;
-        var new_y: i32 = 0;
-        // Core height, as wMaximizeWindow reads frame->core->height.
-        const core_h = v.frame.top_width + v.client_h + v.frame.bottom_width;
-        if (directions & (MAX_HORIZONTAL | MAX_LEFTHALF | MAX_RIGHTHALF) == 0) {
-            new_w = if (og.width != 0) og.width else v.frame.width;
-            new_x = if (og.x != 0) og.x else v.frame_x;
-        }
-        if (directions & (MAX_VERTICAL | MAX_TOPHALF | MAX_BOTTOMHALF) == 0) {
-            new_h = if (og.height != 0) og.height else core_h;
-            new_y = if (og.y != 0) og.y else v.frame_y;
-        }
-        if (directions & MAX_LEFTHALF != 0) {
-            new_w = half_w - adj;
-            new_x = area.x1;
-        } else if (directions & MAX_RIGHTHALF != 0) {
-            new_w = half_w - adj;
-            new_x = area.x1 + half_w;
-        }
-        if (directions & MAX_TOPHALF != 0) {
-            new_h = half_h - adj;
-            new_y = area.y1;
-        } else if (directions & MAX_BOTTOMHALF != 0) {
-            new_h = half_h - adj;
-            new_y = area.y1 + half_h;
-        }
-        if (directions & MAX_HORIZONTAL != 0) {
-            new_w = area.x2 - area.x1 - adj;
-            new_x = area.x1;
-        }
-        if (directions & MAX_VERTICAL != 0) {
-            new_h = area.y2 - area.y1 - adj;
-            new_y = area.y1;
-        }
-        if (directions != MAX_HORIZONTAL)
-            new_h -= v.frame.top_width + v.frame.bottom_width;
+    /// The frame core height when unshaded.
+    pub fn coreHeight(v: *const View) i32 {
+        return v.frame.top_width + v.client_h + v.frame.bottom_width;
+    }
 
-        v.maximized = directions;
-        // wWindowCropSize without size hints.
-        new_w = @min(new_w, area.x2 - area.x1);
-        new_h = @min(new_h, area.y2 - area.y1);
-        _ = c.wlr_xdg_toplevel_set_maximized(v.toplevel, directions & (MAX_HORIZONTAL | MAX_VERTICAL) == MAX_HORIZONTAL | MAX_VERTICAL);
-        v.configure(new_x, new_y, new_w, new_h);
+    // ---- maximization (actions.c, through wm/maximize.zig) ----
+
+    fn maxWin(v: *const View) maximize_mod.Win {
+        return .{
+            .frame_x = v.frame_x,
+            .frame_y = v.frame_y,
+            .client_w = v.client_w,
+            .client_h = v.client_h,
+            .top_width = v.frame.top_width,
+            .bottom_width = v.frame.bottom_width,
+            .has_titlebar = v.frame.top_width > 0,
+            .has_resizebar = v.frame.bottom_width > 0,
+            .has_border = !v.frame.no_border,
+            .resizable = v.isResizable(),
+            .shaded = v.shaded,
+            .hints = v.sizeHints(),
+            .st = v.max,
+        };
+    }
+
+    /// Windows Maximus stops at: the visible ones focused before this one.
+    fn maximusOthers(v: *const View, buf: []moveres.Rect) []moveres.Rect {
+        const views = v.server.views.items;
+        const idx = std.mem.indexOfScalar(*View, views, @constCast(v)) orelse views.len;
+        var n: usize = 0;
+        var i = idx;
+        while (i > 0 and n < buf.len) {
+            i -= 1;
+            const o = views[i];
+            if (!o.mapped or o.hidden) continue;
+            buf[n] = .{ .x = o.frame_x, .y = o.frame_y, .w = o.frame.width, .h = o.frame.height };
+            n += 1;
+        }
+        return buf[0..n];
+    }
+
+    const MaxOp = enum { handle, toggle, maximize, unmaximize };
+
+    fn runMaximize(v: *View, op: MaxOp, dirs: u32) void {
+        var w = v.maxWin();
+        const env = v.server.interact.maxEnv();
+        var buf: [64]moveres.Rect = undefined;
+        const others = v.maximusOthers(&buf);
+        switch (op) {
+            .handle => maximize_mod.handle(&w, env, others, dirs),
+            .toggle => maximize_mod.toggle(&w, env, others, dirs),
+            .maximize => maximize_mod.maximize(&w, env, others, dirs),
+            .unmaximize => maximize_mod.unmaximize(&w, env),
+        }
+        if (v.shaded and !w.shaded) v.unshade();
+        v.max = w.st;
+        if (w.configured) v.configure(w.frame_x, w.frame_y, w.client_w, w.client_h);
+        const full = Max.horizontal | Max.vertical;
+        _ = c.wlr_xdg_toplevel_set_maximized(v.toplevel, v.max.maximized & full == full);
+    }
+
+    /// handleMaximize: the maximize keys and window menu entries.
+    pub fn handleMaximize(v: *View, dirs: u32) void {
+        v.runMaximize(.handle, dirs);
+    }
+
+    /// The titlebar double-click toggle: `dir ^ maximized`.
+    pub fn toggleMaximize(v: *View, dir: u32) void {
+        v.runMaximize(.toggle, dir);
+    }
+
+    /// wMaximizeWindow.
+    pub fn maximizeTo(v: *View, dirs: u32) void {
+        v.runMaximize(.maximize, dirs);
     }
 
     /// wUnmaximizeWindow.
     pub fn unmaximize(v: *View) void {
-        if (v.maximized == 0) return;
-        if (v.shaded) v.unshade();
-        const og = v.old_geometry;
-        const x = if (og.x != 0 or og.width != 0) og.x else v.frame_x;
-        const y = if (og.y != 0 or og.height != 0) og.y else v.frame_y;
-        const w = if (og.width != 0) og.width else v.client_w;
-        const h = if (og.height != 0) og.height else v.client_h;
-        v.maximized = 0;
-        _ = c.wlr_xdg_toplevel_set_maximized(v.toplevel, false);
-        v.configure(x, y, w, h);
+        v.runMaximize(.unmaximize, 0);
     }
 
-    /// The titlebar double-click and maximize-key toggle:
-    /// `ndir = dir ^ maximized`, then maximize or unmaximize.
-    pub fn toggleMaximize(v: *View, dir: u32) void {
-        const ndir = dir ^ v.maximized;
-        if (ndir != 0) v.maximize(ndir) else v.unmaximize();
+    /// update_saved_geometry, after a move.
+    pub fn updateSavedGeometry(v: *View) void {
+        var w = v.maxWin();
+        maximize_mod.updateSavedGeometry(&w);
+        v.max = w.st;
+    }
+
+    // ---- fullscreen, stacking and selection ----
+
+    /// wWindowConfigureBorders: fullscreen windows have no titlebar,
+    /// resizebar or border. The client keeps its place on the screen.
+    fn configureBorders(v: *View) void {
+        const oldh = v.frame.top_width;
+        const deco = !v.fullscreen;
+        v.frame.setDecorations(deco, deco and v.isResizable(), deco);
+        v.layoutFrame();
+        v.moveTo(v.frame_x, v.frame_y + oldh - v.frame.top_width);
+    }
+
+    /// wFullscreenWindow and wUnfullscreenWindow.
+    pub fn setFullscreen(v: *View, on: bool) void {
+        if (v.fullscreen == on) return;
+        const s = v.server;
+        v.fullscreen = on;
+        _ = c.wlr_xdg_toplevel_set_fullscreen(v.toplevel, on);
+        v.configureBorders();
+        if (on) {
+            v.changeLevel(.fullscreen);
+            v.bfs = .{ .x = v.frame_x, .y = v.frame_y, .w = v.client_w, .h = v.coreHeight() };
+            const head = s.interact.headRect();
+            v.configure(head.x, head.y, head.w, head.h);
+            s.interact.bfs_focused = s.focused;
+            s.focusView(v);
+        } else {
+            if (v.level == .fullscreen) v.changeLevel(.normal);
+            v.configure(v.bfs.x, v.bfs.y, v.bfs.w, v.bfs.h);
+            v.configureBorders();
+            if (s.interact.bfs_focused) |f| {
+                s.interact.bfs_focused = null;
+                if (f.mapped and !f.hidden) s.focusView(f);
+            }
+        }
+    }
+
+    /// ChangeStackingLevel.
+    pub fn changeLevel(v: *View, l: Level) void {
+        v.level = l;
+        c.wlr_scene_node_reparent(&v.tree.node, v.server.level(l));
+        v.raise();
+    }
+
+    /// wSelectWindow's flag and border.
+    pub fn setSelected(v: *View, on: bool) void {
+        v.selected = on;
+        v.frame.setSelected(on);
     }
 
     /// The window as other windows' placement sees it.

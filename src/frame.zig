@@ -78,6 +78,10 @@ pub const Frame = struct {
     title: ?[:0]u8 = null,
     /// Where the titlebar is in the core (updateTitlebar).
     title_rect: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+    /// wSelectWindow: the border is drawn in FrameSelectedBorderColor.
+    selected: bool = false,
+    /// Fullscreen windows have no border (HAS_BORDER).
+    no_border: bool = false,
 
     pub fn init(f: *Frame, parent: *c.struct_wlr_scene_tree, style: *const Style) !void {
         const tree: *c.struct_wlr_scene_tree = c.wlr_scene_tree_create(parent) orelse return error.OutOfMemory;
@@ -117,6 +121,31 @@ pub const Frame = struct {
         if (f.width > 0) f.paintTitlebar();
     }
 
+    /// The border width this frame has.
+    pub fn borderWidth(f: *const Frame) i32 {
+        return if (f.no_border) 0 else f.style.borderWidth();
+    }
+
+    /// wFrameWindowUpdateBorders for the parts fullscreen turns off:
+    /// shows or hides the titlebar, resizebar and border. The caller lays
+    /// the frame out again.
+    pub fn setDecorations(f: *Frame, titlebar: bool, resizebar: bool, border: bool) void {
+        f.top_width = if (titlebar) f.style.titleHeight() else 0;
+        f.bottom_width = if (resizebar) RESIZEBAR_HEIGHT else 0;
+        f.no_border = !border;
+        c.wlr_scene_node_set_enabled(&f.titlebar.node, titlebar);
+        c.wlr_scene_node_set_enabled(&f.left_button.node, titlebar);
+        c.wlr_scene_node_set_enabled(&f.right_button.node, titlebar);
+        c.wlr_scene_node_set_enabled(&f.resizebar.node, resizebar);
+        c.wlr_scene_node_set_enabled(&f.border.node, border);
+    }
+
+    pub fn setSelected(f: *Frame, selected: bool) void {
+        if (f.selected == selected) return;
+        f.selected = selected;
+        f.paintBorder();
+    }
+
     fn bsize(f: *const Frame) i32 {
         return f.top_width;
     }
@@ -139,7 +168,7 @@ pub const Frame = struct {
     pub fn configure(f: *Frame, width: i32, height: i32) void {
         f.width = width;
         f.height = height;
-        const bw = f.style.borderWidth();
+        const bw = f.borderWidth();
         c.wlr_scene_rect_set_size(f.border, width + 2 * bw, height + 2 * bw);
 
         // Buttons that do not fit are unmapped (k = 4 for the left button
@@ -202,7 +231,7 @@ pub const Frame = struct {
 
     fn paintBorder(f: *Frame) void {
         const t = f.style.theme;
-        const col = if (f.state == .focused) t.frame_focused_border_color else t.frame_border_color;
+        const col = if (f.selected) t.frame_selected_border_color else if (f.state == .focused) t.frame_focused_border_color else t.frame_border_color;
         const rgba = [4]f32{
             @as(f32, @floatFromInt(col.red >> 8)) / 255.0,
             @as(f32, @floatFromInt(col.green >> 8)) / 255.0,
@@ -220,7 +249,7 @@ pub const Frame = struct {
     /// core. Takes over the caller's reference to `pb`.
     fn show(f: *Frame, sb: *c.struct_wlr_scene_buffer, pb: *PixelBuffer, r: Rect) void {
         defer pb.drop();
-        const bw = f.style.borderWidth();
+        const bw = f.borderWidth();
         const x0 = @max(r.x, 0);
         const y0 = @max(r.y, 0);
         const x1 = @min(r.x + r.w, f.width);
