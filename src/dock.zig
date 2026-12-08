@@ -2,7 +2,8 @@
 //! startup: the icon tile (IconBack), wClipMakeTile's clip tile, the
 //! Logo.WMDock and Logo.WMClip icons from WMWindowAttributes combined in
 //! (icon_update_pixmap), and wClipIconPaint's workspace name, number and
-//! arrows. They do not react to clicks yet.
+//! arrows. The Clip repaints for the current workspace through
+//! Tiles.paintClip; the tiles do not react to clicks otherwise yet.
 
 const std = @import("std");
 const c = @import("c");
@@ -141,6 +142,11 @@ fn composeIcon(tile: *const raster.Image, image: ?*const raster.Image) !*raster.
 pub const Tiles = struct {
     dock: ?*c.struct_wlr_scene_buffer = null,
     clip: ?*c.struct_wlr_scene_buffer = null,
+    /// The Clip's tile with its logo (what wIconPaint draws), kept for
+    /// repainting.
+    clip_base: ?*raster.Image = null,
+    theme: *const wm_theme.Theme = undefined,
+    clip_font: *font.WMFont = undefined,
 
     pub fn deinit(t: *Tiles) void {
         if (t.dock) |d| c.wlr_scene_node_destroy(&d.node);
@@ -154,7 +160,7 @@ pub const Tiles = struct {
         const size = theme.icon_size;
         const icon_tile = try theme.renderIconTile();
         defer icon_tile.release();
-        var t: Tiles = .{};
+        var t: Tiles = .{ .theme = theme, .clip_font = clip_font };
 
         // The Dock: Logo.WMDock on the icon tile.
         {
@@ -175,51 +181,135 @@ pub const Tiles = struct {
             defer clip_tile.release();
             const icon = loadIcon(src, "Logo", "WMClip", size);
             defer if (icon) |i| i.release();
-            const img = try composeIcon(clip_tile, icon);
-            defer img.release();
+            t.clip_base = try composeIcon(clip_tile, icon);
+            errdefer t.clip_base.?.release();
             const pb = try PixelBuffer.create(size, size);
             defer pb.drop();
-            raster.toCanvas(img, pb.pixels, size, size, 0, 0);
-            paintClip(pb.canvas(), theme, clip_font);
             t.clip = c.wlr_scene_buffer_create(tree, &pb.base);
             if (t.clip) |cl| c.wlr_scene_node_set_position(&cl.node, x, y);
+            t.paintClip(.{});
         }
         return t;
     }
+
+    pub fn deinit(t: *Tiles) void {
+        if (t.clip_base) |b| b.release();
+        t.clip_base = null;
+    }
+
+    /// wClipIconPaint: the Clip's tile, then the workspace's name and
+    /// number and the arrows as `state` says.
+    pub fn paintClip(t: *Tiles, state: ClipState) void {
+        const node = t.clip orelse return;
+        const base = t.clip_base orelse return;
+        const size = t.theme.icon_size;
+        const pb = PixelBuffer.create(size, size) catch return;
+        defer pb.drop();
+        raster.toCanvas(base, pb.pixels, size, size, 0, 0);
+        paintClipText(pb.canvas(), t.theme, t.clip_font, state);
+        c.wlr_scene_buffer_set_buffer(node, &pb.base);
+    }
+
+    /// The Clip as the X server shows it before wmaker repaints it after
+    /// an Expose: the tile and logo alone.
+    pub fn paintClipBare(t: *Tiles) void {
+        const node = t.clip orelse return;
+        const base = t.clip_base orelse return;
+        const size = t.theme.icon_size;
+        const pb = PixelBuffer.create(size, size) catch return;
+        defer pb.drop();
+        raster.toCanvas(base, pb.pixels, size, size, 0, 0);
+        c.wlr_scene_buffer_set_buffer(node, &pb.base);
+    }
 };
 
-/// wClipIconPaint for the first workspace, with the Clip not collapsed and
-/// no button pushed.
-fn paintClip(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *font.WMFont) void {
+/// What wClipIconPaint shows for the current workspace.
+pub const ClipState = struct {
+    /// 0-based.
+    workspace: u32 = 0,
+    name: []const u8 = "Workspace 1",
+    collapsed: bool = false,
+    /// lclip_button_pushed and rclip_button_pushed.
+    left_pushed: bool = false,
+    right_pushed: bool = false,
+};
+
+/// wClipIconPaint after wIconPaint: the workspace name and number, then
+/// paintClipButtons.
+fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *font.WMFont, state: ClipState) void {
     const icon_size = 64; // ICON_SIZE
-    const col16 = theme.clip_title_color;
+    const col16 = if (state.collapsed) theme.cclip_title_color else theme.clip_title_color;
     const color: font.Color = .{ .red = col16.red, .green = col16.green, .blue = col16.blue };
-    // The name of a workspace made at startup; WMState renames it later
-    // without repainting the Clip.
-    const ws_name = "Workspace 1";
-    const ws_number = "1";
+    var nbuf: [16]u8 = undefined;
+    const ws_number = std.fmt.bufPrint(&nbuf, "{d}", .{state.workspace + 1}) catch "?";
     const fh: i32 = @intCast(clip_font.height);
 
     // ShowClipTitle = YES.
     const ty = icon_size - fh - 3;
-    clip_font.drawString(cv, color, clip_button_size * icon_size / 64, ty, ws_name) catch {};
+    clip_font.drawString(cv, color, clip_button_size * icon_size / 64, ty, state.name) catch {};
     const nw = clip_font.widthOfString(ws_number) catch 0;
     clip_font.drawString(cv, color, @divTrunc(icon_size / 2 - nw, 2), 2, ws_number) catch {};
 
-    // paintClipButtons: two arrows, each a filled triangle and its outline.
-    const ink = raster.Color.rgb(@intCast(col16.red >> 8), @intCast(col16.green >> 8), @intCast(col16.blue >> 8));
+    // paintClipButtons: the white triangle of a pushed arrow, then each
+    // arrow, a filled triangle and its outline, in the normal Clip title
+    // colour (black, draw_gc's colour after a white fill, when pushed).
+    const normal = theme.clip_title_color;
+    const ink = raster.Color.rgb(@intCast(normal.red >> 8), @intCast(normal.green >> 8), @intCast(normal.blue >> 8));
+    const black = raster.Color.rgb(0, 0, 0);
+    const white = raster.Color.rgb(255, 255, 255);
     const pt = clip_button_size * icon_size / 64;
+    const tp = icon_size - pt;
     const as = pt - 15;
+    if (state.right_pushed) {
+        fillTriangle(cv, .{ .{ tp + 1, 1 }, .{ icon_size - 2, 1 }, .{ icon_size - 2, pt - 1 } }, white);
+    } else if (state.left_pushed) {
+        fillTriangle(cv, .{ .{ 1, tp }, .{ pt, icon_size - 2 }, .{ 1, icon_size - 2 } }, white);
+    }
+    // gc and draw_gc are the same GC: after a pushed fill both arrows are
+    // drawn black.
+    const arrow = if (state.right_pushed or state.left_pushed) black else ink;
     // Top right: (64-5-as, 5), (58, 5), (58, 4+as).
     var yy: i32 = 5;
     while (yy <= 4 + as) : (yy += 1) {
         const x0 = icon_size - 5 - as + (yy - 5);
-        fill(cv, x0, yy, icon_size - 6 - x0 + 1, 1, ink);
+        fill(cv, x0, yy, icon_size - 6 - x0 + 1, 1, arrow);
     }
     // Bottom left: (5, 64-5-as), (5, 58), (4+as, 58).
     yy = icon_size - 5 - as;
     while (yy <= icon_size - 6) : (yy += 1) {
         const x1 = 5 + (yy - (icon_size - 5 - as));
-        fill(cv, 5, yy, x1 - 5 + 1, 1, ink);
+        fill(cv, 5, yy, x1 - 5 + 1, 1, arrow);
+    }
+}
+
+/// XFillPolygon of a triangle: the pixels whose centres are inside, with
+/// left and top edges included and right and bottom edges left out.
+fn fillTriangle(cv: font.Canvas, p: [3][2]i32, col: raster.Color) void {
+    var ymin = p[0][1];
+    var ymax = p[0][1];
+    for (p) |q| {
+        ymin = @min(ymin, q[1]);
+        ymax = @max(ymax, q[1]);
+    }
+    var y = ymin;
+    while (y < ymax) : (y += 1) {
+        const cy = @as(f64, @floatFromInt(y)) + 0.5;
+        var xl: f64 = std.math.inf(f64);
+        var xr: f64 = -std.math.inf(f64);
+        for (0..3) |i| {
+            const a = p[i];
+            const b = p[(i + 1) % 3];
+            const y0: f64 = @floatFromInt(@min(a[1], b[1]));
+            const y1: f64 = @floatFromInt(@max(a[1], b[1]));
+            if (a[1] == b[1] or cy < y0 or cy >= y1) continue;
+            const t = (cy - @as(f64, @floatFromInt(a[1]))) / @as(f64, @floatFromInt(b[1] - a[1]));
+            const x = @as(f64, @floatFromInt(a[0])) + t * @as(f64, @floatFromInt(b[0] - a[0]));
+            xl = @min(xl, x);
+            xr = @max(xr, x);
+        }
+        if (xl > xr) continue;
+        const x0: i32 = @intFromFloat(@ceil(xl - 0.5));
+        const x1: i32 = @intFromFloat(@ceil(xr - 0.5));
+        fill(cv, x0, y, x1 - x0, 1, col);
     }
 }

@@ -436,6 +436,7 @@ pub const Server = struct {
         s.vkbd_handler.deinit();
         c.wlr_keyboard_finish(&s.vkbd);
         c.wlr_scene_node_destroy(&s.scene.tree.node);
+        if (s.tiles) |*t| t.deinit();
         s.fonts.deinit();
         s.theme.deinit();
         s.settings.destroy();
