@@ -6,3 +6,4 @@
 /*-protocol.c
 /*-client-protocol.h
 /nograb.so
+/wlproto
