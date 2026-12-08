@@ -7,4 +7,6 @@ test {
     _ = @import("wm/placement.zig");
     _ = @import("config/proplist.zig");
     _ = @import("config/gnustep_paths.zig");
+    _ = @import("config/defaults.zig");
+    _ = @import("config/defaults/window_attributes.zig");
 }
