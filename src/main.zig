@@ -59,7 +59,7 @@ pub fn main(init: std.process.Init) u8 {
     opts.startup_cmds = cmds.items;
 
     c.ws_log_init(if (debug) c.WLR_DEBUG else c.WLR_INFO);
-    c.ws_ignore_sigchld();
+    c.ws_reap_children();
     const server = Server.create(opts) catch |err| {
         std.debug.print("waystep: cannot start: {s}\n", .{@errorName(err)});
         return 1;

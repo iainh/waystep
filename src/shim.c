@@ -1,7 +1,9 @@
 #include "shim.h"
 
+#include <errno.h>
 #include <png.h>
 #include <signal.h>
+#include <sys/wait.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,9 +45,22 @@ int ws_write_png_xrgb(const char *path, const uint32_t *pixels, int width, int h
 	return ok ? 0 : -1;
 }
 
-void ws_ignore_sigchld(void)
+static void reap_children(int sig)
 {
-	signal(SIGCHLD, SIG_IGN);
+	(void)sig;
+	int saved = errno;
+	while (waitpid(-1, NULL, WNOHANG) > 0)
+		;
+	errno = saved;
+}
+
+void ws_reap_children(void)
+{
+	/* Not SIG_IGN: children inherit that across exec, and Xwayland then
+	 * cannot wait for xkbcomp. */
+	struct sigaction sa = { .sa_handler = reap_children, .sa_flags = SA_RESTART | SA_NOCLDSTOP };
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGCHLD, &sa, NULL);
 }
 
 int ws_spawn(const char *cmd)
