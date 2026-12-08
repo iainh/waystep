@@ -354,6 +354,7 @@ pub const Workspaces = struct {
             v.setWorkspaceHidden(false);
         }
         if (!v.omnipresent) v.workspace = workspace;
+        self.server.icons.viewMovedWorkspace(v);
     }
 
     /// wWindowChangeWorkspaceRelative.
@@ -395,6 +396,7 @@ pub const Workspaces = struct {
         t.paintClip(.{
             .workspace = self.current,
             .name = self.name(self.current),
+            .collapsed = self.server.icons.clipCollapsed(),
             .left_pushed = self.left_pushed,
             .right_pushed = self.right_pushed,
         });

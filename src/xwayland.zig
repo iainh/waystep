@@ -485,6 +485,7 @@ pub const XView = struct {
             v.frame.setTitle(self.xs.title);
             v.server.protocols.syncView(v);
             v.server.menus.viewTitleChanged(v);
+            v.server.icons.titleChanged(v);
         }
     }
 
@@ -627,10 +628,7 @@ pub const XView = struct {
         v.placed = true;
         v.layoutFrame();
         if (iconic) {
-            // Until miniwindows exist, an iconic window starts hidden.
-            v.hidden = true;
-            v.moveTo(x, y);
-            c.wlr_xwayland_surface_set_minimized(self.xs, true);
+            s.icons.manageIconic(v);
             return;
         }
         v.mapped = true;

@@ -423,7 +423,7 @@ pub fn snapIcon(icons: *Icons, d: *Dock, ai: *AppIcon, req_x: i32, req_y: i32, r
             return null;
         },
         .clip => {
-            const clips: []const *Dock = if (ai.omnipresent) icons.clips.items else icons.clips.items[icons.current_ws..][0..1];
+            const clips: []const *Dock = if (ai.omnipresent) icons.clips.items else icons.clips.items[icons.clip_ws..][0..1];
             var at: ?*AppIcon = null;
             outer: for (clips) |cl| for (cl.icon_array) |slot| if (slot) |n| if (n.xindex == ex_x and n.yindex == ex_y) {
                 at = n;

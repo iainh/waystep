@@ -28,6 +28,7 @@ const gnustep_paths = @import("config/gnustep_paths.zig");
 const proplist = @import("config/proplist.zig");
 const PropList = proplist.PropList;
 const dock_tiles = @import("dock.zig");
+const wl = @import("wl.zig");
 pub const docks = @import("docks.zig");
 pub const drawers = @import("drawers.zig");
 pub const dockedapp = @import("dockedapp.zig");
@@ -164,6 +165,7 @@ pub const Prefs = struct {
     auto_lower_delay: i32 = 1000,
     auto_expand_delay: i32 = 600,
     auto_collapse_delay: i32 = 1000,
+    sticky_icons: bool = false,
 };
 
 const Watch = struct {
@@ -214,8 +216,12 @@ pub const Icons = struct {
     dock: ?*Dock = null,
     /// One Clip per workspace.
     clips: std.ArrayList(*Dock) = .empty,
-    current_ws: usize = 0,
-    ws_names: std.ArrayList([]u8) = .empty,
+    /// The workspace whose Clip is shown (scr->current_workspace while
+    /// wClipUpdateForWorkspaceChange runs).
+    clip_ws: u32 = 0,
+    ws_created: c.struct_wl_listener = .{},
+    ws_destroyed: c.struct_wl_listener = .{},
+    ws_changed: c.struct_wl_listener = .{},
     clip_icon: ?*AppIcon = null,
     drawers: std.ArrayList(*Dock) = .empty,
     last_dock: ?*Dock = null,
@@ -266,6 +272,7 @@ pub const Icons = struct {
             .auto_lower_delay = d.int("ClipAutolowerDelay"),
             .auto_expand_delay = d.int("ClipAutoexpandDelay"),
             .auto_collapse_delay = d.int("ClipAutocollapseDelay"),
+            .sticky_icons = d.boolean("StickyIcons"),
         };
     }
 
@@ -329,8 +336,7 @@ pub const Icons = struct {
         for (ic.drawers.items) |d| freeDock(d);
         ic.drawers.deinit(gpa);
         if (ic.dock) |d| freeDock(d);
-        for (ic.ws_names.items) |n| gpa.free(n);
-        ic.ws_names.deinit(gpa);
+        if (ic.ready) inline for (.{ "ws_created", "ws_destroyed", "ws_changed" }) |f| wl.disconnect(&@field(ic, f));
         ic.global_icons.deinit(gpa);
         if (ic.dock_shadow) |sh| {
             if (sh.image) |i| i.release();
@@ -363,7 +369,7 @@ pub const Icons = struct {
     }
 
     pub fn currentClip(ic: *Icons) ?*Dock {
-        if (ic.current_ws < ic.clips.items.len) return ic.clips.items[ic.current_ws];
+        if (ic.clip_ws < ic.clips.items.len) return ic.clips.items[ic.clip_ws];
         return null;
     }
 
@@ -610,6 +616,7 @@ pub const Icons = struct {
         };
         for (ic.server.views.items) |v| {
             const st = &v.iconic;
+            if (!ic.stickyOrPresent(v)) continue;
             if (st.mini) |m| if (m.mapped) {
                 occ.append(gpa, .{ .x = st.icon_x, .y = st.icon_y }) catch {};
             };
@@ -632,7 +639,7 @@ pub const Icons = struct {
         }
         for (ic.server.views.items) |v| {
             const st = &v.iconic;
-            if (st.mini != null and st.miniaturized and !st.hidden) {
+            if (st.mini != null and st.miniaturized and !st.hidden and ic.stickyOrPresent(v)) {
                 if (all or !st.icon_moved) {
                     const p = w.current();
                     st.icon_x = p.x;
@@ -685,12 +692,11 @@ pub const Icons = struct {
         }
     }
 
+    /// The window's title as its frame shows it. An X window that starts
+    /// iconic has no title in wlroots yet; the frame has the one
+    /// wManageWindow read.
     pub fn viewTitle(v: *const View) ?[]const u8 {
-        const t: ?[*:0]const u8 = switch (v.shell) {
-            .xdg => |tl| tl.title,
-            .xwayland => |xv| xv.xs.title,
-        };
-        return if (t) |s| std.mem.span(s) else null;
+        return v.frame.title;
     }
 
     /// wApplicationCreate, run when a window is managed.
@@ -714,7 +720,7 @@ pub const Icons = struct {
             .instance = dupe(ident[0]),
             .class = dupe(ident[1]),
             .leader = v,
-            .last_workspace = ic.current_ws,
+            .last_workspace = ic.server.workspaces.current,
         };
         ic.apps.append(gpa, a) catch {};
         v.iconic.app = a;
@@ -885,7 +891,7 @@ pub const Icons = struct {
     pub fn focusChanged(ic: *Icons, v: ?*View) void {
         const napp: ?*Application = if (v) |w| w.iconic.app else null;
         if (v) |w| if (napp) |a| {
-            a.last_workspace = ic.current_ws;
+            a.last_workspace = ic.server.workspaces.current;
             _ = w;
         };
         const oapp = ic.active_app;
@@ -935,9 +941,12 @@ pub const Icons = struct {
         v.iconic.mini = null;
     }
 
+    /// Shows or hides a window for iconify and hide, keeping it unmapped
+    /// on other workspaces, and tells an X client its WM_STATE.
     fn setShown(v: *View, shown: bool) void {
         v.hidden = !shown;
-        c.wlr_scene_node_set_enabled(&v.tree.node, shown);
+        c.wlr_scene_node_set_enabled(&v.tree.node, v.isVisible());
+        if (v.shell == .xwayland) c.wlr_xwayland_surface_set_minimized(v.shell.xwayland.xs, !shown);
     }
 
     /// wIconifyWindow.
@@ -967,7 +976,7 @@ pub const Icons = struct {
         setShown(v, false);
         // The animation (animateResize) is not drawn.
         if (st.mini) |m| {
-            setMiniMapped(m, true);
+            setMiniMapped(m, ic.stickyOrPresent(v));
             c.wlr_scene_node_lower_to_bottom(m.node());
         }
         ic.server.viewHidden(v);
@@ -986,6 +995,19 @@ pub const Icons = struct {
         ic.server.focusView(v);
         if (ic.prefs.auto_arrange) ic.arrange(true);
         v.unshade();
+        ic.server.protocols.syncView(v);
+    }
+
+    /// wManageWindow and handleMapRequest for a window whose WM_HINTS ask
+    /// for IconicState: managed, then wIconifyWindow without focusing it.
+    pub fn manageIconic(ic: *Icons, v: *View) void {
+        const s = ic.server;
+        v.mapped = true;
+        c.wlr_scene_node_set_position(&v.tree.node, v.frame_x, v.frame_y);
+        s.views.insert(gpa, 0, v) catch {};
+        ic.viewMapped(v);
+        ic.iconify(v);
+        s.protocols.syncView(v);
     }
 
     // ---- hiding ----
@@ -1024,6 +1046,7 @@ pub const Icons = struct {
         a.hidden = true;
         if (ic.prefs.auto_arrange) ic.arrange(true);
         if (a.app_icon) |ai| ic.paintAppIcon(ai);
+        ic.server.protocols.focusChanged();
     }
 
     /// wUnhideApplication.
@@ -1070,6 +1093,7 @@ pub const Icons = struct {
         a.last_focused = null;
         if (ic.prefs.auto_arrange) ic.arrange(true);
         if (a.app_icon) |ai| ic.paintAppIcon(ai);
+        ic.server.protocols.focusChanged();
     }
 
     /// wHideOtherApplications.
@@ -1287,11 +1311,16 @@ pub const Icons = struct {
         return S.buf[0..0];
     }
 
+    /// The Clip tile's title colour follows collapse (wClipIconPaint).
     pub fn clipCollapsedChanged(ic: *Icons, d: *Dock) void {
-        _ = ic;
-        _ = d;
-        // The Clip tile's title colour follows collapse; the workspaces
-        // area paints the Clip tile.
+        if (d.kind == .clip and d == ic.currentClip()) ic.server.workspaces.paintClip();
+    }
+
+    /// Whether the current workspace's Clip is collapsed, for
+    /// wClipIconPaint.
+    pub fn clipCollapsed(ic: *Icons) bool {
+        const d = ic.currentClip() orelse return false;
+        return d.collapsed;
     }
 
     pub fn closeSettingsPanel(ic: *Icons, ai: *AppIcon) void {
@@ -1344,6 +1373,7 @@ pub const Icons = struct {
             }
         }
         ic.ready = true;
+        ic.listenToWorkspaces();
         // Windows that mapped before the screen was ready.
         for (ic.server.views.items) |v| if (v.mapped) ic.viewMapped(v);
         // wDockDoAutoLaunch.
@@ -1365,29 +1395,112 @@ pub const Icons = struct {
         }
     }
 
-    /// wWorkspaceRestoreState (the Clip part) and the first workspace.
+    /// The Clip part of wWorkspaceRestoreState and wWorkspaceNew: one Clip
+    /// per workspace the workspaces area made, restored from the state's
+    /// Workspaces list. The workspaces area keeps the names.
     fn restoreWorkspaces(ic: *Icons, st: *PropList) void {
-        if (st.getStr("Workspaces")) |arr| if (arr.isArray()) {
-            for (arr.items(), 0..) |ws, i| {
-                if (i >= 16) break;
-                const name_pl = if (ws.isDictionary()) ws.getStr("Name") else ws;
-                const name = if (name_pl) |n| n.getString() orelse "" else "";
-                ic.ws_names.append(gpa, gpa.dupe(u8, name) catch continue) catch {};
-                if (ic.prefs.no_clip) continue;
-                const clip_state = if (ws.isDictionary()) ws.getStr("Clip") else null;
-                const d = docks.restoreState(ic, clip_state, .clip) catch continue;
-                ic.clips.append(gpa, d) catch {};
-                if (i > 0) docks.hideIcons(ic, d);
-                for (d.icon_array[1..]) |slot| if (slot) |ai| if (ai.omnipresent) {
-                    ai.omnipresent = false;
-                    ic.makeOmnipresent(ai, true);
-                };
-            }
-        };
-        if (ic.ws_names.items.len == 0) {
-            ic.ws_names.append(gpa, gpa.dupe(u8, "Workspace 1") catch return) catch {};
-            if (!ic.prefs.no_clip) if (docks.create(ic, .clip, null) catch null) |d| ic.clips.append(gpa, d) catch {};
+        const wss = &ic.server.workspaces;
+        ic.clip_ws = wss.current;
+        if (ic.prefs.no_clip) return;
+        const arr: ?*PropList = if (st.getStr("Workspaces")) |a| (if (a.isArray()) a else null) else null;
+        var i: u32 = 0;
+        while (i < wss.count()) : (i += 1) {
+            var clip_state: ?*PropList = null;
+            if (arr) |a| if (a.at(i)) |ws| if (ws.isDictionary()) {
+                clip_state = ws.getStr("Clip");
+            };
+            const d = docks.restoreState(ic, clip_state, .clip) catch continue;
+            ic.clips.append(gpa, d) catch {};
+            if (i != ic.clip_ws) docks.hideIcons(ic, d);
+            for (d.icon_array[1..]) |slot| if (slot) |ai| if (ai.omnipresent) {
+                ai.omnipresent = false;
+                ic.makeOmnipresent(ai, true);
+            };
         }
+        if (ic.currentClip()) |cl| if (ic.clip_icon) |ci| {
+            ci.dock = cl;
+        };
+    }
+
+    fn listenToWorkspaces(ic: *Icons) void {
+        const ev = &ic.server.workspaces.events;
+        wl.connect(&ev.created, Icons, "ws_created", ic, onWorkspaceCreated);
+        wl.connect(&ev.destroyed, Icons, "ws_destroyed", ic, onWorkspaceDestroyed);
+        wl.connect(&ev.changed, Icons, "ws_changed", ic, onWorkspaceChanged);
+    }
+
+    /// wWorkspaceNew: the new workspace's empty Clip.
+    fn onWorkspaceCreated(ic: *Icons, _: ?*anyopaque) void {
+        if (ic.prefs.no_clip) return;
+        while (ic.clips.items.len < ic.server.workspaces.count()) {
+            const d = docks.create(ic, .clip, null) catch return;
+            ic.clips.append(gpa, d) catch return;
+            if (ic.clips.items.len - 1 != ic.clip_ws) docks.hideIcons(ic, d);
+            // docks.create made the shared Clip tile point at the new Clip.
+            if (ic.currentClip()) |cl| if (ic.clip_icon) |ci| {
+                ci.dock = cl;
+            };
+        }
+    }
+
+    /// wWorkspaceDelete: Window Maker only deletes the last workspace;
+    /// its Clip goes with it (wDockDestroy).
+    fn onWorkspaceDestroyed(ic: *Icons, _: ?*anyopaque) void {
+        while (ic.clips.items.len > ic.server.workspaces.count()) {
+            const d = ic.clips.pop().?;
+            if (ic.hover_dock == d) ic.hover_dock = null;
+            if (ic.clip_ws >= ic.clips.items.len and ic.clips.items.len > 0) ic.clip_ws = @intCast(ic.clips.items.len - 1);
+            d.icon_array[0] = null;
+            docks.destroy(ic, d);
+        }
+    }
+
+    fn stickyOrPresent(ic: *Icons, v: *const View) bool {
+        return ic.prefs.sticky_icons or v.omnipresent or v.workspace == ic.server.workspaces.current;
+    }
+
+    /// The icon side of wWorkspaceForceChange: wClipUpdateForWorkspaceChange,
+    /// the miniwindows of the other workspaces, and wArrangeIcons.
+    fn onWorkspaceChanged(ic: *Icons, _: ?*anyopaque) void {
+        if (!ic.ready) return;
+        const workspace = ic.server.workspaces.current;
+        if (!ic.prefs.no_clip and workspace != ic.clip_ws and workspace < ic.clips.items.len and ic.clip_ws < ic.clips.items.len) {
+            const old = ic.clips.items[ic.clip_ws];
+            const new = ic.clips.items[workspace];
+            if (ic.clip_icon) |ci| ci.dock = new;
+            const globals = gpa.dupe(*AppIcon, ic.global_icons.items) catch &.{};
+            defer gpa.free(globals);
+            for (globals) |ai| {
+                if (ai.dock) |src| _ = docks.moveIconBetweenDocks(ic, src, new, ai, ai.xindex, ai.yindex);
+                if (new.collapsed) ic.setIconMapped(ai, false);
+            }
+            docks.hideIcons(ic, old);
+            if (old.auto_raise_lower) docks.lower(ic, old);
+            if (old.auto_collapse) old.collapsed = true;
+            ic.clip_ws = workspace;
+            docks.showIcons(ic, new);
+            if (ic.clip_icon) |ci| ic.placeOnLevel(ci, ic.server.level(if (new.lowered) .normal else .dock));
+        }
+        ic.clip_ws = workspace;
+        if (!ic.prefs.sticky_icons) {
+            for (ic.server.views.items) |v| {
+                const st = &v.iconic;
+                const m = st.mini orelse continue;
+                if (!st.miniaturized or v.omnipresent) continue;
+                if (v.workspace != workspace) setMiniMapped(m, false) else if (!st.hidden) setMiniMapped(m, true);
+            }
+            ic.arrange(false);
+        }
+        if (ic.dock) |d| if (d.main()) |m| ic.paintAppIcon(m);
+    }
+
+    /// wWindowChangeWorkspace for a miniaturized window: its miniwindow
+    /// shows only on the current workspace.
+    pub fn viewMovedWorkspace(ic: *Icons, v: *View) void {
+        const st = &v.iconic;
+        if (!st.miniaturized or ic.prefs.sticky_icons) return;
+        const m = st.mini orelse return;
+        setMiniMapped(m, ic.stickyOrPresent(v) and !st.hidden);
     }
 
     /// wScreenSaveState: the Dock, Clip, Workspaces and Drawers parts,
@@ -1420,10 +1533,12 @@ pub const Icons = struct {
         const old_ws = if (old) |o| o.getStr("Workspaces") else null;
         const parr = try PropList.createArray(gpa);
         defer parr.release();
-        for (ic.ws_names.items, 0..) |name, i| {
+        const wss = &ic.server.workspaces;
+        var i: u32 = 0;
+        while (i < wss.count()) : (i += 1) {
             const wks = try PropList.createDictionary(gpa);
             defer wks.release();
-            const n = try PropList.createString(gpa, name);
+            const n = try PropList.createString(gpa, wss.name(i));
             defer n.release();
             try wks.putStr("Name", n);
             if (i < ic.clips.items.len) {

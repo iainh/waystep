@@ -249,10 +249,11 @@ pub const Protocols = struct {
     /// Brings a window forward for a taskbar or xdg-activation: shows it
     /// if it was hidden, raises and focuses it.
     fn activateView(p: *Protocols, v: *View) void {
-        if (v.hidden) {
-            v.hidden = false;
-            c.wlr_scene_node_set_enabled(&v.tree.node, v.mapped);
-        }
+        if (v.iconic.miniaturized) {
+            v.server.icons.deiconify(v);
+        } else if (v.iconic.app) |a| if (a.hidden) {
+            v.server.icons.unhideApplication(a, false, false);
+        };
         if (!v.mapped) return;
         v.raise();
         p.server.focusView(v);
