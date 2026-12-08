@@ -26,4 +26,5 @@ test {
     _ = @import("wm/menuparser.zig");
     _ = @import("wm/menu.zig");
     _ = @import("wm/rootmenu.zig");
+    _ = @import("wm/iconyard.zig");
 }
