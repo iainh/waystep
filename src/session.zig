@@ -253,6 +253,33 @@ fn appKey(v: *const View) c.pid_t {
     return clientPid(v);
 }
 
+/// The window a restored application maps takes its saved geometry, as
+/// wManageWindow does with wWindowGetSavedState. Returns the state to
+/// finish with `applySaved` once the window is shown, or null to place
+/// the window as usual.
+pub fn placeSaved(v: *View) ?SavedState {
+    if (saved_states.items.len == 0 or v.transientOwner() != null) return null;
+    const inst, const class = instanceClass(v);
+    var st = takeSavedState(inst, class) orelse return null;
+    if (st.w > 0 and st.h > 0) {
+        v.configure(st.x, st.y, st.w, st.h);
+        return st;
+    }
+    st.deinit();
+    return null;
+}
+
+/// The rest of the saved state: maximized, shaded, then miniaturized.
+pub fn applySaved(v: *View, st_: SavedState) void {
+    var st = st_;
+    defer st.deinit();
+    if (st.workspace >= 0 and st.workspace < hooks.workspaceCount(v.server) and st.workspace != @as(i32, @intCast(v.workspace)))
+        hooks.windowChangeWorkspace(v, st.workspace);
+    if (st.maximized != 0) v.maximizeTo(st.maximized);
+    if (st.shaded) v.shade();
+    if (st.miniaturized or st.hidden) v.iconify();
+}
+
 fn same(a: ?[]const u8, b: ?[]const u8) bool {
     if (a == null or b == null) return a == null and b == null;
     return std.mem.eql(u8, a.?, b.?);

@@ -18,6 +18,7 @@ const View = @import("view.zig").View;
 const client = @import("wm/client.zig");
 const moveres = @import("wm/moveres.zig");
 const config = @import("config/defaults.zig");
+const session = @import("session.zig");
 
 const gpa = std.heap.c_allocator;
 
@@ -625,6 +626,11 @@ pub const XView = struct {
             return;
         }
         v.mapped = true;
+        // A window of a restored session goes where it was saved.
+        if (session.placeSaved(v)) |st| {
+            v.show();
+            return session.applySaved(v, st);
+        }
         v.show();
     }
 

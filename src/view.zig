@@ -21,6 +21,7 @@ pub const Shell = union(enum) {
     xdg: *c.struct_wlr_xdg_toplevel,
     xwayland: *XView,
 };
+const session = @import("session.zig");
 
 const Max = maximize_mod.Max;
 pub const MAX_HORIZONTAL = Max.horizontal;
@@ -245,6 +246,11 @@ pub const View = struct {
             v.placed = true;
             // wManageWindow puts new windows on the current workspace.
             v.server.workspaces.adoptView(v);
+            // A window of a restored session goes where it was saved.
+            if (session.placeSaved(v)) |st| {
+                v.show();
+                return session.applySaved(v, st);
+            }
             // Manual placement shows the window once the user placed it.
             if (v.server.interact.beginPlace(v)) return;
             const pt = v.server.placeWindow(v, v.client_w, v.client_h);
