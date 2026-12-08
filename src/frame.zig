@@ -1,17 +1,26 @@
-//! A window frame: framewin.c's geometry for NewStyle = new.
-//!
-//! The frame is drawn with flat colours for now, with the same layout as
-//! Window Maker's frame windows; the painting port (wFrameWindowPaint) comes
-//! with the raster and font code. Coordinates are relative to the frame core,
-//! which sits inside a border of `border_width` on every side.
+//! A window frame: framewin.c for NewStyle = new. The geometry of
+//! wFrameWindowUpdateBorders, updateTitlebar and reconfigure, and the
+//! painting of wFrameWindowPaint, renderTexture, renderResizebarTexture and
+//! paintButton. Each part (titlebar, buttons, resizebar) is a scene buffer
+//! clipped to the frame core, as X clips the child windows; the border is a
+//! rectangle around the core.
 
 const std = @import("std");
 const c = @import("c");
+const raster = @import("render/raster.zig");
+const font = @import("render/font.zig");
+const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const wm_theme = @import("wm/theme.zig");
+const texture = @import("wm/texture.zig");
+
+const gpa = std.heap.c_allocator;
 
 pub const RESIZEBAR_HEIGHT = 8;
 pub const RESIZEBAR_CORNER_WIDTH = 28;
 pub const RESIZEBAR_MIN_WIDTH = 20;
 pub const TITLEBAR_EXTEND_SPACE = 4;
+/// DEF_WINDOW_TITLE.
+const default_title = "Untitled";
 
 pub const Part = enum { titlebar, left_button, right_button, resizebar, client };
 
@@ -21,43 +30,38 @@ pub const NodeTag = struct {
     part: Part,
 };
 
-pub const State = enum { focused, unfocused, pushed };
+pub const State = wm_theme.State;
 
-pub const Theme = struct {
-    /// WMFontHeight(title font). 14 for the stock Sans bold 12 px.
-    font_height: i32 = 14,
-    title_clearance: i32 = 0,
-    title_min_height: i32 = 0,
-    title_max_height: i32 = std.math.maxInt(i32),
-    border_width: i32 = 1,
+/// What frames are drawn with: the theme and the title font.
+pub const Style = struct {
+    theme: *const wm_theme.Theme,
+    title_font: *font.WMFont,
+
+    pub fn fontHeight(s: *const Style) i32 {
+        return @intCast(s.title_font.height);
+    }
 
     /// The titlebar height (theight in wFrameWindowUpdateBorders).
-    pub fn titleHeight(t: Theme) i32 {
-        var h = t.font_height + (t.title_clearance + TITLEBAR_EXTEND_SPACE) * 2;
-        if (h > t.title_max_height) h = t.title_max_height;
-        if (h < t.title_min_height) h = t.title_min_height;
-        return h;
+    pub fn titleHeight(s: *const Style) i32 {
+        return s.theme.titleHeight(s.fontHeight());
+    }
+
+    pub fn borderWidth(s: *const Style) i32 {
+        return @intCast(s.theme.frame_border_width);
     }
 };
 
-const border_colour = [4]f32{ 0, 0, 0, 1 };
-const title_colours = [3][4]f32{
-    .{ 0, 0, 0, 1 }, // FTitleBack: black
-    .{ 0xaa.0 / 255.0, 0xaa.0 / 255.0, 0xaa.0 / 255.0, 1 }, // UTitleBack
-    .{ 0x66.0 / 255.0, 0x66.0 / 255.0, 0x66.0 / 255.0, 1 }, // PTitleBack: gray40
-};
-const resizebar_colour = [4]f32{ 0xaa.0 / 255.0, 0xaa.0 / 255.0, 0xaa.0 / 255.0, 1 };
-const pushed_colour = [4]f32{ 1, 1, 1, 1 };
+/// A part's place in the core.
+const Rect = struct { x: i32, y: i32, w: i32, h: i32 };
 
 pub const Frame = struct {
-    theme: Theme,
+    style: *const Style,
     tree: *c.struct_wlr_scene_tree,
-    /// Clips the parts to the core, as the X frame window clips its children.
     border: *c.struct_wlr_scene_rect,
-    titlebar: *c.struct_wlr_scene_rect,
-    left_button: *c.struct_wlr_scene_rect,
-    right_button: *c.struct_wlr_scene_rect,
-    resizebar: *c.struct_wlr_scene_rect,
+    resizebar: *c.struct_wlr_scene_buffer,
+    titlebar: *c.struct_wlr_scene_buffer,
+    left_button: *c.struct_wlr_scene_buffer,
+    right_button: *c.struct_wlr_scene_buffer,
     tags: [4]NodeTag = undefined,
 
     /// frame->core->width and height.
@@ -72,21 +76,25 @@ pub const Frame = struct {
     rbutton_dont_fit: bool = false,
     resizebar_corner_width: i32 = RESIZEBAR_CORNER_WIDTH,
     title: ?[:0]u8 = null,
+    /// Where the titlebar is in the core (updateTitlebar).
+    title_rect: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 
-    pub fn init(f: *Frame, parent: *c.struct_wlr_scene_tree, theme: Theme) !void {
+    pub fn init(f: *Frame, parent: *c.struct_wlr_scene_tree, style: *const Style) !void {
         const tree: *c.struct_wlr_scene_tree = c.wlr_scene_tree_create(parent) orelse return error.OutOfMemory;
+        const black = [4]f32{ 0, 0, 0, 1 };
         f.* = .{
-            .theme = theme,
+            .style = style,
             .tree = tree,
-            .border = c.wlr_scene_rect_create(tree, 0, 0, &border_colour) orelse return error.OutOfMemory,
-            // Lowered below the titlebar, as framewin.c does.
-            .resizebar = c.wlr_scene_rect_create(tree, 0, 0, &resizebar_colour) orelse return error.OutOfMemory,
-            .titlebar = c.wlr_scene_rect_create(tree, 0, 0, &title_colours[1]) orelse return error.OutOfMemory,
-            .left_button = c.wlr_scene_rect_create(tree, 0, 0, &title_colours[1]) orelse return error.OutOfMemory,
-            .right_button = c.wlr_scene_rect_create(tree, 0, 0, &title_colours[1]) orelse return error.OutOfMemory,
-            .top_width = theme.titleHeight(),
+            .border = c.wlr_scene_rect_create(tree, 0, 0, &black) orelse return error.OutOfMemory,
+            // The resizebar is lowered below the titlebar, and the buttons
+            // are mapped raised above it, as in framewin.c.
+            .resizebar = c.wlr_scene_buffer_create(tree, null) orelse return error.OutOfMemory,
+            .titlebar = c.wlr_scene_buffer_create(tree, null) orelse return error.OutOfMemory,
+            .left_button = c.wlr_scene_buffer_create(tree, null) orelse return error.OutOfMemory,
+            .right_button = c.wlr_scene_buffer_create(tree, null) orelse return error.OutOfMemory,
+            .top_width = style.titleHeight(),
         };
-        const parts = [_]struct { *c.struct_wlr_scene_rect, Part }{
+        const parts = [_]struct { *c.struct_wlr_scene_buffer, Part }{
             .{ f.titlebar, .titlebar },
             .{ f.left_button, .left_button },
             .{ f.right_button, .right_button },
@@ -99,88 +107,79 @@ pub const Frame = struct {
     }
 
     pub fn deinit(f: *Frame) void {
-        if (f.title) |t| std.heap.c_allocator.free(t);
+        if (f.title) |t| gpa.free(t);
         c.wlr_scene_node_destroy(&f.tree.node);
     }
 
     pub fn setTitle(f: *Frame, title: ?[*:0]const u8) void {
-        if (f.title) |t| std.heap.c_allocator.free(t);
-        f.title = if (title) |t| std.heap.c_allocator.dupeSentinel(u8, std.mem.span(t), 0) catch null else null;
+        if (f.title) |t| gpa.free(t);
+        f.title = gpa.dupeSentinel(u8, if (title) |t| std.mem.span(t) else default_title, 0) catch null;
+        if (f.width > 0) f.paintTitlebar();
     }
 
-    /// The height of the client area for a core of the current height.
-    pub fn bsize(f: *const Frame) i32 {
+    fn bsize(f: *const Frame) i32 {
         return f.top_width;
     }
 
-    /// wFrameWindowConfigure/reconfigure: sets the core size and lays out the
-    /// parts. `height` is the whole core height (top + client + bottom, or
-    /// top_width - 1 when shaded).
+    fn leftRect(f: *const Frame) Rect {
+        return .{ .x = 0, .y = 0, .w = f.bsize(), .h = f.bsize() };
+    }
+
+    fn rightRect(f: *const Frame) Rect {
+        return .{ .x = f.width - f.bsize() + 1, .y = 0, .w = f.bsize(), .h = f.bsize() };
+    }
+
+    fn resizebarRect(f: *const Frame) Rect {
+        return .{ .x = 0, .y = f.height - RESIZEBAR_HEIGHT, .w = f.width, .h = RESIZEBAR_HEIGHT };
+    }
+
+    /// wFrameWindowConfigure/reconfigure: sets the core size, lays out the
+    /// parts and paints them. `height` is the whole core height (top +
+    /// client + bottom, or top_width - 1 when shaded).
     pub fn configure(f: *Frame, width: i32, height: i32) void {
         f.width = width;
         f.height = height;
-        const bw = f.theme.border_width;
-        const theight = f.top_width;
-        const bs = f.bsize();
-
+        const bw = f.style.borderWidth();
         c.wlr_scene_rect_set_size(f.border, width + 2 * bw, height + 2 * bw);
 
         // Buttons that do not fit are unmapped (k = 4 for the left button
         // with NewStyle, 2 for the right).
-        f.lbutton_dont_fit = width < theight * 4;
-        f.rbutton_dont_fit = width < theight * 2;
+        f.lbutton_dont_fit = width < f.top_width * 4;
+        f.rbutton_dont_fit = width < f.top_width * 2;
 
         // updateTitlebar: the titlebar spans the core plus one pixel, minus
         // the buttons that are shown.
         var x: i32 = 0;
         var w: i32 = width + 1;
         if (!f.lbutton_dont_fit) {
-            x = bs;
-            w -= bs;
+            x = f.bsize();
+            w -= f.bsize();
         }
-        if (!f.rbutton_dont_fit) w -= bs;
+        if (!f.rbutton_dont_fit) w -= f.bsize();
+        f.title_rect = .{ .x = x, .y = 0, .w = w, .h = f.top_width };
 
-        // Every part is clipped to the core.
-        place(f.titlebar, bw, x, 0, w, theight, width, height);
-        place(f.left_button, bw, 0, 0, bs, bs, width, height);
-        c.wlr_scene_node_set_enabled(&f.left_button.node, !f.lbutton_dont_fit);
-        place(f.right_button, bw, width - bs + 1, 0, bs, bs, width, height);
-        c.wlr_scene_node_set_enabled(&f.right_button.node, !f.rbutton_dont_fit);
-
-        place(f.resizebar, bw, 0, height - RESIZEBAR_HEIGHT, width, RESIZEBAR_HEIGHT, width, height);
         f.resizebar_corner_width = RESIZEBAR_CORNER_WIDTH;
         if (width < RESIZEBAR_CORNER_WIDTH * 2 + RESIZEBAR_MIN_WIDTH)
             f.resizebar_corner_width = @divTrunc(width, 2);
         f.paint();
     }
 
-    fn place(r: *c.struct_wlr_scene_rect, bw: i32, x: i32, y: i32, w: i32, h: i32, cw: i32, ch: i32) void {
-        const x0 = @max(x, 0);
-        const y0 = @max(y, 0);
-        const x1 = @min(x + w, cw);
-        const y1 = @min(y + h, ch);
-        c.wlr_scene_node_set_position(&r.node, bw + x0, bw + y0);
-        c.wlr_scene_rect_set_size(r, @max(x1 - x0, 0), @max(y1 - y0, 0));
-    }
-
     pub fn setState(f: *Frame, state: State) void {
         if (f.state == state) return;
         f.state = state;
-        f.paint();
+        f.paintBorder();
+        f.paintTitlebar();
+        f.paintButton(.left_button);
+        f.paintButton(.right_button);
     }
 
     /// paintButton(..., pushed) for the left or right button.
     pub fn setPushed(f: *Frame, part: ?Part) void {
         if (f.pushed == part) return;
+        const old = f.pushed;
         f.pushed = part;
-        f.paint();
-    }
-
-    fn paint(f: *Frame) void {
-        const col = &title_colours[@intFromEnum(f.state)];
-        c.wlr_scene_rect_set_color(f.titlebar, col);
-        c.wlr_scene_rect_set_color(f.left_button, if (f.pushed == .left_button) &pushed_colour else col);
-        c.wlr_scene_rect_set_color(f.right_button, if (f.pushed == .right_button) &pushed_colour else col);
+        if (old) |p| f.paintButton(p);
+        if (part) |p| f.paintButton(p);
     }
 
     /// Which section of the resizebar `x` (core coordinates) is in:
@@ -190,4 +189,343 @@ pub const Frame = struct {
         if (x >= f.width - f.resizebar_corner_width) return 1;
         return 0;
     }
+
+    // ---- painting ----
+
+    fn paint(f: *Frame) void {
+        f.paintBorder();
+        f.paintResizebar();
+        f.paintTitlebar();
+        f.paintButton(.left_button);
+        f.paintButton(.right_button);
+    }
+
+    fn paintBorder(f: *Frame) void {
+        const t = f.style.theme;
+        const col = if (f.state == .focused) t.frame_focused_border_color else t.frame_border_color;
+        const rgba = [4]f32{
+            @as(f32, @floatFromInt(col.red >> 8)) / 255.0,
+            @as(f32, @floatFromInt(col.green >> 8)) / 255.0,
+            @as(f32, @floatFromInt(col.blue >> 8)) / 255.0,
+            1,
+        };
+        c.wlr_scene_rect_set_color(f.border, &rgba);
+    }
+
+    fn titleTexture(f: *const Frame) *const texture.Texture {
+        return &f.style.theme.title_textures[@intFromEnum(f.state)];
+    }
+
+    /// Puts `pb`, painted for the part at `r`, into `sb`, clipped to the
+    /// core. Takes over the caller's reference to `pb`.
+    fn show(f: *Frame, sb: *c.struct_wlr_scene_buffer, pb: *PixelBuffer, r: Rect) void {
+        defer pb.drop();
+        const bw = f.style.borderWidth();
+        const x0 = @max(r.x, 0);
+        const y0 = @max(r.y, 0);
+        const x1 = @min(r.x + r.w, f.width);
+        const y1 = @min(r.y + r.h, f.height);
+        if (x0 >= x1 or y0 >= y1) {
+            c.wlr_scene_buffer_set_buffer(sb, null);
+            return;
+        }
+        c.wlr_scene_node_set_position(&sb.node, bw + x0, bw + y0);
+        if (x0 == r.x and y0 == r.y and x1 == r.x + r.w and y1 == r.y + r.h) {
+            c.wlr_scene_buffer_set_buffer(sb, &pb.base);
+            return;
+        }
+        const vw: u32 = @intCast(x1 - x0);
+        const vh: u32 = @intCast(y1 - y0);
+        const crop = PixelBuffer.create(vw, vh) catch return;
+        defer crop.drop();
+        for (0..vh) |row| {
+            const sy: usize = @intCast(y0 - r.y + @as(i32, @intCast(row)));
+            const sx: usize = @intCast(x0 - r.x);
+            const src = pb.pixels[(sy * pb.width + sx) * 4 ..][0 .. vw * 4];
+            @memcpy(crop.pixels[row * vw * 4 ..][0 .. vw * 4], src);
+        }
+        c.wlr_scene_buffer_set_buffer(sb, &crop.base);
+    }
+
+    /// renderTexture: the titlebar texture of the current state rendered
+    /// at the core width + 1 and split into the left button, title and
+    /// right button backgrounds, each with a raised bevel.
+    const Backs = struct {
+        left: ?*raster.Image = null,
+        title: ?*raster.Image = null,
+        right: ?*raster.Image = null,
+
+        fn deinit(b: Backs) void {
+            inline for (.{ "left", "title", "right" }) |n| if (@field(b, n)) |i| i.release();
+        }
+    };
+
+    fn renderTitleBacks(f: *const Frame) Backs {
+        var b: Backs = .{};
+        const width: u32 = @intCast(f.width + 1);
+        const bs: u32 = @intCast(f.bsize());
+        const img = f.titleTexture().render(gpa, width, @intCast(f.top_width), .flat) catch return b;
+        defer img.release();
+        var x: u32 = 0;
+        var w: u32 = img.width;
+        if (!f.lbutton_dont_fit) {
+            b.left = raster.getSubImage(img, 0, 0, bs, bs) catch null;
+            if (b.left) |l| {
+                raster.bevelImage(l, .raised2);
+                x += l.width;
+                w -= l.width;
+            }
+        }
+        if (!f.rbutton_dont_fit) {
+            b.right = raster.getSubImage(img, width - bs, 0, bs, bs) catch null;
+            if (b.right) |r| {
+                raster.bevelImage(r, .raised2);
+                w -= r.width;
+            }
+        }
+        b.title = (if (w != width) raster.getSubImage(img, x, 0, w, img.height) else raster.cloneImage(img)) catch null;
+        if (b.title) |t| raster.bevelImage(t, .raised2);
+        return b;
+    }
+
+    fn paintTitlebar(f: *Frame) void {
+        const r = f.title_rect;
+        if (r.w <= 0 or r.h <= 0) return;
+        const theme = f.style.theme;
+        const tex = f.titleTexture();
+        const pb = PixelBuffer.create(@intCast(r.w), @intCast(r.h)) catch return;
+        const cv = pb.canvas();
+
+        var backs: Backs = .{};
+        defer backs.deinit();
+        if (tex.isSolid()) {
+            fill(cv, 0, 0, r.w, r.h, tex.normal);
+            tex.drawBevel(cv.pixels, cv.width, cv.height, 0, 0, cv.width, cv.height, .raised, theme.title_style);
+        } else {
+            backs = f.renderTitleBacks();
+            fill(cv, 0, 0, r.w, r.h, tex.normal);
+            if (backs.title) |t| raster.toCanvas(t, cv.pixels, cv.width, cv.height, 0, 0);
+        }
+
+        if (f.title) |title| f.drawTitle(cv, title, tex, backs.title) catch {};
+        f.show(f.titlebar, pb, r);
+    }
+
+    /// The title text: ShrinkString'd, justified, drawn into a w+2 buffer
+    /// with the titlebar background and copied to (x-1, y).
+    fn drawTitle(f: *Frame, cv: font.Canvas, title_full: []const u8, tex: *const texture.Texture, back: ?*raster.Image) !void {
+        const theme = f.style.theme;
+        const fnt = f.style.title_font;
+        const tw = f.title_rect.w;
+        const lofs = 6;
+        const rofs = 6;
+        const title = try shrinkString(fnt, title_full, tw - lofs - rofs);
+        defer gpa.free(title);
+        const w = try fnt.widthOfString(title);
+        const x: i32 = switch (theme.justify) {
+            .left => lofs,
+            .right => tw - w - rofs,
+            // NewStyle always has all its buttons here.
+            .center => @divTrunc(tw - w, 2),
+        };
+        var y: i32 = theme.window_title_clearance + TITLEBAR_EXTEND_SPACE;
+        const h = f.style.fontHeight();
+        if (y * 2 + h > theme.window_title_max_height) y = @divTrunc(theme.window_title_max_height - h, 2);
+        if (y * 2 + h < theme.window_title_min_height) y = @divTrunc(theme.window_title_min_height - h, 2);
+        if (w + 2 <= 0 or h <= 0) return;
+
+        const bw: u32 = @intCast(w + 2);
+        const bh: u32 = @intCast(h);
+        const buf = try gpa.alloc(u8, @as(usize, bw) * bh * 4);
+        defer gpa.free(buf);
+        const bcv: font.Canvas = .{ .width = bw, .height = bh, .pixels = buf };
+        fill(bcv, 0, 0, @intCast(bw), @intCast(bh), tex.normal);
+        if (back) |img| raster.toCanvas(img, buf, bw, bh, -(x - 1), -y);
+        const col = theme.title_colors[@intFromEnum(f.state)];
+        try fnt.drawString(bcv, .{ .red = col.red, .green = col.green, .blue = col.blue }, 1, 0, title);
+        blit(cv, x - 1, y, bcv);
+    }
+
+    fn paintButton(f: *Frame, part: Part) void {
+        const r = if (part == .left_button) f.leftRect() else f.rightRect();
+        const sb = if (part == .left_button) f.left_button else f.right_button;
+        const dont_fit = if (part == .left_button) f.lbutton_dont_fit else f.rbutton_dont_fit;
+        if (dont_fit or f.width == 0) {
+            c.wlr_scene_buffer_set_buffer(sb, null);
+            return;
+        }
+        const theme = f.style.theme;
+        const tex = f.titleTexture();
+        const pb = PixelBuffer.create(@intCast(r.w), @intCast(r.h)) catch return;
+        const cv = pb.canvas();
+        const image = if (part == .left_button) &theme.button_iconify else &theme.button_close;
+        const pushed = f.pushed == part;
+        const white = raster.Color.rgb(0xff, 0xff, 0xff);
+        const black = raster.Color.rgb(0, 0, 0);
+
+        const iw: i32 = @intCast(image.width());
+        const ih: i32 = @intCast(image.height());
+        var width: i32 = iw;
+        var left: i32 = 0;
+        var d: i32 = 0;
+        if (pushed) {
+            if (iw >= ih * 2) {
+                width = @divTrunc(iw, 2);
+                left = @divTrunc(iw, 2);
+            }
+            // XFillRectangle w-1 x h-1, then XDrawRectangle's outline.
+            fill(cv, 0, 0, r.w - 1, r.h - 1, white);
+            fill(cv, 0, 0, r.w, 1, black);
+            fill(cv, 0, r.h - 1, r.w, 1, black);
+            fill(cv, 0, 0, 1, r.h, black);
+            fill(cv, r.w - 1, 0, 1, r.h, black);
+            d = 1;
+        } else {
+            if (iw >= ih * 2) width = @divTrunc(iw, 2);
+            // XClearWindow: the background is the pixel of a solid texture
+            // or the button's slice of the rendered texture.
+            fill(cv, 0, 0, r.w, r.h, tex.normal);
+            if (tex.isSolid()) {
+                tex.drawBevel(cv.pixels, cv.width, cv.height, 0, 0, cv.width, cv.height, .raised, theme.title_style);
+            } else {
+                const backs = f.renderTitleBacks();
+                defer backs.deinit();
+                if (if (part == .left_button) backs.left else backs.right) |img|
+                    raster.toCanvas(img, cv.pixels, cv.width, cv.height, 0, 0);
+            }
+        }
+
+        // The image as a clip mask, filled with the title colour (black
+        // when pushed).
+        const x = @divTrunc(r.w - width, 2) + d;
+        const y = @divTrunc(r.h - ih, 2) + d;
+        const col = theme.title_colors[@intFromEnum(f.state)];
+        const ink = if (pushed) black else raster.Color.rgb(@intCast(col.red >> 8), @intCast(col.green >> 8), @intCast(col.blue >> 8));
+        var py: i32 = 0;
+        while (py < r.h) : (py += 1) {
+            const my = py - y;
+            if (my < 0 or my >= ih) continue;
+            var px: i32 = 0;
+            while (px < r.w) : (px += 1) {
+                const mx = px - (x - left);
+                if (mx < 0 or mx >= iw) continue;
+                if (image.mask[@intCast(my * iw + mx)]) put(cv, px, py, ink);
+            }
+        }
+        f.show(sb, pb, r);
+    }
+
+    fn paintResizebar(f: *Frame) void {
+        const r = f.resizebarRect();
+        if (r.w <= 0) return;
+        const tex = &f.style.theme.resizebar_texture;
+        const pb = PixelBuffer.create(@intCast(r.w), @intCast(r.h)) catch return;
+        const cv = pb.canvas();
+        const w = r.w;
+        const h = r.h;
+        const cw = f.resizebar_corner_width;
+        if (tex.isSolid()) {
+            fill(cv, 0, 0, w, h, tex.normal);
+            // XDrawLine draws both end points; the window clips them.
+            fill(cv, 0, 0, w + 1, 1, tex.dim);
+            fill(cv, 0, 1, w + 1, 1, tex.light);
+            fill(cv, cw, 2, 1, h - 1, tex.dim);
+            fill(cv, cw + 1, 2, 1, h - 1, tex.light);
+            fill(cv, w - cw - 2, 2, 1, h - 1, tex.dim);
+            fill(cv, w - cw - 1, 2, 1, h - 1, tex.light);
+        } else if (tex.render(gpa, @intCast(w), @intCast(h), .flat)) |img| {
+            // renderResizebarTexture.
+            defer img.release();
+            const light = raster.Color{ .red = 80, .green = 80, .blue = 80, .alpha = 0 };
+            const dark = raster.Color{ .red = 40, .green = 40, .blue = 40, .alpha = 0 };
+            raster.operateLine(img, .subtract, 0, 0, w - 1, 0, dark);
+            raster.operateLine(img, .add, 0, 1, w - 1, 1, light);
+            raster.operateLine(img, .subtract, cw, 2, cw, h - 1, dark);
+            raster.operateLine(img, .add, cw + 1, 2, cw + 1, h - 1, light);
+            if (w > 1) raster.operateLine(img, .subtract, w - cw - 2, 2, w - cw - 2, h - 1, dark);
+            raster.operateLine(img, .add, w - cw - 1, 2, w - cw - 1, h - 1, light);
+            raster.toCanvas(img, cv.pixels, cv.width, cv.height, 0, 0);
+        } else |_| {
+            fill(cv, 0, 0, w, h, tex.normal);
+        }
+        f.show(f.resizebar, pb, r);
+    }
 };
+
+fn put(cv: font.Canvas, x: i32, y: i32, col: raster.Color) void {
+    if (x < 0 or y < 0 or x >= cv.width or y >= cv.height) return;
+    const o = (@as(usize, @intCast(y)) * cv.width + @as(usize, @intCast(x))) * 4;
+    cv.pixels[o..][0..4].* = .{ col.red, col.green, col.blue, 0xff };
+}
+
+/// XFillRectangle, clipped to the canvas.
+pub fn fill(cv: font.Canvas, x: i32, y: i32, w: i32, h: i32, col: raster.Color) void {
+    var py = @max(y, 0);
+    while (py < @min(y + h, @as(i32, @intCast(cv.height)))) : (py += 1) {
+        var px = @max(x, 0);
+        while (px < @min(x + w, @as(i32, @intCast(cv.width)))) : (px += 1) put(cv, px, py, col);
+    }
+}
+
+/// XCopyArea of all of `src` to (x, y), clipped.
+fn blit(dst: font.Canvas, x: i32, y: i32, src: font.Canvas) void {
+    var sy: i32 = 0;
+    while (sy < src.height) : (sy += 1) {
+        const dy = y + sy;
+        if (dy < 0 or dy >= dst.height) continue;
+        var sx: i32 = 0;
+        while (sx < src.width) : (sx += 1) {
+            const dx = x + sx;
+            if (dx < 0 or dx >= dst.width) continue;
+            const so = (@as(usize, @intCast(sy)) * src.width + @as(usize, @intCast(sx))) * 4;
+            const do_ = (@as(usize, @intCast(dy)) * dst.width + @as(usize, @intCast(dx))) * 4;
+            @memcpy(dst.pixels[do_..][0..4], src.pixels[so..][0..4]);
+        }
+    }
+}
+
+fn textWidth(fnt: *font.WMFont, s: []const u8) i32 {
+    return fnt.widthOfString(s) catch 0;
+}
+
+/// ShrinkString (misc.c): keeps the first word and as much of the end as
+/// fits, joined by "...". Works on bytes, as the C code does.
+pub fn shrinkString(fnt: *font.WMFont, string_: []const u8, width_: i32) ![]u8 {
+    var width = width_;
+    if (textWidth(fnt, string_) <= width) return gpa.dupe(u8, string_);
+
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(gpa);
+    var string = string_;
+    const pos = std.mem.indexOfScalar(u8, string, ' ') orelse std.mem.indexOfScalar(u8, string, ':');
+    if (pos) |p| {
+        const w1 = textWidth(fnt, string[0..p]);
+        if (w1 <= width) {
+            try text.appendSlice(gpa, string[0..p]);
+            width -= w1;
+            string = string[p + 1 ..];
+        }
+    }
+    try text.appendSlice(gpa, "...");
+    width -= textWidth(fnt, "...");
+
+    const p: usize = string.len;
+    var p1: usize = 0;
+    var p2: usize = p;
+    var t: usize = (p2 - p1) / 2;
+    while (p2 > p1 and p1 != t) {
+        const w = textWidth(fnt, string[p - t ..]);
+        if (w > width) {
+            p2 = t;
+            t = p1 + (p2 - p1) / 2;
+        } else if (w < width) {
+            p1 = t;
+            t = p1 + (p2 - p1) / 2;
+        } else {
+            p1 = t;
+            p2 = t;
+        }
+    }
+    try text.appendSlice(gpa, string[p - p1 ..]);
+    return text.toOwnedSlice(gpa);
+}

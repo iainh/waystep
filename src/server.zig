@@ -10,6 +10,13 @@ const View = view_mod.View;
 const frame_mod = @import("frame.zig");
 const placement = @import("wm/placement.zig");
 const ipc_mod = @import("ipc.zig");
+const font = @import("render/font.zig");
+const wm_theme = @import("wm/theme.zig");
+const dock = @import("dock.zig");
+const config = @import("config/defaults.zig");
+const gnustep_paths = @import("config/gnustep_paths.zig");
+const PropList = @import("config/proplist.zig").PropList;
+const build_options = @import("build_options");
 
 const gpa = std.heap.c_allocator;
 
@@ -37,6 +44,10 @@ pub const Options = struct {
     capture_file: ?[:0]const u8 = null,
     capture_delay_ms: u32 = 500,
     startup_cmds: []const [:0]const u8 = &.{},
+    /// Ignore the user's fontconfig files, as a fresh HOME does.
+    system_fontconfig: bool = false,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
 };
 
 // X modifier masks. wlroots' WLR_MODIFIER_* bits are the same values.
@@ -216,7 +227,15 @@ pub const Server = struct {
     vkbd: c.struct_wlr_keyboard = .{},
     vkbd_handler: Keyboard = undefined,
 
-    frame_theme: frame_mod.Theme = .{},
+    theme: wm_theme.Theme = undefined,
+    fonts: font.Library = undefined,
+    style: frame_mod.Style = undefined,
+    clip_font: *font.WMFont = undefined,
+    /// The WindowMaker domain (only IconPath is used so far) and
+    /// WMWindowAttributes.
+    defaults: config.Defaults = undefined,
+    window_attributes: ?*PropList = null,
+    tiles: ?dock.Tiles = null,
     /// Mapped views in focus order: the last one was focused last.
     views: std.ArrayList(*View) = .empty,
     focused: ?*View = null,
@@ -322,6 +341,8 @@ pub const Server = struct {
             .seat = try nonNull(c.wlr_seat_create(display, "seat0")),
         };
 
+        try s.loadLook();
+
         wl.connect(&backend.*.events.new_output, Server, "new_output", s, onNewOutput);
         wl.connect(&backend.*.events.new_input, Server, "new_input", s, onNewInput);
         wl.connect(&s.xdg_shell.events.new_toplevel, Server, "new_xdg_toplevel", s, onNewToplevel);
@@ -370,6 +391,46 @@ pub const Server = struct {
         return s;
     }
 
+    /// The stock theme, the fonts, and the defaults domains the drawing
+    /// code reads.
+    fn loadLook(s: *Server) !void {
+        s.theme = try wm_theme.Theme.initDefaults(gpa);
+        errdefer s.theme.deinit();
+        s.fonts = try font.Library.init(gpa, .{ .system_config_only = s.opts.system_fontconfig });
+        errdefer s.fonts.deinit();
+        s.style = .{ .theme = &s.theme, .title_font = try s.fonts.getFont(s.theme.window_title_font) };
+        s.clip_font = try s.fonts.getFont(s.theme.clip_title_font);
+
+        const home = gnustep_paths.homeDir(s.opts.env);
+        const opts: config.Options = .{
+            .screen_width = 0x7fff,
+            .screen_height = 0x7fff,
+            .pkgdatadir = build_options.pkgdatadir,
+            .pixmapdir = build_options.pixmapdir,
+        };
+        const wm_global = try gnustep_paths.globalDefaultsPathForDomain(gpa, build_options.pkgconfdir, "WindowMaker");
+        defer gpa.free(wm_global);
+        const wm_user = try gnustep_paths.defaultsPathForDomain(gpa, s.opts.env, home, "WindowMaker");
+        defer gpa.free(wm_user);
+        s.defaults = try config.Defaults.load(gpa, s.opts.io, opts, wm_global, wm_user);
+        errdefer s.defaults.deinit();
+
+        const wa_global = try gnustep_paths.globalDefaultsPathForDomain(gpa, build_options.pkgconfdir, "WMWindowAttributes");
+        defer gpa.free(wa_global);
+        const wa_user = try gnustep_paths.defaultsPathForDomain(gpa, s.opts.env, home, "WMWindowAttributes");
+        defer gpa.free(wa_user);
+        s.window_attributes = try config.readDomain(gpa, s.opts.io, wa_global, wa_user, true, config.logWarning);
+    }
+
+    fn iconSource(s: *Server) dock.IconSource {
+        return .{
+            .attributes = s.window_attributes,
+            .icon_path = s.defaults.pathList("IconPath"),
+            .env = s.opts.env,
+            .home = gnustep_paths.homeDir(s.opts.env),
+        };
+    }
+
     pub fn level(s: *Server, l: Level) *c.struct_wlr_scene_tree {
         return s.levels[@intFromEnum(l)];
     }
@@ -390,6 +451,10 @@ pub const Server = struct {
         s.vkbd_handler.deinit();
         c.wlr_keyboard_finish(&s.vkbd);
         c.wlr_scene_node_destroy(&s.scene.tree.node);
+        if (s.window_attributes) |p| p.release();
+        s.defaults.deinit();
+        s.fonts.deinit();
+        s.theme.deinit();
         if (s.cursor_mgr) |m| c.wlr_xcursor_manager_destroy(m);
         c.wlr_cursor_destroy(s.cursor);
         c.wlr_backend_destroy(s.backend);
@@ -434,6 +499,14 @@ pub const Server = struct {
         c.wlr_output_layout_get_box(s.output_layout, null, &box);
         c.wlr_scene_node_set_position(&s.background.node, box.x, box.y);
         c.wlr_scene_rect_set_size(s.background, box.width, box.height);
+
+        // The Dock and Clip come with the first screen.
+        if (s.tiles == null) {
+            s.tiles = dock.Tiles.create(s.level(.dock), &s.theme, s.clip_font, s.iconSource(), box.x, box.y, box.width) catch blk: {
+                c.ws_log(c.WLR_ERROR, "cannot draw the Dock and Clip");
+                break :blk null;
+            };
+        }
     }
 
     /// The usable area of the head under the pointer (no struts yet).
@@ -793,7 +866,7 @@ pub const Server = struct {
         if (mods & ControlMask == 0) s.focusView(v);
         if (xb == 1) v.raise();
         if (mods & MOD_MASK != 0) return s.beginMove(v, button);
-        const core_x: i32 = @as(i32, @intFromFloat(@floor(s.cursor.x))) - v.frame_x - s.frame_theme.border_width;
+        const core_x: i32 = @as(i32, @intFromFloat(@floor(s.cursor.x))) - v.frame_x - s.style.borderWidth();
         const edges: u32 = switch (v.frame.resizebarSection(core_x)) {
             -1 => c.WLR_EDGE_BOTTOM | c.WLR_EDGE_LEFT,
             1 => c.WLR_EDGE_BOTTOM | c.WLR_EDGE_RIGHT,
@@ -841,8 +914,8 @@ pub const Server = struct {
         }
         return placement.place(.{
             .area = s.usableArea(),
-            .border_width = s.frame_theme.border_width,
-            .title_height = s.frame_theme.titleHeight(),
+            .border_width = s.style.borderWidth(),
+            .title_height = s.style.titleHeight(),
             .cascade_index = &s.cascade_index,
         }, others.items, .{}, width, height);
     }

@@ -21,13 +21,13 @@ fn fail(comptime msg: []const u8, args: anytype) u8 {
     return 2;
 }
 
-pub fn main(init: std.process.Init.Minimal) u8 {
-    var opts: Options = .{};
+pub fn main(init: std.process.Init) u8 {
+    var opts: Options = .{ .io = init.io, .env = init.environ_map };
     var cmds: std.ArrayList([:0]const u8) = .empty;
     defer cmds.deinit(std.heap.c_allocator);
     var debug = false;
 
-    var it = init.args.iterate();
+    var it = init.minimal.args.iterate();
     _ = it.skip();
     while (it.next()) |arg| {
         if (std.mem.eql(u8, arg, "--headless")) {
@@ -46,9 +46,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
             const v = it.next() orelse return fail("{s} needs a command", .{arg});
             cmds.append(std.heap.c_allocator, v) catch return 1;
         } else if (std.mem.eql(u8, arg, "--system-fontconfig")) {
-            // Must precede the first FcInit: the default configuration then
-            // skips ~/.config/fontconfig and ~/.fonts.conf.
-            _ = c.FcConfigEnableHome(0);
+            opts.system_fontconfig = true;
         } else if (std.mem.eql(u8, arg, "-d") or std.mem.eql(u8, arg, "--debug")) {
             debug = true;
         } else if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {

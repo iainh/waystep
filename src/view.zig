@@ -69,7 +69,7 @@ pub const View = struct {
             .tree = tree,
             .surface_tree = undefined,
         };
-        try v.frame.init(tree, server.frame_theme);
+        try v.frame.init(tree, &server.style);
         v.surface_tree = c.wlr_scene_xdg_surface_create(tree, toplevel.base) orelse return error.OutOfMemory;
         v.client_tag = .{ .frame = &v.frame, .part = .client };
         v.surface_tree.node.data = &v.client_tag;
@@ -95,7 +95,7 @@ pub const View = struct {
     }
 
     fn bw(v: *const View) i32 {
-        return v.server.frame_theme.border_width;
+        return v.server.style.borderWidth();
     }
 
     // ---- xdg-decoration: always server side ----

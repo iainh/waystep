@@ -66,6 +66,15 @@ pub fn build(b: *std.Build) void {
     exe_mod.addCSourceFile(.{ .file = b.path("src/shim.c"), .flags = &.{"-DWLR_USE_UNSTABLE"} });
     exe_mod.addCSourceFile(.{ .file = b.path("src/render/raster/codec.c") });
 
+    // Where Window Maker's data (Icons, Pixmaps) and global defaults are.
+    const wm_prefix = b.option([]const u8, "wmaker-prefix", "Install prefix of Window Maker 0.96.0's data") orelse
+        (b.root.joinString(b.allocator, "deps/wmaker-prefix") catch @panic("OOM"));
+    const build_options = b.addOptions();
+    build_options.addOption([]const u8, "pkgdatadir", b.pathJoin(&.{ wm_prefix, "share", "WindowMaker" }));
+    build_options.addOption([]const u8, "pixmapdir", b.pathJoin(&.{ wm_prefix, "share", "pixmaps" }));
+    build_options.addOption([]const u8, "pkgconfdir", b.pathJoin(&.{ wm_prefix, "etc", "WindowMaker" }));
+    exe_mod.addOptions("build_options", build_options);
+
     const exe = b.addExecutable(.{ .name = "waystep", .root_module = exe_mod });
     b.installArtifact(exe);
 
