@@ -87,6 +87,8 @@ pub const Frame = struct {
     rbutton_dont_fit: bool = false,
     resizebar_corner_width: i32 = RESIZEBAR_CORNER_WIDTH,
     title: ?[:0]u8 = null,
+    /// The title did not fit and was shortened (flags.incomplete_title).
+    incomplete_title: bool = false,
     /// Where the titlebar is in the core (updateTitlebar).
     title_rect: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     /// wSelectWindow: the border is drawn in FrameSelectedBorderColor.
@@ -371,6 +373,7 @@ pub const Frame = struct {
         const rofs = 6;
         const title = try shrinkString(fnt, title_full, tw - lofs - rofs);
         defer gpa.free(title);
+        f.incomplete_title = !std.mem.eql(u8, title, title_full);
         const w = try fnt.widthOfString(title);
         const x: i32 = switch (theme.justify) {
             .left => lofs,
