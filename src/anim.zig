@@ -45,6 +45,8 @@ pub const Animator = struct {
     start: i64 = 0,
     capture_dir: ?[]u8 = null,
     capture_n: u32 = 0,
+    /// The window being shaded or unshaded.
+    shade_view: ?*View = null,
     delay_ms: ?u32 = null,
 
     pub fn init(a: *Animator, s: *Server) void {
@@ -349,6 +351,7 @@ const Shade = struct {
         const sh: *Shade = @ptrCast(@alignCast(p));
         if (sh.bg) |b| c.wlr_scene_node_destroy(&b.node);
         sh.v.shadeStepsEnd();
+        sh.v.server.anim.shade_view = null;
         const v = sh.v;
         const done = sh.done;
         gpa.destroy(sh);
@@ -394,6 +397,7 @@ pub fn shade(v: *View, shading: bool, done: *const fn (*View) void) void {
         };
     }
     s.anim.run(.{ .ctx = sh, .step = Shade.step, .finish = Shade.finish, .timed = true });
+    if (s.anim.current != null) s.anim.shade_view = v;
 }
 
 const frame_mod = @import("frame.zig");

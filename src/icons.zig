@@ -632,6 +632,7 @@ pub const Icons = struct {
 
     /// wAppIconDestroy.
     pub fn destroyAppIcon(ic: *Icons, ai: *AppIcon) void {
+        ic.server.anim.finishNow();
         ic.removeFromList(ai);
         for (ic.appicons.items, 0..) |x, i| if (x == ai) {
             _ = ic.appicons.orderedRemove(i);
@@ -671,29 +672,80 @@ pub const Icons = struct {
 
     /// wArrangeIcons.
     pub fn arrange(ic: *Icons, all: bool) void {
-        var w = iconyard.Walk.init(ic.yardArea(), ic.iconSize(), ic.prefs.yard);
-        var i = ic.app_icon_list.items.len;
-        while (i > 0) {
-            i -= 1;
-            const ai = ic.app_icon_list.items[i];
+        const s = ic.server;
+        s.anim.finishNow();
+        const wk = gpa.create(ArrangeWalk) catch return;
+        const apps = gpa.dupe(*AppIcon, ic.app_icon_list.items) catch {
+            gpa.destroy(wk);
+            return;
+        };
+        const views = gpa.dupe(*View, s.views.items) catch {
+            gpa.free(apps);
+            gpa.destroy(wk);
+            return;
+        };
+        wk.* = .{ .ic = ic, .all = all, .walk = iconyard.Walk.init(ic.yardArea(), ic.iconSize(), ic.prefs.yard), .apps = apps, .i = apps.len, .views = views };
+        arrangeWalk(wk);
+    }
+
+    /// wArrangeIcons' walk; each icon that moves slides there first
+    /// (slide_window, move_window) and the walk goes on when it arrived.
+    const ArrangeWalk = struct {
+        ic: *Icons,
+        all: bool,
+        walk: iconyard.Walk,
+        /// app_icon_list, walked from the end.
+        apps: []*AppIcon,
+        i: usize,
+        views: []*View,
+        j: usize = 0,
+    };
+
+    fn arrangeWalk(ctx: ?*anyopaque) void {
+        const wk: *ArrangeWalk = @ptrCast(@alignCast(ctx));
+        const ic = wk.ic;
+        const s = ic.server;
+        const animate = ic.ready and !ic.prefs.no_animations;
+        while (wk.i > 0) {
+            wk.i -= 1;
+            const ai = wk.apps[wk.i];
             if (ai.docked) continue;
-            const p = w.current();
+            const p = wk.walk.current();
+            const from_x = ai.x_pos;
+            const from_y = ai.y_pos;
             ic.moveAppIcon(ai, p.x, p.y);
-            w.advance();
+            wk.walk.advance();
+            if (animate and (from_x != p.x or from_y != p.y)) {
+                anim.slideNodes(s, &.{ai.icon.node()}, from_x, from_y, p.x, p.y, null, null);
+                if (s.anim.running()) return s.anim.then(arrangeWalk, wk);
+            }
         }
-        for (ic.server.views.items) |v| {
+        while (wk.j < wk.views.len) {
+            const v = wk.views[wk.j];
+            wk.j += 1;
             const st = &v.iconic;
             if (st.mini != null and st.miniaturized and !st.hidden and ic.stickyOrPresent(v)) {
-                if (all or !st.icon_moved) {
-                    const p = w.current();
+                if (wk.all or !st.icon_moved) {
+                    const p = wk.walk.current();
+                    const from_x = st.icon_x;
+                    const from_y = st.icon_y;
                     st.icon_x = p.x;
                     st.icon_y = p.y;
                     ic.moveMini(v);
-                    w.advance();
+                    wk.walk.advance();
+                    if (wk.all) st.icon_moved = false;
+                    if (animate and (from_x != p.x or from_y != p.y)) {
+                        anim.slideNodes(s, &.{st.mini.?.node()}, from_x, from_y, p.x, p.y, null, null);
+                        if (s.anim.running()) return s.anim.then(arrangeWalk, wk);
+                    }
+                    continue;
                 }
             }
-            if (all) st.icon_moved = false;
+            if (wk.all) st.icon_moved = false;
         }
+        gpa.free(wk.apps);
+        gpa.free(wk.views);
+        gpa.destroy(wk);
     }
 
     // ---- applications ----

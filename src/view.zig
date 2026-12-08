@@ -509,7 +509,7 @@ pub const View = struct {
     /// wShadeWindow. The frame shrinks to the titlebar in steps first
     /// (shade_animate).
     pub fn shade(v: *View) void {
-        v.server.anim.finishNow();
+        if (v.server.anim.shade_view == v) v.server.anim.finishNow();
         if (v.shaded) return;
         anim.shade(v, true, shadeDone);
     }
@@ -522,7 +522,7 @@ pub const View = struct {
 
     /// wUnshadeWindow, after the frame grew back in steps.
     pub fn unshade(v: *View) void {
-        v.server.anim.finishNow();
+        if (v.server.anim.shade_view == v) v.server.anim.finishNow();
         if (!v.shaded) return;
         anim.shade(v, false, unshadeDone);
     }

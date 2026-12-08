@@ -111,6 +111,12 @@ scenario() {
 		CLIENT="$CLIENT -a xsolid"
 		printf 'motion 500 400\nsleep 100\nanim on\nkeydown Alt_L\nkey h\nkeyup Alt_L\nsleep 1500\nmotion 32 736\nsleep 100\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\nanim off\n' >"$s"
 		;;
+	arrange)
+		# AutoArrangeIcons: two windows miniaturized with Mod1+M, then the
+		# first miniwindow deiconified; the other slides into its place.
+		SETUP=$(seed arrange AutoArrangeIcons YES IconificationStyle None)
+		printf 'client -g 200x150 -t Second -c 80c0ff\nmotion 900 600\nkeydown Alt_L\nkey m\nkeyup Alt_L\nsleep 500\nkeydown Alt_L\nkey m\nkeyup Alt_L\nsleep 500\nmotion 32 736\nsleep 100\nanim on\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\nanim off\n' >"$s"
+		;;
 	*)
 		echo "unknown scenario: $1" >&2
 		exit 2
@@ -219,7 +225,7 @@ run() {
 	[ "$nr" -eq "$no" ] && [ $bad -eq 0 ]
 }
 
-[ $# -gt 0 ] || set -- zoom twist flip none disabled shade shade-slow hide
+[ $# -gt 0 ] || set -- zoom twist flip none disabled shade shade-slow hide arrange
 status=0
 for n in "$@"; do
 	r=0
