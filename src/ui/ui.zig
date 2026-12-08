@@ -1,0 +1,611 @@
+//! The window manager's own panels: the switch panel (cycling.c), the
+//! balloons (balloon.c), the dialogs of dialog.c and the commands that
+//! open them (ExecuteInputCommand, ExecuteExitCommand, the Kill
+//! confirmation). The server owns one `Ui` and calls its hooks for keys,
+//! pointer events and windows that go away.
+
+const std = @import("std");
+const c = @import("c");
+const Server = @import("../server.zig").Server;
+const View = @import("../view.zig").View;
+const font = @import("../render/font.zig");
+const config = @import("../config/defaults.zig");
+const PropList = @import("../config/proplist.zig").PropList;
+const gnustep_paths = @import("../config/gnustep_paths.zig");
+const dock = @import("../dock.zig");
+const keybind = @import("../keybind.zig");
+const hooks = @import("../hooks.zig");
+const session = @import("../session.zig");
+const wings = @import("wings.zig");
+const dialog = @import("dialog.zig");
+const Dialog = dialog.Dialog;
+const switchpanel = @import("switchpanel.zig");
+const Balloon = @import("balloon.zig").Balloon;
+
+const gpa = std.heap.c_allocator;
+const log = std.log.scoped(.ui);
+
+/// The wPreferences fields the panels read.
+pub const Prefs = struct {
+    switch_panel_icon_size: i32 = 64,
+    cycle_ignore_minimized: bool = false,
+    circ_raise: bool = false,
+    panel_only_open: bool = false,
+    strict_windoze_cycle: bool = true,
+    window_balloon: bool = true,
+    history_lines: i32 = 500,
+    save_session_on_exit: bool = false,
+    dont_confirm_kill: bool = false,
+
+    pub fn fromDefaults(d: *const config.Defaults) Prefs {
+        return .{
+            .switch_panel_icon_size = @max(d.int("SwitchPanelIconSize"), 1),
+            .cycle_ignore_minimized = d.boolean("CycleIgnoreMinimized"),
+            .circ_raise = d.boolean("CirculateRaise"),
+            .panel_only_open = d.boolean("SwitchPanelOnlyOpen"),
+            .strict_windoze_cycle = d.boolean("StrictWindozeCycle"),
+            .window_balloon = d.boolean("WindowTitleBalloons"),
+            .history_lines = d.int("DialogHistoryLines"),
+            .save_session_on_exit = d.boolean("SaveSessionOnExit"),
+            .dont_confirm_kill = d.boolean("DontConfirmKill"),
+        };
+    }
+};
+
+/// WINGs' fonts: SystemFont, BoldSystemFont and DefaultFontSize from the
+/// application's domain, then WMGLOBAL (W_ReadConfigurations).
+fn fontConfig(s: *Server, arena: std.mem.Allocator) wings.FontConfig {
+    var cfg: wings.FontConfig = .{};
+    const home = gnustep_paths.homeDir(s.opts.env);
+    var global: ?*PropList = null;
+    if (gnustep_paths.defaultsPathForDomain(arena, s.opts.env, home, "WMGLOBAL")) |path| {
+        global = config.readDomainFile(gpa, s.opts.io, path, ignoreWarning) catch null;
+    } else |_| {}
+    defer if (global) |g| g.release();
+    const dicts = [_]?*const PropList{ s.settings.defaults.dictionary, global };
+    inline for (.{ .{ "SystemFont", "system_font" }, .{ "BoldSystemFont", "bold_system_font" } }) |kv| {
+        for (dicts) |d| if (stringIn(d, kv[0])) |v| {
+            @field(cfg, kv[1]) = arena.dupe(u8, v) catch break;
+            break;
+        };
+    }
+    for (dicts) |d| {
+        const v = stringIn(d, "DefaultFontSize") orelse continue;
+        const n = std.fmt.parseInt(i32, v, 10) catch continue;
+        if (n > 0) {
+            cfg.default_font_size = n;
+            break;
+        }
+    }
+    return cfg;
+}
+
+fn stringIn(dict: ?*const PropList, key: []const u8) ?[]const u8 {
+    const d = dict orelse return null;
+    if (!d.isDictionary()) return null;
+    const v = d.getStr(key) orelse return null;
+    return v.getString();
+}
+
+fn ignoreWarning(_: []const u8) void {}
+
+pub const Ui = struct {
+    server: *Server,
+    arena: std.heap.ArenaAllocator,
+    scr: wings.Screen,
+    /// The application icon, Logo.WMPanel, blended with the panel colour
+    /// (WMCreateApplicationIconBlendedPixmap).
+    logo: ?wings.Pixmap = null,
+    /// scr->info_text_font: bold system font at 12.
+    info_font: *font.WMFont,
+    prefs: Prefs,
+    sw_images: ?switchpanel.Images = null,
+    dialogs: std.ArrayList(*Dialog) = .empty,
+    focused_dialog: ?*Dialog = null,
+    /// The dialog a pointer button went down on.
+    pressed: ?*Dialog = null,
+    pressed_close: bool = false,
+    cycle: switchpanel.Cycle,
+    balloon: Balloon,
+    info_panel: ?*Dialog = null,
+    legal_panel: ?*Dialog = null,
+    exit_panel: ?*Dialog = null,
+    kill_panel: ?*Dialog = null,
+    kill_target: ?*View = null,
+    /// An ExecuteInputCommand waiting for its dialog.
+    pending: ?*Expansion = null,
+
+    pub fn create(s: *Server) !*Ui {
+        const ui = try gpa.create(Ui);
+        errdefer gpa.destroy(ui);
+        ui.* = .{
+            .server = s,
+            .arena = std.heap.ArenaAllocator.init(gpa),
+            .scr = undefined,
+            .info_font = undefined,
+            .prefs = Prefs.fromDefaults(&s.settings.defaults),
+            .cycle = .{ .ui = ui },
+            .balloon = .{ .ui = ui },
+        };
+        errdefer ui.arena.deinit();
+        ui.scr = try wings.Screen.init(&s.fonts, fontConfig(s, ui.arena.allocator()));
+        errdefer ui.scr.deinit();
+        ui.info_font = try ui.scr.boldSystemFontOfSize(12);
+        ui.loadImages();
+        return ui;
+    }
+
+    /// The images that come from the defaults: the switch panel's and the
+    /// application icon.
+    fn loadImages(ui: *Ui) void {
+        const src = ui.iconSource();
+        ui.sw_images = switchpanel.Images.load(ui.server.settings.defaults.get("SwitchPanelImages").proplist, src);
+        if (dock.loadIcon(src, "Logo", "WMPanel", 128)) |img| {
+            defer img.release();
+            ui.logo = wings.Pixmap.blended(img, wings.gray) catch null;
+        }
+    }
+
+    fn freeImages(ui: *Ui) void {
+        if (ui.sw_images) |*im| im.deinit();
+        ui.sw_images = null;
+        if (ui.logo) |*l| l.deinit();
+        ui.logo = null;
+    }
+
+    pub fn destroy(ui: *Ui) void {
+        ui.cycle.finish();
+        while (ui.dialogs.items.len > 0) ui.closeDialog(ui.dialogs.items[ui.dialogs.items.len - 1]);
+        ui.dialogs.deinit(gpa);
+        if (ui.pending) |e| e.destroy();
+        ui.balloon.deinit();
+        ui.freeImages();
+        ui.info_font.release();
+        ui.scr.deinit();
+        ui.arena.deinit();
+        gpa.destroy(ui);
+    }
+
+    /// The WindowMaker domain changed: read the preferences again.
+    pub fn reload(ui: *Ui) void {
+        ui.prefs = Prefs.fromDefaults(&ui.server.settings.defaults);
+        if (!ui.cycle.active) {
+            ui.freeImages();
+            ui.loadImages();
+        }
+    }
+
+    pub fn iconSource(ui: *const Ui) dock.IconSource {
+        return ui.server.settings.iconSource();
+    }
+
+    // ---- dialogs ----
+
+    pub fn openDialog(ui: *Ui, d: *Dialog) void {
+        ui.dialogs.append(gpa, d) catch {};
+        ui.focusDialog(d);
+    }
+
+    /// The panel gets the input focus; the focused window looks unfocused
+    /// meanwhile.
+    fn focusDialog(ui: *Ui, d: *Dialog) void {
+        d.win.raise();
+        if (ui.focused_dialog == d) return;
+        if (ui.focused_dialog) |old| old.setFocused(false);
+        ui.focused_dialog = d;
+        if (ui.server.focused) |v| if (v.focused) v.setFocused(false);
+        c.wlr_seat_keyboard_clear_focus(ui.server.seat);
+        d.setFocused(true);
+    }
+
+    /// Closes and frees `d`; the focus goes to the last other panel, else
+    /// back to the focused window.
+    pub fn closeDialog(ui: *Ui, d: *Dialog) void {
+        for (ui.dialogs.items, 0..) |x, i| if (x == d) {
+            _ = ui.dialogs.orderedRemove(i);
+            break;
+        };
+        if (ui.pressed == d) ui.pressed = null;
+        inline for (.{ "info_panel", "legal_panel", "exit_panel", "kill_panel" }) |f| {
+            if (@field(ui, f) == d) @field(ui, f) = null;
+        }
+        const had_focus = ui.focused_dialog == d;
+        if (had_focus) ui.focused_dialog = null;
+        d.destroy();
+        if (!had_focus) return;
+        if (ui.dialogs.items.len > 0) {
+            ui.focusDialog(ui.dialogs.items[ui.dialogs.items.len - 1]);
+        } else if (ui.server.focused) |v| {
+            ui.server.focusView(v);
+        }
+    }
+
+    fn modalDialog(ui: *const Ui) ?*Dialog {
+        for (ui.dialogs.items) |d| if (d.modal()) return d;
+        return null;
+    }
+
+    fn dialogAt(ui: *const Ui, lx: f64, ly: f64) ?*Dialog {
+        var i = ui.dialogs.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (ui.dialogs.items[i].win.contains(lx, ly)) return ui.dialogs.items[i];
+        }
+        return null;
+    }
+
+    // ---- entry points ----
+
+    /// wShowInfoPanel: one Info Panel, raised when it is already open.
+    pub fn showInfoPanel(ui: *Ui) void {
+        if (ui.info_panel) |d| return ui.focusDialog(d);
+        ui.info_panel = dialog.showInfoPanel(ui) catch |e| blk: {
+            log.err("cannot open the Info Panel: {t}", .{e});
+            break :blk null;
+        };
+    }
+
+    /// wShowLegalPanel.
+    pub fn showLegalPanel(ui: *Ui) void {
+        if (ui.legal_panel) |d| return ui.focusDialog(d);
+        ui.legal_panel = dialog.showLegalPanel(ui) catch |e| blk: {
+            log.err("cannot open the Legal Panel: {t}", .{e});
+            break :blk null;
+        };
+    }
+
+    /// ExecuteInputCommand: expands `cmdline`, asking for the %a and %A
+    /// parts, then runs it with /bin/sh.
+    pub fn executeInputCommand(ui: *Ui, cmdline: []const u8) void {
+        if (ui.pending != null) return;
+        const e = Expansion.create(ui, cmdline) catch return;
+        ui.pending = e;
+        e.run();
+    }
+
+    /// ExecuteExitCommand: asks with wExitDialog unless `quick`, then
+    /// Shutdown(WSExitMode).
+    pub fn exitCommand(ui: *Ui, quick: bool) void {
+        if (ui.exit_panel != null) return;
+        if (quick) return session.shutdown(ui.server, .exit);
+        ui.exit_panel = dialog.alertPanel(ui, "Exit", "Are you sure you want to quit Window Maker?", "Exit", "Cancel", null, ui.prefs.save_session_on_exit, onExitAnswer, ui) catch null;
+    }
+
+    fn onExitAnswer(ctx: ?*anyopaque, a: dialog.Answer) void {
+        const ui: *Ui = @ptrCast(@alignCast(ctx));
+        if (a.result != .default) return;
+        ui.prefs.save_session_on_exit = a.save_session;
+        session.shutdown(ui.server, .exit);
+    }
+
+    /// The root menu's Shutdown entry (shutdownCommand): Shutdown(WSKillMode)
+    /// after confirmation unless `quick`.
+    pub fn shutdownCommand(ui: *Ui, quick: bool) void {
+        if (ui.exit_panel != null) return;
+        if (quick) return session.shutdown(ui.server, .kill);
+        ui.exit_panel = dialog.alertPanel(ui, "Kill X session", "Kill Window System session?\n(all applications will be closed)", "Kill", "Cancel", null, null, onShutdownAnswer, ui) catch null;
+    }
+
+    fn onShutdownAnswer(ctx: ?*anyopaque, a: dialog.Answer) void {
+        const ui: *Ui = @ptrCast(@alignCast(ctx));
+        if (a.result == .default) session.shutdown(ui.server, .kill);
+    }
+
+    /// The window menu's Kill entry (MC_KILL): kills the window's client
+    /// unless DontConfirmKill is off and the answer is No.
+    pub fn killWindow(ui: *Ui, v: *View) void {
+        if (ui.prefs.dont_confirm_kill) return v.kill();
+        if (ui.kill_panel != null) return;
+        ui.kill_target = v;
+        ui.kill_panel = dialog.alertPanel(ui, "Kill Application", "This will kill the application.\nAny unsaved changes will be lost.\nPlease confirm.", "Yes", "No", null, null, onKillAnswer, ui) catch null;
+        if (ui.kill_panel == null) ui.kill_target = null;
+    }
+
+    fn onKillAnswer(ctx: ?*anyopaque, a: dialog.Answer) void {
+        const ui: *Ui = @ptrCast(@alignCast(ctx));
+        const v = ui.kill_target orelse return;
+        ui.kill_target = null;
+        if (a.result == .default) v.kill();
+    }
+
+    /// StartWindozeCycle for the FocusNext, FocusPrev, GroupNext or
+    /// GroupPrev binding.
+    pub fn startWindozeCycle(ui: *Ui, v: ?*View, next: bool, class_only: bool) void {
+        if (v == null or ui.cycle.active) return;
+        const d = &ui.server.settings.defaults;
+        const sc = if (class_only)
+            (if (next) d.keybind("GroupNextKey") else d.keybind("GroupPrevKey"))
+        else if (next) d.keybind("FocusNextKey") else d.keybind("FocusPrevKey");
+        ui.balloon.hide();
+        ui.cycle.start(next, class_only, .{ .sym = sc.keysym, .mods = sc.modifiers });
+    }
+
+    fn binding(d: *const config.Defaults, comptime key: []const u8) switchpanel.Binding {
+        const sc = d.keybind(key);
+        return .{ .sym = sc.keysym, .mods = sc.modifiers };
+    }
+
+    // ---- server hooks ----
+
+    /// A key event, before the key bindings. Returns true when the panels
+    /// took it.
+    pub fn handleKey(ui: *Ui, kb: *c.struct_wlr_keyboard, ev: *const c.struct_wlr_keyboard_key_event) bool {
+        const s = ui.server;
+        const pressed = ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
+        const keycode = ev.keycode + 8;
+        const state = kb.xkb_state orelse return false;
+        var sym = c.xkb_state_key_get_one_sym(state, keycode);
+        const mods = (c.wlr_keyboard_get_modifiers(kb) | s.ipc_mods) & keybind.modifiers_mask;
+        if (ui.cycle.active) {
+            const d = &s.settings.defaults;
+            const b = [_]switchpanel.Binding{ binding(d, "FocusNextKey"), binding(d, "FocusPrevKey"), binding(d, "GroupNextKey"), binding(d, "GroupPrevKey") };
+            // A binding matches a key that produces its keysym at any
+            // level, as the key bindings do.
+            if (kb.keymap) |km| for (b) |x| if (x.sym != 0 and keybind.produces(km, keycode, x.sym)) {
+                sym = x.sym;
+                break;
+            };
+            if (!ui.cycle.key(sym, mods, pressed, b[0], b[1], b[2], b[3])) return false;
+            if (!pressed and ev.keycode < 1024) s.keys.consumed.unset(ev.keycode);
+            return true;
+        }
+        const d = ui.focused_dialog orelse return false;
+        if (!d.modal()) return false;
+        if (pressed) {
+            var buf: [16]u8 = undefined;
+            const n = c.xkb_state_key_get_utf8(state, keycode, &buf, buf.len);
+            const len: usize = if (n > 0) @min(@as(usize, @intCast(n)), buf.len - 1) else 0;
+            const utf8 = buf[0..len];
+            // Control characters are not text.
+            const text = if (len == 1 and (utf8[0] < 0x20 or utf8[0] == 0x7f)) utf8[0..0] else utf8;
+            d.key(sym, mods & c.WLR_MODIFIER_CTRL != 0, text);
+        }
+        return true;
+    }
+
+    /// The keyboard modifiers changed: a cycle bound with modifiers ends
+    /// once they are released.
+    pub fn modifiersChanged(ui: *Ui) void {
+        if (!ui.cycle.active) return;
+        const want = ui.cycle.binding.mods;
+        if (want == 0) return;
+        if (ui.server.modifiers() & want != want) ui.cycle.finish();
+    }
+
+    /// Pointer motion. Returns true when the panels took it.
+    pub fn pointerMotion(ui: *Ui) bool {
+        const s = ui.server;
+        const lx = s.cursor.x;
+        const ly = s.cursor.y;
+        if (ui.cycle.active) {
+            ui.cycle.pointer(lx, ly, false);
+            return false;
+        }
+        if (ui.pressed) |d| {
+            if (!ui.pressed_close) d.motion(d.win.contentPoint(lx, ly));
+            return true;
+        }
+        if (ui.dialogAt(lx, ly) != null) {
+            ui.balloon.entered(null);
+            return false;
+        }
+        ui.balloon.entered(s.hitTest(lx, ly).tag);
+        return false;
+    }
+
+    /// A pointer button. Returns true when the panels took it.
+    pub fn pointerButton(ui: *Ui, pressed: bool) bool {
+        const s = ui.server;
+        const lx = s.cursor.x;
+        const ly = s.cursor.y;
+        if (ui.cycle.active) {
+            if (!pressed) ui.cycle.pointer(lx, ly, true);
+            return true;
+        }
+        if (!pressed) {
+            const d = ui.pressed orelse return false;
+            ui.pressed = null;
+            if (ui.pressed_close) {
+                ui.pressed_close = false;
+                if (d.win.onCloseButton(lx, ly)) ui.closeDialog(d);
+            } else d.button(d.win.contentPoint(lx, ly), false);
+            return true;
+        }
+        ui.balloon.hide();
+        const d = ui.dialogAt(lx, ly) orelse return ui.modalDialog() != null;
+        if (ui.modalDialog()) |m| if (m != d) return true;
+        ui.focusDialog(d);
+        ui.pressed = d;
+        ui.pressed_close = d.win.onCloseButton(lx, ly);
+        if (!ui.pressed_close) d.button(d.win.contentPoint(lx, ly), true);
+        return true;
+    }
+
+    /// A window is unmapped or destroyed.
+    pub fn viewGone(ui: *Ui, v: *View) void {
+        ui.cycle.viewGone(v);
+        if (ui.kill_target == v) ui.kill_target = null;
+        if (ui.balloon.object) |o| {
+            const addr = @intFromPtr(o);
+            if (addr >= @intFromPtr(v) and addr < @intFromPtr(v) + @sizeOf(View)) {
+                ui.balloon.entered(null);
+                ui.balloon.hide();
+            }
+        }
+    }
+
+    // ---- control socket ----
+
+    /// The panels' control socket commands; null when `cmd` is not one.
+    pub fn runCommand(ui: *Ui, cmd: []const u8, it: *std.mem.TokenIterator(u8, .any), line: []const u8) ?[]const u8 {
+        if (std.mem.eql(u8, cmd, "dialog")) {
+            const what = it.next() orelse return "error: usage: dialog run|info|legal|exit|shutdown|kill|close";
+            if (std.mem.eql(u8, what, "run")) {
+                hooks.runDialog(ui.server);
+            } else if (std.mem.eql(u8, what, "info")) {
+                ui.showInfoPanel();
+            } else if (std.mem.eql(u8, what, "legal")) {
+                ui.showLegalPanel();
+            } else if (std.mem.eql(u8, what, "exit")) {
+                ui.exitCommand(false);
+            } else if (std.mem.eql(u8, what, "shutdown")) {
+                ui.shutdownCommand(false);
+            } else if (std.mem.eql(u8, what, "kill")) {
+                const v = ui.server.focused orelse return "error: no focused window";
+                ui.killWindow(v);
+            } else if (std.mem.eql(u8, what, "close")) {
+                const d = ui.focused_dialog orelse return "error: no panel";
+                ui.closeDialog(d);
+            } else return "error: unknown dialog";
+            return "ok";
+        } else if (std.mem.eql(u8, cmd, "type")) {
+            // The rest of the line, typed into the focused panel's field.
+            const d = ui.focused_dialog orelse return "error: no panel";
+            const text = std.mem.trimStart(u8, line[@min(it.index, line.len)..], " \t");
+            var view = std.unicode.Utf8View.init(text) catch return "error: not UTF-8";
+            var cps = view.iterator();
+            while (cps.nextCodepointSlice()) |cp| d.key(0, false, cp);
+            return "ok";
+        } else if (std.mem.eql(u8, cmd, "balloon")) {
+            const what = it.next() orelse return "error: usage: balloon show X Y W H TEXT|hide";
+            if (std.mem.eql(u8, what, "hide")) {
+                ui.balloon.hide();
+                return "ok";
+            }
+            if (!std.mem.eql(u8, what, "show")) return "error: usage: balloon show X Y W H TEXT|hide";
+            var n: [4]i32 = undefined;
+            for (&n) |*x| x.* = std.fmt.parseInt(i32, it.next() orelse return "error: usage: balloon show X Y W H TEXT", 10) catch return "error: bad number";
+            const text = std.mem.trimStart(u8, line[@min(it.index, line.len)..], " \t");
+            ui.balloon.show(n[0], n[1], n[3], n[2], text);
+            return "ok";
+        } else if (std.mem.eql(u8, cmd, "session")) {
+            const what = it.next() orelse return "error: usage: session save|exit|kill|restart";
+            if (std.mem.eql(u8, what, "save")) {
+                session.saveState(ui.server);
+            } else if (std.mem.eql(u8, what, "exit")) {
+                session.shutdown(ui.server, .exit);
+            } else if (std.mem.eql(u8, what, "kill")) {
+                session.shutdown(ui.server, .kill);
+            } else if (std.mem.eql(u8, what, "restart")) {
+                session.restart(ui.server, null);
+            } else return "error: usage: session save|exit|kill|restart";
+            return "ok";
+        }
+        return null;
+    }
+};
+
+/// ExpandOptions, resumed after each %a or %A dialog.
+const Expansion = struct {
+    ui: *Ui,
+    line: []u8,
+    pos: usize = 0,
+    out: std.ArrayList(u8) = .empty,
+
+    fn create(ui: *Ui, line: []const u8) !*Expansion {
+        const e = try gpa.create(Expansion);
+        e.* = .{ .ui = ui, .line = gpa.dupe(u8, line) catch {
+            gpa.destroy(e);
+            return error.OutOfMemory;
+        } };
+        return e;
+    }
+
+    fn destroy(e: *Expansion) void {
+        if (e.ui.pending == e) e.ui.pending = null;
+        gpa.free(e.line);
+        e.out.deinit(gpa);
+        gpa.destroy(e);
+    }
+
+    /// Expands until the next input dialog or the end, where the command
+    /// runs (ExecuteShellCommand).
+    fn run(e: *Expansion) void {
+        const line = e.line;
+        while (e.pos < line.len) {
+            const ch = line[e.pos];
+            e.pos += 1;
+            switch (ch) {
+                '\\' => {
+                    if (e.pos >= line.len) break;
+                    const x = line[e.pos];
+                    e.pos += 1;
+                    e.out.append(gpa, switch (x) {
+                        'n' => 10,
+                        'r' => 13,
+                        't' => 9,
+                        else => x,
+                    }) catch return e.destroy();
+                },
+                '%' => {
+                    if (e.pos >= line.len) break;
+                    const x = line[e.pos];
+                    e.pos += 1;
+                    switch (x) {
+                        // No X window ids: as with no focused window.
+                        'w' => e.out.append(gpa, ' ') catch return e.destroy(),
+                        'W' => e.out.print(gpa, "0x{x}", .{@as(u32, @intCast(hooks.currentWorkspace(e.ui.server) + 1))}) catch return e.destroy(),
+                        's' => {
+                            log.warn("selection not available", .{});
+                            return e.destroy();
+                        },
+                        'a', 'A' => return e.ask(x == 'A'),
+                        else => e.out.appendSlice(gpa, &.{ '%', x }) catch return e.destroy(),
+                    }
+                },
+                else => e.out.append(gpa, ch) catch return e.destroy(),
+            }
+        }
+        const cmd = gpa.dupeSentinel(u8, e.out.items, 0) catch return e.destroy();
+        defer gpa.free(cmd);
+        e.destroy();
+        if (c.ws_spawn(cmd.ptr) != 0) log.err("cannot fork a new process", .{});
+    }
+
+    /// parseuserinputpart: the text up to one of `ends` at depth 0, after
+    /// the character at pos.
+    fn part(e: *Expansion, ends: []const u8) ?[]const u8 {
+        e.pos += 1;
+        const begin = e.pos;
+        var depth: u32 = 0;
+        while (e.pos < e.line.len) : (e.pos += 1) {
+            const ch = e.line[e.pos];
+            if (ch == '(') {
+                depth += 1;
+            } else if (depth > 0 and ch == ')') {
+                depth -= 1;
+            } else if (depth == 0 and std.mem.indexOfScalar(u8, ends, ch) != null) {
+                return e.line[begin..e.pos];
+            }
+        }
+        return null;
+    }
+
+    /// getuserinput: %a(title,prompt) or %A(title,prompt,name).
+    fn ask(e: *Expansion, advanced: bool) void {
+        var title: ?[]const u8 = null;
+        var prompt: ?[]const u8 = null;
+        var name: ?[]const u8 = null;
+        if (e.pos < e.line.len and e.line[e.pos] == '(') title = e.part(",)");
+        if (title != null and e.pos < e.line.len and e.line[e.pos] == ',') prompt = e.part(",)");
+        if (prompt != null and e.pos < e.line.len and e.line[e.pos] == ',') name = e.part(")");
+        // The closing parenthesis (any one character, as in C).
+        e.pos += 1;
+        _ = dialog.inputPanel(
+            e.ui,
+            title orelse "Program Arguments",
+            prompt orelse "Enter command arguments:",
+            "",
+            if (advanced) (name orelse "") else null,
+            onAnswer,
+            e,
+        ) catch return e.destroy();
+    }
+
+    fn onAnswer(ctx: ?*anyopaque, a: dialog.Answer) void {
+        const e: *Expansion = @ptrCast(@alignCast(ctx));
+        if (a.result != .default) return e.destroy();
+        e.out.appendSlice(gpa, a.text orelse "") catch return e.destroy();
+        e.run();
+    }
+};

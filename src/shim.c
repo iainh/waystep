@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <errno.h>
+#include <sys/wait.h>
 #include <wlr/util/log.h>
 
 void ws_log_init(int verbosity)
@@ -73,4 +75,33 @@ int ws_spawn(const char *cmd)
 		_exit(127);
 	}
 	return pid < 0 ? -1 : 0;
+}
+
+int ws_system(const char *cmd)
+{
+	int status = -1;
+	signal(SIGCHLD, SIG_DFL);
+	pid_t pid = fork();
+	if (pid == 0) {
+		execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
+		_exit(127);
+	}
+	if (pid > 0) {
+		while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+			;
+	}
+	signal(SIGCHLD, SIG_IGN);
+	return pid < 0 ? -1 : status;
+}
+
+int ws_spawn_argv(char *const argv[])
+{
+	pid_t pid = fork();
+	if (pid == 0) {
+		signal(SIGCHLD, SIG_DFL);
+		setsid();
+		execvp(argv[0], argv);
+		_exit(111);
+	}
+	return pid < 0 ? -1 : (int)pid;
 }

@@ -1,0 +1,717 @@
+//! Window Maker's internal panels: dialog.c (wInputDialog,
+//! wAdvancedInputDialog with history and completion, wMessageDialog,
+//! wExitDialog, wShowInfoPanel, wShowLegalPanel) on WINGs' wpanel.c
+//! (WMCreateScaledInputPanel, WMCreateScaledAlertPanel). WINGs runs the
+//! input and alert panels in a modal loop; here they stay open and call
+//! back with the answer.
+
+const std = @import("std");
+const c = @import("c");
+const font = @import("../render/font.zig");
+const PropList = @import("../config/proplist.zig").PropList;
+const proplist = @import("../config/proplist.zig");
+const gnustep_paths = @import("../config/gnustep_paths.zig");
+const wings = @import("wings.zig");
+const panel = @import("panel.zig");
+const Ui = @import("ui.zig").Ui;
+const complete = @import("complete.zig");
+
+const gpa = std.heap.c_allocator;
+
+/// WAPRDefault, WAPRAlternate, WAPROther.
+pub const Result = enum { default, alternate, other };
+
+/// The answer: the button, the text of an input panel when OK was
+/// chosen, and the "Save workspace state" switch of an exit panel.
+pub const Answer = struct {
+    result: Result,
+    text: ?[]const u8 = null,
+    save_session: bool = false,
+};
+
+pub const Callback = *const fn (ctx: ?*anyopaque, answer: Answer) void;
+
+/// CURSOR_BLINK_ON_DELAY and CURSOR_BLINK_OFF_DELAY.
+const blink_on_ms = 600;
+const blink_off_ms = 300;
+
+pub const Kind = enum { input, alert, info, legal };
+
+pub const Dialog = struct {
+    ui: *Ui,
+    kind: Kind,
+    win: *panel.Window,
+    arena: std.heap.ArenaAllocator,
+    labels: std.ArrayList(wings.Label) = .empty,
+    frames: std.ArrayList(wings.Frame) = .empty,
+    buttons: std.ArrayList(wings.Button) = .empty,
+    results: std.ArrayList(Result) = .empty,
+    fonts: std.ArrayList(*font.WMFont) = .empty,
+    switch_index: ?usize = null,
+    text: ?wings.TextField = null,
+    /// The button the pointer pressed, drawn pushed while over it.
+    pressed: ?usize = null,
+    callback: ?Callback = null,
+    ctx: ?*anyopaque = null,
+    blink: ?*c.struct_wl_event_source = null,
+    history: ?History = null,
+
+    /// Input and alert panels run a modal loop: nothing else gets input.
+    pub fn modal(d: *const Dialog) bool {
+        return d.kind == .input or d.kind == .alert;
+    }
+
+    fn create(ui: *Ui, kind: Kind, title: ?[]const u8, closable: bool, w: i32, h: i32) !*Dialog {
+        const d = try gpa.create(Dialog);
+        errdefer gpa.destroy(d);
+        d.* = .{
+            .ui = ui,
+            .kind = kind,
+            .win = try panel.Window.create(ui.server, title, closable, w, h),
+            .arena = std.heap.ArenaAllocator.init(gpa),
+        };
+        return d;
+    }
+
+    pub fn destroy(d: *Dialog) void {
+        if (d.blink) |b| _ = c.wl_event_source_remove(b);
+        if (d.text) |*t| t.deinit();
+        if (d.history) |*h| h.deinit();
+        for (d.fonts.items) |f| f.release();
+        d.labels.deinit(gpa);
+        d.frames.deinit(gpa);
+        d.buttons.deinit(gpa);
+        d.results.deinit(gpa);
+        d.fonts.deinit(gpa);
+        d.win.destroy();
+        d.arena.deinit();
+        gpa.destroy(d);
+    }
+
+    fn dupe(d: *Dialog, s: []const u8) []const u8 {
+        return d.arena.allocator().dupe(u8, s) catch "";
+    }
+
+    fn keepFont(d: *Dialog, f: *font.WMFont) *font.WMFont {
+        d.fonts.append(gpa, f) catch {};
+        return f;
+    }
+
+    fn addButton(d: *Dialog, b: wings.Button, r: Result) void {
+        d.buttons.append(gpa, b) catch return;
+        d.results.append(gpa, r) catch {};
+    }
+
+    pub fn paint(d: *Dialog) void {
+        const pb = d.win.begin() catch return;
+        const cv = pb.canvas();
+        const scr = &d.ui.scr;
+        for (d.frames.items) |*f| f.paint(cv);
+        for (d.labels.items) |*l| l.paint(scr, cv);
+        for (d.buttons.items) |*b| b.paint(scr, cv);
+        if (d.text) |*t| t.paint(cv);
+        d.win.show(pb);
+    }
+
+    pub fn setFocused(d: *Dialog, focused: bool) void {
+        d.win.setFocused(focused);
+        if (d.text) |*t| {
+            t.focused = focused;
+            t.cursor_on = true;
+            if (focused) d.startBlink(blink_on_ms) else if (d.blink) |b| {
+                _ = c.wl_event_source_remove(b);
+                d.blink = null;
+            }
+        }
+        d.paint();
+    }
+
+    fn startBlink(d: *Dialog, ms: i32) void {
+        if (d.blink == null) d.blink = c.wl_event_loop_add_timer(d.ui.server.loop, onBlink, d);
+        if (d.blink) |b| _ = c.wl_event_source_timer_update(b, ms);
+    }
+
+    fn onBlink(data: ?*anyopaque) callconv(.c) c_int {
+        const d: *Dialog = @ptrCast(@alignCast(data));
+        const t = &(d.text orelse return 0);
+        // blinkCursor: an on cursor stays off for the short delay.
+        d.startBlink(if (t.cursor_on) blink_off_ms else blink_on_ms);
+        t.cursor_on = !t.cursor_on;
+        d.paint();
+        return 0;
+    }
+
+    /// Ends the panel with `result` (alertPanelOnClick, inputBoxOnClick).
+    fn finish(d: *Dialog, result: Result) void {
+        var answer: Answer = .{ .result = result };
+        if (d.switch_index) |i| answer.save_session = d.buttons.items[i].selected;
+        var text: ?[]u8 = null;
+        defer if (text) |t| gpa.free(t);
+        if (d.text) |*t| if (result == .default) {
+            text = gpa.dupe(u8, t.text.items) catch null;
+            answer.text = text;
+            if (d.history) |*h| h.save(d.ui, text orelse "");
+        };
+        const cb = d.callback;
+        const ctx = d.ctx;
+        d.ui.closeDialog(d);
+        if (cb) |f| f(ctx, answer);
+    }
+
+    /// WMPerformButtonClick on the button with `result`.
+    fn click(d: *Dialog, result: Result) void {
+        for (d.results.items) |r| if (r == result) return d.finish(result);
+    }
+
+    /// A key while the panel has the focus.
+    pub fn key(d: *Dialog, sym: u32, ctrl: bool, utf8: []const u8) void {
+        switch (d.kind) {
+            .info, .legal => return,
+            .alert => switch (sym) {
+                c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => d.click(.default),
+                c.XKB_KEY_Escape => {
+                    for (d.results.items) |r| if (r == .other) return d.click(.other);
+                    for (d.results.items) |r| if (r == .alternate) return d.click(.alternate);
+                    d.finish(.default);
+                },
+                else => {},
+            },
+            .input => {
+                switch (sym) {
+                    c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => return d.click(.default),
+                    c.XKB_KEY_Escape => return d.click(.alternate),
+                    else => {},
+                }
+                const t = &d.text.?;
+                if (d.history) |*h| {
+                    if (h.key(t, sym)) {
+                        t.cursor_on = true;
+                        return d.paint();
+                    }
+                }
+                if (t.key(sym, ctrl, utf8)) {
+                    t.cursor_on = true;
+                    d.paint();
+                }
+            },
+        }
+    }
+
+    fn buttonAt(d: *const Dialog, x: i32, y: i32) ?usize {
+        for (d.buttons.items, 0..) |b, i| if (b.rect.contains(x, y)) return i;
+        return null;
+    }
+
+    /// A pointer button on the panel's contents (x, y) or elsewhere on it
+    /// (null).
+    pub fn button(d: *Dialog, pt: ?[2]i32, pressed: bool) void {
+        if (pressed) {
+            const p = pt orelse return;
+            d.pressed = d.buttonAt(p[0], p[1]);
+            if (d.pressed) |i| {
+                d.buttons.items[i].pushed = true;
+                d.paint();
+            }
+            return;
+        }
+        const i = d.pressed orelse return;
+        d.pressed = null;
+        d.buttons.items[i].pushed = false;
+        const over = if (pt) |p| d.buttonAt(p[0], p[1]) == i else false;
+        if (!over) return d.paint();
+        if (d.switch_index == i) {
+            d.buttons.items[i].selected = !d.buttons.items[i].selected;
+            return d.paint();
+        }
+        d.finish(d.results.items[i]);
+    }
+
+    pub fn motion(d: *Dialog, pt: ?[2]i32) void {
+        const i = d.pressed orelse return;
+        const over = if (pt) |p| d.buttonAt(p[0], p[1]) == i else false;
+        if (d.buttons.items[i].pushed != over) {
+            d.buttons.items[i].pushed = over;
+            d.paint();
+        }
+    }
+};
+
+// ---- WMCreateScaledInputPanel ----
+
+/// wInputDialog, or wAdvancedInputDialog when `history_name` is given
+/// (\"\" is the unnamed history).
+pub fn inputPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, default_text: []const u8, history_name: ?[]const u8, cb: Callback, ctx: ?*anyopaque) !*Dialog {
+    const scr = &ui.scr;
+    const sx = struct {
+        fn f(s: *const wings.Screen, v: i32) i32 {
+            return s.scaleX(v);
+        }
+    }.f;
+    const pw = sx(scr, 320);
+    const d = try Dialog.create(ui, .input, null, false, pw, scr.scaleY(160));
+    errdefer d.destroy();
+    d.callback = cb;
+    d.ctx = ctx;
+
+    if (title) |t| {
+        const large = d.keepFont(try scr.boldSystemFontOfSize(scr.scaleY(24)));
+        try d.labels.append(gpa, .{
+            .rect = .{ .x = sx(scr, 20), .y = scr.scaleY(16), .w = pw - 2 * sx(scr, 20), .h = @as(i32, @intCast(large.height)) + scr.scaleY(4) },
+            .text = d.dupe(t),
+            .font = large,
+        });
+    }
+    if (msg) |m| try d.labels.append(gpa, .{
+        .rect = .{ .x = sx(scr, 20), .y = scr.scaleY(50), .w = pw - 2 * sx(scr, 20), .h = @as(i32, @intCast(scr.normal_font.height)) * 2 },
+        .text = d.dupe(m),
+    });
+    d.text = wings.TextField.init(scr.normal_font, .{ .x = sx(scr, 20), .y = scr.scaleY(85), .w = pw - 2 * sx(scr, 20), .h = scr.scaleY(20) });
+    d.text.?.setText(default_text);
+
+    const aw = wings.textWidth(scr.normal_font, "Cancel");
+    const dw = wings.textWidth(scr.normal_font, "OK");
+    var w = dw + @as(i32, @intCast(scr.button_arrow.width));
+    if (aw > w) w = aw;
+    w += sx(scr, 30);
+    var x = sx(scr, 310);
+    x -= w + sx(scr, 10);
+    var ok = wings.Button.command(.{ .x = x, .y = scr.scaleY(124), .w = w, .h = scr.scaleY(24) }, "OK");
+    ok.push_change = true;
+    ok.image = &scr.button_arrow;
+    ok.alt_image = &scr.pushed_button_arrow;
+    ok.image_position = .right;
+    d.addButton(ok, .default);
+    x -= w + sx(scr, 10);
+    d.addButton(wings.Button.command(.{ .x = x, .y = scr.scaleY(124), .w = w, .h = scr.scaleY(24) }, "Cancel"), .alternate);
+
+    if (history_name) |name| d.history = History.load(ui, name);
+    ui.openDialog(d);
+    return d;
+}
+
+// ---- WMCreateScaledAlertPanel ----
+
+/// wMessageDialog, or wExitDialog with `save_session` set to the switch's
+/// initial state.
+pub fn alertPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, def: ?[]const u8, alt: ?[]const u8, oth: ?[]const u8, save_session: ?bool, cb: Callback, ctx: ?*anyopaque) !*Dialog {
+    const scr = &ui.scr;
+    const fh: i32 = @intCast(scr.normal_font.height);
+    const pw = scr.scaleX(400);
+    var ph = scr.scaleY(5) + 64 + scr.scaleY(5) + 2 + scr.scaleY(5);
+    if (msg != null) ph += fh * 4 + scr.scaleY(5);
+    ph += scr.scaleY(44);
+    const d = try Dialog.create(ui, .alert, null, false, pw, ph);
+    errdefer d.destroy();
+    d.callback = cb;
+    d.ctx = ctx;
+
+    // The vertical box: icon and title, divider, message, buttons.
+    var vitems: [4]wings.BoxItem = undefined;
+    var n: usize = 0;
+    vitems[n] = .{ .min_size = 64 + 2 * scr.scaleY(5), .space = scr.scaleY(5) };
+    n += 1;
+    vitems[n] = .{ .min_size = 2, .space = scr.scaleY(5) };
+    n += 1;
+    if (msg != null) {
+        vitems[n] = .{ .min_size = fh * 4, .expand = true, .space = scr.scaleY(5) };
+        n += 1;
+    }
+    vitems[n] = .{ .min_size = scr.scaleY(44) };
+    n += 1;
+    var vr: [4]wings.Rect = @splat(.{});
+    wings.boxLayout(pw, ph, 0, false, vitems[0..n], vr[0..n]);
+
+    // The icon and title box.
+    const hb = vr[0];
+    var hr: [2]wings.Rect = @splat(.{});
+    wings.boxLayout(hb.w, hb.h, scr.scaleX(5), true, &.{
+        .{ .min_size = 64, .space = 10 },
+        .{ .min_size = 64, .expand = true },
+    }, &hr);
+    try d.labels.append(gpa, .{
+        .rect = .{ .x = hb.x + hr[0].x, .y = hb.y + hr[0].y, .w = hr[0].w, .h = hr[0].h },
+        .image = if (ui.logo) |*l| l else null,
+        .image_position = .image_only,
+    });
+    if (title) |t| try d.labels.append(gpa, .{
+        .rect = .{ .x = hb.x + hr[1].x, .y = hb.y + hr[1].y, .w = hr[1].w, .h = hr[1].h },
+        .text = d.dupe(t),
+        .font = d.keepFont(try scr.boldSystemFontOfSize(24)),
+    });
+    try d.frames.append(gpa, .{ .rect = vr[1], .relief = .groove });
+    if (msg) |m| try d.labels.append(gpa, .{
+        .rect = vr[2],
+        .text = d.dupe(m),
+        .wrap = true,
+        .alignment = .center,
+    });
+
+    // The buttons, from the right edge, then the session switch.
+    const bb = vr[n - 1];
+    const arrow: i32 = @intCast(scr.button_arrow.width);
+    var ow = if (oth) |s| wings.textWidth(scr.normal_font, s) else 0;
+    var aw = if (alt) |s| wings.textWidth(scr.normal_font, s) else 0;
+    var dw = if (def) |s| wings.textWidth(scr.normal_font, s) else 0;
+    dw += arrow;
+    aw += scr.scaleX(30);
+    ow += scr.scaleX(30);
+    dw += scr.scaleX(30);
+    const w = @max(dw, @max(aw, ow));
+    if ((w + scr.scaleX(10)) * 3 < pw) {
+        aw = w;
+        ow = w;
+        dw = w;
+    } else {
+        const t = @divTrunc(pw - 4 * scr.scaleX(10) - aw - ow - dw, 3);
+        aw += t;
+        ow += t;
+        dw += t;
+    }
+    var bitems: [4]wings.BoxItem = undefined;
+    var which: [4]u8 = undefined;
+    var m: usize = 0;
+    if (def != null) {
+        bitems[m] = .{ .min_size = dw, .end = true };
+        which[m] = 'd';
+        m += 1;
+    }
+    if (alt != null) {
+        bitems[m] = .{ .min_size = aw, .end = true, .space = scr.scaleX(5) };
+        which[m] = 'a';
+        m += 1;
+    }
+    if (oth != null) {
+        bitems[m] = .{ .min_size = ow, .end = true, .space = scr.scaleX(5) };
+        which[m] = 'o';
+        m += 1;
+    }
+    if (save_session != null) {
+        bitems[m] = .{ .min_size = @divTrunc(pw, 2) };
+        which[m] = 's';
+        m += 1;
+    }
+    var br: [4]wings.Rect = @splat(.{});
+    wings.boxLayout(bb.w, bb.h, scr.scaleX(10), true, bitems[0..m], br[0..m]);
+    for (which[0..m], br[0..m]) |k, r_| {
+        const r: wings.Rect = .{ .x = bb.x + r_.x, .y = bb.y + r_.y, .w = r_.w, .h = r_.h };
+        switch (k) {
+            'd' => {
+                var b = wings.Button.command(r, d.dupe(def.?));
+                b.image = &scr.button_arrow;
+                b.alt_image = &scr.pushed_button_arrow;
+                b.image_position = .right;
+                d.addButton(b, .default);
+            },
+            'a' => d.addButton(wings.Button.command(r, d.dupe(alt.?)), .alternate),
+            'o' => d.addButton(wings.Button.command(r, d.dupe(oth.?)), .other),
+            else => {
+                var b = wings.Button.switchButton(scr, r, "Save workspace state");
+                b.selected = save_session.?;
+                d.switch_index = d.buttons.items.len;
+                d.addButton(b, .default);
+            },
+        }
+    }
+    ui.openDialog(d);
+    return d;
+}
+
+// ---- Info and Legal panels ----
+
+/// getPrettyOSName: PRETTY_NAME from os-release, unquoted.
+fn prettyOsName(buf: []u8) ?[]const u8 {
+    const files = [_][:0]const u8{ "/etc/os-release", "/usr/lib/os-release" };
+    for (files) |path| {
+        const fp = c.fopen(path.ptr, "r") orelse continue;
+        defer _ = c.fclose(fp);
+        var line: [200]u8 = undefined;
+        while (c.fgets(&line, line.len, fp) != null) {
+            const l = std.mem.trimEnd(u8, std.mem.sliceTo(&line, 0), "\r\n");
+            if (!std.mem.startsWith(u8, l, "PRETTY_NAME")) continue;
+            var it = std.mem.tokenizeScalar(u8, l, '=');
+            _ = it.next();
+            const v = it.next() orelse return null;
+            var n: usize = 0;
+            var i: usize = 0;
+            while (i < v.len and n < buf.len) : (i += 1) {
+                const ch = v[i];
+                if (ch == '\\') {
+                    buf[n] = ch;
+                    n += 1;
+                    i += 1;
+                    if (i >= v.len or n >= buf.len) break;
+                    buf[n] = v[i];
+                    n += 1;
+                } else if (ch != '"' and ch != '\'') {
+                    buf[n] = ch;
+                    n += 1;
+                }
+            }
+            return buf[0..n];
+        }
+        return null;
+    }
+    return null;
+}
+
+fn infoText(d: *Dialog, ui: *Ui) ![]const u8 {
+    const a = d.arena.allocator();
+    var s: std.ArrayList(u8) = .empty;
+    var uts: c.struct_utsname = undefined;
+    if (c.uname(&uts) != -1) {
+        var buf: [200]u8 = undefined;
+        const machine = std.mem.sliceTo(&uts.machine, 0);
+        const name = prettyOsName(&buf) orelse std.mem.sliceTo(&uts.sysname, 0);
+        try s.print(a, "Running on: {s} ({s})\n", .{ name, machine });
+    }
+    // A Wayland compositor has no X visual; its buffers are 24-bit TrueColor.
+    try s.appendSlice(a, "Using visual 0x0: TrueColor 24bpp (16 million colors)\n");
+    const ma = c.mallinfo2();
+    try s.print(a, "Total memory allocated: {d} kB (in use: {d} kB)\n", .{ (ma.arena + ma.hblkhd) / 1024, (ma.uordblks + ma.hblkhd) / 1024 });
+    // RSupportedFileFormats of this build's raster port.
+    try s.appendSlice(a, "Image formats: XPM, PNM, PPM, PNG, JPEG");
+    try s.appendSlice(a, "\nAdditional support for: WMSPEC");
+    try s.print(a, "\nXinerama: {d} head(s) found", .{@max(ui.server.outputs.items.len, 1)});
+    try s.appendSlice(a, "\nRandR: supported");
+    return s.items;
+}
+
+fn copyrightText(d: *Dialog) []const u8 {
+    var year: i32 = 2020;
+    const now = c.time(null);
+    if (now != 0) {
+        var tm: c.struct_tm = undefined;
+        if (c.localtime_r(&now, &tm) != null and tm.tm_year > year - 1900) year = tm.tm_year + 1900;
+    }
+    return std.fmt.allocPrint(d.arena.allocator(),
+        "Copyright \xc2\xa9 1997-2006 Alfredo K. Kojima\n" ++
+            "Copyright \xc2\xa9 1998-2006 Dan Pascu\n" ++
+            "Copyright \xc2\xa9 2013-{d} Window Maker Developers Team", .{year}) catch "";
+}
+
+/// wShowInfoPanel.
+pub fn showInfoPanel(ui: *Ui) !*Dialog {
+    const scr = &ui.scr;
+    const pw = scr.scaleX(382);
+    const ph = scr.scaleY(270);
+    const d = try Dialog.create(ui, .info, "Info", true, pw, ph);
+    errdefer d.destroy();
+
+    if (ui.logo) |*logo| try d.labels.append(gpa, .{
+        .rect = .{ .x = scr.scaleX(30), .y = scr.scaleY(20), .w = scr.scaleX(64), .h = scr.scaleY(64) },
+        .image = logo,
+        .image_position = .image_only,
+    });
+
+    const sep = scr.scaleY(3);
+    var name_buf: [160]u8 = undefined;
+    const name1_font = scr.createFont(std.fmt.bufPrint(&name_buf, "Lucida Sans,Comic Sans MS,URW Gothic L,Trebuchet MS:italic:pixelsize={d}:antialias=true", .{scr.scaleY(24)}) catch "") catch null;
+    var width: i32 = 50;
+    if (name1_font) |f| {
+        _ = d.keepFont(f);
+        width = wings.textWidth(f, "Window Maker");
+    }
+    try d.labels.append(gpa, .{
+        .rect = .{ .x = scr.scaleX(100), .y = scr.scaleY(30) - scr.scaleY(2) - sep, .w = scr.scaleX(240), .h = scr.scaleY(30) + scr.scaleY(2) },
+        .text = "Window Maker",
+        .font = name1_font,
+        .alignment = .center,
+    });
+    // The line under the name: a black frame with a black (simple) relief.
+    try d.labels.append(gpa, .{
+        .rect = .{ .x = scr.scaleX(100) + @divTrunc(scr.scaleX(240) - width, 2), .y = scr.scaleY(60) - sep, .w = width, .h = sep },
+        .back = wings.black,
+        .relief = .simple,
+    });
+    const name2_font = scr.createFont(std.fmt.bufPrint(&name_buf, "URW Gothic L,Nimbus Sans L:pixelsize={d}:antialias=true", .{scr.scaleY(16)}) catch "") catch null;
+    if (name2_font) |f| _ = d.keepFont(f);
+    try d.labels.append(gpa, .{
+        .rect = .{ .x = scr.scaleX(100), .y = scr.scaleY(60), .w = scr.scaleX(240), .h = scr.scaleY(24) },
+        .text = "Window Manager for X",
+        .font = name2_font,
+        .alignment = .center,
+    });
+    try d.labels.append(gpa, .{
+        .rect = .{ .x = scr.scaleX(30), .y = scr.scaleY(95), .w = scr.scaleX(310), .h = scr.scaleY(16) },
+        .text = "Version 0.96.0",
+        .alignment = .right,
+    });
+    const small = d.keepFont(try scr.systemFontOfSize(scr.scaleY(11)));
+    try d.labels.append(gpa, .{
+        .rect = .{ .x = scr.scaleX(15), .y = scr.scaleY(210), .w = scr.scaleX(360), .h = scr.scaleY(60) },
+        .text = copyrightText(d),
+        .font = small,
+    });
+    try d.labels.append(gpa, .{
+        .rect = .{ .x = scr.scaleX(15), .y = scr.scaleY(115), .w = scr.scaleX(350), .h = scr.scaleY(100) },
+        .text = try infoText(d, ui),
+        .font = small,
+    });
+    ui.openDialog(d);
+    return d;
+}
+
+const license_text =
+    "    Window Maker is free software; you can redistribute it and/or " ++
+    "modify it under the terms of the GNU General Public License as " ++
+    "published by the Free Software Foundation; either version 2 of the " ++
+    "License, or (at your option) any later version.\n\n" ++
+    "    Window Maker is distributed in the hope that it will be useful, " ++
+    "but WITHOUT ANY WARRANTY; without even the implied warranty " ++
+    "of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. " ++
+    "See the GNU General Public License for more details.\n\n" ++
+    "    You should have received a copy of the GNU General Public " ++
+    "License along with this program; if not, write to the Free Software " ++
+    "Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA" ++
+    "02110-1301 USA.";
+
+/// wShowLegalPanel.
+pub fn showLegalPanel(ui: *Ui) !*Dialog {
+    const scr = &ui.scr;
+    const pw = scr.scaleX(440);
+    const ph = scr.scaleY(270);
+    const d = try Dialog.create(ui, .legal, "Legal", true, pw, ph);
+    errdefer d.destroy();
+    const fr: wings.Rect = .{ .x = scr.scaleX(10), .y = scr.scaleY(10), .w = pw - 2 * scr.scaleX(10), .h = ph - 2 * scr.scaleY(10) };
+    try d.frames.append(gpa, .{ .rect = fr, .relief = .groove });
+    try d.labels.append(gpa, .{
+        .rect = .{ .x = fr.x + scr.scaleX(8), .y = fr.y + scr.scaleY(8), .w = pw - 4 * scr.scaleX(10), .h = ph - 4 * scr.scaleY(10) },
+        .text = license_text,
+        .wrap = true,
+    });
+    ui.openDialog(d);
+    return d;
+}
+
+// ---- input history and completion (WMInputPanelWithHistory) ----
+
+pub const History = struct {
+    file: [:0]u8,
+    /// Entry 0 is the text being edited.
+    items: std.ArrayList([]u8) = .empty,
+    pos: usize = 0,
+    prefix: ?[]u8 = null,
+    suffix: ?[]u8 = null,
+    variants: ?std.ArrayList([]u8) = null,
+    varpos: usize = 0,
+
+    /// HistoryFileName.
+    pub fn fileName(ui: *Ui, name: []const u8) ![:0]u8 {
+        const env = ui.server.opts.env;
+        const home = gnustep_paths.homeDir(env);
+        var base: []u8 = undefined;
+        if (env.get("XDG_STATE_HOME")) |x| {
+            const e = (try gnustep_paths.expandPath(gpa, env, home, x)) orelse try gpa.dupe(u8, x);
+            defer gpa.free(e);
+            base = try std.mem.concat(gpa, u8, &.{ e, "/WindowMaker/History" });
+        } else {
+            const root = try gnustep_paths.userGnustepPath(gpa, env, home);
+            defer gpa.free(root);
+            base = try std.mem.concat(gpa, u8, &.{ root, "/.AppInfo/WindowMaker/History" });
+        }
+        defer gpa.free(base);
+        if (name.len > 0) return std.mem.concatWithSentinel(gpa, u8, &.{ base, ".", name }, 0);
+        return gpa.dupeSentinel(u8, base, 0);
+    }
+
+    /// LoadHistory with DialogHistoryLines.
+    pub fn load(ui: *Ui, name: []const u8) ?History {
+        var h: History = .{ .file = fileName(ui, name) catch return null };
+        h.items.append(gpa, gpa.dupe(u8, "") catch return null) catch return null;
+        var max = ui.prefs.history_lines;
+        const pl = proplist.parseFile(gpa, ui.server.opts.io, std.Io.Dir.cwd(), h.file, null) catch return h;
+        defer pl.release();
+        if (!pl.isArray()) return h;
+        for (pl.items()) |it| {
+            const s = it.getString() orelse continue;
+            const dup = for (h.items.items) |e| {
+                if (std.mem.eql(u8, e, s)) break true;
+            } else false;
+            if (dup) continue;
+            h.items.append(gpa, gpa.dupe(u8, s) catch break) catch break;
+            max -= 1;
+            if (max <= 0) break;
+        }
+        return h;
+    }
+
+    fn clearVariants(h: *History) void {
+        if (h.prefix) |p| gpa.free(p);
+        if (h.suffix) |s| gpa.free(s);
+        h.prefix = null;
+        h.suffix = null;
+        if (h.variants) |*v| {
+            for (v.items) |s| gpa.free(s);
+            v.deinit(gpa);
+        }
+        h.variants = null;
+    }
+
+    pub fn deinit(h: *History) void {
+        h.clearVariants();
+        for (h.items.items) |s| gpa.free(s);
+        h.items.deinit(gpa);
+        gpa.free(h.file);
+    }
+
+    /// SaveHistory, with `text` as the first entry.
+    fn save(h: *History, ui: *Ui, text: []const u8) void {
+        gpa.free(h.items.items[0]);
+        h.items.items[0] = gpa.dupe(u8, text) catch return;
+        const arr = PropList.createArray(gpa) catch return;
+        defer arr.release();
+        for (h.items.items) |s| {
+            const ps = PropList.createString(gpa, s) catch return;
+            arr.append(ps) catch {
+                ps.release();
+                return;
+            };
+            ps.release();
+        }
+        arr.writeToFile(ui.server.opts.io, std.Io.Dir.cwd(), h.file) catch
+            std.log.warn("could not save the input history to {s}", .{h.file});
+    }
+
+    /// handleHistoryKeyPress: Up and Down browse, Tab completes.
+    fn key(h: *History, t: *wings.TextField, sym: u32) bool {
+        var used = true;
+        switch (sym) {
+            c.XKB_KEY_Up => if (h.pos + 1 < h.items.items.len) {
+                if (h.pos == 0) {
+                    if (gpa.dupe(u8, t.text.items)) |cur| {
+                        gpa.free(h.items.items[0]);
+                        h.items.items[0] = cur;
+                    } else |_| {}
+                }
+                h.pos += 1;
+                t.setText(h.items.items[h.pos]);
+            },
+            c.XKB_KEY_Down => if (h.pos > 0) {
+                h.pos -= 1;
+                t.setText(h.items.items[h.pos]);
+            },
+            c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => {
+                if (h.variants == null) {
+                    h.prefix = gpa.dupe(u8, t.text.items[0..t.cursor]) catch null;
+                    h.suffix = gpa.dupe(u8, t.text.items[t.cursor..]) catch null;
+                    h.variants = complete.generateVariants(h.prefix orelse "") catch null;
+                    h.varpos = 0;
+                }
+                if (h.variants) |v| if (h.prefix != null and h.suffix != null) {
+                    h.varpos += 1;
+                    if (h.varpos > v.items.len) h.varpos = 0;
+                    const added = if (h.varpos > 0) v.items[h.varpos - 1] else "";
+                    const text = std.mem.concat(gpa, u8, &.{ h.prefix.?, added, h.suffix.? }) catch return true;
+                    defer gpa.free(text);
+                    t.setText(text);
+                    t.setCursor(h.prefix.?.len + added.len);
+                };
+                return true;
+            },
+            else => used = false,
+        }
+        h.clearVariants();
+        return used;
+    }
+};
+

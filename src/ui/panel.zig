@@ -34,7 +34,7 @@ pub const Window = struct {
         const y = area.y1 + @divTrunc(area.y2 - area.y1 - height, 2);
         const w = try gpa.create(Window);
         errdefer gpa.destroy(w);
-        const tree = c.wlr_scene_tree_create(server.level(.floating)) orelse return error.OutOfMemory;
+        const tree: *c.struct_wlr_scene_tree = c.wlr_scene_tree_create(server.level(.floating)) orelse return error.OutOfMemory;
         w.* = .{
             .server = server,
             .tree = tree,

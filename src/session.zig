@@ -1,0 +1,561 @@
+//! The session's lifecycle: the command line flags (wPreferences.flags),
+//! WMState (wScreenRestoreState and wScreenSaveState), the saved
+//! applications (session.c), the autostart and exitscript scripts
+//! (main.c) and Shutdown and Restart (shutdown.c, main.c).
+
+const std = @import("std");
+const c = @import("c");
+const build_options = @import("build_options");
+const Server = @import("server.zig").Server;
+const View = @import("view.zig").View;
+const PropList = @import("config/proplist.zig").PropList;
+const proplist = @import("config/proplist.zig");
+const config = @import("config/defaults.zig");
+const gnustep_paths = @import("config/gnustep_paths.zig");
+const dock = @import("dock.zig");
+const hooks = @import("hooks.zig");
+
+const gpa = std.heap.c_allocator;
+const log = std.log.scoped(.session);
+
+/// wPreferences.flags set from the command line.
+pub const Flags = struct {
+    no_dock: bool = false,
+    no_clip: bool = false,
+    no_drawer: bool = false,
+    no_autolaunch: bool = false,
+    /// --dont-restore: the saved applications are not started.
+    dont_restore: bool = false,
+    /// --static: nothing is written to the defaults database.
+    no_updates: bool = false,
+    /// 0: a fresh start; 1: Restart (--for-real=); 2: --for-real-.
+    restarting: u2 = 0,
+};
+
+/// One process manages one screen: like Window Maker's globals.
+pub var flags: Flags = .{};
+/// The command line, for Restart.
+pub var arguments: []const [:0]const u8 = &.{};
+/// scr->session_state: the WMState dictionary.
+var session_state: ?*PropList = null;
+/// The applications started by wSessionRestoreState, with the state to
+/// give their windows.
+var saved_states: std.ArrayList(SavedState) = .empty;
+
+pub const SavedState = struct {
+    instance: ?[]u8,
+    class: ?[]u8,
+    workspace: i32 = -1,
+    shaded: bool = false,
+    miniaturized: bool = false,
+    hidden: bool = false,
+    maximized: u32 = 0,
+    shortcuts: u32 = 0,
+    x: i32 = 0,
+    y: i32 = 0,
+    w: i32 = 0,
+    h: i32 = 0,
+
+    fn deinit(st: *SavedState) void {
+        if (st.instance) |x| gpa.free(x);
+        if (st.class) |x| gpa.free(x);
+    }
+};
+
+/// The WMState dictionary, for the Dock, Clip, workspaces and drawers to
+/// restore and save their keys.
+pub fn state() ?*PropList {
+    return session_state;
+}
+
+fn statePath(s: *Server) ![]u8 {
+    return gnustep_paths.defaultsPathForDomain(gpa, s.opts.env, gnustep_paths.homeDir(s.opts.env), "WMState");
+}
+
+// ---- startup ----
+
+/// What StartUp and main do once the screen exists: read WMState,
+/// restore the session unless restarting, autolaunch, return to the
+/// saved workspace and run the autostart script.
+pub fn startup(s: *Server) void {
+    restoreState(s);
+    if (flags.restarting == 0 and !flags.dont_restore) restoreSession(s);
+    if (!flags.no_autolaunch) log.info("not implemented: wDockDoAutoLaunch", .{});
+    restoreLastWorkspace(s);
+    execScript(s, "autostart", false);
+}
+
+/// wScreenRestoreState's read of WMState.
+fn restoreState(s: *Server) void {
+    if (session_state) |old| old.release();
+    session_state = null;
+    if (statePath(s)) |path| {
+        defer gpa.free(path);
+        session_state = config.readDomainFile(gpa, s.opts.io, path, config.logWarning) catch null;
+    } else |_| {}
+    if (session_state) |st| if (!st.isDictionary()) {
+        st.release();
+        session_state = null;
+    };
+    if (session_state == null) session_state = PropList.createDictionary(gpa) catch null;
+}
+
+fn getString(dict: *const PropList, key: []const u8) ?[]const u8 {
+    const v = dict.getStr(key) orelse return null;
+    return v.getString();
+}
+
+/// getBool: YES or Y, in any case.
+fn getBool(dict: *const PropList, key: []const u8) bool {
+    const v = getString(dict, key) orelse return false;
+    return v.len > 0 and (v[0] == 'y' or v[0] == 'Y');
+}
+
+/// sscanf "%i": decimal, or octal after 0, or hexadecimal after 0x.
+fn scanInt(text: []const u8) ?i32 {
+    const t = std.mem.trimStart(u8, text, " \t\n");
+    var i: usize = 0;
+    var neg = false;
+    if (i < t.len and (t[i] == '-' or t[i] == '+')) {
+        neg = t[i] == '-';
+        i += 1;
+    }
+    var base: u8 = 10;
+    if (i + 1 < t.len and t[i] == '0' and (t[i + 1] == 'x' or t[i + 1] == 'X') and i + 2 < t.len and std.ascii.isHex(t[i + 2])) {
+        base = 16;
+        i += 2;
+    } else if (i < t.len and t[i] == '0') base = 8;
+    const start = i;
+    while (i < t.len and (std.fmt.charToDigit(t[i], base) catch null) != null) i += 1;
+    if (i == start) return null;
+    const v = std.fmt.parseInt(i64, t[start..i], base) catch return null;
+    return std.math.cast(i32, if (neg) -v else v);
+}
+
+/// ParseWindowName: "instance.class", split at the last dot.
+fn parseWindowName(name: []const u8) struct { ?[]const u8, ?[]const u8 } {
+    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return .{ if (name.len > 0) name else null, null };
+    const inst = name[0..dot];
+    const class = name[dot + 1 ..];
+    return .{ if (inst.len > 0) inst else null, if (class.len > 0) class else null };
+}
+
+/// getWindowState.
+fn windowState(s: *Server, info: *const PropList, instance: ?[]const u8, class: ?[]const u8) SavedState {
+    var st: SavedState = .{
+        .instance = if (instance) |x| gpa.dupe(u8, x) catch null else null,
+        .class = if (class) |x| gpa.dupe(u8, x) catch null else null,
+    };
+    if (getString(info, "Workspace")) |w| {
+        if (scanInt(w)) |n| {
+            st.workspace = n - 1;
+        } else {
+            var i: i32 = 0;
+            while (i < hooks.workspaceCount(s)) : (i += 1) if (std.mem.eql(u8, hooks.workspaceName(s, i), w)) {
+                st.workspace = i;
+                break;
+            };
+        }
+    }
+    st.shaded = getBool(info, "Shaded");
+    st.miniaturized = getBool(info, "Miniaturized");
+    st.hidden = getBool(info, "Hidden");
+    if (getString(info, "Maximized")) |m| st.maximized = std.fmt.parseInt(u32, std.mem.trimStart(u8, if (std.ascii.startsWithIgnoreCase(m, "0x")) m[2..] else m, " "), 16) catch 0;
+    if (getString(info, "Shortcut")) |m| st.shortcuts = @bitCast(scanInt(m) orelse 0);
+    if (getString(info, "Geometry")) |g| {
+        if (parseGeometry(g)) |r| if (r[0] > 0 and r[1] > 0) {
+            st.w = r[0];
+            st.h = r[1];
+            st.x = r[2];
+            st.y = r[3];
+        };
+    }
+    return st;
+}
+
+/// "%ix%i+%i+%i".
+fn parseGeometry(g: []const u8) ?[4]i32 {
+    const x = std.mem.indexOfScalar(u8, g, 'x') orelse return null;
+    const p1 = std.mem.indexOfScalarPos(u8, g, x + 1, '+') orelse return null;
+    const p2 = std.mem.indexOfScalarPos(u8, g, p1 + 1, '+') orelse return null;
+    return .{
+        scanInt(g[0..x]) orelse return null,
+        scanInt(g[x + 1 .. p1]) orelse return null,
+        scanInt(g[p1 + 1 .. p2]) orelse return null,
+        scanInt(g[p2 + 1 ..]) orelse return null,
+    };
+}
+
+/// wSessionRestoreState: starts every saved application that is not in a
+/// dock (docked ones are the Dock's to launch).
+fn restoreSession(s: *Server) void {
+    const st = session_state orelse return;
+    const apps = st.getStr("Applications") orelse return;
+    if (!apps.isArray()) return;
+    for (apps.items()) |info| {
+        if (!info.isDictionary()) continue;
+        const command = getString(info, "Command") orelse continue;
+        const name = getString(info, "Name") orelse continue;
+        const inst, const class = parseWindowName(name);
+        if (inst == null and class == null) continue;
+        if (info.getStr("Dock") != null) {
+            log.info("not implemented: restoring {s} into its dock", .{name});
+            continue;
+        }
+        if (execCommand(command) > 0) {
+            saved_states.append(gpa, windowState(s, info, inst, class)) catch {};
+        }
+    }
+}
+
+/// The state saved for a window of `instance` and `class` that the
+/// session started, removed from the list (wWindowGetSavedState).
+pub fn takeSavedState(instance: ?[]const u8, class: ?[]const u8) ?SavedState {
+    for (saved_states.items, 0..) |st, i| {
+        if (same(st.instance, instance) and same(st.class, class)) return saved_states.orderedRemove(i);
+    }
+    return null;
+}
+
+/// A window's instance and class: an xdg toplevel's app_id stands for
+/// both; an X window has WM_CLASS.
+pub fn instanceClass(v: *const View) struct { ?[]const u8, ?[]const u8 } {
+    return switch (v.shell) {
+        .xdg => |t| blk: {
+            const id: ?[]const u8 = if (t.app_id) |a| std.mem.span(a) else null;
+            break :blk .{ id, id };
+        },
+        .xwayland => |x| .{ x.instance, x.class },
+    };
+}
+
+/// The client's process, or 0.
+fn clientPid(v: *const View) c.pid_t {
+    switch (v.shell) {
+        .xdg => |t| {
+            var pid: c.pid_t = 0;
+            c.wl_client_get_credentials(c.wl_resource_get_client(t.resource), &pid, null, null);
+            return pid;
+        },
+        .xwayland => |x| return x.xs.*.pid,
+    }
+}
+
+/// The application a window belongs to: its process (wApplicationOf).
+fn appKey(v: *const View) c.pid_t {
+    return clientPid(v);
+}
+
+fn same(a: ?[]const u8, b: ?[]const u8) bool {
+    if (a == null or b == null) return a == null and b == null;
+    return std.mem.eql(u8, a.?, b.?);
+}
+
+/// execCommand: the command split with wtokensplit and run with execvp.
+/// Returns the pid, 0 for an empty command or -1.
+fn execCommand(command: []const u8) i32 {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const args = tokenSplit(a, command) catch return -1;
+    if (args.len == 0) return 0;
+    const argv = a.alloc(?[*:0]u8, args.len + 1) catch return -1;
+    for (args, 0..) |x, i| argv[i] = x.ptr;
+    argv[args.len] = null;
+    return c.ws_spawn_argv(@ptrCast(argv.ptr));
+}
+
+/// wtokensplit: words separated by blanks, with "..." and '...' quoting
+/// and \ escapes.
+pub fn tokenSplit(a: std.mem.Allocator, line: []const u8) ![][:0]u8 {
+    var out: std.ArrayList([:0]u8) = .empty;
+    var i: usize = 0;
+    while (true) {
+        while (i < line.len and (line[i] == ' ' or line[i] == '\t' or line[i] == '\n')) i += 1;
+        if (i >= line.len) break;
+        var word: std.ArrayList(u8) = .empty;
+        var quote: u8 = 0;
+        while (i < line.len) : (i += 1) {
+            const ch = line[i];
+            if (quote != 0) {
+                if (ch == quote) {
+                    quote = 0;
+                } else if (ch == '\\' and quote == '"' and i + 1 < line.len) {
+                    i += 1;
+                    try word.append(a, line[i]);
+                } else try word.append(a, ch);
+            } else if (ch == '"' or ch == '\'') {
+                quote = ch;
+            } else if (ch == '\\' and i + 1 < line.len) {
+                i += 1;
+                try word.append(a, line[i]);
+            } else if (ch == ' ' or ch == '\t' or ch == '\n') {
+                break;
+            } else try word.append(a, ch);
+        }
+        try out.append(a, try word.toOwnedSliceSentinel(a, 0));
+    }
+    return out.toOwnedSlice(a);
+}
+
+/// wtokenjoin: the words separated by spaces, those with blanks quoted.
+pub fn tokenJoin(a: std.mem.Allocator, words: []const []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (words, 0..) |w, i| {
+        if (i > 0) try out.append(a, ' ');
+        if (std.mem.indexOfAny(u8, w, " \t") != null) {
+            try out.append(a, '"');
+            try out.appendSlice(a, w);
+            try out.append(a, '"');
+        } else try out.appendSlice(a, w);
+    }
+    return out.toOwnedSlice(a);
+}
+
+/// wSessionRestoreLastWorkspace.
+fn restoreLastWorkspace(s: *Server) void {
+    const st = session_state orelse return;
+    const name = getString(st, "Workspace") orelse return;
+    var w: i32 = -1;
+    if (scanInt(name)) |n| {
+        w = n - 1;
+    } else {
+        var i: i32 = 0;
+        while (i < hooks.workspaceCount(s)) : (i += 1) if (std.mem.eql(u8, hooks.workspaceName(s, i), name)) {
+            w = i;
+            break;
+        };
+    }
+    if (w >= 0 and w < hooks.workspaceCount(s) and w != hooks.currentWorkspace(s)) hooks.workspaceChange(s, w);
+}
+
+/// execInitScript and ExecExitScript: `name` on
+/// "<user data>/WindowMaker:~/GNUstep/Library/WindowMaker:<pkgdatadir>",
+/// run with /bin/sh. The exit script runs to completion; the autostart
+/// script runs alongside, since the compositor must answer the clients
+/// it starts.
+fn execScript(s: *Server, name: []const u8, wait: bool) void {
+    const env = s.opts.env;
+    const home = gnustep_paths.homeDir(env);
+    const data = gnustep_paths.userDataPath(gpa, env, home) catch return;
+    defer gpa.free(data);
+    const paths = std.fmt.allocPrint(gpa, "{s}/WindowMaker:~/GNUstep/Library/WindowMaker:{s}", .{ data, pkgdatadir(env) }) catch return;
+    defer gpa.free(paths);
+    const file = dock.findFile(.{ .attributes = null, .icon_path = paths, .env = env, .home = home }, name) orelse return;
+    defer gpa.free(file);
+    const failed = if (wait) c.ws_system(file.ptr) != 0 else c.ws_spawn(file.ptr) != 0;
+    if (failed) log.err("{s}:could not execute {s} script", .{ file, if (wait) "exit" else "initialization" });
+}
+
+/// The installed data directory, or $WAYSTEP_PKGDATADIR.
+pub fn pkgdatadir(env: *const std.process.Environ.Map) []const u8 {
+    return env.get("WAYSTEP_PKGDATADIR") orelse build_options.pkgdatadir;
+}
+
+/// The installed global defaults, or $WAYSTEP_PKGCONFDIR.
+pub fn pkgconfdir(env: *const std.process.Environ.Map) []const u8 {
+    return env.get("WAYSTEP_PKGCONFDIR") orelse build_options.pkgconfdir;
+}
+
+// ---- saving ----
+
+/// GetCommandForWindow: the client's command line from /proc.
+fn commandFor(a: std.mem.Allocator, v: *View) ?[]u8 {
+    const pid = clientPid(v);
+    if (pid <= 0) return null;
+    var buf: [64]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "/proc/{d}/cmdline", .{pid}, 0) catch return null;
+    const fd = c.open(path.ptr, c.O_RDONLY | c.O_CLOEXEC);
+    if (fd < 0) return null;
+    defer _ = c.close(fd);
+    var data: std.ArrayList(u8) = .empty;
+    var chunk: [4096]u8 = undefined;
+    while (true) {
+        const n = c.read(fd, &chunk, chunk.len);
+        if (n <= 0) break;
+        data.appendSlice(a, chunk[0..@intCast(n)]) catch return null;
+    }
+    var words: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, std.mem.trimEnd(u8, data.items, "\x00"), 0);
+    while (it.next()) |w| words.append(a, w) catch return null;
+    if (words.items.len == 0 or words.items[0].len == 0) return null;
+    return tokenJoin(a, words.items) catch null;
+}
+
+fn putString(dict: *PropList, key: []const u8, value: []const u8) !void {
+    const v = try PropList.createString(gpa, value);
+    defer v.release();
+    try dict.putStr(key, v);
+}
+
+/// makeWindowState.
+fn windowStateOf(a: std.mem.Allocator, s: *Server, v: *View) !?*PropList {
+    const command = commandFor(a, v) orelse return null;
+    const inst, const class = instanceClass(v);
+    const d = try PropList.createDictionary(gpa);
+    errdefer d.release();
+    const name = if (inst != null and class != null)
+        try std.fmt.allocPrint(a, "{s}.{s}", .{ inst.?, class.? })
+    else if (inst) |i| i else if (class) |cl| try std.fmt.allocPrint(a, ".{s}", .{cl}) else ".";
+    try putString(d, "Name", name);
+    try putString(d, "Command", command);
+    try putString(d, "Workspace", hooks.workspaceName(s, hooks.currentWorkspace(s)));
+    try putString(d, "Shaded", if (v.shaded) "Yes" else "No");
+    // Iconified windows are hidden until miniwindows exist.
+    try putString(d, "Miniaturized", if (v.hidden) "Yes" else "No");
+    try putString(d, "Maximized", try std.fmt.allocPrint(a, "0x{X:0>4}", .{v.max.maximized}));
+    try putString(d, "Hidden", "No");
+    try putString(d, "Shortcut", "0");
+    try putString(d, "Geometry", try std.fmt.allocPrint(a, "{d}x{d}+{d}+{d}", .{ v.client_w, v.client_h, v.frame_x, v.frame_y }));
+    return d;
+}
+
+/// wSessionSaveState: one entry per application (client), newest focus
+/// first, and the current workspace.
+fn saveSession(s: *Server, st: *PropList) !void {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const list = try PropList.createArray(gpa);
+    defer list.release();
+    var seen: std.ArrayList(c.pid_t) = .empty;
+    var i = s.views.items.len;
+    while (i > 0) {
+        i -= 1;
+        const v = s.views.items[i];
+        if (v.transientOwner() != null) continue;
+        const app = appKey(v);
+        if (app > 0 and std.mem.indexOfScalar(c.pid_t, seen.items, app) != null) continue;
+        const info = try windowStateOf(a, s, v) orelse continue;
+        defer info.release();
+        try list.append(info);
+        try seen.append(a, app);
+    }
+    st.removeStr("Applications");
+    try st.putStr("Applications", list);
+    try putString(st, "Workspace", hooks.workspaceName(s, hooks.currentWorkspace(s)));
+}
+
+/// wScreenSaveState: writes WMState, keeping the keys of the parts that
+/// are switched off, and the saved session unless SaveSessionOnExit.
+pub fn saveState(s: *Server) void {
+    if (flags.no_updates) return;
+    saveStateTo(s) catch |e| log.err("cannot save the session state: {t}", .{e});
+}
+
+fn saveStateTo(s: *Server) !void {
+    const old = session_state;
+    defer if (old) |o| o.release();
+    const st = try PropList.createDictionary(gpa);
+    session_state = st;
+    proplist.setCaseSensitive(true);
+    defer proplist.setCaseSensitive(false);
+    // The Dock, Clip, workspaces and drawers save their own keys; until
+    // they do, the old values are kept.
+    inline for (.{ "Dock", "Clip", "Workspaces", "Drawers" }) |key| {
+        if (old) |o| if (o.getStr(key)) |v| try st.putStr(key, v);
+    }
+    if (s.ui.prefs.save_session_on_exit) {
+        try saveSession(s, st);
+    } else if (old) |o| {
+        inline for (.{ "Applications", "Workspace" }) |key| {
+            if (o.getStr(key)) |v| try st.putStr(key, v);
+        }
+    }
+    const path = try statePath(s);
+    defer gpa.free(path);
+    const dir = std.fs.path.dirname(path) orelse return error.BadPath;
+    var cwd = std.Io.Dir.cwd();
+    cwd.createDirPath(s.opts.io, dir) catch {};
+    try st.writeToFile(s.opts.io, cwd, path);
+}
+
+// ---- shutdown and restart ----
+
+pub const Mode = enum { exit, kill, logout, restart_preparation };
+
+/// Shutdown: saves the state, then for the exit modes runs the exit
+/// script and stops the compositor.
+pub fn shutdown(s: *Server, mode: Mode) void {
+    saveState(s);
+    switch (mode) {
+        .restart_preparation => {},
+        .exit, .kill, .logout => {
+            if (mode == .kill) {
+                // wipeDesktop: every client is killed.
+                for (s.views.items) |v| v.kill();
+            }
+            execScript(s, "exitscript", true);
+            c.wl_display_terminate(s.display);
+        },
+    }
+}
+
+/// Restart: Shutdown(WSRestartPreparationMode), then exec `manager` or,
+/// without one, waystep again with the same arguments and --for-real=.
+pub fn restart(s: *Server, manager: ?[]const u8) void {
+    shutdown(s, .restart_preparation);
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    if (manager) |m| if (m.len > 0) {
+        if (execv(a, std.mem.tokenizeScalar(u8, m, ' '))) {} else |_| log.err("could not exec {s}", .{m});
+    };
+    var args: std.ArrayList([]const u8) = .empty;
+    for (arguments) |x| {
+        if (std.mem.startsWith(u8, x, "--for-real")) continue;
+        args.append(a, x) catch return;
+    }
+    args.append(a, "--for-real=") catch return;
+    var words = SliceIter{ .items = args.items };
+    execv(a, &words) catch {};
+    log.err("failed to restart Window Maker.", .{});
+    std.process.exit(7);
+}
+
+const SliceIter = struct {
+    items: []const []const u8,
+    i: usize = 0,
+    fn next(it: *SliceIter) ?[]const u8 {
+        if (it.i >= it.items.len) return null;
+        defer it.i += 1;
+        return it.items[it.i];
+    }
+};
+
+fn execv(a: std.mem.Allocator, words: anytype) !void {
+    var argv: std.ArrayList(?[*:0]const u8) = .empty;
+    var it = words;
+    while (it.next()) |w| try argv.append(a, (try a.dupeSentinel(u8, w, 0)).ptr);
+    if (argv.items.len == 0) return error.Empty;
+    try argv.append(a, null);
+    _ = c.execvp(argv.items[0].?, @ptrCast(argv.items.ptr));
+    return error.ExecFailed;
+}
+
+test "tokenSplit and tokenJoin" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const words = try tokenSplit(arena.allocator(), " xterm -title \"my term\" 'a b'\\ c ");
+    try std.testing.expectEqual(4, words.len);
+    try std.testing.expectEqualStrings("xterm", words[0]);
+    try std.testing.expectEqualStrings("-title", words[1]);
+    try std.testing.expectEqualStrings("my term", words[2]);
+    try std.testing.expectEqualStrings("a b c", words[3]);
+    const joined = try tokenJoin(arena.allocator(), &.{ "xterm", "-title", "my term" });
+    try std.testing.expectEqualStrings("xterm -title \"my term\"", joined);
+}
+
+test "window names and numbers" {
+    const n = parseWindowName("xterm.XTerm");
+    try std.testing.expectEqualStrings("xterm", n[0].?);
+    try std.testing.expectEqualStrings("XTerm", n[1].?);
+    const m = parseWindowName("a.b.C");
+    try std.testing.expectEqualStrings("a.b", m[0].?);
+    try std.testing.expectEqual(null, parseWindowName(".C")[0]);
+    try std.testing.expectEqual(16, scanInt("0x10"));
+    try std.testing.expectEqual(8, scanInt("010"));
+    try std.testing.expectEqual(null, scanInt("Main"));
+    try std.testing.expectEqual([4]i32{ 300, 200, 10, -5 }, parseGeometry("300x200+10+-5").?);
+}

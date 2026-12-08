@@ -8,6 +8,11 @@
 #include <setjmp.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <dirent.h>
+#include <malloc.h>
+#include <sys/stat.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <linux/input-event-codes.h>

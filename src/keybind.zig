@@ -188,7 +188,7 @@ pub fn lookup(d: *const config.Defaults, keymap: *c.struct_xkb_keymap, keycode: 
 
 /// Whether the key (an xkb keycode) produces `sym` on any level of the
 /// first group.
-fn produces(keymap: *c.struct_xkb_keymap, keycode: u32, sym: u32) bool {
+pub fn produces(keymap: *c.struct_xkb_keymap, keycode: u32, sym: u32) bool {
     const levels = c.xkb_keymap_num_levels_for_key(keymap, keycode, 0);
     var l: u32 = 0;
     while (l < levels) : (l += 1) {

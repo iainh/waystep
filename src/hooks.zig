@@ -8,6 +8,7 @@
 const std = @import("std");
 const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
+const dialog = @import("ui/dialog.zig");
 
 const log = std.log.scoped(.hooks);
 
@@ -86,6 +87,12 @@ pub fn workspaceCount(s: *Server) i32 {
     return @intCast(s.workspaces.count());
 }
 
+/// scr->workspaces[i]->name.
+pub fn workspaceName(s: *Server, i: i32) []const u8 {
+    if (i < 0 or i >= s.workspaces.list.items.len) return "";
+    return s.workspaces.list.items[@intCast(i)].name;
+}
+
 /// scr->last_workspace.
 pub fn lastWorkspace(s: *Server) i32 {
     return @intCast(s.workspaces.last);
@@ -133,20 +140,70 @@ pub fn moveBetweenHeads(_: *View, _: u1) void {
 }
 
 /// StartWindozeCycle: the switch panel.
-pub fn startWindozeCycle(_: *Server, _: ?*View, _: bool, _: bool) void {
-    missing("StartWindozeCycle");
+pub fn startWindozeCycle(s: *Server, v: ?*View, next: bool, class_only: bool) void {
+    s.ui.startWindozeCycle(v, next, class_only);
 }
 
 // ---- dialogs and commands ----
 
 /// ExecuteInputCommand(scr, "exec %A(Run, Type command:)").
-pub fn runDialog(_: *Server) void {
-    missing("the Run dialog");
+pub fn runDialog(s: *Server) void {
+    s.ui.executeInputCommand("exec %A(Run, Type command:)");
 }
 
 /// ExecuteExitCommand(scr, 0).
-pub fn exitCommand(_: *Server) void {
-    missing("ExecuteExitCommand");
+pub fn exitCommand(s: *Server) void {
+    s.ui.exitCommand(false);
+}
+
+/// ExecuteInputCommand: `cmdline` with %a and %A asked for in input
+/// dialogs (the root menu's EXEC and SHEXEC entries), run with /bin/sh.
+pub fn executeInputCommand(s: *Server, cmdline: []const u8) void {
+    s.ui.executeInputCommand(cmdline);
+}
+
+/// The root menu's EXIT entry: ExecuteExitCommand(scr, quick).
+pub fn exitSession(s: *Server, quick: bool) void {
+    s.ui.exitCommand(quick);
+}
+
+/// The root menu's SHUTDOWN entry: the "Kill X session" confirmation
+/// unless `quick`, then Shutdown(WSKillMode).
+pub fn shutdownCommand(s: *Server, quick: bool) void {
+    s.ui.shutdownCommand(quick);
+}
+
+/// The root menu's RESTART entry: Restart(manager), or waystep itself
+/// when `manager` is null or empty.
+pub fn restartCommand(s: *Server, manager: ?[]const u8) void {
+    @import("session.zig").restart(s, manager);
+}
+
+/// wShowInfoPanel (INFO_PANEL).
+pub fn showInfoPanel(s: *Server) void {
+    s.ui.showInfoPanel();
+}
+
+/// wShowLegalPanel (LEGAL_PANEL).
+pub fn showLegalPanel(s: *Server) void {
+    s.ui.showLegalPanel();
+}
+
+/// The window menu's Kill entry: the "Kill Application" confirmation
+/// unless DontConfirmKill, then wClientKill.
+pub fn killWindow(v: *View) void {
+    v.server.ui.killWindow(v);
+}
+
+/// wMessageDialog: an alert panel with up to three buttons; `cb` gets the
+/// answer when one is chosen.
+pub fn messageDialog(s: *Server, title: []const u8, msg: []const u8, def: ?[]const u8, alt: ?[]const u8, oth: ?[]const u8, cb: dialog.Callback, ctx: ?*anyopaque) void {
+    _ = dialog.alertPanel(s.ui, title, msg, def, alt, oth, null, cb, ctx) catch {};
+}
+
+/// wInputDialog: a one-line input panel; `cb` gets the text on OK.
+pub fn inputDialog(s: *Server, title: []const u8, msg: []const u8, text: []const u8, cb: dialog.Callback, ctx: ?*anyopaque) void {
+    _ = dialog.inputPanel(s.ui, title, msg, text, null, cb, ctx) catch {};
 }
 
 pub const Capture = enum { screen, window, partial };

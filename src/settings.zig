@@ -372,6 +372,7 @@ pub fn apply(srv: *Server, ch: Changed) void {
         srv.interact.prefs = moveres.Prefs.fromDefaults(&srv.settings.defaults);
         srv.workspaces.applyDefaults(&srv.settings.defaults);
         retheme(srv) catch |e| log.err("cannot apply the new look: {t}", .{e});
+        srv.ui.reload();
     }
     if (ch.window_attributes) srv.redrawDock();
 }

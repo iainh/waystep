@@ -22,6 +22,8 @@ const dock = @import("dock.zig");
 const config = @import("config/defaults.zig");
 const settings_mod = @import("settings.zig");
 const keybind = @import("keybind.zig");
+const Ui = @import("ui/ui.zig").Ui;
+const wm_session = @import("session.zig");
 
 const gpa = std.heap.c_allocator;
 
@@ -162,6 +164,7 @@ pub const Keyboard = struct {
     fn onModifiers(kb: *Keyboard, _: ?*anyopaque) void {
         c.wlr_seat_set_keyboard(kb.server.seat, kb.wlr_keyboard);
         c.wlr_seat_keyboard_notify_modifiers(kb.server.seat, &kb.wlr_keyboard.modifiers);
+        kb.server.ui.modifiersChanged();
     }
 
     fn onKey(kb: *Keyboard, data: ?*anyopaque) void {
@@ -173,6 +176,7 @@ pub const Keyboard = struct {
         // XGrabKeyboard does.
         if (kb.server.pager.handleKey(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED)) return;
         if (kb.server.interact.keyEvent(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED, ev.time_msec)) return;
+        if (kb.server.ui.handleKey(kb.wlr_keyboard, ev)) return;
         if (keybind.handleKey(kb.server, kb.wlr_keyboard, ev)) return;
         c.wlr_seat_keyboard_notify_key(kb.server.seat, ev.time_msec, ev.keycode, ev.state);
     }
@@ -254,6 +258,8 @@ pub const Server = struct {
     keys: keybind.State = .{},
     workspaces: Workspaces = undefined,
     pager: Pager = undefined,
+    /// The switch panel, balloons and dialogs.
+    ui: *Ui = undefined,
     /// Mapped views in focus order: the last one was focused last.
     views: std.ArrayList(*View) = .empty,
     focused: ?*View = null,
@@ -360,6 +366,7 @@ pub const Server = struct {
         };
 
         try s.loadLook();
+        s.ui = try Ui.create(s);
         s.interact = try Interact.init(s);
         try s.workspaces.init(s);
         s.pager.init(s);
@@ -420,6 +427,7 @@ pub const Server = struct {
     }
 
     pub fn runStartup(s: *Server) void {
+        wm_session.startup(s);
         for (s.opts.startup_cmds) |cmd| _ = c.ws_spawn(cmd.ptr);
     }
 
@@ -474,6 +482,7 @@ pub const Server = struct {
         s.pager.deinit();
         s.workspaces.deinit();
         s.ipc.deinit();
+        s.ui.destroy();
         if (s.capture_timer) |t| _ = c.wl_event_source_remove(t);
         inline for (.{ "new_output", "new_input", "new_xdg_toplevel", "new_xdg_popup", "new_decoration", "cursor_motion", "cursor_motion_absolute", "cursor_button", "cursor_axis", "cursor_frame", "request_cursor", "request_set_selection", "request_set_primary_selection" }) |f|
             wl.disconnect(&@field(s, f));
@@ -642,6 +651,7 @@ pub const Server = struct {
     pub fn processMotion(s: *Server, time: u32) void {
         if (s.pager.handleMotion()) return;
         if (s.interact.motion(time)) return;
+        if (s.ui.pointerMotion()) return;
         switch (s.cursor_mode) {
             .button => {
                 // buttonMouseDown: the button looks pushed while the pointer
@@ -706,6 +716,10 @@ pub const Server = struct {
         if (s.pager.handleButton(button, pressed)) return;
         const xb = xButton(button);
         const bit: u32 = if (xb != 0) @as(u32, 1) << @intCast(xb) else 0;
+        if (s.cursor_mode == .passthrough and s.ui.pointerButton(pressed)) {
+            if (pressed) s.consumed_buttons |= bit else s.consumed_buttons &= ~bit;
+            return;
+        }
         if (!pressed) {
             switch (s.cursor_mode) {
                 .button => if (button == s.grab_button) s.buttonRelease(xb),
@@ -1016,6 +1030,7 @@ pub const Server = struct {
 
     fn forgetView(s: *Server, v: *View) void {
         if (s.grab_view == v) s.endGrab();
+        s.ui.viewGone(v);
         s.interact.viewGone(v);
         // The view's frame parts may be the last clicked window.
         if (s.last_click_window) |w| {
@@ -1171,6 +1186,8 @@ pub const Server = struct {
             return s.workspaces.command(&it, &s.reply_buf);
         } else if (std.mem.eql(u8, cmd, "wm")) {
             return s.interact.runCommand(&it);
+        } else if (s.ui.runCommand(cmd, &it, line)) |r| {
+            return r;
         } else if (std.mem.eql(u8, cmd, "quit")) {
             c.wl_display_terminate(s.display);
             return "ok";

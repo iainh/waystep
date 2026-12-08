@@ -18,5 +18,10 @@ void ws_reap_children(void);
 /* Runs `/bin/sh -c cmd` in a new session with default SIGCHLD handling.
  * Returns 0 once forked, -1 on failure. */
 int ws_spawn(const char *cmd);
+/* system(cmd) with default SIGCHLD handling while it runs: the exit
+ * status, or -1. */
+int ws_system(const char *cmd);
+/* Forks and execvp()s argv[0] in a new session. Returns the pid or -1. */
+int ws_spawn_argv(char *const argv[]);
 
 #endif
