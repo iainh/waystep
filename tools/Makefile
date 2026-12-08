@@ -6,12 +6,12 @@ XDG_SHELL = $(PROTO_DIR)/stable/xdg-shell/xdg-shell.xml
 XDG_DECO = $(PROTO_DIR)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
 EXT_WS = $(PROTO_DIR)/staging/ext-workspace/ext-workspace-v1.xml
 
-PROGS = pngdiff xcapture xsolid xinput wlsolid wlworkspaces
+PROGS = pngdiff xcapture xsolid xinput wlsolid wlworkspaces xslidecap
 GENERATED = xdg-shell-client-protocol.h xdg-shell-protocol.c \
 	xdg-decoration-unstable-v1-client-protocol.h xdg-decoration-unstable-v1-protocol.c \
 	ext-workspace-v1-client-protocol.h ext-workspace-v1-protocol.c
 
-all: $(PROGS) nograb.so
+all: $(PROGS) nograb.so slowsleep.so
 
 pngdiff: pngdiff.c
 	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs libpng)
@@ -21,6 +21,12 @@ xcapture: xcapture.c
 
 xsolid: xsolid.c
 	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs x11)
+
+slowsleep.so: slowsleep.c
+	$(CC) $(CFLAGS) -shared -fPIC -o $@ $< -ldl
+
+xslidecap: xslidecap.c
+	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs x11 libpng)
 
 nograb.so: nograb.c
 	$(CC) $(CFLAGS) -shared -fPIC -o $@ $< $$(pkg-config --cflags --libs x11)
@@ -51,6 +57,6 @@ wlsolid: wlsolid.c $(GENERATED)
 		$$(pkg-config --cflags --libs wayland-client)
 
 clean:
-	rm -f $(PROGS) nograb.so $(GENERATED)
+	rm -f $(PROGS) nograb.so slowsleep.so $(GENERATED)
 
 .PHONY: all clean

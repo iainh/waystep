@@ -7,3 +7,5 @@
 /*-client-protocol.h
 /nograb.so
 /wlworkspaces
+/xslidecap
+/slowsleep.so
