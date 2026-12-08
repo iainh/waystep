@@ -481,6 +481,7 @@ pub const XView = struct {
         if (self.view) |v| {
             v.frame.setTitle(self.xs.title);
             v.server.protocols.syncView(v);
+            v.server.menus.viewTitleChanged(v);
         }
     }
 

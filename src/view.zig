@@ -309,6 +309,7 @@ pub const View = struct {
     fn onSetTitle(v: *View, _: ?*anyopaque) void {
         v.frame.setTitle(v.shell.xdg.title);
         v.server.protocols.syncView(v);
+        v.server.menus.viewTitleChanged(v);
     }
 
     fn onRequestMove(v: *View, _: ?*anyopaque) void {

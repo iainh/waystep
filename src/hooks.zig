@@ -19,27 +19,29 @@ fn missing(comptime what: []const u8) void {
 // ---- menus ----
 
 /// OpenRootMenu(scr, x, y, keyboard).
-pub fn openRootMenu(_: *Server, _: i32, _: i32) void {
-    missing("OpenRootMenu");
+pub fn openRootMenu(s: *Server, x: i32, y: i32) void {
+    s.menus.openRootMenu(x, y, true);
 }
 
 /// OpenSwitchMenu(scr, x, y, keyboard): the window list.
-pub fn openSwitchMenu(_: *Server, _: i32, _: i32) void {
-    missing("OpenSwitchMenu");
+pub fn openSwitchMenu(s: *Server, x: i32, y: i32) void {
+    s.menus.openSwitchMenu(x, y, true);
 }
 
 /// OpenWindowMenu(wwin, x, y, keyboard).
-pub fn openWindowMenu(_: *View, _: i32, _: i32) void {
-    missing("OpenWindowMenu");
+pub fn openWindowMenu(v: *View, x: i32, y: i32) void {
+    v.server.menus.openWindowMenu(v, x, y, true);
 }
 
 /// CloseWindowMenu(scr).
-pub fn closeWindowMenu(_: *Server) void {}
+pub fn closeWindowMenu(s: *Server) void {
+    s.menus.closeWindowMenu();
+}
 
-/// wRootMenuPerformShortcut: runs a root menu entry bound to the key.
-/// Returns whether one ran.
-pub fn rootMenuPerformShortcut(_: *Server, _: u32, _: u32) bool {
-    return false;
+/// wRootMenuPerformShortcut: runs a root menu entry bound to the key (an
+/// xkb keycode with modifiers). Returns whether one ran.
+pub fn rootMenuPerformShortcut(s: *Server, keycode: u32, mods: u32) bool {
+    return s.menus.performShortcut(keycode, mods);
 }
 
 // ---- application icons and the Dock ----
@@ -58,6 +60,11 @@ pub fn hideApplication(_: *View) void {
 /// wHideOtherApplications.
 pub fn hideOtherApplications(_: *View) void {
     missing("wHideOtherApplications");
+}
+
+/// wDeiconifyWindow.
+pub fn deiconifyWindow(_: *View) void {
+    missing("wDeiconifyWindow");
 }
 
 /// RelaunchWindow.
@@ -98,6 +105,42 @@ pub fn lastWorkspace(s: *Server) i32 {
     return @intCast(s.workspaces.last);
 }
 
+/// scr->workspaces[i]->name. Returns the name written to `buf`.
+pub fn workspaceName(_: *Server, i: i32, buf: []u8) []const u8 {
+    return std.fmt.bufPrint(buf, "Workspace {d}", .{i + 1}) catch "";
+}
+
+/// wWorkspaceNew: the new workspace's number, or null when none was made.
+pub fn workspaceNew(_: *Server) ?i32 {
+    missing("wWorkspaceNew");
+    return null;
+}
+
+/// wWorkspaceDelete.
+pub fn workspaceDelete(_: *Server, _: i32) void {
+    missing("wWorkspaceDelete");
+}
+
+/// wWorkspaceRename.
+pub fn workspaceRename(_: *Server, _: i32, _: []const u8) void {
+    missing("wWorkspaceRename");
+}
+
+/// wwin->frame->workspace.
+pub fn windowWorkspace(_: *View) i32 {
+    return 0;
+}
+
+/// IS_OMNIPRESENT(wwin).
+pub fn isOmnipresent(v: *View) bool {
+    return v.attributes.contains(.omnipresent);
+}
+
+/// wWindowSetOmnipresent.
+pub fn setOmnipresent(_: *View, _: bool) void {
+    missing("wWindowSetOmnipresent");
+}
+
 /// wWorkspaceChange.
 pub fn workspaceChange(s: *Server, workspace: i32) void {
     if (workspace >= 0) s.workspaces.switchTo(@intCast(workspace));
@@ -133,6 +176,18 @@ pub fn windowShortcut(_: *Server, _: usize) void {
     missing("window shortcuts");
 }
 
+/// makeShortcutCommand: binds window shortcut `index` (0 to 9) to the
+/// window, or to the selected windows when it is selected.
+pub fn setWindowShortcut(_: *View, _: usize) void {
+    missing("setting window shortcuts");
+}
+
+/// Whether window shortcut `index` (0 to 9) holds windows, and whether
+/// one of them is `v` (updateMakeShortcutMenu's indicators).
+pub fn windowShortcutState(_: *View, _: usize) struct { set: bool, has_window: bool } {
+    return .{ .set = false, .has_window = false };
+}
+
 /// moveBetweenHeads: 0 moves from the 12 o'clock head to the 6 o'clock
 /// one, 1 back.
 pub fn moveBetweenHeads(_: *View, _: u1) void {
@@ -149,6 +204,18 @@ pub fn startWindozeCycle(s: *Server, v: ?*View, next: bool, class_only: bool) vo
 /// ExecuteInputCommand(scr, "exec %A(Run, Type command:)").
 pub fn runDialog(s: *Server) void {
     s.ui.executeInputCommand("exec %A(Run, Type command:)");
+}
+
+/// wShowInspectorForWindow.
+pub fn showInspector(_: *View) void {
+    missing("the window inspector");
+}
+
+/// The window menu's Kill: asks for confirmation (wMessageDialog) unless
+/// DontConfirmKill is set, then kills the client.
+pub fn killWindow(v: *View) void {
+    if (v.server.settings.defaults.boolean("DontConfirmKill")) return v.kill();
+    missing("the Kill Application dialog");
 }
 
 /// ExecuteExitCommand(scr, 0).

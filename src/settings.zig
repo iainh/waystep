@@ -375,6 +375,7 @@ pub fn apply(srv: *Server, ch: Changed) void {
         srv.workspaces.applyDefaults(&srv.settings.defaults);
         retheme(srv) catch |e| log.err("cannot apply the new look: {t}", .{e});
         srv.ui.reload();
+        srv.menus.applySettings();
     }
     if (ch.window_attributes) srv.redrawDock();
 }

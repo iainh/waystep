@@ -312,7 +312,7 @@ pub const Menu = struct {
         return m.cascades.items[@intCast(e.cascade)];
     }
 
-    fn changed(m: *Menu) void {
+    pub fn changed(m: *Menu) void {
         m.version +%= 1;
     }
 
@@ -1951,6 +1951,12 @@ pub fn key(ctx: *Context, sym_: u32, ch: u8) bool {
 }
 
 /// keyboardMenu's loop ends when its menu is unmapped.
+/// Ends keyboard navigation without running anything, as a button press
+/// does in keyboardMenu.
+pub fn endKeyNav(ctx: *Context) void {
+    keyNavFinish(ctx, 1);
+}
+
 fn checkKeyNav(ctx: *Context) void {
     if (ctx.keynav == null) return;
     const n = &ctx.keynav.?;

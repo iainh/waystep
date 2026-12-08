@@ -153,6 +153,24 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     server.run();
+    const restart = server.menus.restart;
     server.destroy();
+    if (restart) |words| restartAs(words, init.minimal.args.vector);
     return 0;
+}
+
+/// Restart (main.c): runs the given window manager in this process, or
+/// waystep again with the same arguments when none is given or it fails.
+fn restartAs(words: []const [:0]const u8, argv: []const [*:0]const u8) void {
+    const gpa = std.heap.c_allocator;
+    if (words.len > 0) {
+        const args = gpa.allocSentinel(?[*:0]const u8, words.len, null) catch return;
+        for (words, 0..) |w, i| args[i] = w.ptr;
+        _ = c.execvp(words[0].ptr, @ptrCast(args.ptr));
+        std.debug.print("waystep: cannot run {s}\n", .{words[0]});
+    }
+    const args = gpa.allocSentinel(?[*:0]const u8, argv.len, null) catch return;
+    for (argv, 0..) |a, i| args[i] = a;
+    _ = c.execv("/proc/self/exe", @ptrCast(args.ptr));
+    std.debug.print("waystep: cannot restart\n", .{});
 }

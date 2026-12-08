@@ -24,6 +24,7 @@ const settings_mod = @import("settings.zig");
 const keybind = @import("keybind.zig");
 const Ui = @import("ui/ui.zig").Ui;
 const wm_session = @import("session.zig");
+const Menus = @import("menus.zig").Menus;
 
 const gpa = std.heap.c_allocator;
 
@@ -175,6 +176,7 @@ pub const Keyboard = struct {
         // The pager and move or resize sessions grab the keyboard, as
         // XGrabKeyboard does.
         if (kb.server.pager.handleKey(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED)) return;
+        if (kb.server.menus.keyEvent(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED)) return;
         if (kb.server.interact.keyEvent(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED, ev.time_msec)) return;
         if (kb.server.ui.handleKey(kb.wlr_keyboard, ev)) return;
         if (keybind.handleKey(kb.server, kb.wlr_keyboard, ev)) return;
@@ -255,6 +257,8 @@ pub const Server = struct {
     protocols: Protocols = undefined,
     /// Interactive move, resize, placement and selection.
     interact: Interact = undefined,
+    /// The root, window list, window and workspace menus.
+    menus: Menus = undefined,
     keys: keybind.State = .{},
     workspaces: Workspaces = undefined,
     pager: Pager = undefined,
@@ -371,6 +375,7 @@ pub const Server = struct {
         try s.workspaces.init(s);
         s.pager.init(s);
         try s.protocols.init(s);
+        try s.menus.init(s);
 
         wl.connect(&backend.*.events.new_output, Server, "new_output", s, onNewOutput);
         wl.connect(&backend.*.events.new_input, Server, "new_input", s, onNewInput);
@@ -483,6 +488,7 @@ pub const Server = struct {
             x.destroy();
         }
         c.wl_display_destroy_clients(s.display);
+        s.menus.deinit();
         s.protocols.deinit();
         s.interact.deinit();
         s.pager.deinit();
@@ -657,6 +663,7 @@ pub const Server = struct {
     pub fn processMotion(s: *Server, time: u32) void {
         if (s.pager.handleMotion()) return;
         if (s.interact.motion(time)) return;
+        if (s.menus.motion()) return;
         if (s.ui.pointerMotion()) return;
         switch (s.cursor_mode) {
             .button => {
@@ -722,6 +729,11 @@ pub const Server = struct {
         if (s.pager.handleButton(button, pressed)) return;
         const xb = xButton(button);
         const bit: u32 = if (xb != 0) @as(u32, 1) << @intCast(xb) else 0;
+        // Open menus take their clicks before the panels do.
+        if (s.cursor_mode == .passthrough and !s.interact.active() and s.menus.button(time, xb, s.modifiers() & modifiers_mask, pressed)) {
+            if (pressed) s.consumed_buttons |= bit else s.consumed_buttons &= ~bit;
+            return;
+        }
         if (s.cursor_mode == .passthrough and s.ui.pointerButton(pressed)) {
             if (pressed) s.consumed_buttons |= bit else s.consumed_buttons &= ~bit;
             return;
@@ -796,9 +808,10 @@ pub const Server = struct {
             s.grab_button = button;
             s.saveClick(time, xb, &s.workspaces);
         } else {
-            // The root window: MouseLeftButtonAction = SelectWindows; its
-            // menus are not ported yet.
-            if (xb == 1 and s.settings.defaults.enumeration("MouseLeftButtonAction", config.MouseAction) == .select_windows)
+            // The root window (executeButtonAction).
+            if (s.menus.rootPress(xb, mods)) {
+                forward = false;
+            } else if (xb == 1 and s.settings.defaults.enumeration("MouseLeftButtonAction", config.MouseAction) == .select_windows)
                 s.interact.beginSelect(button);
             s.saveClick(time, xb, s);
         }
@@ -836,7 +849,7 @@ pub const Server = struct {
             if (mods & ShiftMask != 0 and mods & ControlMask == 0) return s.interact.toggleSelect(v);
             s.interact.beginMove(v, button);
         }
-        // Button3 opens the window menu, which is not ported yet.
+        if (xb == 3 and mods == 0) s.menus.titlebarMenu(v, mods);
     }
 
     /// titlebarDblClick (window.c) with DoubleClickFullscreen = NO.
@@ -1031,6 +1044,7 @@ pub const Server = struct {
         if (!v.isVisible()) return;
         v.raise();
         if (!v.flags.no_focusable) s.focusView(v);
+        s.menus.viewMapped(v);
         s.processMotion(nowMs());
     }
 
@@ -1050,6 +1064,7 @@ pub const Server = struct {
 
     pub fn viewUnmapped(s: *Server, v: *View) void {
         s.protocols.viewGone(v);
+        s.menus.viewUnmapped(v);
         s.forgetView(v);
         s.removeFromFocusList(v);
         if (s.focused == v) {
