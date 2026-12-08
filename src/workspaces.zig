@@ -731,6 +731,7 @@ pub const Workspaces = struct {
     ///   workspace next|prev|last|new
     ///   workspace set cycle|advance|pager on|off
     ///   workspace set position center|top|bottom|top_left|...|none
+    ///   workspace pager [delay MS|default | speed SPEED|default]
     pub fn command(self: *Workspaces, it: *std.mem.TokenIterator(u8, .any), reply: []u8) []const u8 {
         const eql = std.mem.eql;
         const sub = it.next() orelse
@@ -743,6 +744,8 @@ pub const Workspaces = struct {
             self.switchToLast();
         } else if (eql(u8, sub, "new")) {
             self.createAndSwitch();
+        } else if (eql(u8, sub, "pager")) {
+            return self.server.pager.command(it);
         } else if (eql(u8, sub, "list")) {
             var n: usize = 0;
             for (self.list.items, 0..) |w, i| {

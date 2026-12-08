@@ -112,8 +112,8 @@ pub fn windowChangeWorkspaceRelative(v: *View, amount: i32) void {
 }
 
 /// StartWorkspaceMap: the workspace pager.
-pub fn startWorkspaceMap(_: *Server) void {
-    missing("StartWorkspaceMap");
+pub fn startWorkspaceMap(s: *Server) void {
+    s.pager.start();
 }
 
 // ---- window operations ----

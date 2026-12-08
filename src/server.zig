@@ -12,6 +12,7 @@ const placement = @import("wm/placement.zig");
 const ipc_mod = @import("ipc.zig");
 const Interact = @import("interact.zig").Interact;
 const Workspaces = @import("workspaces.zig").Workspaces;
+const Pager = @import("pager.zig").Pager;
 const font = @import("render/font.zig");
 const wm_theme = @import("wm/theme.zig");
 const dock = @import("dock.zig");
@@ -161,7 +162,9 @@ pub const Keyboard = struct {
     fn onKey(kb: *Keyboard, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_keyboard_key_event = @ptrCast(@alignCast(data));
         c.wlr_seat_set_keyboard(kb.server.seat, kb.wlr_keyboard);
-        // A move or resize session grabs the keyboard, as XGrabKeyboard does.
+        // The pager and move or resize sessions grab the keyboard, as
+        // XGrabKeyboard does.
+        if (kb.server.pager.handleKey(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED)) return;
         if (kb.server.interact.keyEvent(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED, ev.time_msec)) return;
         if (keybind.handleKey(kb.server, kb.wlr_keyboard, ev)) return;
         c.wlr_seat_keyboard_notify_key(kb.server.seat, ev.time_msec, ev.keycode, ev.state);
@@ -239,6 +242,7 @@ pub const Server = struct {
     interact: Interact = undefined,
     keys: keybind.State = .{},
     workspaces: Workspaces = undefined,
+    pager: Pager = undefined,
     /// Mapped views in focus order: the last one was focused last.
     views: std.ArrayList(*View) = .empty,
     focused: ?*View = null,
@@ -345,6 +349,7 @@ pub const Server = struct {
         try s.loadLook();
         s.interact = try Interact.init(s);
         try s.workspaces.init(s);
+        s.pager.init(s);
 
         wl.connect(&backend.*.events.new_output, Server, "new_output", s, onNewOutput);
         wl.connect(&backend.*.events.new_input, Server, "new_input", s, onNewInput);
@@ -438,6 +443,7 @@ pub const Server = struct {
     pub fn destroy(s: *Server) void {
         c.wl_display_destroy_clients(s.display);
         s.interact.deinit();
+        s.pager.deinit();
         s.workspaces.deinit();
         s.ipc.deinit();
         if (s.capture_timer) |t| _ = c.wl_event_source_remove(t);
@@ -563,6 +569,7 @@ pub const Server = struct {
 
     fn onCursorAxis(s: *Server, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_pointer_axis_event = @ptrCast(@alignCast(data));
+        if (s.pager.handleAxis(ev)) return;
         if (s.cursor_mode == .passthrough and !s.interact.active() and s.workspaces.clipAxis(ev)) return;
         c.wlr_seat_pointer_notify_axis(s.seat, ev.time_msec, ev.orientation, ev.delta, ev.delta_discrete, ev.source, ev.relative_direction);
     }
@@ -602,6 +609,7 @@ pub const Server = struct {
     }
 
     pub fn processMotion(s: *Server, time: u32) void {
+        if (s.pager.handleMotion()) return;
         if (s.interact.motion(time)) return;
         switch (s.cursor_mode) {
             .button => {
@@ -664,6 +672,7 @@ pub const Server = struct {
     }
 
     fn handleButton(s: *Server, time: u32, button: u32, pressed: bool) void {
+        if (s.pager.handleButton(button, pressed)) return;
         const xb = xButton(button);
         const bit: u32 = if (xb != 0) @as(u32, 1) << @intCast(xb) else 0;
         if (!pressed) {
