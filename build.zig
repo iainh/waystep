@@ -64,6 +64,7 @@ pub fn build(b: *std.Build) void {
     exe_mod.linkSystemLibrary("wlroots-0.20", .{ .use_pkg_config = .no });
     for (system_libs) |lib| exe_mod.linkSystemLibrary(lib, .{});
     exe_mod.addCSourceFile(.{ .file = b.path("src/shim.c"), .flags = &.{"-DWLR_USE_UNSTABLE"} });
+    exe_mod.addCSourceFile(.{ .file = b.path("src/render/raster/codec.c") });
 
     const exe = b.addExecutable(.{ .name = "waystep", .root_module = exe_mod });
     b.installArtifact(exe);
@@ -92,6 +93,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "c", .module = c_mod }},
     });
     for (system_libs) |lib| test_mod.linkSystemLibrary(lib, .{});
+    test_mod.addCSourceFile(.{ .file = b.path("src/render/raster/codec.c") });
     const tests = b.addTest(.{ .root_module = test_mod });
     const run_tests = b.addRunArtifact(tests);
     b.step("test", "Run unit tests").dependOn(&run_tests.step);

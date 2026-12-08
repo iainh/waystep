@@ -9,4 +9,5 @@ test {
     _ = @import("config/gnustep_paths.zig");
     _ = @import("config/defaults.zig");
     _ = @import("config/defaults/window_attributes.zig");
+    _ = @import("render/raster.zig");
 }

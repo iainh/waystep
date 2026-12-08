@@ -61,3 +61,4 @@
 #include <png.h>
 #include <jpeglib.h>
 #include "shim.h"
+#include "render/raster/codec.h"
