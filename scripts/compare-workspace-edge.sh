@@ -2,8 +2,8 @@
 # Compares dragging a window across the screen edge to the next workspace
 # (moveres.c's checkWorkspaceChange) in Window Maker and waystep: runs
 # scripts/scenarios/edge-cross.txt through scripts/compare-input.sh with
-# the reference's HOME seeded with DontLinkWorkspaces = NO (wmaker does
-# not pick up defaults written while it runs); waystep sets it with
+# both homes seeded with DontLinkWorkspaces = NO (wmaker does
+# not pick up defaults written while it runs); waystep also sets it with
 # `wm set`. Writes .amp/in/artifacts/cmp-edge-cross-{ref,ours,diff}.png
 # and exits with compare-input.sh's status.
 set -eu
@@ -19,6 +19,6 @@ cp '$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker' "\$HOME/GNUstep/Defaul
 EOF
 chmod +x "$TMP/seed"
 status=0
-REF_HOME_SETUP=$TMP/seed "$ROOT/scripts/compare-input.sh" edge-cross 1024x768 \
+HOME_SETUP=$TMP/seed "$ROOT/scripts/compare-input.sh" edge-cross 1024x768 \
 	'-g 300x200 -t Untitled -c ffffff' "$ROOT/scripts/scenarios/edge-cross.txt" || status=$?
 exit "$status"
