@@ -812,10 +812,11 @@ pub const Server = struct {
                     s.saveClick(time, xb, tag);
                 },
             }
-        } else if (hit.surface) |surface| {
+        } else if (hit.surface != null and !s.icons.takesSurfacePress(hit.surface.?, xb, mods)) {
             // A surface without a frame: a layer-shell surface, a lock
-            // surface or an override-redirect window.
-            s.protocols.surfaceClicked(surface);
+            // surface, an override-redirect window or a dockapp's icon
+            // window that gets the press itself.
+            s.protocols.surfaceClicked(hit.surface.?);
         } else if (s.protocols.locked) {
             // The lock covers the Clip and the root window.
         } else if (s.workspaces.clipPress(button, mods)) {

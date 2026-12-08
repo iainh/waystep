@@ -20,6 +20,7 @@
 #   ref CMD...          a shell command for the reference only ($XINPUT
 #                       is tools/xinput, $HOME the session's home)
 #   ours CMD...         a waystepctl command for waystep only
+#   shell CMD...        a shell command for both sides
 #
 # The reference wmaker runs with tools/nograb.so preloaded, so the
 # captures are not blocked while it grabs the server to draw outlines.
@@ -33,14 +34,18 @@
 #             before the window manager starts (to write ~/GNUstep files)
 #   KEEP_HOMES  directory to copy the homes into once both sessions ended,
 #             as KEEP_HOMES/ref and KEEP_HOMES/ours
+#   XCLIENT   the X client both sides start with -x (and the reference
+#             without it) instead of xsolid, such as xdockapp; "none"
+#             starts no client
 set -eu
 
 # Our client, how long it gets to map, and whether waystep starts XWayland.
+XCLIENT=${XCLIENT:-xsolid}
 OURCLIENT=wlsolid
 SETTLE=1
 XOPT=--no-xwayland
 if [ "${1:-}" = -x ]; then
-	OURCLIENT=xsolid
+	OURCLIENT=$XCLIENT
 	SETTLE=2
 	XOPT=
 	shift
@@ -81,14 +86,14 @@ OURS=$TMP/ours.sh
 	echo 'set -eu'
 	echo "XINPUT='$T/xinput'"
 	echo 'export XINPUT'
-	echo "'$T/xsolid' $CLIENT >/dev/null 2>&1 &"
+	[ "$XCLIENT" = none ] || echo "'$T/$XCLIENT' $CLIENT >/dev/null 2>&1 &"
 	echo 'sleep 1'
 } >"$REF"
 {
 	echo '#!/bin/sh'
 	echo 'set -eu'
 	echo "C='$CTL'"
-	echo "'$T/$OURCLIENT' $CLIENT >/dev/null 2>&1 &"
+	[ "$OURCLIENT" = none ] || echo "'$T/$OURCLIENT' $CLIENT >/dev/null 2>&1 &"
 	echo "sleep $SETTLE"
 } >"$OURS"
 
@@ -158,6 +163,10 @@ while IFS= read -r line || [ -n "$line" ]; do
 		;;
 	ours)
 		echo "\"\$C\" $* >/dev/null" >>"$OURS"
+		;;
+	shell)
+		echo "${line#*shell }" >>"$REF"
+		echo "${line#*shell }" >>"$OURS"
 		;;
 	*)
 		echo "bad step: $line" >&2

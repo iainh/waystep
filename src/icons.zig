@@ -34,6 +34,7 @@ const wl = @import("wl.zig");
 pub const docks = @import("docks.zig");
 pub const drawers = @import("drawers.zig");
 pub const dockedapp = @import("dockedapp.zig");
+const DockApp = @import("dockapps.zig").DockApp;
 const filechooser = @import("filechooser.zig");
 pub const Dock = docks.Dock;
 
@@ -67,6 +68,8 @@ pub const Icon = struct {
     /// The scene node belongs to the Clip tile drawing (dock.zig and the
     /// workspaces area), not to this icon.
     borrowed: bool = false,
+    /// The dockapp whose icon window this tile shows (icon->icon_win).
+    dockapp: ?*DockApp = null,
 
     fn node(ic: *Icon) *c.struct_wlr_scene_node {
         return &ic.buf.node;
@@ -121,6 +124,14 @@ pub const AppIcon = struct {
     pid: c.pid_t = 0,
     /// The Docked Application Settings panel, while open.
     panel: ?*anyopaque = null,
+
+    /// icon->owner: the application's main window is known, also for a
+    /// dockapp, whose main window Window Maker does not manage.
+    pub fn hasOwner(ai: *const AppIcon) bool {
+        if (ai.owner != null) return true;
+        const a = ai.app orelse return false;
+        return a.dockapp != null and a.app_icon == ai;
+    }
 };
 
 /// WApplication: the windows with the same xdg app_id, or the same X
@@ -134,8 +145,10 @@ pub const Application = struct {
     class: ?[]u8,
     refcount: u32 = 1,
     app_icon: ?*AppIcon = null,
-    /// main_window_desc: the first window of the application.
-    leader: *View,
+    /// main_window_desc: the first window of the application; null for a
+    /// dockapp, whose main window is withdrawn.
+    leader: ?*View,
+    dockapp: ?*DockApp = null,
     hidden: bool = false,
     last_focused: ?*View = null,
     last_workspace: usize = 0,
@@ -409,16 +422,23 @@ pub const Icons = struct {
         if (ai.icon.node().parent != tree) {
             c.wlr_scene_node_reparent(ai.icon.node(), tree);
         }
+        syncDockApp(ai);
+    }
+
+    fn syncDockApp(ai: *AppIcon) void {
+        if (ai.icon.dockapp) |d| d.sync();
     }
 
     pub fn raiseIcon(ic: *Icons, ai: *AppIcon) void {
         _ = ic;
         c.wlr_scene_node_raise_to_top(ai.icon.node());
+        syncDockApp(ai);
     }
 
     pub fn lowerIcon(ic: *Icons, ai: *AppIcon) void {
         _ = ic;
         c.wlr_scene_node_lower_to_bottom(ai.icon.node());
+        syncDockApp(ai);
     }
 
     /// wAppIconMove.
@@ -429,12 +449,14 @@ pub const Icons = struct {
         ai.icon.x = x;
         ai.icon.y = y;
         c.wlr_scene_node_set_position(ai.icon.node(), x, y);
+        syncDockApp(ai);
     }
 
     pub fn setIconMapped(ic: *Icons, ai: *AppIcon, on: bool) void {
         _ = ic;
         ai.icon.mapped = on;
         c.wlr_scene_node_set_enabled(ai.icon.node(), on);
+        syncDockApp(ai);
     }
 
     /// wAppIconPaint, wClipIconPaint and wDrawerIconPaint.
@@ -447,7 +469,7 @@ pub const Icons = struct {
             else => .normal,
         };
         p.dots = ai.docked and !ai.running and ai.command != null and ai.kind != .drawer_main;
-        p.hidden_dot = if (ai.owner) |o| if (o.iconic.app) |a| a.hidden else false else false;
+        p.hidden_dot = if (ai.owner) |o| if (o.iconic.app) |a| a.hidden else false else if (ai.hasOwner()) ai.app.?.hidden else false;
         p.omnipresent = ai.omnipresent;
         p.launching = ai.launching;
         if (ai.kind == .drawer_main) drawers.paint(ic, ai) else ic.repaint(&ai.icon);
@@ -601,6 +623,7 @@ pub const Icons = struct {
             break;
         };
         if (ic.server.last_click_window == @as(?*const anyopaque, ai)) ic.server.last_click_window = null;
+        if (ai.icon.dockapp) |d| d.releaseIcon();
         if (!ai.icon.borrowed) c.wlr_scene_node_destroy(ai.icon.node());
         freeAppIcon(ai);
     }
@@ -754,6 +777,11 @@ pub const Icons = struct {
             ai.app = a;
             ai.running = true;
             ai.owner = a.leader;
+            // A dockapp's tile is the bare tile under its icon window.
+            if (a.dockapp) |d| if (d.icon_window != 0) {
+                setImage(&ai.icon, null);
+                d.setIcon(ai);
+            };
             ic.paintAppIcon(ai);
             return;
         }
@@ -762,7 +790,9 @@ pub const Icons = struct {
         a.app_icon = ai;
         ai.app = a;
         ai.owner = a.leader;
-        setImage(&ai.icon, ic.iconImage(a.instance, a.class));
+        if (a.dockapp != null and a.dockapp.?.icon_window != 0) {
+            a.dockapp.?.setIcon(ai);
+        } else setImage(&ai.icon, ic.iconImage(a.instance, a.class));
         ic.paintAppIconFor(a);
     }
 
@@ -805,7 +835,7 @@ pub const Icons = struct {
     /// the same instance and class takes the new application, preferring
     /// one whose command matches the window's.
     fn trackWindowLaunch(ic: *Icons, d: *Dock, a: *Application) void {
-        const command = ic.commandForView(a.leader);
+        const command = if (a.dockapp) |da| da.command() else if (a.leader) |l| ic.commandForView(l) else null;
         defer if (command) |cm| gpa.free(cm);
         var first = true;
         while (true) : (first = false) {
@@ -858,13 +888,69 @@ pub const Icons = struct {
             }
             return;
         }
+        ic.destroyApplication(a);
+    }
+
+    /// The end of wApplicationDestroy, once no window holds the
+    /// application.
+    pub fn destroyApplication(ic: *Icons, a: *Application) void {
         if (ic.active_app == a) ic.active_app = null;
         ic.removeAppIconFor(a);
         for (ic.apps.items, 0..) |x, i| if (x == a) {
             _ = ic.apps.orderedRemove(i);
             break;
         };
+        if (a.dockapp) |d| d.app = null;
         freeApp(a);
+    }
+
+    /// wApplicationOf for an X main window.
+    pub fn appForWindow(ic: *Icons, window: u32) ?*Application {
+        var key_buf: [32]u8 = undefined;
+        const key = std.fmt.bufPrint(&key_buf, "x:{d}", .{window}) catch return null;
+        return ic.appOf(key);
+    }
+
+    /// wApplicationCreate for a dockapp's main window (makeMainWindow's
+    /// WM_CLASS), then create_appicon_for_application.
+    pub fn dockAppStarted(ic: *Icons, d: *DockApp, instance: ?[]const u8, class: ?[]const u8) void {
+        const a = gpa.create(Application) catch return;
+        a.* = .{
+            .key = std.fmt.allocPrint(gpa, "x:{d}", .{d.main_window}) catch {
+                gpa.destroy(a);
+                return;
+            },
+            .instance = dupe(instance),
+            .class = dupe(class),
+            .leader = null,
+            .dockapp = d,
+            .last_workspace = ic.server.workspaces.current,
+        };
+        ic.apps.append(gpa, a) catch {};
+        d.app = a;
+        if (!ic.ready) return;
+        if (!ic.server.settings.windowAttributes(a.instance, a.class).contains(.no_appicon)) ic.createAppIconFor(a);
+    }
+
+    /// The command of an icon's application: its main window's, from
+    /// WM_COMMAND for a dockapp.
+    pub fn ownerCommand(ic: *Icons, ai: *AppIcon) ?[]u8 {
+        if (ai.owner) |o| return ic.commandForView(o);
+        if (!ai.hasOwner()) return null;
+        if (ai.app.?.dockapp) |d| return d.command();
+        return null;
+    }
+
+    /// Whether Window Maker gets a press on a surface: true only for a
+    /// dockapp's icon window whose press goes to its tile.
+    pub fn takesSurfacePress(ic: *Icons, surface: *c.struct_wlr_surface, xb: u32, mods: u32) bool {
+        for (ic.appicons.items) |ai| if (ai.icon.dockapp) |d| {
+            const xv = d.xv orelse continue;
+            if (xv.xs.surface != surface) continue;
+            const Mod2: u32 = 1 << 4;
+            return d.wmTakesPress(xb, mods & ~Mod2, ic.modMask());
+        };
+        return false;
     }
 
     /// removeAppIconFor.
@@ -873,6 +959,7 @@ pub const Icons = struct {
         a.app_icon = null;
         ai.icon.p.highlighted = false;
         if (ai.docked and !ai.attracted) {
+            if (ai.icon.dockapp) |d| d.releaseIcon();
             ai.running = false;
             ai.icon.p.shadowed = false;
             ai.app = null;
@@ -1369,6 +1456,8 @@ pub const Icons = struct {
         ic.listenToWorkspaces();
         // Windows that mapped before the screen was ready.
         for (ic.server.views.items) |v| if (v.mapped) ic.viewMapped(v);
+        for (ic.apps.items) |a| if (a.dockapp != null and a.app_icon == null and
+            !ic.server.settings.windowAttributes(a.instance, a.class).contains(.no_appicon)) ic.createAppIconFor(a);
         if (ic.autolaunch_pending) ic.autoLaunchAll();
     }
 
@@ -1624,7 +1713,10 @@ pub const Icons = struct {
         var sx: f64 = 0;
         var sy: f64 = 0;
         const n = c.wlr_scene_node_at(&ic.server.scene.tree.node, lx, ly, &sx, &sy) orelse return null;
-        for (ic.appicons.items) |ai| if (ai.icon.node() == n) return .{ .appicon = ai };
+        for (ic.appicons.items) |ai| {
+            if (ai.icon.node() == n) return .{ .appicon = ai };
+            if (ai.icon.dockapp) |d| if (d.owns(n)) return .{ .appicon = ai };
+        }
         for (ic.server.views.items) |v| if (v.iconic.mini) |m| if (m.node() == n) return .{ .mini = v };
         return null;
     }
@@ -1779,10 +1871,10 @@ pub const Icons = struct {
     /// iconDblClick (dock.c).
     fn dockIconDblClick(ic: *Icons, btn: *AppIcon, xb: u32, mods: u32) void {
         const d = btn.dock.?;
-        if (btn.owner != null and mods & ControlMask == 0) {
+        if (btn.hasOwner() and mods & ControlMask == 0) {
             const a = btn.app orelse return;
             ic.unhideApplication(a, xb == 2, mods & ShiftMask != 0);
-            if (mods & ic.modMask() != 0) ic.hideOthers(btn.owner.?);
+            if (mods & ic.modMask() != 0) if (btn.owner) |o| ic.hideOthers(o);
             return;
         }
         if (xb != 1) return;
