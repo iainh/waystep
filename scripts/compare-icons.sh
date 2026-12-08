@@ -16,9 +16,21 @@
 #   ws-back     ws-mini, then back to workspace 1
 #   settings-edit  the Dock icon's Docked Application Settings: Start,
 #               Lock and a middle-click command, then OK
+#   session     launch with SaveSessionOnExit: the saved application
+#               names the Dock it was launched from
+#   session-mini  the same, then miniaturize the docked application
+#   session-hide  hideothers with SaveSessionOnExit: one hidden application
+#   restore     a saved session whose application is in the Dock: it
+#               starts from its docked icon (solidapp execs the client,
+#               so the window's command differs and it is placed anew)
+#   restore-x   a saved X client whose command matches: it gets the
+#               saved geometry and is shaded. Window Maker leaves the
+#               restored window out of the WMState it then saves and
+#               waystep does not, so only the pixels are compared.
 #
 # Writes .amp/in/artifacts/cmp-icons-NAME-{ref,ours,diff}.png and prints
-# the differing pixels and whether WMState is byte-identical. Exits 0 when
+# the differing pixels and whether WMState is byte-identical (apart from
+# the client's name, xsolid or wlsolid, in saved commands). Exits 0 when
 # every scenario matches (KEEP_STATE=1 keeps both WMState files there too), 1 otherwise, 2 on errors.
 set -eu
 
@@ -71,9 +83,40 @@ STATE
 EOF
 chmod +x "$SEED"
 
+# The seed with SaveSessionOnExit, so WMState lists the applications.
+SEED_SESSION=$TMP/seed-session.sh
+cat >"$SEED_SESSION" <<EOF
+#!/bin/sh
+set -eu
+'$SEED'
+sed -i 's/SaveSessionOnExit = NO;/SaveSessionOnExit = YES;/' "\$HOME/GNUstep/Defaults/WindowMaker"
+EOF
+chmod +x "$SEED_SESSION"
+
+# The session seed plus a saved application that was in the Dock.
+SEED_RESTORE=$TMP/seed-restore.sh
+cat >"$SEED_RESTORE" <<EOF
+#!/bin/sh
+set -eu
+'$SEED_SESSION'
+sed -i '1a\  Applications = ({Name = xsolid.xsolid; Command = "$T/solidapp $LAUNCH_ARGS"; Dock = Dock; Workspace = "Workspace 1"; Geometry = "300x200+200+150"; Miniaturized = No; Hidden = No; Shaded = No; Maximized = 0x0000; ShortcutMask = 0;});' "\$HOME/GNUstep/Defaults/WMState"
+EOF
+chmod +x "$SEED_RESTORE"
+
+SEED_RESTORE_X=$TMP/seed-restore-x.sh
+cat >"$SEED_RESTORE_X" <<EOF
+#!/bin/sh
+set -eu
+'$SEED_SESSION'
+sed -i '1a\  Applications = ({Name = saved.saved; Command = "$T/xsolid -g 300x200 -t Saved -c ffffff -a saved"; Workspace = "Workspace 1"; Geometry = "300x200+200+150"; Miniaturized = No; Hidden = No; Shaded = Yes; Maximized = 0x0000; ShortcutMask = 0;});' "\$HOME/GNUstep/Defaults/WMState"
+EOF
+chmod +x "$SEED_RESTORE_X"
+
 # scenario NAME: sets CLIENT, SEEDED and writes the steps to $TMP/NAME.
 scenario() {
 	SEEDED=
+	XMODE=
+	STATE_CHECK=1
 	CLIENT="-g 300x200 -t Untitled -c ffffff"
 	s=$TMP/$1
 	case "$1" in
@@ -93,6 +136,34 @@ scenario() {
 		SEEDED=1
 		CLIENT="-g 300x200 -t Other -c 80c0ff"
 		printf 'motion 990 96\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\nmotion 500 400\n' >"$s"
+		;;
+	session|session-mini)
+		SEEDED=session
+		CLIENT="-g 300x200 -t Other -c 80c0ff -a other"
+		{
+			printf 'motion 990 96\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\n'
+			# The launched window's miniaturize button.
+			[ "$1" = session ] || printf 'motion %s\ndown 1\nup 1\nsleep 500\n' "${SESSION_MINI_AT:-74 10}"
+			printf 'motion 500 400\n'
+		} >"$s"
+		;;
+	restore-x)
+		# Both sides run X clients (waystep through XWayland).
+		SEEDED=restore-x
+		XMODE=-x
+		STATE_CHECK=
+		CLIENT="-g 200x150 -t Other -c 80c0ff -a other"
+		printf 'sleep 1500\nmotion 500 400\n' >"$s"
+		;;
+	restore)
+		SEEDED=restore
+		CLIENT="-g 200x150 -t Other -c 80c0ff -a other"
+		printf 'sleep 1500\nmotion 500 400\n' >"$s"
+		;;
+	session-hide)
+		SEEDED=session
+		CLIENT="-t First -c ffffff -a appa"
+		printf "client -g 200x150 -t Second -c 80c0ff -a appb\nmotion 32 736\nkeydown Alt_L\ndown 1\nup 1\ndown 1\nup 1\nkeyup Alt_L\nmotion 500 400\nsleep 500\n" >"$s"
 		;;
 	settings-edit)
 		# The Dock icon's "Settings..." panel: Start and Lock switched on,
@@ -155,15 +226,16 @@ EOF
 	esac
 }
 
-[ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit ws-mini ws-back
+[ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit ws-mini ws-back \
+	session session-mini session-hide restore restore-x
 result=0
 for name in "$@"; do
 	scenario "$name"
 	homes=$TMP/homes-$name
 	setup=
-	[ -z "$SEEDED" ] || setup=$SEED
+	case "$SEEDED" in 1) setup=$SEED ;; session) setup=$SEED_SESSION ;; restore) setup=$SEED_RESTORE ;; restore-x) setup=$SEED_RESTORE_X ;; esac
 	st=0
-	HOME_SETUP=$setup KEEP_HOMES=$homes "$ROOT/scripts/compare-input.sh" "icons-$name" 1024x768 \
+	HOME_SETUP=$setup KEEP_HOMES=$homes "$ROOT/scripts/compare-input.sh" $XMODE "icons-$name" 1024x768 \
 		"$CLIENT" "$TMP/$name" >"$TMP/$name.log" 2>&1 || st=$?
 	pixels=$(grep -o '[0-9]* differing pixels' "$TMP/$name.log" || true)
 	if [ $st -eq 2 ] || [ -z "$pixels" ]; then
@@ -178,8 +250,14 @@ for name in "$@"; do
 		cp "$ref" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ref.WMState" 2>/dev/null || true
 		cp "$ours" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ours.WMState" 2>/dev/null || true
 	fi
-	if [ -f "$ref" ] && [ -f "$ours" ] && cmp -s "$ref" "$ours"; then
+	# Saved commands name the client each side ran (xsolid or wlsolid).
+	if [ -f "$ref" ] && [ -f "$ours" ] &&
+		sed 's|/tools/[xw]l*solid |/tools/solid |' "$ref" >"$TMP/ref.WMState" &&
+		sed 's|/tools/[xw]l*solid |/tools/solid |' "$ours" >"$TMP/ours.WMState" &&
+		cmp -s "$TMP/ref.WMState" "$TMP/ours.WMState"; then
 		state="WMState identical"
+	elif [ -z "$STATE_CHECK" ]; then
+		state="WMState not compared"
 	else
 		state="WMState differs"
 		cp "$ref" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ref.WMState" 2>/dev/null || true
