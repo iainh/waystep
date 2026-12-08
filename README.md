@@ -1,0 +1,118 @@
+# waystep
+
+waystep is a Wayland compositor that reimplements Window Maker 0.96.0,
+aiming to look and behave the same pixel for pixel. It reads Window Maker's
+configuration from `~/GNUstep`, so an existing Window Maker setup carries
+over: themes, styles, menus, the Dock and Clip, workspaces, key bindings
+and window attributes. X programs run through Xwayland.
+
+It is written in Zig on wlroots 0.20 and is free software under the GNU
+General Public License, version 2 or later, like Window Maker. See
+`COPYING` and `LICENSING.md`.
+
+## Building
+
+You need:
+
+- Zig 0.17.1
+- wlroots 0.20 (headers and library)
+- wayland-server and `wayland-scanner`, xkbcommon, pixman, libdrm,
+  FreeType, fontconfig, libpng, libjpeg (or libjpeg-turbo), libxcb and
+  xcb-util-wm (`xcb-icccm`), found with pkg-config
+- `sed` and `sh`, which the build uses to fill in installed paths
+
+At run time, Xwayland is optional (for X programs), and a seat manager is
+needed to run on a console (see below).
+
+On Arch Linux, for example, with Zig 0.17.1 from
+[ziglang.org](https://ziglang.org/download/):
+
+```sh
+pacman -S wlroots0.20 wayland xorg-xwayland libxkbcommon pixman libdrm \
+    freetype2 fontconfig libpng libjpeg-turbo libxcb xcb-util-wm pkgconf
+```
+
+Build and install:
+
+```sh
+zig build -Doptimize=ReleaseSafe -Dwlroots-prefix=/usr --prefix /usr/local install
+```
+
+- `--prefix` sets where everything goes; without it, `zig-out` in the
+  source tree. `DESTDIR` works for packaging.
+- `-Dwlroots-prefix` is the prefix holding `include/wlroots-0.20` and
+  `lib/libwlroots-0.20.so`. It defaults to `deps/prefix` in the source
+  tree, for a private wlroots build.
+- `-Ddatadir` and `-Dsysconfdir` change `share` and `etc` under the
+  prefix.
+
+`zig build install` puts these under the prefix:
+
+| Path | What |
+| --- | --- |
+| `bin/waystep`, `bin/waystepctl` | The compositor and its control program |
+| `share/waystep/` | Window Maker's icons, pixmaps, backgrounds, styles, themes, icon set, menus, and the `autostart.sh` and `exitscript.sh` templates |
+| `etc/waystep/` | Window Maker's global defaults: WindowMaker, WMWindowAttributes, WMState, WMRootMenu and WMGLOBAL |
+| `share/wayland-sessions/waystep.desktop` | The login screen entry |
+
+waystep finds these through paths compiled in at build time, the way
+Window Maker uses PKGDATADIR and its global defaults directory, so the
+installed program does not need the source tree.
+
+`zig build test` runs the unit tests. Some tests compare fonts and text
+with results recorded on the maintainer's machine and are skipped where
+those fonts are not installed.
+
+## Running
+
+Check the version:
+
+```sh
+waystep --version
+```
+
+### Nested, inside another session
+
+Run `waystep` from a terminal in a Wayland session (sway, GNOME, KDE, or
+another waystep). wlroots opens a window on the parent session and
+waystep runs inside it. Inside an X11 session, this works when your
+wlroots was built with its X11 backend.
+
+`waystep --headless 1024x768` runs with no display at all, for scripts
+and tests; `--capture FILE` saves the screen as a PNG and exits.
+
+### As a session
+
+On a text console, log in and run `waystep`, or pick waystep on a display
+manager's login screen. Running from a console needs a seat manager
+(systemd-logind, elogind or seatd) and `XDG_RUNTIME_DIR`.
+[docs/session.md](docs/session.md) covers the setup, starting panels and
+lockers with `-s`, switching consoles, and the Wayland protocols waystep
+supports for panels, lockers, idle daemons and display layout tools.
+
+On the first start, waystep sets up `~/GNUstep` from the installed
+defaults, as Window Maker's `wmaker.inst` does. `waystep --help` lists the
+options.
+
+## Known differences from Window Maker
+
+- Window Maker's helper programs are not part of waystep: WPrefs.app,
+  wmsetbg, setstyle, wmagnify and the rest. waystep reads the defaults
+  WPrefs writes, and the menu entries that run these programs work when
+  Window Maker's versions are installed (WPrefs and wmsetbg run under
+  Xwayland).
+- X-only options (ColormapMode, ColormapSize, UseSaveUnders,
+  DisableDithering) are accepted and ignored.
+- The Info panel shows facts about the Wayland session in place of Window
+  Maker's X server lines.
+- Images: XPM, PNG, JPEG and PNM load; TIFF, GIF and WebP do not yet.
+  The installed defaults name the XPM icons.
+- Not implemented yet: sloppy focus and the other focus modes beyond
+  click-to-focus, AutoFocus and RaiseDelay; mouse wheel and hot corner
+  actions; window shortcuts; the iconify, shade and slide animations;
+  balloons; the window inspector; multi-head options; dockapps (withdrawn
+  X windows in the Dock and Clip); and some workspace and Clip options.
+- waystep adds what a Wayland session needs from its compositor: panels
+  and wallpapers (layer shell), screen locking, idle notification, output
+  configuration and the other protocols listed in
+  [docs/session.md](docs/session.md).

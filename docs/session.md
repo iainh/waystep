@@ -41,17 +41,45 @@ Each `-s COMMAND` runs through `sh -c` once the compositor is ready, and
 after Xwayland is up, so X programs can be among them. Children are
 reaped as they exit.
 
-A display manager such as GDM, SDDM or greetd can start waystep from a
-session file, `/usr/share/wayland-sessions/waystep.desktop`:
+A display manager such as GDM, SDDM or greetd can start waystep from its
+session file. `zig build install` puts it in
+`<prefix>/share/wayland-sessions/waystep.desktop`:
 
 ```ini
 [Desktop Entry]
 Name=waystep
 Comment=Window Maker on Wayland
 Exec=waystep
+TryExec=waystep
 Type=Application
 DesktopNames=waystep
 ```
+
+Display managers look in `/usr/share/wayland-sessions` and, for most of
+them, the other `wayland-sessions` directories on `XDG_DATA_DIRS`. With a
+prefix other than `/usr`, such as `/usr/local`, link or copy the file
+into `/usr/share/wayland-sessions` if waystep does not appear on the
+login screen.
+`Exec=waystep` is found on the display manager's `PATH`; give the full
+path there if `<prefix>/bin` is not on it.
+
+## Files waystep reads
+
+waystep looks for Window Maker's files where `zig build install` puts
+them, the way wmaker uses its PKGDATADIR and GLOBAL_DEFAULTS_SUBDIR:
+
+| Directory | Holds | Window Maker's |
+| --- | --- | --- |
+| `<prefix>/share/waystep` | Icons, Pixmaps, Backgrounds, Styles, Themes, IconSets, menus, `autostart.sh`, `exitscript.sh` | `/usr/share/WindowMaker` |
+| `<prefix>/etc/waystep` | Global defaults: WindowMaker, WMWindowAttributes, WMState, WMRootMenu, WMGLOBAL | `/etc/WindowMaker` |
+| `~/GNUstep` | Your defaults and library, as with Window Maker | `~/GNUstep` |
+
+`-Ddatadir` and `-Dsysconfdir` change `share` and `etc`, relative to the
+prefix. `waystep --global_defaults_path` prints the global defaults
+directory. On its first start, when `~/GNUstep/Defaults/WindowMaker` is
+missing, waystep does what `wmaker.inst --batch` does and sets up
+`~/GNUstep` from these files. An existing `~/GNUstep` from Window Maker
+works as it is; both read the same files there.
 
 ## Switching consoles
 
