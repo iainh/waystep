@@ -20,6 +20,7 @@
 #               names the Dock it was launched from
 #   session-mini  the same, then miniaturize the docked application
 #   session-hide  hideothers with SaveSessionOnExit: one hidden application
+#   ws-rename   the Clip menu's Rename Workspace: "xy" typed, then Return
 #   save-session  the root menu's Save Session without SaveSessionOnExit
 #   clear-session  the root menu's Clear Session on a saved session
 #   menu-dock, menu-dockicon, menu-clip, menu-appicon, menu-mini
@@ -272,6 +273,9 @@ EOF
 			printf 'motion 500 400\n'
 		} >"$s"
 		;;
+	ws-rename)
+		printf 'motion 32 32\ndown 3\nsleep 400\nmotion 60 69\nsleep 300\nup 3\nsleep 800\nkey x\nkey y\nkey Return\nsleep 500\nmotion 500 400\n' >"$s"
+		;;
 	twoapps)
 		CLIENT="-t First -c ffffff -a appa"
 		printf "client -g 200x150 -t Second -c 80c0ff -a appb\nmotion 500 400\n" >"$s"
@@ -287,7 +291,7 @@ EOF
 	esac
 }
 
-[ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit ws-mini ws-back \
+[ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit ws-mini ws-back ws-rename \
 	session session-mini session-hide save-session clear-session restore restore-x \
 	menu-dock menu-dockicon menu-clip menu-appicon menu-mini
 result=0
