@@ -533,3 +533,7 @@ test "twist turns half a circle in 14 drawings" {
     const f0 = r.frames[0].poly;
     try testing.expectEqual(f0[0], f0[4]);
 }
+
+test {
+    std.testing.refAllDecls(@This());
+}

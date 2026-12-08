@@ -1,0 +1,416 @@
+//! What an icon window shows (icon.c, appicon.c): the tile with the icon
+//! image, the miniwindow title, and the application icon decorations
+//! (the Dock's three dots, the hidden-application dot, the omnipresent
+//! corner and the launching stipple). Paints into a canvas; the
+//! compositor shows the canvas on a scene buffer.
+
+const std = @import("std");
+const raster = @import("../render/raster.zig");
+const font = @import("../render/font.zig");
+const texture = @import("texture.zig");
+const theme_mod = @import("theme.zig");
+const Allocator = std.mem.Allocator;
+
+/// TILE_NORMAL, TILE_CLIP and TILE_DRAWER.
+pub const TileType = enum { normal, clip, drawer };
+
+/// The screen-wide pieces every icon is drawn with (WScreen's icon_tile,
+/// clip_tile, drawer_tile, icon_title_texture, icon_title_font and
+/// icon_back_texture).
+pub const Look = struct {
+    gpa: Allocator,
+    size: u32,
+    icon_tile: *raster.Image,
+    clip_tile: *raster.Image,
+    drawer_tile: *raster.Image,
+    title_font: *font.WMFont,
+    title_color: font.Color,
+    /// IconTitleBack as a solid texture: normal, light and dim colours.
+    title_tex: texture.Texture,
+    /// icon_back_texture->light, for shadowed (attracted) icons.
+    shadow: raster.Color,
+
+    /// `dock_on_right` picks which side the drawer tile's arrow points to.
+    pub fn init(gpa: Allocator, theme: *const theme_mod.Theme, title_font: *font.WMFont, dock_on_right: bool) !Look {
+        const icon_tile = try theme.renderIconTile();
+        errdefer icon_tile.release();
+        const clip_tile = try clipMakeTile(icon_tile);
+        errdefer clip_tile.release();
+        const drawer_tile = try drawerMakeTile(icon_tile, dock_on_right);
+        const tc = theme.icon_title_color;
+        // setIconTile: wTextureMakeSolid of the texture's colour.
+        const n = theme.icon_back_texture.normal;
+        const back = texture.Texture.makeSolid(.{ .red = @as(u16, n.red) << 8, .green = @as(u16, n.green) << 8, .blue = @as(u16, n.blue) << 8 });
+        return .{
+            .gpa = gpa,
+            .size = theme.icon_size,
+            .icon_tile = icon_tile,
+            .clip_tile = clip_tile,
+            .drawer_tile = drawer_tile,
+            .title_font = title_font.retain(),
+            .title_color = .{ .red = tc.red, .green = tc.green, .blue = tc.blue },
+            .title_tex = texture.Texture.makeSolid(theme.icon_title_back),
+            .shadow = back.light,
+        };
+    }
+
+    pub fn deinit(l: *Look) void {
+        l.icon_tile.release();
+        l.clip_tile.release();
+        l.drawer_tile.release();
+        l.title_font.release();
+    }
+
+    /// swapDrawers: the drawer tile for the Dock's new side.
+    pub fn setDockSide(l: *Look, on_right: bool) !void {
+        const t = try drawerMakeTile(l.icon_tile, on_right);
+        l.drawer_tile.release();
+        l.drawer_tile = t;
+    }
+
+    pub fn tile(l: *const Look, t: TileType) *raster.Image {
+        return switch (t) {
+            .normal => l.icon_tile,
+            .clip => l.clip_tile,
+            .drawer => l.drawer_tile,
+        };
+    }
+};
+
+/// CLIP_BUTTON_SIZE.
+pub const clip_button_size = 23;
+/// ICON_BORDER in icon.c.
+const icon_border = 3;
+
+/// wClipMakeTile.
+pub fn clipMakeTile(normal: *const raster.Image) !*raster.Image {
+    const t = try raster.cloneImage(normal);
+    const size: i32 = @intCast(normal.width);
+    const pt: i32 = @divTrunc(clip_button_size * size, 64);
+    const tp: i32 = size - 1 - pt;
+    const as: i32 = pt - 15;
+    const icon_size = 64; // ICON_SIZE in the arrow bevels
+    const black = raster.Color{ .alpha = 255 };
+    const dark = raster.Color{ .red = 60, .green = 60, .blue = 60, .alpha = 0 };
+    const light = raster.Color{ .red = 80, .green = 80, .blue = 80, .alpha = 0 };
+
+    // top right
+    raster.operateLine(t, .subtract, tp, 0, size - 2, pt - 1, dark);
+    raster.drawLine(t, tp - 1, 0, size - 1, pt + 1, black);
+    raster.operateLine(t, .add, tp, 2, size - 3, pt, light);
+    // arrow bevel
+    raster.operateLine(t, .subtract, icon_size - 7 - as, 4, icon_size - 5, 4, dark);
+    raster.operateLine(t, .subtract, icon_size - 6 - as, 5, icon_size - 5, 6 + as, dark);
+    raster.operateLine(t, .add, icon_size - 5, 4, icon_size - 5, 6 + as, light);
+    // bottom left
+    raster.operateLine(t, .add, 2, tp + 2, pt - 2, size - 3, dark);
+    raster.drawLine(t, 0, tp - 1, pt + 1, size - 1, black);
+    raster.operateLine(t, .subtract, 0, tp - 2, pt + 1, size - 2, light);
+    // arrow bevel
+    raster.operateLine(t, .subtract, 4, icon_size - 7 - as, 4, icon_size - 5, dark);
+    raster.operateLine(t, .subtract, 5, icon_size - 6 - as, 6 + as, icon_size - 5, dark);
+    raster.operateLine(t, .add, 4, icon_size - 5, 6 + as, icon_size - 5, light);
+    return t;
+}
+
+/// wDrawerMakeTile.
+pub fn drawerMakeTile(normal: *const raster.Image, dock_on_right: bool) !*raster.Image {
+    const t = try raster.cloneImage(normal);
+    const s = 64; // ICON_SIZE
+    const dark = raster.Color{ .red = 60, .green = 60, .blue = 60, .alpha = 0 };
+    const light = raster.Color{ .red = 80, .green = 80, .blue = 80, .alpha = 0 };
+    if (dock_on_right) {
+        raster.operateLine(t, .subtract, 11, s / 2 - 7, 4, s / 2, dark);
+        raster.operateLine(t, .subtract, 11, s / 2 + 7, 4, s / 2, dark);
+        raster.operateLine(t, .add, 11, s / 2 - 7, 11, s / 2 + 7, light);
+    } else {
+        raster.operateLine(t, .subtract, s - 1 - 11, s / 2 - 7, s - 1 - 4, s / 2, dark);
+        raster.operateLine(t, .add, s - 1 - 11, s / 2 + 7, s - 1 - 4, s / 2, light);
+        raster.operateLine(t, .subtract, s - 1 - 11, s / 2 - 7, s - 1 - 11, s / 2 + 7, dark);
+    }
+    return t;
+}
+
+/// wIconValidateIconSize.
+pub fn validateIconSize(icon: *raster.Image, max_size: u32) *raster.Image {
+    if (max_size + icon_border < icon.width or max_size + icon_border < icon.height) {
+        const scaled = (if (icon.width > icon.height)
+            raster.scaleImage(icon, max_size - icon_border, icon.height * (max_size - icon_border) / icon.width)
+        else
+            raster.scaleImage(icon, icon.width * (max_size - icon_border) / icon.height, max_size - icon_border)) catch return icon;
+        icon.release();
+        return scaled;
+    }
+    return icon;
+}
+
+/// Everything one icon window shows.
+pub const Paint = struct {
+    tile: TileType = .normal,
+    image: ?*const raster.Image = null,
+    /// Miniwindows have a title; appicons and docked icons do not.
+    show_title: bool = false,
+    title: ?[]const u8 = null,
+    shadowed: bool = false,
+    highlighted: bool = false,
+    selected: bool = false,
+    /// The selection rectangle's dash offset (cycleColor steps it).
+    select_step: i32 = 0,
+    // wAppIconPaint's extras.
+    /// Docked, not running and with a command: the three dots.
+    dots: bool = false,
+    /// The application is hidden (HIDDENDOT): the first dot.
+    hidden_dot: bool = false,
+    omnipresent: bool = false,
+    launching: bool = false,
+};
+
+fn put(cv: font.Canvas, x: i32, y: i32, col: raster.Color) void {
+    if (x < 0 or y < 0 or x >= cv.width or y >= cv.height) return;
+    const o = (@as(usize, @intCast(y)) * cv.width + @as(usize, @intCast(x))) * 4;
+    cv.pixels[o..][0..4].* = .{ col.red, col.green, col.blue, 0xff };
+}
+
+/// XFillRectangle, clipped.
+pub fn fillRect(cv: font.Canvas, x: i32, y: i32, w: i32, h: i32, col: raster.Color) void {
+    var py = @max(y, 0);
+    while (py < @min(y + h, @as(i32, @intCast(cv.height)))) : (py += 1) {
+        var px = @max(x, 0);
+        while (px < @min(x + w, @as(i32, @intCast(cv.width)))) : (px += 1) put(cv, px, py, col);
+    }
+}
+
+/// XDrawLine for horizontal and vertical lines (both ends drawn).
+fn hvLine(cv: font.Canvas, x0: i32, y0: i32, x1: i32, y1: i32, col: raster.Color) void {
+    fillRect(cv, @min(x0, x1), @min(y0, y1), @as(i32, @intCast(@abs(x1 - x0))) + 1, @as(i32, @intCast(@abs(y1 - y0))) + 1, col);
+}
+
+/// icon_update_pixmap: the tile with the image, shadowed and highlighted,
+/// and the title background; then wIconPaint and wAppIconPaint.
+pub fn render(l: *const Look, p: Paint, cv: font.Canvas) !void {
+    const size: i32 = @intCast(l.size);
+    const t = try raster.cloneImage(l.tile(p.tile));
+    defer t.release();
+    var theight: i32 = 0;
+    if (p.show_title) theight = @intCast(l.title_font.height);
+    if (p.image) |img| {
+        const iw: i32 = @intCast(img.width);
+        const ih: i32 = @intCast(img.height);
+        const w = if (iw > size) size else iw;
+        const x = @divTrunc(size - w, 2);
+        const sx = @divTrunc(iw - w, 2);
+        const h = if (ih + theight > size) size - theight else ih;
+        const y = theight + @divTrunc(size - theight - h, 2);
+        const sy = @divTrunc(ih - h, 2);
+        raster.combineArea(t, img, sx, sy, @intCast(w), @intCast(h), x, y);
+    }
+    if (p.shadowed) {
+        var col = l.shadow;
+        col.alpha = 150;
+        raster.clearImage(t, col);
+    }
+    if (p.highlighted) raster.lightImage(t, .{ .red = 0, .green = 0, .blue = 0, .alpha = 160 });
+    raster.toCanvas(t, cv.pixels, cv.width, cv.height, 0, 0);
+
+    if (p.show_title) {
+        // drawIconTitleBackground
+        fillRect(cv, 0, 0, size, theight + 1, l.title_tex.normal);
+        hvLine(cv, 0, 0, size, 0, l.title_tex.light);
+        hvLine(cv, 0, 0, 0, theight + 1, l.title_tex.light);
+        hvLine(cv, size - 1, 0, size - 1, theight + 1, l.title_tex.dim);
+        // update_icon_title
+        if (p.title) |title| {
+            const shrunk = try shrinkString(l.gpa, l.title_font, title, size - 4);
+            defer l.gpa.free(shrunk);
+            const w = l.title_font.widthOfString(shrunk) catch 0;
+            const x = if (w > size - 4) (size - 4) - w else @divTrunc(size - w, 2);
+            l.title_font.drawString(cv, l.title_color, x, 1, shrunk) catch {};
+        }
+    }
+    if (p.selected) drawSelection(cv, p.select_step);
+
+    if (p.dots) drawDots(cv, size, size);
+    if (p.hidden_dot) drawDots(cv, size, 7);
+    if (p.omnipresent) drawCorner(cv, l.title_tex);
+    if (p.launching) stipple(cv);
+}
+
+/// The icon_select_gc rectangle: LineDoubleDash with 4-pixel dashes,
+/// white on black, around the edge.
+pub fn drawSelection(cv: font.Canvas, step: i32) void {
+    const w: i32 = @intCast(cv.width);
+    const h: i32 = @intCast(cv.height);
+    var d: i32 = 0;
+    const Walker = struct {
+        fn at(c: font.Canvas, x: i32, y: i32, dist: i32, off: i32) void {
+            const phase = @mod(dist + off, 8);
+            put(c, x, y, if (phase < 4) raster.Color.rgb(255, 255, 255) else raster.Color.rgb(0, 0, 0));
+        }
+    };
+    const off = -step;
+    var x: i32 = 0;
+    while (x < w - 1) : (x += 1) {
+        Walker.at(cv, x, 0, d, off);
+        d += 1;
+    }
+    var y: i32 = 0;
+    while (y < h - 1) : (y += 1) {
+        Walker.at(cv, w - 1, y, d, off);
+        d += 1;
+    }
+    x = w - 1;
+    while (x > 0) : (x -= 1) {
+        Walker.at(cv, x, h - 1, d, off);
+        d += 1;
+    }
+    y = h - 1;
+    while (y > 0) : (y -= 1) {
+        Walker.at(cv, 0, y, d, off);
+        d += 1;
+    }
+}
+
+/// scr->dock_dots (make3Dots) copied through its mask, `width` columns
+/// of it.
+fn drawDots(cv: font.Canvas, size: i32, width: i32) void {
+    const m = @max(@divTrunc(size, 64), 1);
+    var pix: [128 * 128]raster.Color = undefined;
+    const n: usize = @intCast(size);
+    if (n > 128) return;
+    for (pix[0 .. n * n]) |*q| q.* = raster.Color.rgb(0, 0, 0);
+    const Draw = struct {
+        fn rect(px: []raster.Color, sz: usize, x: i32, y: i32, w: i32, h: i32, col: raster.Color) void {
+            var yy = @max(y, 0);
+            while (yy < @min(y + h, @as(i32, @intCast(sz)))) : (yy += 1) {
+                var xx = @max(x, 0);
+                while (xx < @min(x + w, @as(i32, @intCast(sz)))) : (xx += 1)
+                    px[@as(usize, @intCast(yy)) * sz + @as(usize, @intCast(xx))] = col;
+            }
+        }
+        // draw_dot passes corners where XFillRectangle wants sizes, so
+        // its rectangles run off the pixmap; only the mask shows dots.
+        fn dot(px: []raster.Color, sz: usize, x: i32, y: i32, dm: i32) void {
+            const black = raster.Color.rgb(0, 0, 0);
+            const white = raster.Color.rgb(255, 255, 255);
+            rect(px, sz, x, y, x + 2 * dm, y + dm, black);
+            rect(px, sz, x, y + dm, x + dm, y + 2 * dm, black);
+            rect(px, sz, x + 2 * dm, y, x + 3 * dm, y + 2 * dm, white);
+            rect(px, sz, x + dm, y + dm, x + 2 * dm, y + 2 * dm, white);
+        }
+    };
+    const y0 = size - 6 * m;
+    Draw.dot(pix[0 .. n * n], n, 4 * m, y0, m);
+    Draw.dot(pix[0 .. n * n], n, 9 * m, y0, m);
+    Draw.dot(pix[0 .. n * n], n, 14 * m, y0, m);
+    for ([_]i32{ 4, 9, 14 }) |dx| {
+        var yy: i32 = y0;
+        while (yy < y0 + 2 * m) : (yy += 1) {
+            var xx: i32 = dx * m;
+            while (xx < dx * m + 3 * m) : (xx += 1) {
+                if (xx >= width) continue;
+                put(cv, xx, yy, pix[@as(usize, @intCast(yy)) * n + @as(usize, @intCast(xx))]);
+            }
+        }
+    }
+}
+
+/// drawCorner: the omnipresent mark, a filled triangle (1,1) (12,1)
+/// (1,12) with light edges on the top and left.
+fn drawCorner(cv: font.Canvas, tex: texture.Texture) void {
+    // X fills pixels whose centres are inside; centres on the slanted
+    // edge are outside because the interior is to their left.
+    var y: i32 = 1;
+    while (y <= 11) : (y += 1) {
+        var x: i32 = 1;
+        while (x + y <= 11) : (x += 1) put(cv, x, y, tex.normal);
+    }
+    hvLine(cv, 0, 0, 0, 12, tex.light);
+    hvLine(cv, 0, 0, 12, 0, tex.light);
+}
+
+/// The launching feedback: stipple_gc (2x2 bitmap 0x02, 0x01) filled in
+/// white over the whole icon.
+fn stipple(cv: font.Canvas) void {
+    var y: i32 = 0;
+    while (y < cv.height) : (y += 1) {
+        var x: i32 = 0;
+        while (x < cv.width) : (x += 1) {
+            if (@mod(x + y, 2) == 1) put(cv, x, y, raster.Color.rgb(255, 255, 255));
+        }
+    }
+}
+
+fn textWidth(fnt: *font.WMFont, s: []const u8) i32 {
+    return fnt.widthOfString(s) catch 0;
+}
+
+/// ShrinkString (misc.c).
+pub fn shrinkString(gpa: Allocator, fnt: *font.WMFont, string_: []const u8, width_: i32) ![]u8 {
+    var width = width_;
+    if (textWidth(fnt, string_) <= width) return gpa.dupe(u8, string_);
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(gpa);
+    var string = string_;
+    const pos = std.mem.indexOfScalar(u8, string, ' ') orelse std.mem.indexOfScalar(u8, string, ':');
+    if (pos) |p| {
+        const w1 = textWidth(fnt, string[0..p]);
+        if (w1 <= width) {
+            try text.appendSlice(gpa, string[0..p]);
+            width -= w1;
+            string = string[p + 1 ..];
+        }
+    }
+    try text.appendSlice(gpa, "...");
+    width -= textWidth(fnt, "...");
+    const p: usize = string.len;
+    var p1: usize = 0;
+    var p2: usize = p;
+    var t: usize = (p2 - p1) / 2;
+    while (p2 > p1 and p1 != t) {
+        const w = textWidth(fnt, string[p - t ..]);
+        if (w > width) {
+            p2 = t;
+            t = p1 + (p2 - p1) / 2;
+        } else if (w < width) {
+            p1 = t;
+            t = p1 + (p2 - p1) / 2;
+        } else {
+            p1 = t;
+            p2 = t;
+        }
+    }
+    try text.appendSlice(gpa, string[p - p1 ..]);
+    return text.toOwnedSlice(gpa);
+}
+
+test "the Dock's dots and the hidden dot" {
+    var px: [64 * 64 * 4]u8 = @splat(0x80);
+    const cv: font.Canvas = .{ .width = 64, .height = 64, .pixels = &px };
+    drawDots(cv, 64, 64);
+    const at = struct {
+        fn f(p: []const u8, x: usize, y: usize) u8 {
+            return p[(y * 64 + x) * 4];
+        }
+    }.f;
+    // Each dot is 3x2 at (4,58), (9,58), (14,58): the first draws black
+    // on its top left two pixels, the rest white; later dots overpaint
+    // the earlier ones' oversized rectangles.
+    try std.testing.expectEqual(@as(u8, 0), at(&px, 4, 58));
+    try std.testing.expectEqual(@as(u8, 0), at(&px, 5, 58));
+    try std.testing.expectEqual(@as(u8, 255), at(&px, 6, 58));
+    try std.testing.expectEqual(@as(u8, 0), at(&px, 4, 59));
+    try std.testing.expectEqual(@as(u8, 255), at(&px, 5, 59));
+    // Outside the mask nothing changes.
+    try std.testing.expectEqual(@as(u8, 0x80), at(&px, 7, 58));
+    try std.testing.expectEqual(@as(u8, 0x80), at(&px, 4, 60));
+
+    var px2: [64 * 64 * 4]u8 = @splat(0x80);
+    const cv2: font.Canvas = .{ .width = 64, .height = 64, .pixels = &px2 };
+    drawDots(cv2, 64, 7);
+    try std.testing.expectEqual(@as(u8, 255), at(&px2, 6, 58));
+    try std.testing.expectEqual(@as(u8, 0x80), at(&px2, 9, 58));
+}
+
+test {
+    std.testing.refAllDecls(@This());
+}
