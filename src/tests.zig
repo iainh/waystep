@@ -7,6 +7,7 @@ test {
     _ = @import("wm/placement.zig");
     _ = @import("wm/moveres.zig");
     _ = @import("wm/maximize.zig");
+    _ = @import("wm/client.zig");
     _ = @import("config/proplist.zig");
     _ = @import("config/gnustep_paths.zig");
     _ = @import("config/defaults.zig");

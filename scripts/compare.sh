@@ -1,15 +1,17 @@
 #!/bin/sh
 # Compares real Window Maker with waystep for one test client scenario.
 #
-# Usage: scripts/compare.sh NAME WxH [client args...]
+# Usage: scripts/compare.sh [-x] NAME WxH [client args...]
 #
 # The reference runs tools/xsolid ARGS under wmaker (scripts/ref-capture.sh);
-# waystep runs tools/wlsolid ARGS headless. Both use fresh temporary HOMEs.
+# waystep runs tools/wlsolid ARGS headless, or with -x tools/xsolid ARGS
+# through its XWayland. Both use fresh temporary HOMEs.
 # Writes .amp/in/artifacts/cmp-NAME-{ref,ours,diff}.png and exits with
 # pngdiff's status: 0 identical, 1 different, 2 error.
 #
 # Environment:
-#   OURS_DELAY  milliseconds before waystep captures (default 1500)
+#   OURS_DELAY  milliseconds before waystep captures (default 1500, or 2500
+#               with -x)
 #   REGION      X,Y,W,H to compare only part of the screen
 #   HOME_SETUP  executable run with HOME set to each side's fresh home
 #               before the window manager starts (to write ~/GNUstep files)
@@ -18,7 +20,12 @@
 #               the reference is then poked so it reads its inotify queue
 set -eu
 
-[ $# -ge 2 ] || { echo "usage: $0 NAME WxH [client args...]" >&2; exit 2; }
+X11=
+if [ "${1:-}" = -x ]; then
+	X11=1
+	shift
+fi
+[ $# -ge 2 ] || { echo "usage: $0 [-x] NAME WxH [client args...]" >&2; exit 2; }
 NAME=$1
 SIZE=$2
 shift 2
@@ -64,13 +71,23 @@ HOOK=$TMP/hook.sh
 chmod +x "$HOOK"
 REF_HOME_SETUP=${HOME_SETUP:-} "$ROOT/scripts/ref-capture.sh" "$ART/cmp-$NAME-ref.png" "$W" "$H" "$HOOK"
 
-# 2. waystep, headless, with a fresh HOME.
+# 2. waystep, headless, with a fresh HOME. X clients start once its
+#    XWayland is ready.
+if [ -n "$X11" ]; then
+	CLIENT=$T/xsolid
+	XOPT=
+	DELAY=${OURS_DELAY:-2500}
+else
+	CLIENT=$T/wlsolid
+	XOPT=--no-xwayland
+	DELAY=${OURS_DELAY:-1500}
+fi
 mkdir "$TMP/home"
 [ -z "${HOME_SETUP:-}" ] || HOME="$TMP/home" "$HOME_SETUP"
-set -- -s "exec $(quote "$T/wlsolid")$ARGS"
+set -- -s "exec $(quote "$CLIENT")$ARGS"
 [ -z "${RELOAD_SETUP:-}" ] || set -- "$@" -s "sleep 1.1; exec $(quote "$RELOAD_SETUP")"
-env HOME="$TMP/home" timeout 60 "$ROOT/zig-out/bin/waystep" --headless "${W}x${H}" --system-fontconfig \
-	--capture "$ART/cmp-$NAME-ours.png" --capture-delay "${OURS_DELAY:-1500}" \
+env -u DISPLAY HOME="$TMP/home" timeout 60 "$ROOT/zig-out/bin/waystep" --headless "${W}x${H}" --system-fontconfig \
+	$XOPT --capture "$ART/cmp-$NAME-ours.png" --capture-delay "$DELAY" \
 	"$@" >"$TMP/waystep.log" 2>&1 || {
 	tail -n 20 "$TMP/waystep.log" >&2
 	echo "waystep failed" >&2

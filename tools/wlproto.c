@@ -1,0 +1,641 @@
+/*
+ * wlproto: exercises waystep's desktop protocols from the client side.
+ *
+ * Usage:
+ *   wlproto panel top|bottom|left|right SIZE RRGGBB [exclusive|ondemand]
+ *       a layer-shell panel along an edge that reserves SIZE pixels
+ *   wlproto lock MS RRGGBB [die]
+ *       locks the session and fills each output; unlocks after MS
+ *       milliseconds, or with "die" exits without unlocking
+ *   wlproto idle MS
+ *       prints "idled" and "resumed" for an MS idle timeout
+ *   wlproto inhibit
+ *       holds an idle inhibitor on a small bottom-layer surface
+ *   wlproto toplevels [activate|close|minimize|unminimize|maximize TITLE]
+ *       lists the windows ("title|app_id|states"), acts on the one titled
+ *       TITLE, then lists them again
+ *   wlproto outputs [X Y]
+ *       lists the heads; with X Y moves the first one there
+ *   wlproto pointer DX DY
+ *       moves a virtual pointer by DX DY
+ *
+ * Long-running commands print "ready" once set up and run until killed.
+ */
+#define _GNU_SOURCE
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+#include <wayland-client.h>
+
+#include "ext-idle-notify-v1-client-protocol.h"
+#include "ext-session-lock-v1-client-protocol.h"
+#include "idle-inhibit-unstable-v1-client-protocol.h"
+#include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "wlr-output-management-unstable-v1-client-protocol.h"
+#include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
+
+static struct wl_display *display;
+static struct wl_compositor *compositor;
+static struct wl_shm *shm;
+static struct wl_seat *seat;
+static struct wl_output *outputs[8];
+static int n_outputs;
+static struct zwlr_layer_shell_v1 *layer_shell;
+static struct ext_session_lock_manager_v1 *lock_mgr;
+static struct ext_idle_notifier_v1 *idle_notifier;
+static struct zwp_idle_inhibit_manager_v1 *inhibit_mgr;
+static struct zwlr_foreign_toplevel_manager_v1 *toplevel_mgr;
+static struct zwlr_output_manager_v1 *output_mgr;
+static struct zwlr_virtual_pointer_manager_v1 *vptr_mgr;
+
+static void die(const char *msg)
+{
+	fprintf(stderr, "wlproto: %s\n", msg);
+	exit(1);
+}
+
+static void usage(void)
+{
+	fprintf(stderr, "usage: wlproto panel|lock|idle|inhibit|toplevels|outputs|pointer ... (see wlproto.c)\n");
+	exit(2);
+}
+
+static struct wl_buffer *make_buffer(int w, int h, uint32_t colour)
+{
+	int stride = w * 4, size = stride * h;
+	int fd = memfd_create("wlproto", MFD_CLOEXEC);
+	if (fd < 0 || ftruncate(fd, size) < 0)
+		die("memfd");
+	uint32_t *px = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (px == MAP_FAILED)
+		die("mmap");
+	for (int i = 0; i < w * h; i++)
+		px[i] = colour;
+	munmap(px, size);
+	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
+	struct wl_buffer *buf = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_XRGB8888);
+	wl_shm_pool_destroy(pool);
+	close(fd);
+	return buf;
+}
+
+static uint32_t parse_colour(const char *s)
+{
+	return 0xff000000u | (uint32_t)strtoul(s, NULL, 16);
+}
+
+static void global(void *data, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version)
+{
+	(void)data;
+	(void)version;
+	if (!strcmp(iface, wl_compositor_interface.name))
+		compositor = wl_registry_bind(r, name, &wl_compositor_interface, 4);
+	else if (!strcmp(iface, wl_shm_interface.name))
+		shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
+	else if (!strcmp(iface, wl_seat_interface.name) && !seat)
+		seat = wl_registry_bind(r, name, &wl_seat_interface, 1);
+	else if (!strcmp(iface, wl_output_interface.name) && n_outputs < 8)
+		outputs[n_outputs++] = wl_registry_bind(r, name, &wl_output_interface, 1);
+	else if (!strcmp(iface, zwlr_layer_shell_v1_interface.name))
+		layer_shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, 4);
+	else if (!strcmp(iface, ext_session_lock_manager_v1_interface.name))
+		lock_mgr = wl_registry_bind(r, name, &ext_session_lock_manager_v1_interface, 1);
+	else if (!strcmp(iface, ext_idle_notifier_v1_interface.name))
+		idle_notifier = wl_registry_bind(r, name, &ext_idle_notifier_v1_interface, 1);
+	else if (!strcmp(iface, zwp_idle_inhibit_manager_v1_interface.name))
+		inhibit_mgr = wl_registry_bind(r, name, &zwp_idle_inhibit_manager_v1_interface, 1);
+	else if (!strcmp(iface, zwlr_foreign_toplevel_manager_v1_interface.name))
+		toplevel_mgr = wl_registry_bind(r, name, &zwlr_foreign_toplevel_manager_v1_interface, 1);
+	else if (!strcmp(iface, zwlr_output_manager_v1_interface.name))
+		output_mgr = wl_registry_bind(r, name, &zwlr_output_manager_v1_interface, 1);
+	else if (!strcmp(iface, zwlr_virtual_pointer_manager_v1_interface.name))
+		vptr_mgr = wl_registry_bind(r, name, &zwlr_virtual_pointer_manager_v1_interface, 1);
+}
+
+static void global_remove(void *data, struct wl_registry *r, uint32_t name)
+{
+	(void)data;
+	(void)r;
+	(void)name;
+}
+
+static const struct wl_registry_listener registry_listener = { global, global_remove };
+
+/* Events nobody here needs. */
+static void ignore(void) {}
+#define IGNORE ((void *)ignore)
+
+static void ready(void)
+{
+	printf("ready\n");
+	fflush(stdout);
+}
+
+static void run(void)
+{
+	while (wl_display_dispatch(display) != -1)
+		;
+	exit(0);
+}
+
+/* ---- layer surfaces: panel and inhibit ---- */
+
+struct layer {
+	struct wl_surface *surface;
+	struct zwlr_layer_surface_v1 *ls;
+	uint32_t colour;
+	int fixed_w, fixed_h;
+};
+
+static void layer_configure(void *data, struct zwlr_layer_surface_v1 *ls, uint32_t serial, uint32_t w, uint32_t h)
+{
+	struct layer *l = data;
+	zwlr_layer_surface_v1_ack_configure(ls, serial);
+	if (w == 0)
+		w = l->fixed_w;
+	if (h == 0)
+		h = l->fixed_h;
+	wl_surface_attach(l->surface, make_buffer(w, h, l->colour), 0, 0);
+	wl_surface_damage(l->surface, 0, 0, w, h);
+	wl_surface_commit(l->surface);
+}
+
+static void layer_closed(void *data, struct zwlr_layer_surface_v1 *ls)
+{
+	(void)data;
+	(void)ls;
+	exit(0);
+}
+
+static const struct zwlr_layer_surface_v1_listener layer_listener = { layer_configure, layer_closed };
+
+static struct layer *make_layer(uint32_t layer, uint32_t anchor, int w, int h, int zone, uint32_t colour, uint32_t kbd)
+{
+	struct layer *l = calloc(1, sizeof *l);
+	l->colour = colour;
+	l->fixed_w = w;
+	l->fixed_h = h;
+	l->surface = wl_compositor_create_surface(compositor);
+	l->ls = zwlr_layer_shell_v1_get_layer_surface(layer_shell, l->surface, NULL, layer, "wlproto");
+	zwlr_layer_surface_v1_add_listener(l->ls, &layer_listener, l);
+	zwlr_layer_surface_v1_set_anchor(l->ls, anchor);
+	zwlr_layer_surface_v1_set_size(l->ls, w, h);
+	zwlr_layer_surface_v1_set_exclusive_zone(l->ls, zone);
+	zwlr_layer_surface_v1_set_keyboard_interactivity(l->ls, kbd);
+	wl_surface_commit(l->surface);
+	return l;
+}
+
+static void cmd_panel(int argc, char **argv)
+{
+	if (argc < 3)
+		usage();
+	if (!layer_shell)
+		die("no layer shell");
+	int size = atoi(argv[1]);
+	uint32_t T = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP, B = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
+		 L = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, R = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+	uint32_t anchor;
+	int w = 0, h = 0;
+	if (!strcmp(argv[0], "top"))
+		anchor = T | L | R, h = size;
+	else if (!strcmp(argv[0], "bottom"))
+		anchor = B | L | R, h = size;
+	else if (!strcmp(argv[0], "left"))
+		anchor = L | T | B, w = size;
+	else if (!strcmp(argv[0], "right"))
+		anchor = R | T | B, w = size;
+	else
+		usage();
+	uint32_t kbd = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+	if (argc > 3 && !strcmp(argv[3], "exclusive"))
+		kbd = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
+	else if (argc > 3 && !strcmp(argv[3], "ondemand"))
+		kbd = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
+	make_layer(ZWLR_LAYER_SHELL_V1_LAYER_TOP, anchor, w, h, size, parse_colour(argv[2]), kbd);
+	wl_display_roundtrip(display);
+	wl_display_roundtrip(display);
+	ready();
+	run();
+}
+
+static void cmd_inhibit(void)
+{
+	if (!layer_shell || !inhibit_mgr)
+		die("no layer shell or idle inhibit");
+	struct layer *l = make_layer(ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM,
+				     ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, 1, 1, 0,
+				     0xff000000, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+	zwp_idle_inhibit_manager_v1_create_inhibitor(inhibit_mgr, l->surface);
+	wl_display_roundtrip(display);
+	ready();
+	run();
+}
+
+/* ---- session lock ---- */
+
+static uint32_t lock_colour;
+static int lock_done;
+
+static void lock_surface_configure(void *data, struct ext_session_lock_surface_v1 *ls, uint32_t serial, uint32_t w, uint32_t h)
+{
+	struct wl_surface *surface = data;
+	ext_session_lock_surface_v1_ack_configure(ls, serial);
+	wl_surface_attach(surface, make_buffer(w, h, lock_colour), 0, 0);
+	wl_surface_damage(surface, 0, 0, w, h);
+	wl_surface_commit(surface);
+}
+
+static const struct ext_session_lock_surface_v1_listener lock_surface_listener = { lock_surface_configure };
+
+static void lock_locked(void *data, struct ext_session_lock_v1 *lock)
+{
+	(void)data;
+	(void)lock;
+	printf("locked\n");
+	fflush(stdout);
+}
+
+static void lock_finished(void *data, struct ext_session_lock_v1 *lock)
+{
+	(void)data;
+	(void)lock;
+	printf("finished\n");
+	fflush(stdout);
+	lock_done = 1;
+}
+
+static const struct ext_session_lock_v1_listener lock_listener = { lock_locked, lock_finished };
+
+static void cmd_lock(int argc, char **argv)
+{
+	if (argc < 2)
+		usage();
+	if (!lock_mgr)
+		die("no session lock");
+	int ms = atoi(argv[0]);
+	lock_colour = parse_colour(argv[1]);
+	int die_locked = argc > 2 && !strcmp(argv[2], "die");
+	struct ext_session_lock_v1 *lock = ext_session_lock_manager_v1_lock(lock_mgr);
+	ext_session_lock_v1_add_listener(lock, &lock_listener, NULL);
+	for (int i = 0; i < n_outputs; i++) {
+		struct wl_surface *s = wl_compositor_create_surface(compositor);
+		struct ext_session_lock_surface_v1 *ls = ext_session_lock_v1_get_lock_surface(lock, s, outputs[i]);
+		ext_session_lock_surface_v1_add_listener(ls, &lock_surface_listener, s);
+	}
+	wl_display_roundtrip(display);
+	wl_display_roundtrip(display);
+	if (lock_done)
+		exit(1);
+	ready();
+	struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
+	nanosleep(&ts, NULL);
+	if (die_locked)
+		exit(0);
+	ext_session_lock_v1_unlock_and_destroy(lock);
+	wl_display_roundtrip(display);
+	printf("unlocked\n");
+	exit(0);
+}
+
+/* ---- idle notification ---- */
+
+static void idled(void *data, struct ext_idle_notification_v1 *n)
+{
+	(void)data;
+	(void)n;
+	printf("idled\n");
+	fflush(stdout);
+}
+
+static void resumed(void *data, struct ext_idle_notification_v1 *n)
+{
+	(void)data;
+	(void)n;
+	printf("resumed\n");
+	fflush(stdout);
+}
+
+static const struct ext_idle_notification_v1_listener idle_listener = { idled, resumed };
+
+static void cmd_idle(int argc, char **argv)
+{
+	if (argc < 1)
+		usage();
+	if (!idle_notifier || !seat)
+		die("no idle notifier");
+	struct ext_idle_notification_v1 *n = ext_idle_notifier_v1_get_idle_notification(idle_notifier, atoi(argv[0]), seat);
+	ext_idle_notification_v1_add_listener(n, &idle_listener, NULL);
+	wl_display_roundtrip(display);
+	ready();
+	run();
+}
+
+/* ---- foreign toplevels ---- */
+
+struct toplevel {
+	struct zwlr_foreign_toplevel_handle_v1 *h;
+	char title[256], app_id[256], states[128];
+	int closed;
+};
+
+static struct toplevel toplevels[64];
+static int n_toplevels;
+
+static void tl_title(void *data, struct zwlr_foreign_toplevel_handle_v1 *h, const char *t)
+{
+	(void)h;
+	snprintf(((struct toplevel *)data)->title, 256, "%s", t);
+}
+
+static void tl_app_id(void *data, struct zwlr_foreign_toplevel_handle_v1 *h, const char *a)
+{
+	(void)h;
+	snprintf(((struct toplevel *)data)->app_id, 256, "%s", a);
+}
+
+static void tl_state(void *data, struct zwlr_foreign_toplevel_handle_v1 *h, struct wl_array *st)
+{
+	(void)h;
+	struct toplevel *t = data;
+	static const char *names[] = { "maximized", "minimized", "activated", "fullscreen" };
+	t->states[0] = 0;
+	uint32_t *s;
+	wl_array_for_each(s, st) if (*s < 4)
+	{
+		if (t->states[0])
+			strcat(t->states, ",");
+		strcat(t->states, names[*s]);
+	}
+}
+
+static void tl_closed(void *data, struct zwlr_foreign_toplevel_handle_v1 *h)
+{
+	(void)h;
+	((struct toplevel *)data)->closed = 1;
+}
+
+static const struct zwlr_foreign_toplevel_handle_v1_listener tl_listener = {
+	.title = tl_title,
+	.app_id = tl_app_id,
+	.output_enter = IGNORE,
+	.output_leave = IGNORE,
+	.state = tl_state,
+	.done = IGNORE,
+	.closed = tl_closed,
+};
+
+static void tl_new(void *data, struct zwlr_foreign_toplevel_manager_v1 *m, struct zwlr_foreign_toplevel_handle_v1 *h)
+{
+	(void)data;
+	(void)m;
+	if (n_toplevels == 64)
+		return;
+	struct toplevel *t = &toplevels[n_toplevels++];
+	t->h = h;
+	zwlr_foreign_toplevel_handle_v1_add_listener(h, &tl_listener, t);
+}
+
+static const struct zwlr_foreign_toplevel_manager_v1_listener tl_mgr_listener = { tl_new, IGNORE };
+
+static void list_toplevels(void)
+{
+	for (int i = 0; i < n_toplevels; i++)
+		if (!toplevels[i].closed)
+			printf("%s|%s|%s\n", toplevels[i].title, toplevels[i].app_id, toplevels[i].states);
+}
+
+static void cmd_toplevels(int argc, char **argv)
+{
+	if (!toplevel_mgr)
+		die("no foreign toplevel manager");
+	zwlr_foreign_toplevel_manager_v1_add_listener(toplevel_mgr, &tl_mgr_listener, NULL);
+	wl_display_roundtrip(display);
+	wl_display_roundtrip(display);
+	list_toplevels();
+	if (argc < 2)
+		exit(0);
+	struct toplevel *t = NULL;
+	for (int i = 0; i < n_toplevels; i++)
+		if (!toplevels[i].closed && !strcmp(toplevels[i].title, argv[1]))
+			t = &toplevels[i];
+	if (!t)
+		die("no such window");
+	if (!strcmp(argv[0], "activate"))
+		zwlr_foreign_toplevel_handle_v1_activate(t->h, seat);
+	else if (!strcmp(argv[0], "close"))
+		zwlr_foreign_toplevel_handle_v1_close(t->h);
+	else if (!strcmp(argv[0], "minimize"))
+		zwlr_foreign_toplevel_handle_v1_set_minimized(t->h);
+	else if (!strcmp(argv[0], "unminimize"))
+		zwlr_foreign_toplevel_handle_v1_unset_minimized(t->h);
+	else if (!strcmp(argv[0], "maximize"))
+		zwlr_foreign_toplevel_handle_v1_set_maximized(t->h);
+	else
+		usage();
+	wl_display_roundtrip(display);
+	struct timespec ts = { 0, 300 * 1000000L };
+	nanosleep(&ts, NULL);
+	wl_display_roundtrip(display);
+	printf("--\n");
+	list_toplevels();
+	exit(0);
+}
+
+/* ---- output management ---- */
+
+struct head {
+	struct zwlr_output_head_v1 *h;
+	char name[64];
+	int enabled, x, y, w, h_px;
+};
+
+static struct head heads[8];
+static int n_heads;
+static uint32_t serial;
+static int config_result = -1;
+
+static void head_name(void *data, struct zwlr_output_head_v1 *h, const char *name)
+{
+	(void)h;
+	snprintf(((struct head *)data)->name, 64, "%s", name);
+}
+
+static void head_enabled(void *data, struct zwlr_output_head_v1 *h, int32_t e)
+{
+	(void)h;
+	((struct head *)data)->enabled = e;
+}
+
+static void head_position(void *data, struct zwlr_output_head_v1 *h, int32_t x, int32_t y)
+{
+	(void)h;
+	((struct head *)data)->x = x;
+	((struct head *)data)->y = y;
+}
+
+static void mode_size(void *data, struct zwlr_output_mode_v1 *m, int32_t w, int32_t h)
+{
+	(void)m;
+	((struct head *)data)->w = w;
+	((struct head *)data)->h_px = h;
+}
+
+static const struct zwlr_output_mode_v1_listener mode_listener = {
+	.size = mode_size,
+	.refresh = IGNORE,
+	.preferred = IGNORE,
+	.finished = IGNORE,
+};
+
+static void head_mode(void *data, struct zwlr_output_head_v1 *h, struct zwlr_output_mode_v1 *m)
+{
+	(void)h;
+	zwlr_output_mode_v1_add_listener(m, &mode_listener, data);
+}
+
+static const struct zwlr_output_head_v1_listener head_listener = {
+	.name = head_name,
+	.description = IGNORE,
+	.physical_size = IGNORE,
+	.mode = head_mode,
+	.enabled = head_enabled,
+	.current_mode = IGNORE,
+	.position = head_position,
+	.transform = IGNORE,
+	.scale = IGNORE,
+	.finished = IGNORE,
+};
+
+static void om_head(void *data, struct zwlr_output_manager_v1 *m, struct zwlr_output_head_v1 *h)
+{
+	(void)data;
+	(void)m;
+	for (int i = 0; i < n_heads; i++)
+		if (heads[i].h == h)
+			return;
+	if (n_heads == 8)
+		return;
+	heads[n_heads].h = h;
+	zwlr_output_head_v1_add_listener(h, &head_listener, &heads[n_heads]);
+	n_heads++;
+}
+
+static void om_done(void *data, struct zwlr_output_manager_v1 *m, uint32_t s)
+{
+	(void)data;
+	(void)m;
+	serial = s;
+}
+
+static const struct zwlr_output_manager_v1_listener om_listener = { om_head, om_done, IGNORE };
+
+static void cfg_succeeded(void *data, struct zwlr_output_configuration_v1 *c)
+{
+	(void)data;
+	(void)c;
+	config_result = 1;
+}
+
+static void cfg_failed(void *data, struct zwlr_output_configuration_v1 *c)
+{
+	(void)data;
+	(void)c;
+	config_result = 0;
+}
+
+static void cfg_cancelled(void *data, struct zwlr_output_configuration_v1 *c)
+{
+	(void)data;
+	(void)c;
+	config_result = 2;
+}
+
+static const struct zwlr_output_configuration_v1_listener cfg_listener = { cfg_succeeded, cfg_failed, cfg_cancelled };
+
+static void list_heads(void)
+{
+	for (int i = 0; i < n_heads; i++)
+		printf("%s %s %dx%d+%d+%d\n", heads[i].name, heads[i].enabled ? "on" : "off", heads[i].w, heads[i].h_px,
+		       heads[i].x, heads[i].y);
+}
+
+static void cmd_outputs(int argc, char **argv)
+{
+	if (!output_mgr)
+		die("no output manager");
+	zwlr_output_manager_v1_add_listener(output_mgr, &om_listener, NULL);
+	wl_display_roundtrip(display);
+	wl_display_roundtrip(display);
+	list_heads();
+	if (argc < 2 || n_heads == 0)
+		exit(0);
+	struct zwlr_output_configuration_v1 *cfg = zwlr_output_manager_v1_create_configuration(output_mgr, serial);
+	zwlr_output_configuration_v1_add_listener(cfg, &cfg_listener, NULL);
+	struct zwlr_output_configuration_head_v1 *ch = zwlr_output_configuration_v1_enable_head(cfg, heads[0].h);
+	zwlr_output_configuration_head_v1_set_position(ch, atoi(argv[0]), atoi(argv[1]));
+	for (int i = 1; i < n_heads; i++)
+		zwlr_output_configuration_v1_enable_head(cfg, heads[i].h);
+	zwlr_output_configuration_v1_apply(cfg);
+	while (config_result < 0 && wl_display_dispatch(display) != -1)
+		;
+	printf("%s\n", config_result == 1 ? "succeeded" : config_result == 0 ? "failed" : "cancelled");
+	wl_display_roundtrip(display);
+	list_heads();
+	exit(config_result == 1 ? 0 : 1);
+}
+
+/* ---- virtual pointer ---- */
+
+static void cmd_pointer(int argc, char **argv)
+{
+	if (argc < 2)
+		usage();
+	if (!vptr_mgr)
+		die("no virtual pointer manager");
+	struct zwlr_virtual_pointer_v1 *p = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(vptr_mgr, seat);
+	wl_display_roundtrip(display);
+	zwlr_virtual_pointer_v1_motion(p, 0, wl_fixed_from_int(atoi(argv[0])), wl_fixed_from_int(atoi(argv[1])));
+	zwlr_virtual_pointer_v1_frame(p);
+	wl_display_roundtrip(display);
+	zwlr_virtual_pointer_v1_destroy(p);
+	wl_display_roundtrip(display);
+	exit(0);
+}
+
+int main(int argc, char **argv)
+{
+	if (argc < 2)
+		usage();
+	display = wl_display_connect(NULL);
+	if (!display)
+		die("cannot connect to the Wayland display");
+	struct wl_registry *r = wl_display_get_registry(display);
+	wl_registry_add_listener(r, &registry_listener, NULL);
+	wl_display_roundtrip(display);
+	if (!compositor || !shm)
+		die("no compositor or shm");
+	const char *cmd = argv[1];
+	argc -= 2;
+	argv += 2;
+	if (!strcmp(cmd, "panel"))
+		cmd_panel(argc, argv);
+	else if (!strcmp(cmd, "lock"))
+		cmd_lock(argc, argv);
+	else if (!strcmp(cmd, "idle"))
+		cmd_idle(argc, argv);
+	else if (!strcmp(cmd, "inhibit"))
+		cmd_inhibit();
+	else if (!strcmp(cmd, "toplevels"))
+		cmd_toplevels(argc, argv);
+	else if (!strcmp(cmd, "outputs"))
+		cmd_outputs(argc, argv);
+	else if (!strcmp(cmd, "pointer"))
+		cmd_pointer(argc, argv);
+	usage();
+}

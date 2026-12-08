@@ -10,6 +10,9 @@ const View = view_mod.View;
 const frame_mod = @import("frame.zig");
 const placement = @import("wm/placement.zig");
 const ipc_mod = @import("ipc.zig");
+const xwayland_mod = @import("xwayland.zig");
+const focus = @import("focus.zig");
+const Protocols = @import("protocols.zig").Protocols;
 const Interact = @import("interact.zig").Interact;
 const Workspaces = @import("workspaces.zig").Workspaces;
 const Pager = @import("pager.zig").Pager;
@@ -46,6 +49,8 @@ pub const Options = struct {
     capture_file: ?[:0]const u8 = null,
     capture_delay_ms: u32 = 500,
     startup_cmds: []const [:0]const u8 = &.{},
+    /// Run X clients through XWayland.
+    xwayland: bool = true,
     /// Ignore the user's fontconfig files, as a fresh HOME does.
     system_fontconfig: bool = false,
     io: std.Io,
@@ -162,6 +167,8 @@ pub const Keyboard = struct {
     fn onKey(kb: *Keyboard, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_keyboard_key_event = @ptrCast(@alignCast(data));
         c.wlr_seat_set_keyboard(kb.server.seat, kb.wlr_keyboard);
+        // VT switching, and the session lock's surface takes every key.
+        if (kb.server.protocols.handleKey(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED, ev.time_msec)) return;
         // The pager and move or resize sessions grab the keyboard, as
         // XGrabKeyboard does.
         if (kb.server.pager.handleKey(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED)) return;
@@ -238,6 +245,10 @@ pub const Server = struct {
     style: frame_mod.Style = undefined,
     clip_font: *font.WMFont = undefined,
     tiles: ?dock.Tiles = null,
+    xwayland: ?*xwayland_mod.XWayland = null,
+    /// The logind or seatd session on a DRM backend, for VT switching.
+    session: ?*c.struct_wlr_session = null,
+    protocols: Protocols = undefined,
     /// Interactive move, resize, placement and selection.
     interact: Interact = undefined,
     keys: keybind.State = .{},
@@ -293,15 +304,16 @@ pub const Server = struct {
 
         const display = c.wl_display_create() orelse return error.DisplayFailed;
         const loop = c.wl_display_get_event_loop(display) orelse return error.DisplayFailed;
+        var session: ?*c.struct_wlr_session = null;
         const backend = if (opts.headless != null) blk: {
             _ = c.setenv("WLR_RENDERER", "pixman", 1);
             break :blk try nonNull(c.wlr_headless_backend_create(loop));
-        } else try nonNull(c.wlr_backend_autocreate(loop, null));
+        } else try nonNull(c.wlr_backend_autocreate(loop, @ptrCast(&session)));
         const renderer = try nonNull(c.wlr_renderer_autocreate(backend));
         _ = c.wlr_renderer_init_wl_display(renderer, display);
         const allocator = try nonNull(c.wlr_allocator_autocreate(backend, renderer));
 
-        _ = try nonNull(c.wlr_compositor_create(display, 6, renderer));
+        const compositor = try nonNull(c.wlr_compositor_create(display, 6, renderer));
         _ = try nonNull(c.wlr_subcompositor_create(display));
         _ = try nonNull(c.wlr_data_device_manager_create(display));
         _ = try nonNull(c.wlr_primary_selection_v1_device_manager_create(display));
@@ -344,12 +356,14 @@ pub const Server = struct {
             // Headless captures must match XGetImage, which has no cursor.
             .cursor_mgr = if (opts.headless == null) c.wlr_xcursor_manager_create(null, 24) else null,
             .seat = try nonNull(c.wlr_seat_create(display, "seat0")),
+            .session = session,
         };
 
         try s.loadLook();
         s.interact = try Interact.init(s);
         try s.workspaces.init(s);
         s.pager.init(s);
+        try s.protocols.init(s);
 
         wl.connect(&backend.*.events.new_output, Server, "new_output", s, onNewOutput);
         wl.connect(&backend.*.events.new_input, Server, "new_input", s, onNewInput);
@@ -396,8 +410,17 @@ pub const Server = struct {
             _ = file;
         }
         s.settings.watch(s);
-        for (opts.startup_cmds) |cmd| _ = c.ws_spawn(cmd.ptr);
+        // X clients among the startup commands wait for XWayland.
+        if (opts.xwayland) s.xwayland = xwayland_mod.XWayland.create(s, compositor) catch blk: {
+            c.ws_log(c.WLR_ERROR, "XWayland is not available");
+            break :blk null;
+        };
+        if (s.xwayland == null) s.runStartup();
         return s;
+    }
+
+    pub fn runStartup(s: *Server) void {
+        for (s.opts.startup_cmds) |cmd| _ = c.ws_spawn(cmd.ptr);
     }
 
     /// The defaults domains, the theme they describe and its fonts.
@@ -441,7 +464,12 @@ pub const Server = struct {
     }
 
     pub fn destroy(s: *Server) void {
+        if (s.xwayland) |x| {
+            s.xwayland = null;
+            x.destroy();
+        }
         c.wl_display_destroy_clients(s.display);
+        s.protocols.deinit();
         s.interact.deinit();
         s.pager.deinit();
         s.workspaces.deinit();
@@ -506,18 +534,20 @@ pub const Server = struct {
         if (s.tiles == null) s.redrawDock();
     }
 
-    /// The usable area of the head under the pointer (no struts yet).
+    /// The usable area of the head under the pointer: what layer-shell
+    /// panels left of it.
     pub fn usableArea(s: *Server) placement.Area {
         var out = c.wlr_output_layout_output_at(s.output_layout, s.cursor.x, s.cursor.y);
         if (out == null and s.outputs.items.len > 0) out = s.outputs.items[0].wlr_output;
         var box: c.struct_wlr_box = .{};
         c.wlr_output_layout_get_box(s.output_layout, out, &box);
+        if (s.protocols.usableArea(out)) |u| box = u;
         return .{ .x1 = box.x, .y1 = box.y, .x2 = box.x + box.width, .y2 = box.y + box.height };
     }
 
     // ---- input ----
 
-    fn onNewInput(s: *Server, data: ?*anyopaque) void {
+    pub fn onNewInput(s: *Server, data: ?*anyopaque) void {
         const dev: *c.struct_wlr_input_device = @ptrCast(@alignCast(data));
         switch (dev.type) {
             c.WLR_INPUT_DEVICE_KEYBOARD => {
@@ -552,7 +582,8 @@ pub const Server = struct {
 
     fn onCursorMotion(s: *Server, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_pointer_motion_event = @ptrCast(@alignCast(data));
-        c.wlr_cursor_move(s.cursor, &ev.pointer.*.base, ev.delta_x, ev.delta_y);
+        const d = s.protocols.pointerMotion(ev);
+        c.wlr_cursor_move(s.cursor, &ev.pointer.*.base, d[0], d[1]);
         s.processMotion(ev.time_msec);
     }
 
@@ -732,6 +763,12 @@ pub const Server = struct {
                     s.saveClick(time, xb, tag);
                 },
             }
+        } else if (hit.surface) |surface| {
+            // A surface without a frame: a layer-shell surface, a lock
+            // surface or an override-redirect window.
+            s.protocols.surfaceClicked(surface);
+        } else if (s.protocols.locked) {
+            // The lock covers the Clip and the root window.
         } else if (s.workspaces.clipPress(button, mods)) {
             // handleClipChangeWorkspace until the release.
             forward = false;
@@ -803,7 +840,7 @@ pub const Server = struct {
     fn buttonMouseDown(s: *Server, v: *View, tag: *frame_mod.NodeTag, time: u32, xb: u32, button: u32) void {
         if (s.isDoubleClick(time, xb, tag)) {
             // windowCloseDblClick: the close button closes on a double click.
-            if (tag.part == .right_button and xb >= 1 and xb <= 3) v.close();
+            if (tag.part == .right_button and xb >= 1 and xb <= 3) v.closeDblClick();
             return;
         }
         v.frame.setPushed(tag.part);
@@ -850,11 +887,15 @@ pub const Server = struct {
     }
 
     fn onNewPopup(s: *Server, data: ?*anyopaque) void {
-        _ = s;
         const xdg_popup: *c.struct_wlr_xdg_popup = @ptrCast(@alignCast(data));
         const parent = c.wlr_xdg_surface_try_from_wlr_surface(xdg_popup.parent);
+        // Layer-shell popups get their parent later (Protocols adds them).
         if (parent == null or parent.*.data == null) return;
-        const parent_tree: *c.struct_wlr_scene_tree = @ptrCast(@alignCast(parent.*.data));
+        s.addPopup(xdg_popup, @ptrCast(@alignCast(parent.*.data)));
+    }
+
+    /// Shows `xdg_popup` in `parent_tree`.
+    pub fn addPopup(_: *Server, xdg_popup: *c.struct_wlr_xdg_popup, parent_tree: *c.struct_wlr_scene_tree) void {
         const p = gpa.create(Popup) catch return;
         p.* = .{ .xdg_popup = xdg_popup };
         xdg_popup.base.*.data = c.wlr_scene_xdg_surface_create(parent_tree, xdg_popup.base);
@@ -909,14 +950,22 @@ pub const Server = struct {
 
     /// wSetFocusTo.
     pub fn focusView(s: *Server, v: *View) void {
-        if (s.focused != v) {
-            if (s.focused) |old| old.setFocused(false);
+        // Windows that take no input lose the keyboard and keep their look.
+        if (v.flags.no_focusable) return c.wlr_seat_keyboard_clear_focus(s.seat);
+        const old = s.focused;
+        if (old != v) {
             s.removeFromFocusList(v);
             s.views.append(gpa, v) catch {};
             s.focused = v;
         }
-        if (!v.focused) v.setFocused(true);
-        const surface = v.toplevel.base.*.surface;
+        focus.windowFocus(v, old);
+        if (v.surface()) |surface| s.keyboardEnter(surface);
+        s.protocols.focusChanged();
+    }
+
+    /// Gives `surface` the keyboard.
+    pub fn keyboardEnter(s: *Server, surface: *c.struct_wlr_surface) void {
+        if (!s.protocols.allowKeyboard(surface)) return;
         const kb = c.wlr_seat_get_keyboard(s.seat);
         if (kb != null) {
             c.wlr_seat_keyboard_notify_enter(s.seat, surface, &kb.*.keycodes, kb.*.num_keycodes, &kb.*.modifiers);
@@ -930,6 +979,13 @@ pub const Server = struct {
         if (view) |v| return s.focusView(v);
         if (s.focused) |old| old.setFocused(false);
         s.focused = null;
+        c.wlr_seat_keyboard_clear_focus(s.seat);
+    }
+
+    /// Gives the keyboard back to the focused window after a surface that
+    /// took it (an override-redirect window) went away.
+    pub fn restoreKeyboard(s: *Server) void {
+        if (s.focused) |v| if (v.focused) if (v.surface()) |surface| return s.keyboardEnter(surface);
         c.wlr_seat_keyboard_clear_focus(s.seat);
     }
 
@@ -950,9 +1006,11 @@ pub const Server = struct {
         // (AutoFocus = YES).
         s.removeFromFocusList(v);
         s.views.insert(gpa, 0, v) catch {};
+        // Taskbars list windows on every workspace.
+        s.protocols.viewMapped(v);
         if (!v.isVisible()) return;
         v.raise();
-        s.focusView(v);
+        if (!v.flags.no_focusable) s.focusView(v);
         s.processMotion(nowMs());
     }
 
@@ -970,6 +1028,7 @@ pub const Server = struct {
     }
 
     pub fn viewUnmapped(s: *Server, v: *View) void {
+        s.protocols.viewGone(v);
         s.forgetView(v);
         s.removeFromFocusList(v);
         if (s.focused == v) {
@@ -992,6 +1051,7 @@ pub const Server = struct {
             v.setFocused(false);
             s.focusNext();
         }
+        s.protocols.syncView(v);
     }
 
     pub fn viewDestroyed(s: *Server, v: *View) void {

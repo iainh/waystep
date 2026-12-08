@@ -2,10 +2,11 @@
 # Compares real Window Maker with waystep after scripted pointer and key
 # input, such as a window drag captured while the button is still held.
 #
-# Usage: scripts/compare-input.sh NAME WxH 'CLIENT-ARGS' STEPS
+# Usage: scripts/compare-input.sh [-x] NAME WxH 'CLIENT-ARGS' STEPS
 #
 # Both sides start one solid-colour client (tools/xsolid or tools/wlsolid
-# with CLIENT-ARGS), wait a second, run the steps from the file STEPS (or
+# with CLIENT-ARGS; with -x, xsolid through waystep's XWayland on both
+# sides), wait a second, run the steps from the file STEPS (or
 # standard input for -), and capture the screen. Steps, one per line, with
 # '#' starting a comment:
 #
@@ -32,7 +33,17 @@
 #             before the window manager starts (to write ~/GNUstep files)
 set -eu
 
-[ $# -eq 4 ] || { echo "usage: $0 NAME WxH 'CLIENT-ARGS' STEPS|-" >&2; exit 2; }
+# Our client, how long it gets to map, and whether waystep starts XWayland.
+OURCLIENT=wlsolid
+SETTLE=1
+XOPT=--no-xwayland
+if [ "${1:-}" = -x ]; then
+	OURCLIENT=xsolid
+	SETTLE=2
+	XOPT=
+	shift
+fi
+[ $# -eq 4 ] || { echo "usage: $0 [-x] NAME WxH 'CLIENT-ARGS' STEPS|-" >&2; exit 2; }
 NAME=$1
 SIZE=$2
 CLIENT=$3
@@ -75,8 +86,8 @@ OURS=$TMP/ours.sh
 	echo '#!/bin/sh'
 	echo 'set -eu'
 	echo "C='$CTL'"
-	echo "'$T/wlsolid' $CLIENT >/dev/null 2>&1 &"
-	echo 'sleep 1'
+	echo "'$T/$OURCLIENT' $CLIENT >/dev/null 2>&1 &"
+	echo "sleep $SETTLE"
 } >"$OURS"
 
 MODS=
@@ -137,8 +148,8 @@ while IFS= read -r line || [ -n "$line" ]; do
 	client)
 		echo "'$T/xsolid' $* >/dev/null 2>&1 &" >>"$REF"
 		echo 'sleep 1' >>"$REF"
-		echo "'$T/wlsolid' $* >/dev/null 2>&1 &" >>"$OURS"
-		echo 'sleep 1' >>"$OURS"
+		echo "'$T/$OURCLIENT' $* >/dev/null 2>&1 &" >>"$OURS"
+		echo "sleep $SETTLE" >>"$OURS"
 		;;
 	ref)
 		echo "${line#*ref }" >>"$REF"
@@ -171,8 +182,8 @@ mkdir "$TMP/home"
 [ -z "${HOME_SETUP:-}" ] || HOME="$TMP/home" "$HOME_SETUP"
 rm -f "$ART/cmp-$NAME-ours.png"
 status=0
-env HOME="$TMP/home" timeout 60 "$ROOT/zig-out/bin/waystep" --headless "${W}x${H}" --system-fontconfig \
-	-s "exec '$OURS' >'$TMP/steps.log' 2>&1" >"$TMP/waystep.log" 2>&1 || status=$?
+env -u DISPLAY HOME="$TMP/home" timeout 60 "$ROOT/zig-out/bin/waystep" --headless "${W}x${H}" --system-fontconfig \
+	$XOPT -s "exec '$OURS' >'$TMP/steps.log' 2>&1" >"$TMP/waystep.log" 2>&1 || status=$?
 [ -z "${KEEP_LOG:-}" ] || cp "$TMP/waystep.log" "$ART/cmp-$NAME-ours.log"
 if [ $status -ne 0 ] || [ ! -s "$ART/cmp-$NAME-ours.png" ]; then
 	tail -n 20 "$TMP/waystep.log" >&2

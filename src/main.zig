@@ -12,6 +12,7 @@ const usage =
     \\  --capture-delay MS    wait MS milliseconds before capturing (500)
     \\  -s, --startup CMD     run CMD with /bin/sh once started (repeatable)
     \\  --system-fontconfig   ignore the user's fontconfig files
+    \\  --no-xwayland         do not start XWayland for X clients
     \\  -d, --debug           verbose logging
     \\
 ;
@@ -47,6 +48,8 @@ pub fn main(init: std.process.Init) u8 {
             cmds.append(std.heap.c_allocator, v) catch return 1;
         } else if (std.mem.eql(u8, arg, "--system-fontconfig")) {
             opts.system_fontconfig = true;
+        } else if (std.mem.eql(u8, arg, "--no-xwayland")) {
+            opts.xwayland = false;
         } else if (std.mem.eql(u8, arg, "-d") or std.mem.eql(u8, arg, "--debug")) {
             debug = true;
         } else if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
@@ -59,7 +62,7 @@ pub fn main(init: std.process.Init) u8 {
     opts.startup_cmds = cmds.items;
 
     c.ws_log_init(if (debug) c.WLR_DEBUG else c.WLR_INFO);
-    c.ws_ignore_sigchld();
+    c.ws_reap_children();
     const server = Server.create(opts) catch |err| {
         std.debug.print("waystep: cannot start: {s}\n", .{@errorName(err)});
         return 1;

@@ -1,0 +1,703 @@
+//! The desktop protocols around the window manager: layer-shell (panels and
+//! backgrounds, with the usable area they leave, as wNETWMGetUsableArea
+//! does with struts), foreign-toplevel management, xdg-activation, idle
+//! notify and inhibit, session lock, cursor-shape, pointer constraints and
+//! relative pointer, virtual keyboard and pointer, output management, and
+//! VT switching on a DRM session.
+
+const std = @import("std");
+const c = @import("c");
+const wl = @import("wl.zig");
+const server_mod = @import("server.zig");
+const Server = server_mod.Server;
+const Level = server_mod.Level;
+const View = @import("view.zig").View;
+
+const gpa = std.heap.c_allocator;
+
+/// The Window Maker level each layer-shell layer lives on.
+fn layerLevel(layer: c_uint) Level {
+    return switch (layer) {
+        c.ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND => .desktop,
+        c.ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM => .sunken,
+        c.ZWLR_LAYER_SHELL_V1_LAYER_TOP => .dock,
+        else => .screensaver,
+    };
+}
+
+pub const Protocols = struct {
+    server: *Server,
+    layer_shell: *c.struct_wlr_layer_shell_v1,
+    foreign_mgr: *c.struct_wlr_foreign_toplevel_manager_v1,
+    activation: *c.struct_wlr_xdg_activation_v1,
+    idle: *c.struct_wlr_idle_notifier_v1,
+    idle_inhibit: *c.struct_wlr_idle_inhibit_manager_v1,
+    lock_mgr: *c.struct_wlr_session_lock_manager_v1,
+    cursor_shape: *c.struct_wlr_cursor_shape_manager_v1,
+    constraints: *c.struct_wlr_pointer_constraints_v1,
+    relative: *c.struct_wlr_relative_pointer_manager_v1,
+    vkbd_mgr: *c.struct_wlr_virtual_keyboard_manager_v1,
+    vptr_mgr: *c.struct_wlr_virtual_pointer_manager_v1,
+    output_mgr: *c.struct_wlr_output_manager_v1,
+
+    layers: std.ArrayList(*LayerSurface) = .empty,
+    /// The usable area of each output once layer surfaces took theirs.
+    usable: std.ArrayList(struct { output: *c.struct_wlr_output, box: c.struct_wlr_box }) = .empty,
+    inhibitors: u32 = 0,
+    active_constraint: ?*Constraint = null,
+
+    /// The session lock: `locked` stays set if the locking client dies.
+    locked: bool = false,
+    lock: ?*c.struct_wlr_session_lock_v1 = null,
+    lock_tree: ?*c.struct_wlr_scene_tree = null,
+    lock_backdrop: ?*c.struct_wlr_scene_rect = null,
+    lock_surfaces: std.ArrayList(*LockSurface) = .empty,
+
+    new_layer: c.struct_wl_listener = .{},
+    new_inhibitor: c.struct_wl_listener = .{},
+    new_lock: c.struct_wl_listener = .{},
+    lock_new_surface: c.struct_wl_listener = .{},
+    lock_unlock: c.struct_wl_listener = .{},
+    lock_destroy: c.struct_wl_listener = .{},
+    request_activate: c.struct_wl_listener = .{},
+    request_shape: c.struct_wl_listener = .{},
+    new_constraint: c.struct_wl_listener = .{},
+    new_vkbd: c.struct_wl_listener = .{},
+    new_vptr: c.struct_wl_listener = .{},
+    output_apply: c.struct_wl_listener = .{},
+    output_test: c.struct_wl_listener = .{},
+    layout_change: c.struct_wl_listener = .{},
+    cursor_button: c.struct_wl_listener = .{},
+    cursor_axis: c.struct_wl_listener = .{},
+    cursor_motion_absolute: c.struct_wl_listener = .{},
+
+    pub fn init(p: *Protocols, s: *Server) !void {
+        const d = s.display;
+        p.* = .{
+            .server = s,
+            .layer_shell = c.wlr_layer_shell_v1_create(d, 4) orelse return error.WlrootsFailed,
+            .foreign_mgr = c.wlr_foreign_toplevel_manager_v1_create(d) orelse return error.WlrootsFailed,
+            .activation = c.wlr_xdg_activation_v1_create(d) orelse return error.WlrootsFailed,
+            .idle = c.wlr_idle_notifier_v1_create(d) orelse return error.WlrootsFailed,
+            .idle_inhibit = c.wlr_idle_inhibit_v1_create(d) orelse return error.WlrootsFailed,
+            .lock_mgr = c.wlr_session_lock_manager_v1_create(d) orelse return error.WlrootsFailed,
+            .cursor_shape = c.wlr_cursor_shape_manager_v1_create(d, 1) orelse return error.WlrootsFailed,
+            .constraints = c.wlr_pointer_constraints_v1_create(d) orelse return error.WlrootsFailed,
+            .relative = c.wlr_relative_pointer_manager_v1_create(d) orelse return error.WlrootsFailed,
+            .vkbd_mgr = c.wlr_virtual_keyboard_manager_v1_create(d) orelse return error.WlrootsFailed,
+            .vptr_mgr = c.wlr_virtual_pointer_manager_v1_create(d) orelse return error.WlrootsFailed,
+            .output_mgr = c.wlr_output_manager_v1_create(d) orelse return error.WlrootsFailed,
+        };
+        wl.connect(&p.layer_shell.events.new_surface, Protocols, "new_layer", p, onNewLayer);
+        wl.connect(&p.idle_inhibit.events.new_inhibitor, Protocols, "new_inhibitor", p, onNewInhibitor);
+        wl.connect(&p.lock_mgr.events.new_lock, Protocols, "new_lock", p, onNewLock);
+        wl.connect(&p.activation.events.request_activate, Protocols, "request_activate", p, onRequestActivate);
+        wl.connect(&p.cursor_shape.events.request_set_shape, Protocols, "request_shape", p, onRequestShape);
+        wl.connect(&p.constraints.events.new_constraint, Protocols, "new_constraint", p, onNewConstraint);
+        wl.connect(&p.vkbd_mgr.events.new_virtual_keyboard, Protocols, "new_vkbd", p, onNewVirtualKeyboard);
+        wl.connect(&p.vptr_mgr.events.new_virtual_pointer, Protocols, "new_vptr", p, onNewVirtualPointer);
+        wl.connect(&p.output_mgr.events.apply, Protocols, "output_apply", p, onOutputApply);
+        wl.connect(&p.output_mgr.events.@"test", Protocols, "output_test", p, onOutputTest);
+        wl.connect(&s.output_layout.events.change, Protocols, "layout_change", p, onLayoutChange);
+        // Idle activity; relative motion comes through pointerMotion.
+        wl.connect(&s.cursor.events.button, Protocols, "cursor_button", p, onActivity);
+        wl.connect(&s.cursor.events.axis, Protocols, "cursor_axis", p, onActivity);
+        wl.connect(&s.cursor.events.motion_absolute, Protocols, "cursor_motion_absolute", p, onActivity);
+    }
+
+    pub fn deinit(p: *Protocols) void {
+        inline for (.{ "new_layer", "new_inhibitor", "new_lock", "lock_new_surface", "lock_unlock", "lock_destroy", "request_activate", "request_shape", "new_constraint", "new_vkbd", "new_vptr", "output_apply", "output_test", "layout_change", "cursor_button", "cursor_axis", "cursor_motion_absolute" }) |f|
+            wl.disconnect(&@field(p, f));
+        p.layers.deinit(gpa);
+        p.usable.deinit(gpa);
+        p.lock_surfaces.deinit(gpa);
+    }
+
+    // ---- layer-shell and the usable area ----
+
+    fn onNewLayer(p: *Protocols, data: ?*anyopaque) void {
+        const ls: *c.struct_wlr_layer_surface_v1 = @ptrCast(@alignCast(data));
+        const s = p.server;
+        if (ls.output == null) {
+            var out = c.wlr_output_layout_output_at(s.output_layout, s.cursor.x, s.cursor.y);
+            if (out == null and s.outputs.items.len > 0) out = s.outputs.items[0].wlr_output;
+            if (out == null) return c.wlr_layer_surface_v1_destroy(ls);
+            ls.output = out;
+        }
+        LayerSurface.create(p, ls) catch c.wlr_layer_surface_v1_destroy(ls);
+    }
+
+    /// Lays out the layer surfaces of `output`: exclusive zones first, from
+    /// the overlay layer down, then the rest in what is left.
+    fn arrange(p: *Protocols, output: *c.struct_wlr_output) void {
+        var full: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(p.server.output_layout, output, &full);
+        if (full.width == 0) return;
+        var usable = full;
+        var layer: c_int = c.ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+        while (layer >= 0) : (layer -= 1) {
+            for ([_]bool{ true, false }) |exclusive| {
+                for (p.layers.items) |l| {
+                    const st = &l.ls.current;
+                    if (l.ls.output != output or st.layer != @as(c_uint, @intCast(layer)) or !l.ls.initialized) continue;
+                    if ((st.exclusive_zone > 0) != exclusive) continue;
+                    c.wlr_scene_layer_surface_v1_configure(l.scene, &full, &usable);
+                }
+            }
+        }
+        for (p.usable.items) |*u| {
+            if (u.output == output) {
+                u.box = usable;
+                break;
+            }
+        } else p.usable.append(gpa, .{ .output = output, .box = usable }) catch {};
+        p.publishWorkarea();
+    }
+
+    /// The area layer surfaces left on `output`, if they took any.
+    pub fn usableArea(p: *const Protocols, output: ?*c.struct_wlr_output) ?c.struct_wlr_box {
+        const o = output orelse return null;
+        for (p.usable.items) |u| if (u.output == o) return u.box;
+        return null;
+    }
+
+    /// _NET_WORKAREA for X clients: the first output's usable area.
+    fn publishWorkarea(p: *Protocols) void {
+        const xw = p.server.xwayland orelse return;
+        if (p.usable.items.len == 0 or c.wlr_xwayland_get_xwm_connection(xw.wlr) == null) return;
+        var layout: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(p.server.output_layout, null, &layout);
+        var area = p.usable.items[0].box;
+        area.x -= layout.x;
+        area.y -= layout.y;
+        c.wlr_xwayland_set_workareas(xw.wlr, &area, 1);
+    }
+
+    /// A click on a surface without a frame: layer surfaces that take the
+    /// keyboard on demand get it.
+    pub fn surfaceClicked(p: *Protocols, surface: *c.struct_wlr_surface) void {
+        const root = c.wlr_surface_get_root_surface(surface);
+        const ls = c.wlr_layer_surface_v1_try_from_wlr_surface(root) orelse return;
+        if (ls.*.current.keyboard_interactive == c.ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) return;
+        if (p.exclusiveLayer() == null) p.server.keyboardEnter(root);
+    }
+
+    /// The mapped layer surface that takes the keyboard exclusively.
+    fn exclusiveLayer(p: *const Protocols) ?*c.struct_wlr_surface {
+        var best: ?*LayerSurface = null;
+        for (p.layers.items) |l| {
+            const st = &l.ls.current;
+            if (!l.mapped or st.keyboard_interactive != c.ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) continue;
+            if (st.layer < c.ZWLR_LAYER_SHELL_V1_LAYER_TOP) continue;
+            if (best == null or st.layer >= best.?.ls.current.layer) best = l;
+        }
+        return if (best) |b| b.ls.surface else null;
+    }
+
+    /// Whether `surface` may have the keyboard: not while the session is
+    /// locked or a layer surface holds it exclusively, unless it is theirs.
+    pub fn allowKeyboard(p: *const Protocols, surface: *c.struct_wlr_surface) bool {
+        if (p.locked) return c.wlr_session_lock_surface_v1_try_from_wlr_surface(surface) != null;
+        if (p.exclusiveLayer()) |ex| return ex == surface;
+        return true;
+    }
+
+    /// Gives the keyboard to whoever should have it now.
+    fn refocus(p: *Protocols) void {
+        const s = p.server;
+        if (p.locked) {
+            for (p.lock_surfaces.items) |l| if (l.mapped) return s.keyboardEnter(l.ls.surface);
+            return c.wlr_seat_keyboard_clear_focus(s.seat);
+        }
+        if (p.exclusiveLayer()) |ex| return s.keyboardEnter(ex);
+        s.restoreKeyboard();
+    }
+
+    // ---- foreign-toplevel management ----
+
+    pub fn viewMapped(p: *Protocols, v: *View) void {
+        if (v.foreign == null) v.foreign = Foreign.create(p, v) catch null;
+        p.syncView(v);
+    }
+
+    pub fn viewGone(_: *Protocols, v: *View) void {
+        if (v.foreign) |f| f.destroy();
+        v.foreign = null;
+    }
+
+    /// Tells taskbars a window's title, app_id and state.
+    pub fn syncView(_: *Protocols, v: *View) void {
+        const f = v.foreign orelse return;
+        const h = f.handle;
+        if (v.frame.title) |t| c.wlr_foreign_toplevel_handle_v1_set_title(h, t.ptr);
+        const app_id: ?[*:0]const u8 = switch (v.shell) {
+            .xdg => |t| t.app_id,
+            .xwayland => |x| x.xs.class,
+        };
+        if (app_id) |a| c.wlr_foreign_toplevel_handle_v1_set_app_id(h, a);
+        // Hidden is minimised until miniwindows exist.
+        c.wlr_foreign_toplevel_handle_v1_set_activated(h, v.focused);
+        c.wlr_foreign_toplevel_handle_v1_set_maximized(h, v.max.maximized != 0);
+        c.wlr_foreign_toplevel_handle_v1_set_minimized(h, v.hidden);
+        c.wlr_foreign_toplevel_handle_v1_set_fullscreen(h, v.fullscreen);
+    }
+
+    pub fn focusChanged(p: *Protocols) void {
+        for (p.server.views.items) |v| p.syncView(v);
+    }
+
+    /// Brings a window forward for a taskbar or xdg-activation: shows it
+    /// if it was hidden, raises and focuses it.
+    fn activateView(p: *Protocols, v: *View) void {
+        if (v.hidden) {
+            v.hidden = false;
+            c.wlr_scene_node_set_enabled(&v.tree.node, v.mapped);
+        }
+        if (!v.mapped) return;
+        v.raise();
+        p.server.focusView(v);
+        p.syncView(v);
+    }
+
+    fn onRequestActivate(p: *Protocols, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_xdg_activation_v1_request_activate_event = @ptrCast(@alignCast(data));
+        for (p.server.views.items) |v| if (v.surface() == ev.surface) return p.activateView(v);
+    }
+
+    // ---- idle ----
+
+    pub fn activity(p: *Protocols) void {
+        c.wlr_idle_notifier_v1_notify_activity(p.idle, p.server.seat);
+    }
+
+    fn onActivity(p: *Protocols, _: ?*anyopaque) void {
+        p.activity();
+    }
+
+    fn onNewInhibitor(p: *Protocols, data: ?*anyopaque) void {
+        const inh: *c.struct_wlr_idle_inhibitor_v1 = @ptrCast(@alignCast(data));
+        const i = gpa.create(Inhibitor) catch return;
+        i.* = .{ .p = p };
+        wl.connect(&inh.events.destroy, Inhibitor, "destroy", i, Inhibitor.onDestroy);
+        p.inhibitors += 1;
+        c.wlr_idle_notifier_v1_set_inhibited(p.idle, true);
+    }
+
+    // ---- session lock ----
+
+    fn onNewLock(p: *Protocols, data: ?*anyopaque) void {
+        const lock: *c.struct_wlr_session_lock_v1 = @ptrCast(@alignCast(data));
+        // One lock at a time; a new client may take over a dead one's.
+        if (p.lock != null) return c.wlr_session_lock_v1_destroy(lock);
+        const s = p.server;
+        if (p.lock_tree == null) {
+            // Above every level.
+            const tree = c.wlr_scene_tree_create(&s.scene.*.tree) orelse return c.wlr_session_lock_v1_destroy(lock);
+            const black = [4]f32{ 0, 0, 0, 1 };
+            p.lock_backdrop = c.wlr_scene_rect_create(tree, 0, 0, &black);
+            p.lock_tree = tree;
+            p.sizeBackdrop();
+        }
+        p.lock = lock;
+        p.locked = true;
+        wl.connect(&lock.events.new_surface, Protocols, "lock_new_surface", p, onLockNewSurface);
+        wl.connect(&lock.events.unlock, Protocols, "lock_unlock", p, onUnlock);
+        wl.connect(&lock.events.destroy, Protocols, "lock_destroy", p, onLockDestroy);
+        c.wlr_seat_keyboard_clear_focus(s.seat);
+        c.wlr_seat_pointer_clear_focus(s.seat);
+        c.wlr_session_lock_v1_send_locked(lock);
+    }
+
+    fn sizeBackdrop(p: *Protocols) void {
+        const r = p.lock_backdrop orelse return;
+        var box: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(p.server.output_layout, null, &box);
+        c.wlr_scene_node_set_position(&r.*.node, box.x, box.y);
+        c.wlr_scene_rect_set_size(r, box.width, box.height);
+    }
+
+    fn onLockNewSurface(p: *Protocols, data: ?*anyopaque) void {
+        const ls: *c.struct_wlr_session_lock_surface_v1 = @ptrCast(@alignCast(data));
+        LockSurface.create(p, ls) catch {};
+    }
+
+    fn dropLockListeners(p: *Protocols) void {
+        wl.disconnect(&p.lock_new_surface);
+        wl.disconnect(&p.lock_unlock);
+        wl.disconnect(&p.lock_destroy);
+        p.lock = null;
+    }
+
+    fn onUnlock(p: *Protocols, _: ?*anyopaque) void {
+        p.dropLockListeners();
+        p.locked = false;
+        if (p.lock_tree) |t| c.wlr_scene_node_destroy(&t.*.node);
+        p.lock_tree = null;
+        p.lock_backdrop = null;
+        p.refocus();
+    }
+
+    /// The locking client went away without unlocking: stay locked.
+    fn onLockDestroy(p: *Protocols, _: ?*anyopaque) void {
+        p.dropLockListeners();
+    }
+
+    /// Key events while locked go to the lock surface only, and the
+    /// XF86Switch_VT keys switch virtual terminals. Returns whether the
+    /// key was handled here.
+    pub fn handleKey(p: *Protocols, kb: *c.struct_wlr_keyboard, keycode: u32, pressed: bool, time: u32) bool {
+        p.activity();
+        const s = p.server;
+        if (pressed) if (s.session) |session| {
+            var syms: [*c]const c.xkb_keysym_t = null;
+            const n = c.xkb_state_key_get_syms(kb.xkb_state, keycode + 8, &syms);
+            if (n > 0) for (syms[0..@intCast(n)]) |sym| {
+                if (sym >= c.XKB_KEY_XF86Switch_VT_1 and sym <= c.XKB_KEY_XF86Switch_VT_12) {
+                    _ = c.wlr_session_change_vt(session, sym - c.XKB_KEY_XF86Switch_VT_1 + 1);
+                    return true;
+                }
+            };
+        };
+        if (!p.locked) return false;
+        c.wlr_seat_keyboard_notify_key(s.seat, time, keycode, if (pressed) c.WL_KEYBOARD_KEY_STATE_PRESSED else c.WL_KEYBOARD_KEY_STATE_RELEASED);
+        return true;
+    }
+
+    // ---- cursor shape, pointer constraints, relative pointer ----
+
+    fn onRequestShape(p: *Protocols, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_cursor_shape_manager_v1_request_set_shape_event = @ptrCast(@alignCast(data));
+        const s = p.server;
+        const mgr = s.cursor_mgr orelse return;
+        if (ev.device_type != c.WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER) return;
+        if (s.seat.pointer_state.focused_client != ev.seat_client) return;
+        c.wlr_cursor_set_xcursor(s.cursor, mgr, c.wlr_cursor_shape_v1_name(ev.shape));
+    }
+
+    fn onNewConstraint(p: *Protocols, data: ?*anyopaque) void {
+        const con: *c.struct_wlr_pointer_constraint_v1 = @ptrCast(@alignCast(data));
+        const k = gpa.create(Constraint) catch return;
+        k.* = .{ .p = p, .con = con };
+        Constraint.all.append(gpa, k) catch {};
+        wl.connect(&con.events.destroy, Constraint, "destroy", k, Constraint.onDestroy);
+    }
+
+    /// Relative pointer motion and idle activity for a motion event, and
+    /// the motion the cursor may make under the focused surface's pointer
+    /// constraint: none when locked, none out of a confining region.
+    pub fn pointerMotion(p: *Protocols, ev: *c.struct_wlr_pointer_motion_event) [2]f64 {
+        const s = p.server;
+        p.activity();
+        c.wlr_relative_pointer_manager_v1_send_relative_motion(p.relative, s.seat, @as(u64, ev.time_msec) * 1000, ev.delta_x, ev.delta_y, ev.unaccel_dx, ev.unaccel_dy);
+        const focus = s.seat.pointer_state.focused_surface;
+        const con: ?*c.struct_wlr_pointer_constraint_v1 = if (focus != null) c.wlr_pointer_constraints_v1_constraint_for_surface(p.constraints, focus, s.seat) else null;
+        p.activateConstraint(con);
+        const k = con orelse return .{ ev.delta_x, ev.delta_y };
+        if (k.type == c.WLR_POINTER_CONSTRAINT_V1_LOCKED) return .{ 0, 0 };
+        const sx = s.seat.pointer_state.sx + ev.delta_x;
+        const sy = s.seat.pointer_state.sy + ev.delta_y;
+        if (c.pixman_region32_contains_point(&k.region, @intFromFloat(@floor(sx)), @intFromFloat(@floor(sy)), null) == 0) return .{ 0, 0 };
+        return .{ ev.delta_x, ev.delta_y };
+    }
+
+    fn activateConstraint(p: *Protocols, con: ?*c.struct_wlr_pointer_constraint_v1) void {
+        const cur: ?*c.struct_wlr_pointer_constraint_v1 = if (p.active_constraint) |a| a.con else null;
+        if (cur == con) return;
+        if (cur) |old| c.wlr_pointer_constraint_v1_send_deactivated(old);
+        p.active_constraint = null;
+        const new = con orelse return;
+        c.wlr_pointer_constraint_v1_send_activated(new);
+        const k: ?*Constraint = for (Constraint.all.items) |x| {
+            if (x.con == new) break x;
+        } else null;
+        p.active_constraint = k;
+    }
+
+    // ---- virtual input ----
+
+    fn onNewVirtualKeyboard(p: *Protocols, data: ?*anyopaque) void {
+        const kb: *c.struct_wlr_virtual_keyboard_v1 = @ptrCast(@alignCast(data));
+        p.server.onNewInput(&kb.keyboard.base);
+    }
+
+    fn onNewVirtualPointer(p: *Protocols, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_virtual_pointer_v1_new_pointer_event = @ptrCast(@alignCast(data));
+        const dev = &ev.new_pointer.*.pointer.base;
+        p.server.onNewInput(dev);
+        if (ev.suggested_output) |o| c.wlr_cursor_map_input_to_output(p.server.cursor, dev, o);
+    }
+
+    // ---- output management ----
+
+    fn onLayoutChange(p: *Protocols, _: ?*anyopaque) void {
+        const s = p.server;
+        const config = c.wlr_output_configuration_v1_create() orelse return;
+        // The layout, not s.outputs: this runs before a new output is listed.
+        var it = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
+        while (it.next()) |lo| {
+            const head = c.wlr_output_configuration_head_v1_create(config, lo.output) orelse continue;
+            head.*.state.enabled = lo.output.*.enabled;
+            head.*.state.x = lo.x;
+            head.*.state.y = lo.y;
+        }
+        c.wlr_output_manager_v1_set_configuration(p.output_mgr, config);
+        p.sizeBackdrop();
+        var i: usize = 0;
+        while (i < p.usable.items.len) {
+            if (c.wlr_output_layout_get(s.output_layout, p.usable.items[i].output) == null) {
+                _ = p.usable.swapRemove(i);
+            } else i += 1;
+        }
+        var it2 = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
+        while (it2.next()) |lo| p.arrange(lo.output);
+    }
+
+    fn onOutputApply(p: *Protocols, data: ?*anyopaque) void {
+        p.applyConfig(@ptrCast(@alignCast(data)), false);
+    }
+
+    fn onOutputTest(p: *Protocols, data: ?*anyopaque) void {
+        p.applyConfig(@ptrCast(@alignCast(data)), true);
+    }
+
+    fn applyConfig(p: *Protocols, config: *c.struct_wlr_output_configuration_v1, test_only: bool) void {
+        const s = p.server;
+        var ok = true;
+        var it = wl.ListIter(c.struct_wlr_output_configuration_head_v1, "link").init(&config.heads);
+        while (it.next()) |head| {
+            const out = head.state.output;
+            var state: c.struct_wlr_output_state = undefined;
+            c.wlr_output_state_init(&state);
+            defer c.wlr_output_state_finish(&state);
+            c.wlr_output_head_v1_state_apply(&head.state, &state);
+            if (test_only) {
+                ok = ok and c.wlr_output_test_state(out, &state);
+                continue;
+            }
+            if (!c.wlr_output_commit_state(out, &state)) {
+                ok = false;
+                continue;
+            }
+            if (head.state.enabled) {
+                _ = c.wlr_output_layout_add(s.output_layout, out, head.state.x, head.state.y);
+            } else c.wlr_output_layout_remove(s.output_layout, out);
+        }
+        if (ok) c.wlr_output_configuration_v1_send_succeeded(config) else c.wlr_output_configuration_v1_send_failed(config);
+        c.wlr_output_configuration_v1_destroy(config);
+        if (!test_only) p.onLayoutChange(null);
+    }
+};
+
+/// A layer-shell surface on its level.
+const LayerSurface = struct {
+    p: *Protocols,
+    ls: *c.struct_wlr_layer_surface_v1,
+    scene: *c.struct_wlr_scene_layer_surface_v1,
+    /// Its popups, on the popup level above windows.
+    popups: *c.struct_wlr_scene_tree,
+    layer: c_uint,
+    mapped: bool = false,
+    map: c.struct_wl_listener = .{},
+    unmap: c.struct_wl_listener = .{},
+    commit: c.struct_wl_listener = .{},
+    new_popup: c.struct_wl_listener = .{},
+    destroy: c.struct_wl_listener = .{},
+
+    fn create(p: *Protocols, ls: *c.struct_wlr_layer_surface_v1) !void {
+        const s = p.server;
+        const l = try gpa.create(LayerSurface);
+        errdefer gpa.destroy(l);
+        const layer = ls.pending.layer;
+        l.* = .{
+            .p = p,
+            .ls = ls,
+            .scene = c.wlr_scene_layer_surface_v1_create(s.level(layerLevel(layer)), ls) orelse return error.OutOfMemory,
+            .popups = c.wlr_scene_tree_create(s.level(.popup)) orelse return error.OutOfMemory,
+            .layer = layer,
+        };
+        try p.layers.append(gpa, l);
+        ls.data = l;
+        const surf = ls.surface;
+        wl.connect(&surf.*.events.map, LayerSurface, "map", l, onMap);
+        wl.connect(&surf.*.events.unmap, LayerSurface, "unmap", l, onUnmap);
+        wl.connect(&surf.*.events.commit, LayerSurface, "commit", l, onCommit);
+        wl.connect(&ls.events.new_popup, LayerSurface, "new_popup", l, onNewPopup);
+        wl.connect(&ls.events.destroy, LayerSurface, "destroy", l, onDestroy);
+    }
+
+    fn onNewPopup(l: *LayerSurface, data: ?*anyopaque) void {
+        l.p.server.addPopup(@ptrCast(@alignCast(data)), l.popups);
+    }
+
+    fn onCommit(l: *LayerSurface, _: ?*anyopaque) void {
+        const out = l.ls.output orelse return;
+        if (l.ls.current.layer != l.layer) {
+            l.layer = l.ls.current.layer;
+            c.wlr_scene_node_reparent(&l.scene.*.tree.*.node, l.p.server.level(layerLevel(l.layer)));
+        }
+        if (l.ls.initial_commit or l.ls.current.committed != 0) l.p.arrange(out);
+        // Popups follow their surface.
+        const n = &l.scene.*.tree.*.node;
+        var lx: c_int = 0;
+        var ly: c_int = 0;
+        _ = c.wlr_scene_node_coords(n, &lx, &ly);
+        c.wlr_scene_node_set_position(&l.popups.*.node, lx, ly);
+    }
+
+    fn onMap(l: *LayerSurface, _: ?*anyopaque) void {
+        l.mapped = true;
+        if (l.ls.output) |o| l.p.arrange(o);
+        l.p.refocus();
+    }
+
+    fn onUnmap(l: *LayerSurface, _: ?*anyopaque) void {
+        l.mapped = false;
+        if (l.ls.output) |o| l.p.arrange(o);
+        l.p.refocus();
+    }
+
+    fn onDestroy(l: *LayerSurface, _: ?*anyopaque) void {
+        inline for (.{ "map", "unmap", "commit", "new_popup", "destroy" }) |f| wl.disconnect(&@field(l, f));
+        const list = &l.p.layers;
+        for (list.items, 0..) |x, i| if (x == l) {
+            _ = list.orderedRemove(i);
+            break;
+        };
+        c.wlr_scene_node_destroy(&l.popups.*.node);
+        if (l.ls.output) |o| l.p.arrange(o);
+        gpa.destroy(l);
+    }
+};
+
+/// A taskbar's handle on a window.
+pub const Foreign = struct {
+    p: *Protocols,
+    v: *View,
+    handle: *c.struct_wlr_foreign_toplevel_handle_v1,
+    request_activate: c.struct_wl_listener = .{},
+    request_close: c.struct_wl_listener = .{},
+    request_maximize: c.struct_wl_listener = .{},
+    request_minimize: c.struct_wl_listener = .{},
+    request_fullscreen: c.struct_wl_listener = .{},
+
+    fn create(p: *Protocols, v: *View) !*Foreign {
+        const f = try gpa.create(Foreign);
+        errdefer gpa.destroy(f);
+        f.* = .{ .p = p, .v = v, .handle = c.wlr_foreign_toplevel_handle_v1_create(p.foreign_mgr) orelse return error.OutOfMemory };
+        const e = &f.handle.events;
+        wl.connect(&e.request_activate, Foreign, "request_activate", f, onActivate);
+        wl.connect(&e.request_close, Foreign, "request_close", f, onClose);
+        wl.connect(&e.request_maximize, Foreign, "request_maximize", f, onMaximize);
+        wl.connect(&e.request_minimize, Foreign, "request_minimize", f, onMinimize);
+        wl.connect(&e.request_fullscreen, Foreign, "request_fullscreen", f, onFullscreen);
+        return f;
+    }
+
+    fn destroy(f: *Foreign) void {
+        inline for (.{ "request_activate", "request_close", "request_maximize", "request_minimize", "request_fullscreen" }) |n| wl.disconnect(&@field(f, n));
+        c.wlr_foreign_toplevel_handle_v1_destroy(f.handle);
+        gpa.destroy(f);
+    }
+
+    fn onActivate(f: *Foreign, _: ?*anyopaque) void {
+        f.p.activateView(f.v);
+    }
+
+    fn onClose(f: *Foreign, _: ?*anyopaque) void {
+        if (!f.v.flags.no_closable) f.v.close();
+    }
+
+    fn onMaximize(f: *Foreign, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_foreign_toplevel_handle_v1_maximized_event = @ptrCast(@alignCast(data));
+        const v = f.v;
+        if (v.mapped and v.isResizable()) {
+            const view_mod = @import("view.zig");
+            if (ev.maximized) v.maximizeTo(view_mod.MAX_VERTICAL | view_mod.MAX_HORIZONTAL) else v.unmaximize();
+        }
+        f.p.syncView(v);
+    }
+
+    fn onMinimize(f: *Foreign, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_foreign_toplevel_handle_v1_minimized_event = @ptrCast(@alignCast(data));
+        if (ev.minimized) {
+            if (!f.v.flags.no_miniaturizable) f.v.iconify();
+        } else f.p.activateView(f.v);
+        f.p.syncView(f.v);
+    }
+
+    fn onFullscreen(f: *Foreign, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_foreign_toplevel_handle_v1_fullscreen_event = @ptrCast(@alignCast(data));
+        if (f.v.mapped) f.v.setFullscreen(ev.fullscreen);
+        f.p.syncView(f.v);
+    }
+};
+
+const Inhibitor = struct {
+    p: *Protocols,
+    destroy: c.struct_wl_listener = .{},
+
+    fn onDestroy(i: *Inhibitor, _: ?*anyopaque) void {
+        wl.disconnect(&i.destroy);
+        i.p.inhibitors -= 1;
+        c.wlr_idle_notifier_v1_set_inhibited(i.p.idle, i.p.inhibitors > 0);
+        gpa.destroy(i);
+    }
+};
+
+const Constraint = struct {
+    p: *Protocols,
+    con: *c.struct_wlr_pointer_constraint_v1,
+    destroy: c.struct_wl_listener = .{},
+
+    var all: std.ArrayList(*Constraint) = .empty;
+
+    fn onDestroy(k: *Constraint, _: ?*anyopaque) void {
+        wl.disconnect(&k.destroy);
+        if (k.p.active_constraint == k) k.p.active_constraint = null;
+        for (all.items, 0..) |x, i| if (x == k) {
+            _ = all.swapRemove(i);
+            break;
+        };
+        gpa.destroy(k);
+    }
+};
+
+/// A lock client's surface on one output.
+const LockSurface = struct {
+    p: *Protocols,
+    ls: *c.struct_wlr_session_lock_surface_v1,
+    mapped: bool = false,
+    map: c.struct_wl_listener = .{},
+    destroy: c.struct_wl_listener = .{},
+
+    fn create(p: *Protocols, ls: *c.struct_wlr_session_lock_surface_v1) !void {
+        const tree = p.lock_tree orelse return error.NotLocked;
+        const l = try gpa.create(LockSurface);
+        errdefer gpa.destroy(l);
+        l.* = .{ .p = p, .ls = ls };
+        var box: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(p.server.output_layout, ls.output, &box);
+        const st = c.wlr_scene_subsurface_tree_create(tree, ls.surface) orelse return error.OutOfMemory;
+        c.wlr_scene_node_set_position(&st.*.node, box.x, box.y);
+        _ = c.wlr_session_lock_surface_v1_configure(ls, @intCast(box.width), @intCast(box.height));
+        try p.lock_surfaces.append(gpa, l);
+        wl.connect(&ls.surface.*.events.map, LockSurface, "map", l, onMap);
+        wl.connect(&ls.events.destroy, LockSurface, "destroy", l, onDestroy);
+    }
+
+    fn onMap(l: *LockSurface, _: ?*anyopaque) void {
+        l.mapped = true;
+        l.p.refocus();
+    }
+
+    fn onDestroy(l: *LockSurface, _: ?*anyopaque) void {
+        wl.disconnect(&l.map);
+        wl.disconnect(&l.destroy);
+        const list = &l.p.lock_surfaces;
+        for (list.items, 0..) |x, i| if (x == l) {
+            _ = list.orderedRemove(i);
+            break;
+        };
+        gpa.destroy(l);
+    }
+};
