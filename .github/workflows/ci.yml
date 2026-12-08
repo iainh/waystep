@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Arch packages wlroots 0.20 and the newer wayland it needs.
+    container: archlinux:latest
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git pkgconf wayland wlroots0.20 \
+            libxkbcommon pixman libdrm freetype2 fontconfig libpng \
+            libjpeg-turbo libxcb xcb-util-wm
+
+      - uses: actions/checkout@v4
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Build
+        run: zig build -Dwlroots-prefix=/usr
+
+      - name: Unit tests
+        run: zig build test -Dwlroots-prefix=/usr --summary all
+
+      - name: Install into a prefix
+        run: |
+          set -eu
+          prefix=$(mktemp -d)
+          zig build install -Dwlroots-prefix=/usr --prefix "$prefix"
+          "$prefix/bin/waystep" --version
+          test -f "$prefix/etc/waystep/WindowMaker"
+          test -f "$prefix/share/waystep/Icons/GNUstepGlow.xpm"
+          test -f "$prefix/share/wayland-sessions/waystep.desktop"
+          grep -q "$prefix/share/waystep/Icons" "$prefix/etc/waystep/WindowMaker"
