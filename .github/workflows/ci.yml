@@ -26,7 +26,15 @@ jobs:
         run: zig build -Dwlroots-prefix=/usr
 
       - name: Unit tests
-        run: zig build test -Dwlroots-prefix=/usr --summary all
+        shell: bash
+        run: |
+          set -o pipefail
+          zig build test -Dwlroots-prefix=/usr --summary all 2>&1 | tee test.log
+
+      - name: Report test failures
+        if: failure()
+        shell: bash
+        run: grep -E 'error|fail|expected|found|panic' test.log | head -40 | sed 's/^/::error::/'
 
       - name: Install into a prefix
         run: |
