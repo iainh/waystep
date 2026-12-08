@@ -2117,6 +2117,7 @@ fn countRun(_: *Menu, _: *Entry) void {
 }
 
 test "menu layout, cascades and pointer tracking" {
+    try font.skipWithoutGoldenFonts();
     var env: TestEnv = undefined;
     try env.init();
     defer env.deinit();
