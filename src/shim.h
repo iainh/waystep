@@ -1,0 +1,18 @@
+/* C helpers for what translate-c cannot express (varargs, setjmp, signal
+ * constants). Implemented in shim.c. */
+#ifndef WAYSTEP_SHIM_H
+#define WAYSTEP_SHIM_H
+
+#include <stdint.h>
+
+/* wlr_log_init with wlroots' default callback at the given verbosity. */
+void ws_log_init(int verbosity);
+/* _wlr_log(level, "%s", msg). */
+void ws_log(int level, const char *msg);
+/* Writes width x height pixels of 32-bit XRGB (stride bytes per row) to an
+ * RGB PNG. Returns 0 on success. */
+int ws_write_png_xrgb(const char *path, const uint32_t *pixels, int width, int height, int stride);
+/* signal(SIGCHLD, SIG_IGN). */
+void ws_ignore_sigchld(void);
+
+#endif

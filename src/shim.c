@@ -1,0 +1,48 @@
+#include "shim.h"
+
+#include <png.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wlr/util/log.h>
+
+void ws_log_init(int verbosity)
+{
+	wlr_log_init((enum wlr_log_importance)verbosity, NULL);
+}
+
+void ws_log(int level, const char *msg)
+{
+	_wlr_log((enum wlr_log_importance)level, "%s", msg);
+}
+
+int ws_write_png_xrgb(const char *path, const uint32_t *pixels, int width, int height, int stride)
+{
+	unsigned char *rgb = malloc((size_t)width * height * 3);
+	if (!rgb)
+		return -1;
+	for (int y = 0; y < height; y++) {
+		const uint32_t *row = (const uint32_t *)((const unsigned char *)pixels + (size_t)y * stride);
+		for (int x = 0; x < width; x++) {
+			unsigned char *o = rgb + ((size_t)y * width + x) * 3;
+			o[0] = (row[x] >> 16) & 0xff;
+			o[1] = (row[x] >> 8) & 0xff;
+			o[2] = row[x] & 0xff;
+		}
+	}
+	png_image img;
+	memset(&img, 0, sizeof img);
+	img.version = PNG_IMAGE_VERSION;
+	img.width = width;
+	img.height = height;
+	img.format = PNG_FORMAT_RGB;
+	int ok = png_image_write_to_file(&img, path, 0, rgb, 0, NULL);
+	free(rgb);
+	return ok ? 0 : -1;
+}
+
+void ws_ignore_sigchld(void)
+{
+	signal(SIGCHLD, SIG_IGN);
+}
