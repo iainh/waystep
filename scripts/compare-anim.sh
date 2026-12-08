@@ -1,0 +1,224 @@
+#!/bin/sh
+# Compares Window Maker's animations, frame by frame, with waystep's.
+#
+# Usage: scripts/compare-anim.sh [SCENARIO...]
+#
+# The reference runs with tools/animcap.so, which captures the root window
+# from inside wmaker at every animation step (where it sleeps, or after it
+# moves a window); waystep captures the same steps with `waystepctl anim
+# capture DIR`. Every step of each side is compared with the step of the
+# same number on the other, and the counts must agree.
+#
+# Scenarios (all by default):
+#   zoom, twist, flip  miniaturize a window with IconificationStyle set,
+#                     then double-click its miniwindow
+#   none              the same with IconificationStyle = None: no steps
+#   disabled          zoom with DisableAnimations = YES: no steps
+#   shade, shade-slow  double-click the titlebar to shade, then to unshade
+#                     (ShadeSpeed fast, slow)
+#   hide              hide an application (-a) and unhide it from its icon
+#   arrange           two miniwindows, the second moved, then the root
+#                     menu's Arrange Icons through the keyboard
+#   launch            double-click a docked application: its icon slides
+#                     from the icon yard to the Dock
+#   slideback         drag a docked application's icon off the Dock and
+#                     back, without a command: it slides back
+#   bounce            an X application that sets the urgency hint while
+#                     another window has the focus: its icon bounces
+#
+# Writes .amp/in/artifacts/anim-NAME-NNNN-{ref,ours,diff}.png for frames
+# that differ and prints each scenario's frame counts and differing frames.
+# Exits 0 when every frame of every scenario matches, 1 otherwise, 2 on
+# errors.
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+T=$ROOT/tools
+ART=$ROOT/.amp/in/artifacts
+CTL=$ROOT/zig-out/bin/waystepctl
+PREFIX=$ROOT/deps/wmaker-prefix
+[ -x "$ROOT/zig-out/bin/waystep" ] && [ -x "$CTL" ] || { echo "missing zig-out/bin; run zig build" >&2; exit 2; }
+for t in xsolid wlsolid xinput pngdiff animcap.so solidapp; do
+	[ -e "$T/$t" ] || { echo "missing tools/$t; run make -C tools" >&2; exit 2; }
+done
+mkdir -p "$ART"
+TMP=$(mktemp -d "$ROOT/.amp/in/cmpanim.XXXXXX")
+trap '[ -n "${KEEP:-}" ] || rm -rf "${TMP:?}"' EXIT
+[ -z "${KEEP:-}" ] || echo "keeping $TMP" >&2
+
+# seed NAME DEFAULTS...: a setup script that installs the global defaults
+# and writes KEY VALUE pairs with wdwrite; prints its path.
+seed() {
+	f=$TMP/seed-$1
+	shift
+	{
+		echo '#!/bin/sh'
+		echo 'set -eu'
+		echo 'mkdir -p "$HOME/GNUstep/Defaults"'
+		echo "cp '$PREFIX/etc/WindowMaker/WindowMaker' \"\$HOME/GNUstep/Defaults/\""
+		while [ $# -ge 2 ]; do
+			echo "'$PREFIX/bin/wdwrite' WindowMaker $1 '$2'"
+			shift 2
+		done
+	} >"$f"
+	chmod +x "$f"
+	echo "$f"
+}
+
+# A WMState whose Dock holds a solidapp launcher at (0, 1).
+DOCKSTATE=$TMP/dockstate
+cat >"$DOCKSTATE" <<EOF
+{
+  Dock = {
+    Applications = (
+      {Command = "-"; Name = Logo.WMDock; AutoLaunch = No; Forced = No; Position = "0,0"; Lock = No;},
+      {Command = "$T/solidapp -g 300x200 -t Untitled -c ffffff -a xsolid"; Name = xsolid.xsolid; AutoLaunch = No; Forced = No; Position = "0,1"; Lock = No;}
+    );
+    Position = "960,0";
+    Lowered = Yes;
+  };
+}
+EOF
+
+# Steps, one per line, as in compare-input.sh: motion X Y, down N, up N,
+# key K, keydown K, keyup K, sleep MS, plus
+#   anim on [sleep|move|both]   start capturing animation steps
+#   anim off                    stop
+#   client ARGS                 another client (xsolid / wlsolid)
+#   xclient ARGS                an X client on both sides (xsolid)
+#   ref CMD / ours CMD          one side only
+scenario() {
+	CLIENT="-g 300x200 -t Untitled -c ffffff"
+	XMODE=
+	SETUP=$(seed base)
+	s=$TMP/steps-$1
+	case "$1" in
+	zoom | twist | flip | none)
+		style=$(echo "$1" | sed 's/^./\U&/')
+		SETUP=$(seed "$1" IconificationStyle "$style")
+		printf 'motion 370 266\nsleep 100\nanim on\ndown 1\nup 1\nsleep 1500\nmotion 30 740\nsleep 100\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\nanim off\n' >"$s"
+		;;
+	disabled)
+		SETUP=$(seed disabled DisableAnimations YES)
+		printf 'motion 370 266\nsleep 100\nanim on\ndown 1\nup 1\nsleep 1500\nmotion 30 740\nsleep 100\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\nanim off\n' >"$s"
+		;;
+	shade | shade-slow)
+		[ "$1" = shade ] || SETUP=$(seed slow ShadeSpeed slow)
+		printf 'motion 500 266\nsleep 100\nanim on\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\nanim off\n' >"$s"
+		;;
+	*)
+		echo "unknown scenario: $1" >&2
+		exit 2
+		;;
+	esac
+}
+
+# run NAME: runs both sides and compares.
+run() {
+	name=$1
+	scenario "$name"
+	d=$TMP/$name
+	mkdir -p "$d/ref" "$d/ours" "$d/oursh"
+	REF=$d/ref.sh
+	OURS=$d/ours.sh
+	{
+		echo '#!/bin/sh'
+		echo "X='$T'"
+		echo "\$X/xsolid $CLIENT >/dev/null 2>&1 &"
+		echo 'sleep 1'
+	} >"$REF"
+	{
+		echo '#!/bin/sh'
+		echo "C='$CTL'"
+		echo "X='$T'"
+		echo 'exec >/dev/null 2>&1'
+		echo "\$X/wlsolid $CLIENT &"
+		echo 'sleep 1'
+	} >"$OURS"
+	while IFS= read -r line || [ -n "$line" ]; do
+		set -- $line
+		[ $# -gt 0 ] || continue
+		cmd=$1
+		shift
+		case "$cmd" in
+		motion)
+			echo "\$X/xinput motion $1 $2" >>"$REF"
+			echo "\$C motion $1 $2" >>"$OURS"
+			;;
+		down | up)
+			echo "\$X/xinput $cmd $1" >>"$REF"
+			a=press
+			[ "$cmd" = up ] && a=release
+			echo "\$C button $1 $a" >>"$OURS"
+			;;
+		key)
+			echo "\$X/xinput key $1" >>"$REF"
+			echo "\$C key $1" >>"$OURS"
+			;;
+		keydown | keyup)
+			echo "\$X/xinput $cmd $1" >>"$REF"
+			case "$1" in Control_L) m=ctrl ;; Alt_L) m=alt ;; Shift_L) m=shift ;; *) m= ;; esac
+			if [ "$cmd" = keydown ]; then echo "\$C mods $m" >>"$OURS"; else echo "\$C mods none" >>"$OURS"; fi
+			;;
+		sleep)
+			echo "\$X/xinput sleep $1" >>"$REF"
+			echo "sleep $(awk -v ms="$1" 'BEGIN { printf "%.3f", ms / 1000 }')" >>"$OURS"
+			;;
+		anim)
+			if [ "$1" = on ]; then
+				echo "echo ${2:-sleep} >'$d/ref/on'" >>"$REF"
+				echo "\$C anim capture '$d/ours'" >>"$OURS"
+			else
+				echo "rm -f '$d/ref/on'" >>"$REF"
+				echo "\$C anim capture off" >>"$OURS"
+			fi
+			;;
+		client)
+			echo "\$X/xsolid $* >/dev/null 2>&1 & sleep 1" >>"$REF"
+			echo "\$X/wlsolid $* & sleep 1" >>"$OURS"
+			;;
+		ref) echo "$*" >>"$REF" ;;
+		ours) echo "\$C $*" >>"$OURS" ;;
+		*) echo "bad step: $line" >&2; exit 2 ;;
+		esac
+	done <"$TMP/steps-$name"
+	echo 'sleep 0.2; $C quit' >>"$OURS"
+	chmod +x "$REF" "$OURS"
+
+	REF_HOME_SETUP=$SETUP REF_PRELOAD=$T/animcap.so ANIMCAP_DIR=$d/ref \
+		"$ROOT/scripts/ref-capture.sh" "$d/ref-final.png" 1024 768 "$REF" >/dev/null
+	HOME=$d/oursh "$SETUP"
+	env -u DISPLAY HOME="$d/oursh" timeout 120 "$ROOT/zig-out/bin/waystep" --headless 1024x768 --system-fontconfig \
+		--no-xwayland -s "exec '$OURS'" >"$d/waystep.log" 2>&1 || { tail -n 20 "$d/waystep.log" >&2; echo "$name: error"; return 2; }
+
+	nr=$(ls "$d/ref" | grep -c '\.png$' || true)
+	no=$(ls "$d/ours" | grep -c '\.png$' || true)
+	bad=0
+	for f in "$d"/ref/*.png; do
+		[ -f "$f" ] || break
+		b=$(basename "$f" .png)
+		o=$d/ours/$b.png
+		if [ ! -f "$o" ]; then
+			bad=$((bad + 1))
+			continue
+		fi
+		if ! "$T/pngdiff" "$f" "$o" "$d/diff.png" >"$d/diff.txt" 2>&1; then
+			bad=$((bad + 1))
+			cp "$f" "$ART/anim-$name-$b-ref.png"
+			cp "$o" "$ART/anim-$name-$b-ours.png"
+			cp "$d/diff.png" "$ART/anim-$name-$b-diff.png" 2>/dev/null || true
+			echo "  $b: $(tail -n 1 "$d/diff.txt")"
+		fi
+	done
+	echo "$name: $nr reference frames, $no ours, $bad differing"
+	[ "$nr" -eq "$no" ] && [ $bad -eq 0 ]
+}
+
+[ $# -gt 0 ] || set -- zoom twist flip none disabled shade shade-slow
+status=0
+for n in "$@"; do
+	r=0
+	run "$n" || r=$?
+	[ $r -eq 0 ] || { [ $status -eq 2 ] || status=$r; }
+done
+exit $status

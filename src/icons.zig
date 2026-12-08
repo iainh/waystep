@@ -36,6 +36,7 @@ pub const drawers = @import("drawers.zig");
 pub const dockedapp = @import("dockedapp.zig");
 const DockApp = @import("dockapps.zig").DockApp;
 const filechooser = @import("filechooser.zig");
+const anim = @import("anim.zig");
 pub const Dock = docks.Dock;
 
 const gpa = std.heap.c_allocator;
@@ -74,6 +75,11 @@ pub const Icon = struct {
     fn node(ic: *Icon) *c.struct_wlr_scene_node {
         return &ic.buf.node;
     }
+
+    /// The icon window's geometry (icon->core).
+    fn rect(ic: *const Icon, size: i32) iconyard.Rect {
+        return .{ .x = ic.x, .y = ic.y, .w = size, .h = size };
+    }
 };
 
 /// What a window has of the icon code (WWindow's icon fields and flags).
@@ -86,6 +92,8 @@ pub const WindowState = struct {
     icon_moved: bool = false,
     icon_x: i32 = 0,
     icon_y: i32 = 0,
+    /// flags.skip_next_animation.
+    skip_next_animation: bool = false,
 };
 
 pub const AppIconKind = enum { app, dock_main, clip_main, drawer_main };
@@ -152,6 +160,8 @@ pub const Application = struct {
     hidden: bool = false,
     last_focused: ?*View = null,
     last_workspace: usize = 0,
+    /// flags.skip_next_animation.
+    skip_next_animation: bool = false,
 };
 
 /// The menus the menus area opens on icons (openDockMenu,
@@ -181,6 +191,9 @@ pub const Prefs = struct {
     auto_expand_delay: i32 = 600,
     auto_collapse_delay: i32 = 1000,
     sticky_icons: bool = false,
+    /// DisableAnimations.
+    no_animations: bool = false,
+    iconification_style: iconyard.Style = .zoom,
 };
 
 const Watch = struct {
@@ -293,6 +306,8 @@ pub const Icons = struct {
             .auto_expand_delay = d.int("ClipAutoexpandDelay"),
             .auto_collapse_delay = d.int("ClipAutocollapseDelay"),
             .sticky_icons = d.boolean("StickyIcons"),
+            .no_animations = d.boolean("DisableAnimations"),
+            .iconification_style = d.enumeration("IconificationStyle", config.IconificationStyle),
         };
     }
 
@@ -1042,7 +1057,25 @@ pub const Icons = struct {
         if (v.shell == .xwayland) c.wlr_xwayland_surface_set_minimized(v.shell.xwayland.xs, !shown);
     }
 
-    /// wIconifyWindow.
+    /// getAnimationGeometry: the rectangle the iconify animation runs to or
+    /// from, or null when there is no animation.
+    fn animationGeometry(ic: *Icons, v: *View) ?iconyard.Rect {
+        const st = &v.iconic;
+        if (!ic.ready or ic.prefs.no_animations or st.skip_next_animation) return null;
+        if (!ic.prefs.no_miniwindows) {
+            const m = st.mini orelse return null;
+            _ = m;
+            return .{ .x = st.icon_x, .y = st.icon_y, .w = ic.prefs.icon_size, .h = ic.prefs.icon_size };
+        }
+        return .{ .x = 0, .y = 0, .w = ic.scr_width, .h = ic.scr_height };
+    }
+
+    fn frameRect(v: *const View) iconyard.Rect {
+        return .{ .x = v.frame_x, .y = v.frame_y, .w = v.frame.width, .h = v.frame.height };
+    }
+
+    /// wIconifyWindow. The miniwindow appears once the animation from the
+    /// window to it ends.
     pub fn iconify(ic: *Icons, v: *View) void {
         const st = &v.iconic;
         if (st.miniaturized or !v.mapped) return;
@@ -1067,8 +1100,18 @@ pub const Icons = struct {
         }
         st.miniaturized = true;
         setShown(v, false);
-        // The animation (animateResize) is not drawn.
-        if (st.mini) |m| {
+        const present = v.workspace == ic.server.workspaces.current;
+        if (present) if (ic.animationGeometry(v)) |to|
+            return anim.animateResize(ic.server, ic.prefs.iconification_style, frameRect(v), to, iconifyDone, v);
+        iconifyDone(v);
+    }
+
+    /// The rest of wIconifyWindow, after the animation.
+    fn iconifyDone(ctx: ?*anyopaque) void {
+        const v: *View = @ptrCast(@alignCast(ctx));
+        const ic = &v.server.icons;
+        v.iconic.skip_next_animation = false;
+        if (v.iconic.mini) |m| {
             setMiniMapped(m, ic.stickyOrPresent(v));
             c.wlr_scene_node_lower_to_bottom(m.node());
         }
@@ -1076,12 +1119,23 @@ pub const Icons = struct {
         if (ic.prefs.auto_arrange) ic.arrange(true);
     }
 
-    /// wDeiconifyWindow.
+    /// wDeiconifyWindow. The window maps once the animation from its
+    /// miniwindow ends.
     pub fn deiconify(ic: *Icons, v: *View) void {
         const st = &v.iconic;
         if (!st.miniaturized) return;
         st.miniaturized = false;
         if (st.mini) |m| setMiniMapped(m, false);
+        if (ic.animationGeometry(v)) |from|
+            return anim.animateResize(ic.server, ic.prefs.iconification_style, from, frameRect(v), deiconifyDone, v);
+        deiconifyDone(v);
+    }
+
+    fn deiconifyDone(ctx: ?*anyopaque) void {
+        const v: *View = @ptrCast(@alignCast(ctx));
+        const ic = &v.server.icons;
+        const st = &v.iconic;
+        st.skip_next_animation = false;
         setShown(v, true);
         v.raise();
         if (st.mini) |m| ic.destroyMini(v, m);
@@ -1099,6 +1153,7 @@ pub const Icons = struct {
         c.wlr_scene_node_set_position(&v.tree.node, v.frame_x, v.frame_y);
         s.views.insert(gpa, 0, v) catch {};
         ic.viewMapped(v);
+        v.iconic.skip_next_animation = true;
         ic.iconify(v);
         s.protocols.syncView(v);
     }
@@ -1106,8 +1161,7 @@ pub const Icons = struct {
     // ---- hiding ----
 
     /// hideWindow.
-    fn hideWindow(ic: *Icons, v: *View) void {
-        _ = ic;
+    fn hideWindow(ic: *Icons, v: *View, ai: *AppIcon, animate: bool) void {
         const st = &v.iconic;
         if (st.miniaturized) {
             if (st.mini) |m| setMiniMapped(m, false);
@@ -1116,8 +1170,12 @@ pub const Icons = struct {
         }
         st.hidden = true;
         setShown(v, false);
-        // The animation to the application icon is not drawn.
+        if (ic.ready and !ic.prefs.no_animations and !st.skip_next_animation and animate)
+            anim.animateResize(ic.server, ic.prefs.iconification_style, frameRect(v), ai.icon.rect(ic.prefs.icon_size), noop, null);
+        st.skip_next_animation = false;
     }
+
+    fn noop(_: ?*anyopaque) void {}
 
     /// wHideApplication.
     pub fn hideApplication(ic: *Icons, a: *Application) void {
@@ -1125,14 +1183,19 @@ pub const Icons = struct {
         const focused = s.focused orelse return;
         a.last_focused = if (focused.iconic.app == a) focused else null;
         var hadfocus = false;
+        var animate = !a.skip_next_animation;
         var i = s.views.items.len;
         while (i > 0) {
             i -= 1;
             const w = s.views.items[i];
             if (w.iconic.app != a) continue;
             if (w.focused) hadfocus = true;
-            if (a.app_icon != null) ic.hideWindow(w);
+            if (a.app_icon) |ai| {
+                ic.hideWindow(w, ai, animate);
+                animate = false;
+            }
         }
+        a.skip_next_animation = false;
         if (hadfocus) {
             if (s.focused) |f| if (f.hidden) s.viewHidden(f);
         }
@@ -1148,6 +1211,7 @@ pub const Icons = struct {
         const s = ic.server;
         if (s.views.items.len == 0) return;
         var focused: ?*View = null;
+        var animate = !a.skip_next_animation;
         // A copy: deiconifying reorders the focus list.
         const list = gpa.dupe(*View, s.views.items) catch return;
         defer gpa.free(list);
@@ -1170,23 +1234,41 @@ pub const Icons = struct {
                 if (miniwindows) ic.deiconify(w);
             } else if (st.hidden) {
                 st.hidden = false;
-                setShown(w, true);
-                w.raise();
+                // unhideWindow: the animation from the application icon,
+                // then the window maps.
+                if (a.app_icon != null and ic.ready and !ic.prefs.no_animations and animate) {
+                    anim.animateResize(s, ic.prefs.iconification_style, a.app_icon.?.icon.rect(ic.prefs.icon_size), frameRect(w), unhideDone, w);
+                } else unhideDone(w);
+                animate = false;
             } else {
                 w.raise();
             }
         }
+        a.skip_next_animation = false;
         a.hidden = false;
+        // Shown, or being shown once an animation ends.
+        const shown = struct {
+            fn f(w: *const View) bool {
+                return !w.iconic.hidden and !w.iconic.miniaturized;
+            }
+        }.f;
         if (a.last_focused) |lf| {
-            if (lf.mapped and !lf.hidden) {
+            if (lf.mapped and shown(lf)) {
                 lf.raise();
                 s.focusView(lf);
-            } else if (focused) |f| if (!f.hidden) s.focusView(f);
-        } else if (focused) |f| if (!f.hidden) s.focusView(f);
+            } else if (focused) |f| if (shown(f)) s.focusView(f);
+        } else if (focused) |f| if (shown(f)) s.focusView(f);
         a.last_focused = null;
         if (ic.prefs.auto_arrange) ic.arrange(true);
         if (a.app_icon) |ai| ic.paintAppIcon(ai);
         ic.server.protocols.focusChanged();
+    }
+
+    fn unhideDone(ctx: ?*anyopaque) void {
+        const w: *View = @ptrCast(@alignCast(ctx));
+        w.iconic.skip_next_animation = false;
+        setShown(w, true);
+        w.raise();
     }
 
     /// wHideOtherApplications.
@@ -1199,8 +1281,14 @@ pub const Icons = struct {
             const w = s.views.items[i];
             if (w == awin or w.iconic.miniaturized or w.iconic.hidden or !w.mapped) continue;
             if (w.iconic.app) |a| {
-                if (a != awin.iconic.app) ic.hideApplication(a);
-            } else ic.iconify(w);
+                if (a != awin.iconic.app) {
+                    a.skip_next_animation = true;
+                    ic.hideApplication(a);
+                }
+            } else {
+                w.iconic.skip_next_animation = true;
+                ic.iconify(w);
+            }
         }
     }
 
@@ -1212,7 +1300,10 @@ pub const Icons = struct {
         while (i > 0) {
             i -= 1;
             const w = list[i];
-            if (!w.iconic.miniaturized and !w.iconic.hidden and w.mapped) ic.iconify(w);
+            if (!w.iconic.miniaturized and !w.iconic.hidden and w.mapped) {
+                w.iconic.skip_next_animation = true;
+                ic.iconify(w);
+            }
         }
     }
 
@@ -1227,6 +1318,7 @@ pub const Icons = struct {
             i -= 1;
             const w = list[i];
             if (w.iconic.miniaturized) {
+                w.iconic.skip_next_animation = true;
                 ic.deiconify(w);
             } else if (w.iconic.hidden) {
                 if (w.iconic.app) |a| ic.unhideApplication(a, false, false);

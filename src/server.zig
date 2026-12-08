@@ -26,6 +26,7 @@ const keybind = @import("keybind.zig");
 const Ui = @import("ui/ui.zig").Ui;
 const wm_session = @import("session.zig");
 const Menus = @import("menus.zig").Menus;
+const anim_mod = @import("anim.zig");
 
 const gpa = std.heap.c_allocator;
 
@@ -258,6 +259,8 @@ pub const Server = struct {
     protocols: Protocols = undefined,
     /// Interactive move, resize, placement and selection.
     interact: Interact = undefined,
+    /// The animation running, if any.
+    anim: anim_mod.Animator = undefined,
     /// The root, window list, window and workspace menus.
     menus: Menus = undefined,
     keys: keybind.State = .{},
@@ -375,6 +378,7 @@ pub const Server = struct {
         try s.loadLook();
         s.ui = try Ui.create(s);
         s.interact = try Interact.init(s);
+        s.anim.init(s);
         try s.workspaces.init(s);
         s.pager.init(s);
         try s.protocols.init(s);
@@ -490,6 +494,7 @@ pub const Server = struct {
     pub fn destroy(s: *Server) void {
         // Saved while the docked applications still run, also when the
         // display stopped without Shutdown (quit, captures).
+        s.anim.deinit();
         wm_session.saveState(s);
         if (s.xwayland) |x| {
             s.xwayland = null;
@@ -1143,18 +1148,20 @@ pub const Server = struct {
         c.wlr_output_schedule_frame(s.outputs.items[0].wlr_output);
     }
 
-    fn captureFrame(s: *Server, o: *Output) void {
-        const path = s.capture_path.?;
+    /// Renders the first output now, outlines included, commits the frame
+    /// and writes it to `path`. Null when nothing could be rendered yet.
+    pub fn captureNow(s: *Server, path: [:0]const u8) ?bool {
+        if (s.outputs.items.len == 0) return null;
+        return s.renderPng(s.outputs.items[0], path);
+    }
+
+    fn renderPng(s: *Server, o: *Output, path: [:0]const u8) ?bool {
         var state: c.struct_wlr_output_state = undefined;
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
         // Render everything: earlier buffers may hold outlines.
         c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
-        if (!c.wlr_scene_output_build_state(o.scene_output, &state, null) or state.buffer == null) {
-            // Nothing rendered yet: try the next frame.
-            c.wlr_output_schedule_frame(o.wlr_output);
-            return;
-        }
+        if (!c.wlr_scene_output_build_state(o.scene_output, &state, null) or state.buffer == null) return null;
         s.interact.renderOverlay(state.buffer, o.scene_output.x, o.scene_output.y);
         var ok = false;
         var ptr: ?*anyopaque = null;
@@ -1166,6 +1173,16 @@ pub const Server = struct {
             c.wlr_buffer_end_data_ptr_access(state.buffer);
         }
         _ = c.wlr_output_commit_state(o.wlr_output, &state);
+        return ok;
+    }
+
+    fn captureFrame(s: *Server, o: *Output) void {
+        const path = s.capture_path.?;
+        // Nothing rendered yet: try the next frame.
+        const ok = s.renderPng(o, path) orelse {
+            c.wlr_output_schedule_frame(o.wlr_output);
+            return;
+        };
         gpa.free(path);
         s.capture_path = null;
         for (s.capture_waiters.items) |w| w.reply(if (ok) "ok" else "error: capture failed");
@@ -1230,6 +1247,8 @@ pub const Server = struct {
             return null;
         } else if (std.mem.eql(u8, cmd, "workspace")) {
             return s.workspaces.command(&it, &s.reply_buf);
+        } else if (std.mem.eql(u8, cmd, "anim")) {
+            return s.anim.command(&it);
         } else if (std.mem.eql(u8, cmd, "wm")) {
             return s.interact.runCommand(&it);
         } else if (std.mem.eql(u8, cmd, "icons")) {

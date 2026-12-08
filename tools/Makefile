@@ -24,7 +24,7 @@ XML_wlr-output-management-unstable-v1 = ../protocol/wlr-output-management-unstab
 XML_wlr-virtual-pointer-unstable-v1 = ../protocol/wlr-virtual-pointer-unstable-v1.xml
 WLPROTO_GEN = $(foreach n,$(WLPROTO_NAMES),$(n)-client-protocol.h $(n)-protocol.c)
 
-all: $(PROGS) nograb.so slowsleep.so
+all: $(PROGS) nograb.so slowsleep.so animcap.so
 
 pngdiff: pngdiff.c
 	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs libpng)
@@ -40,6 +40,9 @@ xdockapp: xdockapp.c
 
 slowsleep.so: slowsleep.c
 	$(CC) $(CFLAGS) -shared -fPIC -o $@ $< -ldl
+
+animcap.so: animcap.c
+	$(CC) $(CFLAGS) -shared -fPIC -o $@ $< -ldl $$(pkg-config --cflags --libs x11 libpng)
 
 xslidecap: xslidecap.c
 	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs x11 libpng)
@@ -82,6 +85,6 @@ wlproto: wlproto.c $(WLPROTO_GEN) xdg-shell-protocol.c
 		$$(pkg-config --cflags --libs wayland-client)
 
 clean:
-	rm -f $(PROGS) nograb.so slowsleep.so $(GENERATED) $(WLPROTO_GEN)
+	rm -f $(PROGS) nograb.so slowsleep.so animcap.so $(GENERATED) $(WLPROTO_GEN)
 
 .PHONY: all clean

@@ -107,6 +107,9 @@ pub const Interact = struct {
     session: Session = .none,
     /// The outline XORed into every frame.
     rects: std.ArrayList(XorRect) = .empty,
+    /// What an animation (anim.zig) XORs into every frame, apart from the
+    /// outline: X draws both onto the root window.
+    anim_rects: std.ArrayList(XorRect) = .empty,
     /// Frames still to render whole after the outline went away.
     xor_cleanup: u8 = 0,
     warned_xor: bool = false,
@@ -147,6 +150,7 @@ pub const Interact = struct {
     pub fn deinit(self: *Interact) void {
         self.endSession();
         self.rects.deinit(gpa);
+        self.anim_rects.deinit(gpa);
         self.selected.deinit(gpa);
         if (self.gview_font) |f| f.release();
     }
@@ -438,7 +442,16 @@ pub const Interact = struct {
 
     /// The outline must be drawn into the next frames.
     pub fn overlayActive(self: *const Interact) bool {
-        return self.rects.items.len > 0 or self.xor_cleanup > 0;
+        return self.rects.items.len > 0 or self.anim_rects.items.len > 0 or self.xor_cleanup > 0;
+    }
+
+    /// Replaces what animations XOR into each frame.
+    pub fn setAnimRects(self: *Interact, rects: []const XorRect) void {
+        if (std.mem.eql(u8, std.mem.sliceAsBytes(self.anim_rects.items), std.mem.sliceAsBytes(rects))) return;
+        self.anim_rects.clearRetainingCapacity();
+        self.anim_rects.appendSlice(gpa, rects) catch {};
+        if (rects.len == 0) self.xor_cleanup = 1;
+        self.scheduleFrames();
     }
 
     /// Renders and commits a frame with the outline XORed in. The whole
@@ -452,13 +465,13 @@ pub const Interact = struct {
         if (!c.wlr_scene_output_build_state(so, &state, null)) return;
         if (state.buffer != null) self.renderOverlay(state.buffer, so.x, so.y);
         _ = c.wlr_output_commit_state(output, &state);
-        if (self.rects.items.len == 0 and self.xor_cleanup > 0) self.xor_cleanup -= 1;
+        if (self.rects.items.len == 0 and self.anim_rects.items.len == 0 and self.xor_cleanup > 0) self.xor_cleanup -= 1;
     }
 
     /// XORs the outline into a rendered buffer showing the layout from
     /// (ox, oy).
     pub fn renderOverlay(self: *Interact, buffer: *c.struct_wlr_buffer, ox: i32, oy: i32) void {
-        if (self.rects.items.len == 0) return;
+        if (self.rects.items.len == 0 and self.anim_rects.items.len == 0) return;
         var ptr: ?*anyopaque = null;
         var format: u32 = 0;
         var stride: usize = 0;
@@ -469,6 +482,7 @@ pub const Interact = struct {
         }
         defer c.wlr_buffer_end_data_ptr_access(buffer);
         moveres.xorRects(@ptrCast(ptr.?), stride, buffer.width, buffer.height, ox, oy, self.rects.items, xor_pattern);
+        moveres.xorRects(@ptrCast(ptr.?), stride, buffer.width, buffer.height, ox, oy, self.anim_rects.items, xor_pattern);
     }
 
     // ---- sessions ----

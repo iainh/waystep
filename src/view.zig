@@ -303,6 +303,8 @@ pub const View = struct {
 
     /// Forgets the window and frees it with its frame and scene tree.
     pub fn destroyView(v: *View) void {
+        // An animation of the window ends first.
+        v.server.anim.finishNow();
         v.server.viewDestroyed(v);
         v.frame.deinit();
         c.wlr_scene_node_destroy(&v.tree.node);
