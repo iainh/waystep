@@ -68,6 +68,15 @@ pub fn build(b: *std.Build) void {
     const exe = b.addExecutable(.{ .name = "waystep", .root_module = exe_mod });
     b.installArtifact(exe);
 
+    const ctl = b.addExecutable(.{ .name = "waystepctl", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/ctl.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "c", .module = c_mod }},
+    }) });
+    b.installArtifact(ctl);
+
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
     run_cmd.addPassthruArgs();
