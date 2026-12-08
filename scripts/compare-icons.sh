@@ -20,6 +20,10 @@
 #               names the Dock it was launched from
 #   session-mini  the same, then miniaturize the docked application
 #   session-hide  hideothers with SaveSessionOnExit: one hidden application
+#   menu-dock, menu-dockicon, menu-clip, menu-appicon, menu-mini
+#               the menu Button3 opens on the Dock tile, the docked
+#               xsolid, the Clip, an application icon and a miniwindow,
+#               captured with the button held
 #   restore     a saved session whose application is in the Dock: it
 #               starts from its docked icon (solidapp execs the client,
 #               so the window's command differs and it is placed anew)
@@ -82,6 +86,17 @@ cat >"\$d/WMState" <<'STATE'
 STATE
 EOF
 chmod +x "$SEED"
+
+# The other scenarios get only the installed defaults, so neither side
+# runs wmaker.inst.
+SEED_BASE=$TMP/seed-base.sh
+cat >"$SEED_BASE" <<EOF
+#!/bin/sh
+set -eu
+mkdir -p "\$HOME/GNUstep/Defaults"
+cp '$PREFIX/etc/WindowMaker/WindowMaker' "\$HOME/GNUstep/Defaults/WindowMaker"
+EOF
+chmod +x "$SEED_BASE"
 
 # The seed with SaveSessionOnExit, so WMState lists the applications.
 SEED_SESSION=$TMP/seed-session.sh
@@ -160,6 +175,20 @@ scenario() {
 		CLIENT="-g 200x150 -t Other -c 80c0ff -a other"
 		printf 'sleep 1500\nmotion 500 400\n' >"$s"
 		;;
+	menu-dock | menu-dockicon | menu-clip)
+		SEEDED=1
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		case "$1" in
+		menu-dock) at="990 30" ;;
+		menu-dockicon) at="990 96" ;;
+		menu-clip) at="32 32" ;;
+		esac
+		printf 'motion %s\ndown 3\nsleep 500\n' "$at" >"$s"
+		;;
+	menu-appicon | menu-mini)
+		[ "$1" = menu-mini ] || CLIENT="$CLIENT -a xsolid"
+		printf 'motion 370 266\ndown 1\nup 1\nsleep 500\nmotion 32 736\ndown 3\nsleep 500\n' >"$s"
+		;;
 	session-hide)
 		SEEDED=session
 		CLIENT="-t First -c ffffff -a appa"
@@ -227,12 +256,13 @@ EOF
 }
 
 [ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit ws-mini ws-back \
-	session session-mini session-hide restore restore-x
+	session session-mini session-hide restore restore-x \
+	menu-dock menu-dockicon menu-clip menu-appicon menu-mini
 result=0
 for name in "$@"; do
 	scenario "$name"
 	homes=$TMP/homes-$name
-	setup=
+	setup=$SEED_BASE
 	case "$SEEDED" in 1) setup=$SEED ;; session) setup=$SEED_SESSION ;; restore) setup=$SEED_RESTORE ;; restore-x) setup=$SEED_RESTORE_X ;; esac
 	st=0
 	HOME_SETUP=$setup KEEP_HOMES=$homes "$ROOT/scripts/compare-input.sh" $XMODE "icons-$name" 1024x768 \

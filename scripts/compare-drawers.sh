@@ -121,13 +121,12 @@ scenario() {
 	add-drawer)
 		STATE=none
 		cat >"$s" <<'EOF'
-ref "$XINPUT" motion 990 30
-ref "$XINPUT" down 3
-ref "$XINPUT" sleep 200
-ref "$XINPUT" motion 960 62
-ref "$XINPUT" sleep 200
-ref "$XINPUT" up 3
-ours icons adddrawer
+motion 990 30
+down 3
+sleep 200
+motion 960 62
+sleep 200
+up 3
 sleep 500
 motion 500 400
 EOF
