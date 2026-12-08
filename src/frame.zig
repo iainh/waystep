@@ -54,6 +54,16 @@ pub const Style = struct {
 /// A part's place in the core.
 const Rect = struct { x: i32, y: i32, w: i32, h: i32 };
 
+/// The WFF_TITLEBAR, WFF_RESIZEBAR and WFF_BORDER flags of
+/// wFrameWindowUpdateBorders, and the buttons wFrameWindowHideButton hid.
+pub const Decorations = struct {
+    titlebar: bool = true,
+    resizebar: bool = true,
+    border: bool = true,
+    hide_left_button: bool = false,
+    hide_right_button: bool = false,
+};
+
 pub const Frame = struct {
     style: *const Style,
     tree: *c.struct_wlr_scene_tree,
@@ -63,6 +73,7 @@ pub const Frame = struct {
     left_button: *c.struct_wlr_scene_buffer,
     right_button: *c.struct_wlr_scene_buffer,
     tags: [4]NodeTag = undefined,
+    decorations: Decorations = .{},
 
     /// frame->core->width and height.
     width: i32 = 0,
@@ -80,8 +91,6 @@ pub const Frame = struct {
     title_rect: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     /// wSelectWindow: the border is drawn in FrameSelectedBorderColor.
     selected: bool = false,
-    /// Fullscreen windows have no border (HAS_BORDER).
-    no_border: bool = false,
 
     pub fn init(f: *Frame, parent: *c.struct_wlr_scene_tree, style: *const Style) !void {
         const tree: *c.struct_wlr_scene_tree = c.wlr_scene_tree_create(parent) orelse return error.OutOfMemory;
@@ -121,23 +130,23 @@ pub const Frame = struct {
         if (f.width > 0) f.paintTitlebar();
     }
 
-    /// The border width this frame has.
+    /// The core's X border width: FrameBorderWidth, or 0 without a border.
     pub fn borderWidth(f: *const Frame) i32 {
-        return if (f.no_border) 0 else f.style.borderWidth();
+        return if (f.decorations.border) f.style.borderWidth() else 0;
     }
 
-    /// wFrameWindowUpdateBorders for the parts fullscreen turns off:
-    /// shows or hides the titlebar, resizebar and border. The caller lays
-    /// the frame out again.
-    pub fn setDecorations(f: *Frame, titlebar: bool, resizebar: bool, border: bool) void {
-        f.top_width = if (titlebar) f.style.titleHeight() else 0;
-        f.bottom_width = if (resizebar) RESIZEBAR_HEIGHT else 0;
-        f.no_border = !border;
-        c.wlr_scene_node_set_enabled(&f.titlebar.node, titlebar);
-        c.wlr_scene_node_set_enabled(&f.left_button.node, titlebar);
-        c.wlr_scene_node_set_enabled(&f.right_button.node, titlebar);
-        c.wlr_scene_node_set_enabled(&f.resizebar.node, resizebar);
-        c.wlr_scene_node_set_enabled(&f.border.node, border);
+    /// wFrameWindowUpdateBorders and wFrameWindowHideButton: which parts
+    /// the frame has, and the titlebar height for the current style. The
+    /// caller lays the frame out again.
+    pub fn setDecorations(f: *Frame, d: Decorations) void {
+        f.decorations = d;
+        f.top_width = if (d.titlebar) f.style.titleHeight() else 0;
+        f.bottom_width = if (d.resizebar) RESIZEBAR_HEIGHT else 0;
+        c.wlr_scene_node_set_enabled(&f.titlebar.node, d.titlebar);
+        c.wlr_scene_node_set_enabled(&f.left_button.node, d.titlebar);
+        c.wlr_scene_node_set_enabled(&f.right_button.node, d.titlebar);
+        c.wlr_scene_node_set_enabled(&f.resizebar.node, d.resizebar);
+        c.wlr_scene_node_set_enabled(&f.border.node, d.border);
     }
 
     pub fn setSelected(f: *Frame, selected: bool) void {
@@ -148,6 +157,13 @@ pub const Frame = struct {
 
     fn bsize(f: *const Frame) i32 {
         return f.top_width;
+    }
+
+    /// The left or right button is mapped: it exists, is not hidden and fits.
+    fn buttonShown(f: *const Frame, part: Part) bool {
+        const d = f.decorations;
+        if (!d.titlebar) return false;
+        return if (part == .left_button) !d.hide_left_button and !f.lbutton_dont_fit else !d.hide_right_button and !f.rbutton_dont_fit;
     }
 
     fn leftRect(f: *const Frame) Rect {
@@ -180,12 +196,12 @@ pub const Frame = struct {
         // the buttons that are shown.
         var x: i32 = 0;
         var w: i32 = width + 1;
-        if (!f.lbutton_dont_fit) {
+        if (f.buttonShown(.left_button)) {
             x = f.bsize();
             w -= f.bsize();
         }
-        if (!f.rbutton_dont_fit) w -= f.bsize();
-        f.title_rect = .{ .x = x, .y = 0, .w = w, .h = f.top_width };
+        if (f.buttonShown(.right_button)) w -= f.bsize();
+        f.title_rect = .{ .x = x, .y = 0, .w = if (f.decorations.titlebar) w else 0, .h = f.top_width };
 
         f.resizebar_corner_width = RESIZEBAR_CORNER_WIDTH;
         if (width < RESIZEBAR_CORNER_WIDTH * 2 + RESIZEBAR_MIN_WIDTH)
@@ -297,7 +313,7 @@ pub const Frame = struct {
         defer img.release();
         var x: u32 = 0;
         var w: u32 = img.width;
-        if (!f.lbutton_dont_fit) {
+        if (f.buttonShown(.left_button)) {
             b.left = raster.getSubImage(img, 0, 0, bs, bs) catch null;
             if (b.left) |l| {
                 raster.bevelImage(l, .raised2);
@@ -305,7 +321,7 @@ pub const Frame = struct {
                 w -= l.width;
             }
         }
-        if (!f.rbutton_dont_fit) {
+        if (f.buttonShown(.right_button)) {
             b.right = raster.getSubImage(img, width - bs, 0, bs, bs) catch null;
             if (b.right) |r| {
                 raster.bevelImage(r, .raised2);
@@ -319,7 +335,10 @@ pub const Frame = struct {
 
     fn paintTitlebar(f: *Frame) void {
         const r = f.title_rect;
-        if (r.w <= 0 or r.h <= 0) return;
+        if (r.w <= 0 or r.h <= 0) {
+            c.wlr_scene_buffer_set_buffer(f.titlebar, null);
+            return;
+        }
         const theme = f.style.theme;
         const tex = f.titleTexture();
         const pb = PixelBuffer.create(@intCast(r.w), @intCast(r.h)) catch return;
@@ -378,8 +397,7 @@ pub const Frame = struct {
     fn paintButton(f: *Frame, part: Part) void {
         const r = if (part == .left_button) f.leftRect() else f.rightRect();
         const sb = if (part == .left_button) f.left_button else f.right_button;
-        const dont_fit = if (part == .left_button) f.lbutton_dont_fit else f.rbutton_dont_fit;
-        if (dont_fit or f.width == 0) {
+        if (!f.buttonShown(part) or f.width == 0) {
             c.wlr_scene_buffer_set_buffer(sb, null);
             return;
         }
@@ -446,7 +464,10 @@ pub const Frame = struct {
 
     fn paintResizebar(f: *Frame) void {
         const r = f.resizebarRect();
-        if (r.w <= 0) return;
+        if (r.w <= 0 or !f.decorations.resizebar) {
+            c.wlr_scene_buffer_set_buffer(f.resizebar, null);
+            return;
+        }
         const tex = &f.style.theme.resizebar_texture;
         const pb = PixelBuffer.create(@intCast(r.w), @intCast(r.h)) catch return;
         const cv = pb.canvas();

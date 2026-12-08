@@ -142,6 +142,12 @@ pub const Tiles = struct {
     dock: ?*c.struct_wlr_scene_buffer = null,
     clip: ?*c.struct_wlr_scene_buffer = null,
 
+    pub fn deinit(t: *Tiles) void {
+        if (t.dock) |d| c.wlr_scene_node_destroy(&d.node);
+        if (t.clip) |cl| c.wlr_scene_node_destroy(&cl.node);
+        t.* = .{};
+    }
+
     /// Draws both tiles: the Clip at (x, y) and the Dock at
     /// (x + width - icon_size, y), on `tree`.
     pub fn create(tree: *c.struct_wlr_scene_tree, theme: *const wm_theme.Theme, clip_font: *font.WMFont, src: IconSource, x: i32, y: i32, width: i32) !Tiles {

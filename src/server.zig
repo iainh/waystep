@@ -15,9 +15,8 @@ const font = @import("render/font.zig");
 const wm_theme = @import("wm/theme.zig");
 const dock = @import("dock.zig");
 const config = @import("config/defaults.zig");
-const gnustep_paths = @import("config/gnustep_paths.zig");
-const PropList = @import("config/proplist.zig").PropList;
-const build_options = @import("build_options");
+const settings_mod = @import("settings.zig");
+const keybind = @import("keybind.zig");
 
 const gpa = std.heap.c_allocator;
 
@@ -57,13 +56,8 @@ const LockMask: u32 = 1 << 1;
 const ControlMask: u32 = 1 << 2;
 const Mod1Mask: u32 = 1 << 3;
 const Mod4Mask: u32 = 1 << 6;
-/// ModifierKey = Mod1.
-const MOD_MASK = Mod1Mask;
 /// w_global.shortcut.modifiers_mask after startup.c.
 const modifiers_mask: u32 = 0xff & ~LockMask;
-
-/// DoubleClickTime.
-const dblclick_time = 250;
 
 const background_colour = [4]f32{ 0x50.0 / 255.0, 0x50.0 / 255.0, 0x75.0 / 255.0, 1 };
 
@@ -166,7 +160,9 @@ pub const Keyboard = struct {
     fn onKey(kb: *Keyboard, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_keyboard_key_event = @ptrCast(@alignCast(data));
         c.wlr_seat_set_keyboard(kb.server.seat, kb.wlr_keyboard);
+        // A move or resize session grabs the keyboard, as XGrabKeyboard does.
         if (kb.server.interact.keyEvent(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED, ev.time_msec)) return;
+        if (keybind.handleKey(kb.server, kb.wlr_keyboard, ev)) return;
         c.wlr_seat_keyboard_notify_key(kb.server.seat, ev.time_msec, ev.keycode, ev.state);
     }
 
@@ -231,17 +227,16 @@ pub const Server = struct {
     vkbd: c.struct_wlr_keyboard = .{},
     vkbd_handler: Keyboard = undefined,
 
+    /// The WindowMaker and WMWindowAttributes domains.
+    settings: *settings_mod.Settings = undefined,
     theme: wm_theme.Theme = undefined,
     fonts: font.Library = undefined,
     style: frame_mod.Style = undefined,
     clip_font: *font.WMFont = undefined,
-    /// The WindowMaker domain (only IconPath is used so far) and
-    /// WMWindowAttributes.
-    defaults: config.Defaults = undefined,
-    window_attributes: ?*PropList = null,
     tiles: ?dock.Tiles = null,
     /// Interactive move, resize, placement and selection.
     interact: Interact = undefined,
+    keys: keybind.State = .{},
     /// Mapped views in focus order: the last one was focused last.
     views: std.ArrayList(*View) = .empty,
     focused: ?*View = null,
@@ -390,47 +385,33 @@ pub const Server = struct {
             _ = c.wl_event_source_timer_update(s.capture_timer, @intCast(@max(opts.capture_delay_ms, 1)));
             _ = file;
         }
+        s.settings.watch(s);
         for (opts.startup_cmds) |cmd| _ = c.ws_spawn(cmd.ptr);
         return s;
     }
 
-    /// The stock theme, the fonts, and the defaults domains the drawing
-    /// code reads.
+    /// The defaults domains, the theme they describe and its fonts.
     fn loadLook(s: *Server) !void {
-        s.theme = try wm_theme.Theme.initDefaults(gpa);
+        s.settings = try settings_mod.Settings.create(s.opts.io, s.opts.env);
+        errdefer s.settings.destroy();
+        s.theme = try wm_theme.Theme.fromDefaults(gpa, &s.settings.defaults, s.settings.imageLoader());
         errdefer s.theme.deinit();
         s.fonts = try font.Library.init(gpa, .{ .system_config_only = s.opts.system_fontconfig });
         errdefer s.fonts.deinit();
         s.style = .{ .theme = &s.theme, .title_font = try s.fonts.getFont(s.theme.window_title_font) };
         s.clip_font = try s.fonts.getFont(s.theme.clip_title_font);
-
-        const home = gnustep_paths.homeDir(s.opts.env);
-        const opts: config.Options = .{
-            .screen_width = 0x7fff,
-            .screen_height = 0x7fff,
-            .pkgdatadir = build_options.pkgdatadir,
-            .pixmapdir = build_options.pixmapdir,
-        };
-        const wm_global = try gnustep_paths.globalDefaultsPathForDomain(gpa, build_options.pkgconfdir, "WindowMaker");
-        defer gpa.free(wm_global);
-        const wm_user = try gnustep_paths.defaultsPathForDomain(gpa, s.opts.env, home, "WindowMaker");
-        defer gpa.free(wm_user);
-        s.defaults = try config.Defaults.load(gpa, s.opts.io, opts, wm_global, wm_user);
-        errdefer s.defaults.deinit();
-
-        const wa_global = try gnustep_paths.globalDefaultsPathForDomain(gpa, build_options.pkgconfdir, "WMWindowAttributes");
-        defer gpa.free(wa_global);
-        const wa_user = try gnustep_paths.defaultsPathForDomain(gpa, s.opts.env, home, "WMWindowAttributes");
-        defer gpa.free(wa_user);
-        s.window_attributes = try config.readDomain(gpa, s.opts.io, wa_global, wa_user, true, config.logWarning);
     }
 
-    fn iconSource(s: *Server) dock.IconSource {
-        return .{
-            .attributes = s.window_attributes,
-            .icon_path = s.defaults.pathList("IconPath"),
-            .env = s.opts.env,
-            .home = gnustep_paths.homeDir(s.opts.env),
+    /// Draws the Dock and Clip tiles again, for a new look or icons.
+    pub fn redrawDock(s: *Server) void {
+        if (s.tiles) |*t| t.deinit();
+        s.tiles = null;
+        if (s.outputs.items.len == 0) return;
+        var box: c.struct_wlr_box = undefined;
+        c.wlr_output_layout_get_box(s.output_layout, null, &box);
+        s.tiles = dock.Tiles.create(s.level(.dock), &s.theme, s.clip_font, s.settings.iconSource(), box.x, box.y, box.width) catch blk: {
+            c.ws_log(c.WLR_ERROR, "cannot draw the Dock and Clip");
+            break :blk null;
         };
     }
 
@@ -455,10 +436,9 @@ pub const Server = struct {
         s.vkbd_handler.deinit();
         c.wlr_keyboard_finish(&s.vkbd);
         c.wlr_scene_node_destroy(&s.scene.tree.node);
-        if (s.window_attributes) |p| p.release();
-        s.defaults.deinit();
         s.fonts.deinit();
         s.theme.deinit();
+        s.settings.destroy();
         if (s.cursor_mgr) |m| c.wlr_xcursor_manager_destroy(m);
         c.wlr_cursor_destroy(s.cursor);
         c.wlr_backend_destroy(s.backend);
@@ -505,12 +485,7 @@ pub const Server = struct {
         c.wlr_scene_rect_set_size(s.background, box.width, box.height);
 
         // The Dock and Clip come with the first screen.
-        if (s.tiles == null) {
-            s.tiles = dock.Tiles.create(s.level(.dock), &s.theme, s.clip_font, s.iconSource(), box.x, box.y, box.width) catch blk: {
-                c.ws_log(c.WLR_ERROR, "cannot draw the Dock and Clip");
-                break :blk null;
-            };
-        }
+        if (s.tiles == null) s.redrawDock();
     }
 
     /// The usable area of the head under the pointer (no struts yet).
@@ -592,7 +567,7 @@ pub const Server = struct {
         return m;
     }
 
-    fn hitTest(s: *Server, lx: f64, ly: f64) Hit {
+    pub fn hitTest(s: *Server, lx: f64, ly: f64) Hit {
         var hit: Hit = .{};
         const node = c.wlr_scene_node_at(&s.scene.tree.node, lx, ly, &hit.sx, &hit.sy);
         if (node == null) return hit;
@@ -613,7 +588,7 @@ pub const Server = struct {
         return hit;
     }
 
-    fn processMotion(s: *Server, time: u32) void {
+    pub fn processMotion(s: *Server, time: u32) void {
         if (s.interact.motion(time)) return;
         switch (s.cursor_mode) {
             .button => {
@@ -645,8 +620,14 @@ pub const Server = struct {
 
     // ---- clicks (event.c handleButtonPress, window.c, framewin.c) ----
 
+    /// ModifierKey (MOD_MASK).
+    fn modMask(s: *Server) u32 {
+        return s.settings.defaults.modMask("ModifierKey");
+    }
+
     /// IsDoubleClick.
     fn isDoubleClick(s: *Server, time: u32, xb: u32, window: *const anyopaque) bool {
+        const dblclick_time: u32 = @intCast(s.settings.defaults.int("DoubleClickTime"));
         if (s.last_click_time > 0 and time -% s.last_click_time <= dblclick_time and
             xb == s.last_click_button and window == s.last_click_window)
         {
@@ -692,6 +673,7 @@ pub const Server = struct {
         }
         const hit = s.hitTest(s.cursor.x, s.cursor.y);
         const mods = s.modifiers() & modifiers_mask;
+        const MOD_MASK = s.modMask();
         var forward = true;
         if (hit.tag) |tag| {
             const v = View.fromFrame(tag.frame);
@@ -699,7 +681,7 @@ pub const Server = struct {
                 .client => {
                     // The passive grabs of wWindowResetMouseGrabs: any button
                     // on an unfocused window, Mod+any button, Ctrl+wheel.
-                    const grabbed = !v.focused or mods & MOD_MASK != 0;
+                    const grabbed = !v.focused or (mods & MOD_MASK != 0 and !v.attributes.contains(.no_bind_mouse));
                     if (grabbed) {
                         s.frameMouseDown(v, xb, mods, button);
                         // ReplayPointer unless a modifier was held.
@@ -726,7 +708,7 @@ pub const Server = struct {
         } else {
             // The root window: MouseLeftButtonAction = SelectWindows; its
             // menus are not ported yet.
-            if (xb == 1 and s.defaults.enumeration("MouseLeftButtonAction", config.MouseAction) == .select_windows)
+            if (xb == 1 and s.settings.defaults.enumeration("MouseLeftButtonAction", config.MouseAction) == .select_windows)
                 s.interact.beginSelect(button);
             s.saveClick(time, xb, s);
         }
@@ -739,6 +721,7 @@ pub const Server = struct {
 
     /// frameMouseDown (window.c), for clicks in the client area.
     fn frameMouseDown(s: *Server, v: *View, xb: u32, mods: u32, button: u32) void {
+        const MOD_MASK = s.modMask();
         if (mods & ControlMask == 0) s.focusView(v);
         if (xb == 1) v.raise();
         if (mods & MOD_MASK != 0) {
@@ -753,6 +736,7 @@ pub const Server = struct {
     /// framewin.c titlebarMouseDown, then window.c titlebarMouseDown or
     /// titlebarDblClick.
     fn titlebarMouseDown(s: *Server, v: *View, tag: *frame_mod.NodeTag, time: u32, xb: u32, mods: u32, button: u32) void {
+        const MOD_MASK = s.modMask();
         if (s.isDoubleClick(time, xb, tag)) return s.titlebarDblClick(v, xb, mods);
         if (mods & ControlMask == 0) s.focusView(v);
         if (xb == 1 or xb == 2) {
@@ -818,6 +802,7 @@ pub const Server = struct {
 
     /// resizebarMouseDown (window.c).
     fn resizebarMouseDown(s: *Server, v: *View, xb: u32, mods: u32, button: u32) void {
+        const MOD_MASK = s.modMask();
         if (mods & ControlMask == 0) s.focusView(v);
         if (xb == 1) v.raise();
         if (mods & MOD_MASK != 0) return s.interact.beginMove(v, button);
@@ -861,12 +846,25 @@ pub const Server = struct {
         for (s.views.items) |o| {
             if (o != v) others.append(gpa, o.placementInfo()) catch {};
         }
+        const d = &s.settings.defaults;
+        const origin = d.coord("WindowPlaceOrigin");
+        const deco = v.frame.decorations;
         return placement.place(.{
+            .mode = switch (d.enumeration("WindowPlacement", config.Placement)) {
+                .manual => .manual,
+                .cascade => .cascade,
+                .smart => .smart,
+                .random => .random,
+                .center => .center,
+                else => .auto,
+            },
+            .origin_x = origin[0],
+            .origin_y = origin[1],
             .area = s.usableArea(),
             .border_width = s.style.borderWidth(),
             .title_height = s.style.titleHeight(),
             .cascade_index = &s.cascade_index,
-        }, others.items, .{}, width, height);
+        }, others.items, .{ .has_titlebar = deco.titlebar, .has_resizebar = deco.resizebar, .has_border = deco.border }, width, height);
     }
 
     fn removeFromFocusList(s: *Server, v: *View) void {
@@ -1053,7 +1051,9 @@ pub const Server = struct {
             return "ok";
         } else if (std.mem.eql(u8, cmd, "key")) {
             const name = it.next() orelse return "error: usage: key KEYSYM";
-            return s.typeKey(name);
+            s.keys.outcome = .none;
+            const r = s.typeKey(name);
+            return if (std.mem.eql(u8, r, "ok")) s.keys.outcome.reply() else r;
         } else if (std.mem.eql(u8, cmd, "capture")) {
             const path = it.next() orelse return "error: usage: capture FILE";
             s.requestCapture(path, client) catch return "error: capture failed";

@@ -127,7 +127,7 @@ pub const Interact = struct {
     pub fn init(s: *Server) !Interact {
         var self: Interact = .{
             .server = s,
-            .prefs = moveres.Prefs.fromDefaults(&s.defaults),
+            .prefs = moveres.Prefs.fromDefaults(&s.settings.defaults),
             .gview_node = c.wlr_scene_buffer_create(s.level(.overlay), null) orelse return error.OutOfMemory,
         };
         c.wlr_scene_node_set_enabled(&self.gview_node.node, false);
@@ -195,7 +195,7 @@ pub const Interact = struct {
 
     /// HAS_BORDER_WITH_SELECT.
     fn borderOf(self: *Interact, v: *const View) i32 {
-        return if (v.frame.no_border and !v.selected) 0 else self.server.style.borderWidth();
+        return if (!v.frame.decorations.border and !v.selected) 0 else self.server.style.borderWidth();
     }
 
     /// The window's frame with its border, as MoveData sees it.

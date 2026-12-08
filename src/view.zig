@@ -10,6 +10,7 @@ const Frame = frame_mod.Frame;
 const placement = @import("wm/placement.zig");
 const maximize_mod = @import("wm/maximize.zig");
 const moveres = @import("wm/moveres.zig");
+const wattr = @import("config/defaults.zig").window_attributes;
 const Level = @import("server.zig").Level;
 
 const Max = maximize_mod.Max;
@@ -62,6 +63,11 @@ pub const View = struct {
     /// The serial of the last size asked for; commits before the client
     /// acknowledges it still have the old size.
     pending_serial: ?u32 = null,
+    /// flags.omnipresent: shown on every workspace.
+    omnipresent: bool = false,
+    /// The WMWindowAttributes the window got when first mapped
+    /// (WFLAGP: Wayland clients have no hints that override them).
+    attributes: wattr.Set = .empty,
 
     map: c.struct_wl_listener = .{},
     unmap: c.struct_wl_listener = .{},
@@ -177,6 +183,7 @@ pub const View = struct {
         v.client_w = geo.width;
         v.client_h = geo.height;
         v.frame.setTitle(v.toplevel.title);
+        if (!v.placed) v.applyAttributes();
         v.mapped = true;
         v.layoutFrame();
         if (!v.placed) {
@@ -240,6 +247,44 @@ pub const View = struct {
         if (!v.toplevel.base.*.initialized) return;
         if (v.mapped) v.setFullscreen(v.toplevel.requested.fullscreen);
         _ = c.wlr_xdg_surface_schedule_configure(v.toplevel.base);
+    }
+
+    // ---- WMWindowAttributes ----
+
+    /// The attributes wManageWindow applies: the frame's decorations and
+    /// hidden buttons, the stacking level and omnipresence. The xdg app_id
+    /// stands for both parts of WM_CLASS.
+    fn applyAttributes(v: *View) void {
+        const app_id: ?[]const u8 = if (v.toplevel.app_id) |a| std.mem.span(a) else null;
+        const a = v.server.settings.windowAttributes(app_id, app_id);
+        v.attributes = a;
+        v.frame.setDecorations(v.decorations());
+        if (a.contains(.floating)) v.changeLevel(.floating) else if (a.contains(.sunken)) v.changeLevel(.sunken);
+        v.omnipresent = a.contains(.omnipresent);
+    }
+
+    /// The frame parts the window has (HAS_TITLEBAR, HAS_RESIZEBAR,
+    /// HAS_BORDER and the hidden buttons): what its attributes allow,
+    /// none when fullscreen, and no resizebar when it cannot be resized.
+    fn decorations(v: *const View) frame_mod.Decorations {
+        const a = v.attributes;
+        const deco = !v.fullscreen;
+        return .{
+            .titlebar = deco and !a.contains(.no_titlebar),
+            .resizebar = deco and !a.contains(.no_resizebar) and v.isResizable(),
+            .border = deco and !a.contains(.no_border),
+            .hide_left_button = a.contains(.no_miniaturize_button),
+            .hide_right_button = a.contains(.no_close_button),
+        };
+    }
+
+    /// The window's appearanceObserver for a new look: frames with
+    /// neither titlebar nor resizebar are left alone, others get
+    /// wWindowConfigureBorders and a repaint.
+    pub fn retheme(v: *View) void {
+        const d = v.frame.decorations;
+        if (!d.titlebar and !d.resizebar) return;
+        if (v.mapped) v.configureBorders() else v.frame.setDecorations(v.decorations());
     }
 
     // ---- geometry ----
@@ -389,7 +434,7 @@ pub const View = struct {
             .bottom_width = v.frame.bottom_width,
             .has_titlebar = v.frame.top_width > 0,
             .has_resizebar = v.frame.bottom_width > 0,
-            .has_border = !v.frame.no_border,
+            .has_border = v.frame.decorations.border,
             .resizable = v.isResizable(),
             .shaded = v.shaded,
             .hints = v.sizeHints(),
@@ -466,8 +511,7 @@ pub const View = struct {
     /// resizebar or border. The client keeps its place on the screen.
     fn configureBorders(v: *View) void {
         const oldh = v.frame.top_width;
-        const deco = !v.fullscreen;
-        v.frame.setDecorations(deco, deco and v.isResizable(), deco);
+        v.frame.setDecorations(v.decorations());
         v.layoutFrame();
         v.moveTo(v.frame_x, v.frame_y + oldh - v.frame.top_width);
     }
