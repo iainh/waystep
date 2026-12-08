@@ -2400,7 +2400,31 @@ pub const Icons = struct {
         return true;
     }
 
+    /// slide_window for an application icon, which then is at (to_x, to_y).
+    /// It slides even with DisableAnimations, as in Window Maker.
+    fn slideAppIcon(ic: *Icons, ai: *AppIcon, from_x: i32, from_y: i32, to_x: i32, to_y: i32) void {
+        ic.moveAppIcon(ai, to_x, to_y);
+        anim.slideNodes(ic.server, &.{ai.icon.node()}, from_x, from_y, to_x, to_y, null, null);
+    }
+
+    /// wHandleAppIconMove's ButtonRelease: an icon dropped on a dock
+    /// slides to the shadow first.
     fn appIconMoveRelease(ic: *Icons, g: AppIconMove) void {
+        if (!g.ondock) return ic.appIconMoveDrop(g);
+        const g2 = gpa.create(AppIconMove) catch return ic.appIconMoveDrop(g);
+        g2.* = g;
+        ic.slideAppIcon(g.ai, g.x, g.y, g.shad_x, g.shad_y);
+        ic.server.anim.then(appIconMoveDropLater, g2);
+    }
+
+    fn appIconMoveDropLater(ctx: ?*anyopaque) void {
+        const g: *AppIconMove = @ptrCast(@alignCast(ctx));
+        const copy = g.*;
+        gpa.destroy(g);
+        if (the_icons) |ic| ic.appIconMoveDrop(copy);
+    }
+
+    fn appIconMoveDrop(ic: *Icons, g: AppIconMove) void {
         const ai = g.ai;
         var docked = false;
         if (g.ondock) {
@@ -2410,8 +2434,9 @@ pub const Icons = struct {
             if (g.original == null) {
                 docked = docks.attachIcon(ic, last, ai, g.ix, g.iy, false);
                 if (!docked) {
+                    // Rejected (no command): it slides back.
                     if (last.kind == .drawer) drawers.fillTheGap(ic, last, ai, false);
-                    ic.moveAppIcon(ai, g.old_x, g.old_y);
+                    ic.slideAppIcon(ai, g.x, g.y, g.old_x, g.old_y);
                 }
             } else if (g.original == last) {
                 docked = true;
@@ -2422,7 +2447,7 @@ pub const Icons = struct {
                 docked = docks.moveIconBetweenDocks(ic, orig, last, ai, g.ix, g.iy);
                 if (!docked) {
                     if (last.kind == .drawer) drawers.fillTheGap(ic, last, ai, false);
-                    ic.moveAppIcon(ai, g.old_x, g.old_y);
+                    ic.slideAppIcon(ai, g.x, g.y, g.old_x, g.old_y);
                     docks.reattachIcon(ic, orig, ai, ai.xindex, ai.yindex);
                 } else {
                     if (orig.auto_collapse and !orig.collapsed) {
@@ -2444,6 +2469,27 @@ pub const Icons = struct {
                 if (orig.auto_raise_lower) docks.lower(ic, orig);
             }
         }
+        // After a slide back.
+        if (ic.server.anim.running()) {
+            if (gpa.create(DropTail)) |t| {
+                t.* = .{ .g = g, .docked = docked };
+                return ic.server.anim.then(dropTailLater, t);
+            } else |_| {}
+        }
+        ic.appIconMoveDropTail(g, docked);
+    }
+
+    const DropTail = struct { g: AppIconMove, docked: bool };
+
+    fn dropTailLater(ctx: ?*anyopaque) void {
+        const t: *DropTail = @ptrCast(@alignCast(ctx));
+        const copy = t.*;
+        gpa.destroy(t);
+        if (the_icons) |ic| ic.appIconMoveDropTail(copy.g, copy.docked);
+    }
+
+    fn appIconMoveDropTail(ic: *Icons, g: AppIconMove, docked: bool) void {
+        const ai = g.ai;
         if (ic.prefs.auto_arrange and !(g.original != null and docked)) ic.arrange(true);
         // A detached icon may be gone now: look it up before using it.
         const still = for (ic.appicons.items) |x| {
