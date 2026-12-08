@@ -5,4 +5,6 @@ test {
     _ = @import("std");
     _ = @import("render/font.zig");
     _ = @import("wm/placement.zig");
+    _ = @import("config/proplist.zig");
+    _ = @import("config/gnustep_paths.zig");
 }
