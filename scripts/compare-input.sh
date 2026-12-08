@@ -31,6 +31,8 @@
 #   KEEP_LOG  copy waystep's log to .amp/in/artifacts/cmp-NAME-ours.log
 #   HOME_SETUP  executable run with HOME set to each side's fresh home
 #             before the window manager starts (to write ~/GNUstep files)
+#   KEEP_HOMES  directory to copy the homes into once both sessions ended,
+#             as KEEP_HOMES/ref and KEEP_HOMES/ours
 set -eu
 
 # Our client, how long it gets to map, and whether waystep starts XWayland.
@@ -175,7 +177,10 @@ echo '"$XINPUT" sleep 300' >>"$REF"
 chmod +x "$REF" "$OURS"
 
 # 1. The reference.
-REF_HOME_SETUP=${HOME_SETUP:-} REF_PRELOAD=$T/nograb.so "$ROOT/scripts/ref-capture.sh" "$ART/cmp-$NAME-ref.png" "$W" "$H" "$REF"
+REF_KEEP=
+[ -z "${KEEP_HOMES:-}" ] || REF_KEEP=$KEEP_HOMES/ref
+REF_HOME_SETUP=${HOME_SETUP:-} REF_KEEP_HOME=$REF_KEEP REF_PRELOAD=$T/nograb.so \
+	"$ROOT/scripts/ref-capture.sh" "$ART/cmp-$NAME-ref.png" "$W" "$H" "$REF"
 
 # 2. waystep, headless, with a fresh HOME.
 mkdir "$TMP/home"
@@ -185,6 +190,10 @@ status=0
 env -u DISPLAY HOME="$TMP/home" timeout 60 "$ROOT/zig-out/bin/waystep" --headless "${W}x${H}" --system-fontconfig \
 	$XOPT -s "exec '$OURS' >'$TMP/steps.log' 2>&1" >"$TMP/waystep.log" 2>&1 || status=$?
 [ -z "${KEEP_LOG:-}" ] || cp "$TMP/waystep.log" "$ART/cmp-$NAME-ours.log"
+if [ -n "${KEEP_HOMES:-}" ]; then
+	mkdir -p "$KEEP_HOMES/ours"
+	cp -a "$TMP/home/." "$KEEP_HOMES/ours/"
+fi
 if [ $status -ne 0 ] || [ ! -s "$ART/cmp-$NAME-ours.png" ]; then
 	tail -n 20 "$TMP/waystep.log" >&2
 	cat "$TMP/steps.log" >&2 2>/dev/null || true

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Runs wlsolid under a Wayland compositor and xsolid under X, so a docked
+# command saved in WMState is the same on both sides of a comparison.
+set -eu
+dir=$(cd "$(dirname "$0")" && pwd)
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+	exec "$dir/wlsolid" "$@"
+fi
+exec "$dir/xsolid" "$@"
