@@ -95,7 +95,9 @@ ours_hook() {
 		echo "sleep 1"
 		echo "$C mods alt >/dev/null; $C key Tab >/dev/null; sleep 0.5"
 		;;
-	run) echo "$C dialog run >/dev/null; sleep 0.5" ;;
+	# The text cursor shows for its first 600 ms, as in WMTextField, and
+	# the reference settles on it shown.
+	run) echo "$C dialog run >/dev/null; sleep 0.2" ;;
 	info) echo "$C dialog info >/dev/null; sleep 0.5" ;;
 	exit) echo "$C dialog exit >/dev/null; sleep 0.5" ;;
 	legal) echo "$C dialog legal >/dev/null; sleep 0.5" ;;

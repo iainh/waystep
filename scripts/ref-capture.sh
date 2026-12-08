@@ -5,8 +5,10 @@
 # Usage: scripts/ref-capture.sh <out.png> [width height] [hook]
 #
 # The hook, if given, must be executable. It runs with DISPLAY and HOME set
-# once wmaker has started and the screen has settled; the capture is taken
-# after the screen settles again.
+# once wmaker has started and the screen has settled; the capture is the
+# frame the screen settles on afterwards. A blinking text cursor settles
+# shown: its on phase (600 ms) is the only one long enough for two
+# captures 0.3 s apart.
 #
 # Environment:
 #   REF_HOME_SETUP  executable run with HOME set to the fresh home before
@@ -114,7 +116,7 @@ if [ -n "$HOOK" ]; then
 	env -i $SESSION_ENV "$HOOK"
 	settle
 fi
-"$T/xcapture" "$DPY" "$OUT"
+cp "$TMP/settle-a.png" "$OUT"
 
 if [ -n "${REF_KEEP_HOME:-}" ]; then
 	stop_group "$WM_PID"
