@@ -17,7 +17,8 @@
 #   move-out    drag appb out of the open drawer and drop it on the root
 #   move-drawer drag the open drawer down two Dock slots
 #
-# Writes .amp/in/artifacts/cmp-drawers-NAME-{ref,ours,diff}.png. Exits 0
+# Writes .amp/in/artifacts/cmp-drawers-NAME-{ref,ours,diff}.png (and with
+# KEEP_STATE=1 both saved WMState files). Exits 0
 # when every scenario matches, 1 otherwise, 2 on errors.
 set -eu
 
@@ -164,6 +165,10 @@ for name in "$@"; do
 	fi
 	ref=$homes/ref/GNUstep/Defaults/WMState
 	ours=$homes/ours/GNUstep/Defaults/WMState
+	if [ -n "${KEEP_STATE:-}" ]; then
+		cp "$ref" "$ROOT/.amp/in/artifacts/cmp-drawers-$name-ref.WMState" 2>/dev/null || true
+		cp "$ours" "$ROOT/.amp/in/artifacts/cmp-drawers-$name-ours.WMState" 2>/dev/null || true
+	fi
 	if [ -f "$ref" ] && [ -f "$ours" ] && cmp -s "$ref" "$ours"; then
 		state="WMState identical"
 	else

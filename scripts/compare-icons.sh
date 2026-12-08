@@ -12,10 +12,12 @@
 #   launch      the seeded Dock; double-click the docked xsolid
 #   twoapps     two applications and their icons
 #   hideothers  twoapps, then Alt+double-click the first one's icon
+#   settings-edit  the Dock icon's Docked Application Settings: Start,
+#               Lock and a middle-click command, then OK
 #
 # Writes .amp/in/artifacts/cmp-icons-NAME-{ref,ours,diff}.png and prints
 # the differing pixels and whether WMState is byte-identical. Exits 0 when
-# every scenario matches, 1 otherwise, 2 on errors.
+# every scenario matches (KEEP_STATE=1 keeps both WMState files there too), 1 otherwise, 2 on errors.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -90,6 +92,40 @@ scenario() {
 		CLIENT="-g 300x200 -t Other -c 80c0ff"
 		printf 'motion 990 96\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\nmotion 500 400\n' >"$s"
 		;;
+	settings-edit)
+		# The Dock icon's "Settings..." panel: Start and Lock switched on,
+		# "xy" typed as the middle-click command, OK. waystep has no panel
+		# yet (it belongs to the panels area) and applies the same OK
+		# through waystepctl.
+		SEEDED=1
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		cat >"$s" <<'EOF'
+ref "$XINPUT" motion 990 96
+ref "$XINPUT" down 3
+ref "$XINPUT" sleep 200
+ref "$XINPUT" motion 960 208
+ref "$XINPUT" sleep 200
+ref "$XINPUT" up 3
+ref "$XINPUT" sleep 500
+ref "$XINPUT" motion 645 294
+ref "$XINPUT" down 1
+ref "$XINPUT" up 1
+ref "$XINPUT" key x
+ref "$XINPUT" key y
+ref "$XINPUT" motion 530 198
+ref "$XINPUT" down 1
+ref "$XINPUT" up 1
+ref "$XINPUT" motion 530 177
+ref "$XINPUT" down 1
+ref "$XINPUT" up 1
+ref "$XINPUT" motion 733 472
+ref "$XINPUT" down 1
+ref "$XINPUT" up 1
+ref "$XINPUT" sleep 500
+ours icons appsettings 1 autolaunch=yes lock=yes paste=xy
+motion 500 400
+EOF
+		;;
 	twoapps)
 		CLIENT="-t First -c ffffff -a appa"
 		printf "client -g 200x150 -t Second -c 80c0ff -a appb\nmotion 500 400\n" >"$s"
@@ -105,7 +141,7 @@ scenario() {
 	esac
 }
 
-[ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers
+[ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit
 result=0
 for name in "$@"; do
 	scenario "$name"
@@ -124,6 +160,10 @@ for name in "$@"; do
 	fi
 	ref=$homes/ref/GNUstep/Defaults/WMState
 	ours=$homes/ours/GNUstep/Defaults/WMState
+	if [ -n "${KEEP_STATE:-}" ]; then
+		cp "$ref" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ref.WMState" 2>/dev/null || true
+		cp "$ours" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ours.WMState" 2>/dev/null || true
+	fi
 	if [ -f "$ref" ] && [ -f "$ours" ] && cmp -s "$ref" "$ours"; then
 		state="WMState identical"
 	else
