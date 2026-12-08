@@ -3,4 +3,5 @@
 
 test {
     _ = @import("std");
+    _ = @import("render/font.zig");
 }
