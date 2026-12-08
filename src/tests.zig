@@ -10,4 +10,7 @@ test {
     _ = @import("config/defaults.zig");
     _ = @import("config/defaults/window_attributes.zig");
     _ = @import("render/raster.zig");
+    _ = @import("wm/pixmaps.zig");
+    _ = @import("wm/texture.zig");
+    _ = @import("wm/theme.zig");
 }
