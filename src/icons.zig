@@ -3,14 +3,15 @@
 //! deiconify, applications grouped by xdg app_id or the X window group
 //! (standing in for
 //! WM_CLASS and the window group), Hide, Hide Others, Show All, Arrange
-//! Icons, the icon mouse handling, and WMState. The Dock, Clips and
+//! Icons, the icon mouse handling, and their WMState keys. The Dock, Clips and
 //! drawers are in docks.zig.
 //!
 //! Entry points for other areas: `iconify`, `deiconify`,
 //! `hideApplication`, `unhideApplication`, `hideOthers`, `showAll`,
-//! `hideAll`, `arrange`, `launch`, `saveState`, and `open_menu_hook`,
-//! which the menus area sets to show the Dock, Clip, application icon and
-//! miniwindow menus.
+//! `hideAll`, `arrange`, `launch`, `autoLaunchAll`, `putState` (the
+//! Dock, Clip, Workspaces and Drawers keys of the state session.zig
+//! saves), and `open_menu_hook`, for the Dock, Clip, application icon
+//! and miniwindow menus.
 
 const std = @import("std");
 const c = @import("c");

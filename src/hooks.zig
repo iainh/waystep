@@ -65,8 +65,8 @@ pub fn hideOtherApplications(v: *View) void {
 }
 
 /// wDeiconifyWindow.
-pub fn deiconifyWindow(_: *View) void {
-    missing("wDeiconifyWindow");
+pub fn deiconifyWindow(v: *View) void {
+    v.server.icons.deiconify(v);
 }
 
 /// RelaunchWindow.
