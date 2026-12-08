@@ -47,6 +47,7 @@ var saved_states: std.ArrayList(SavedState) = .empty;
 pub const SavedState = struct {
     instance: ?[]u8,
     class: ?[]u8,
+    command: ?[]u8 = null,
     workspace: i32 = -1,
     shaded: bool = false,
     miniaturized: bool = false,
@@ -61,6 +62,7 @@ pub const SavedState = struct {
     fn deinit(st: *SavedState) void {
         if (st.instance) |x| gpa.free(x);
         if (st.class) |x| gpa.free(x);
+        if (st.command) |x| gpa.free(x);
     }
 };
 
@@ -154,10 +156,11 @@ fn parseWindowName(name: []const u8) struct { ?[]const u8, ?[]const u8 } {
 }
 
 /// getWindowState.
-fn windowState(s: *Server, info: *const PropList, instance: ?[]const u8, class: ?[]const u8) SavedState {
+fn windowState(s: *Server, info: *const PropList, instance: ?[]const u8, class: ?[]const u8, command: []const u8) SavedState {
     var st: SavedState = .{
         .instance = if (instance) |x| gpa.dupe(u8, x) catch null else null,
         .class = if (class) |x| gpa.dupe(u8, x) catch null else null,
+        .command = gpa.dupe(u8, command) catch null,
     };
     if (getString(info, "Workspace")) |w| {
         if (scanInt(w)) |n| {
@@ -174,7 +177,7 @@ fn windowState(s: *Server, info: *const PropList, instance: ?[]const u8, class: 
     st.miniaturized = getBool(info, "Miniaturized");
     st.hidden = getBool(info, "Hidden");
     if (getString(info, "Maximized")) |m| st.maximized = std.fmt.parseInt(u32, std.mem.trimStart(u8, if (std.ascii.startsWithIgnoreCase(m, "0x")) m[2..] else m, " "), 16) catch 0;
-    if (getString(info, "Shortcut")) |m| st.shortcuts = @bitCast(scanInt(m) orelse 0);
+    if (getString(info, "ShortcutMask")) |m| st.shortcuts = @bitCast(scanInt(m) orelse 0);
     if (getString(info, "Geometry")) |g| {
         if (parseGeometry(g)) |r| if (r[0] > 0 and r[1] > 0) {
             st.w = r[0];
@@ -215,16 +218,17 @@ fn restoreSession(s: *Server) void {
         const btn = if (getString(info, "Dock")) |d| s.icons.dockedIcon(d, inst, class, command) else null;
         const pid = if (btn) |b| s.icons.launchWithState(b) else execCommand(command);
         if (pid > 0) {
-            saved_states.append(gpa, windowState(s, info, inst, class)) catch {};
+            saved_states.append(gpa, windowState(s, info, inst, class, command)) catch {};
         }
     }
 }
 
-/// The state saved for a window of `instance` and `class` that the
-/// session started, removed from the list (wWindowGetSavedState).
-pub fn takeSavedState(instance: ?[]const u8, class: ?[]const u8) ?SavedState {
+/// The state saved for a window of `instance` and `class` running
+/// `command` that the session started, removed from the list
+/// (wWindowGetSavedState).
+pub fn takeSavedState(instance: ?[]const u8, class: ?[]const u8, command: []const u8) ?SavedState {
     for (saved_states.items, 0..) |st, i| {
-        if (same(st.instance, instance) and same(st.class, class)) return saved_states.orderedRemove(i);
+        if (same(st.instance, instance) and same(st.class, class) and same(st.command, command)) return saved_states.orderedRemove(i);
     }
     return null;
 }
@@ -253,9 +257,14 @@ fn clientPid(v: *const View) c.pid_t {
     }
 }
 
-/// The application a window belongs to: its process (wApplicationOf).
-fn appKey(v: *const View) c.pid_t {
-    return clientPid(v);
+/// The application wSessionSaveState saves one entry for: an X
+/// window's orig_main_window (its group leader, None when it has none,
+/// which all such windows share), a Wayland window's process.
+fn appKey(v: *const View) i64 {
+    return switch (v.shell) {
+        .xdg => clientPid(v),
+        .xwayland => |x| -1 - @as(i64, x.group_leader),
+    };
 }
 
 /// The window a restored application maps takes its saved geometry, as
@@ -265,7 +274,11 @@ fn appKey(v: *const View) c.pid_t {
 pub fn placeSaved(v: *View) ?SavedState {
     if (saved_states.items.len == 0 or v.transientOwner() != null) return null;
     const inst, const class = instanceClass(v);
-    var st = takeSavedState(inst, class) orelse return null;
+    // GetCommandForWindow: a window without a command gets no state.
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const command = commandFor(arena.allocator(), v) orelse return null;
+    var st = takeSavedState(inst, class, command) orelse return null;
     if (st.w > 0 and st.h > 0) {
         v.configure(st.x, st.y, st.w, st.h);
         return st;
@@ -443,7 +456,7 @@ fn windowStateOf(a: std.mem.Allocator, s: *Server, v: *View) !?*PropList {
     try putString(d, "Miniaturized", if (v.iconic.miniaturized) "Yes" else "No");
     try putString(d, "Maximized", try std.fmt.allocPrint(a, "0x{X:0>4}", .{v.max.maximized}));
     try putString(d, "Hidden", if (Icons.appHidden(v)) "Yes" else "No");
-    try putString(d, "Shortcut", "0");
+    try putString(d, "ShortcutMask", "0");
     try putString(d, "Geometry", try std.fmt.allocPrint(a, "{d}x{d}+{d}+{d}", .{ v.client_w, v.client_h, v.frame_x, v.frame_y }));
     if (s.icons.sessionDockName(v)) |in_dock| try putString(d, "Dock", in_dock);
     return d;
@@ -457,14 +470,14 @@ fn saveSession(s: *Server, st: *PropList) !void {
     const a = arena.allocator();
     const list = try PropList.createArray(gpa);
     defer list.release();
-    var seen: std.ArrayList(c.pid_t) = .empty;
+    var seen: std.ArrayList(i64) = .empty;
     var i = s.views.items.len;
     while (i > 0) {
         i -= 1;
         const v = s.views.items[i];
         if (v.transientOwner() != null) continue;
         const app = appKey(v);
-        if (app > 0 and std.mem.indexOfScalar(c.pid_t, seen.items, app) != null) continue;
+        if (app != 0 and std.mem.indexOfScalar(i64, seen.items, app) != null) continue;
         const info = try windowStateOf(a, s, v) orelse continue;
         defer info.release();
         try list.append(info);
