@@ -1,0 +1,9 @@
+# Exit Window Maker asks for confirmation first.
+motion 400 200
+down 3
+up 3
+sleep 200
+motion 410 392
+down 1
+up 1
+sleep 500

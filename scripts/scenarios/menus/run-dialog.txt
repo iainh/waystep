@@ -1,0 +1,10 @@
+# Run... is EXEC with %A, which asks for the command in an input panel.
+motion 400 200
+down 3
+up 3
+sleep 200
+motion 410 252
+down 1
+up 1
+# Before the text cursor first blinks off.
+sleep 200
