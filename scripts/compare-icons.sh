@@ -20,6 +20,8 @@
 #               names the Dock it was launched from
 #   session-mini  the same, then miniaturize the docked application
 #   session-hide  hideothers with SaveSessionOnExit: one hidden application
+#   save-session  the root menu's Save Session without SaveSessionOnExit
+#   clear-session  the root menu's Clear Session on a saved session
 #   menu-dock, menu-dockicon, menu-clip, menu-appicon, menu-mini
 #               the menu Button3 opens on the Dock tile, the docked
 #               xsolid, the Clip, an application icon and a miniwindow,
@@ -127,6 +129,27 @@ sed -i '1a\  Applications = ({Name = saved.saved; Command = "$T/xsolid -g 300x20
 EOF
 chmod +x "$SEED_RESTORE_X"
 
+# A root menu with Save Session and Clear Session as its first two entries,
+# without SaveSessionOnExit; for clear-session WMState also holds a saved
+# session for the entry to remove.
+SEED_SESSION_MENU=$TMP/seed-session-menu.sh
+cat >"$SEED_SESSION_MENU" <<EOF
+#!/bin/sh
+set -eu
+'$SEED_BASE'
+printf '%s\n' '("Window Maker", ("Save Session", SAVE_SESSION), ("Clear Session", CLEAR_SESSION))' >"\$HOME/GNUstep/Defaults/WMRootMenu"
+EOF
+chmod +x "$SEED_SESSION_MENU"
+
+SEED_SAVED=$TMP/seed-saved.sh
+cat >"$SEED_SAVED" <<EOF
+#!/bin/sh
+set -eu
+'$SEED_SESSION_MENU'
+printf '%s\n' '{Applications = ({Name = gone.gone; Command = true; Workspace = "Workspace 1"; Geometry = "300x200+200+150"; Miniaturized = No; Hidden = No; Shaded = No; Maximized = 0x0000; ShortcutMask = 0;}); Workspace = "Workspace 1";}' >"\$HOME/GNUstep/Defaults/WMState"
+EOF
+chmod +x "$SEED_SAVED"
+
 # scenario NAME: sets CLIENT, SEEDED and writes the steps to $TMP/NAME.
 scenario() {
 	SEEDED=
@@ -161,6 +184,15 @@ scenario() {
 			[ "$1" = session ] || printf 'motion %s\ndown 1\nup 1\nsleep 500\n' "${SESSION_MINI_AT:-74 10}"
 			printf 'motion 500 400\n'
 		} >"$s"
+		;;
+	save-session|clear-session)
+		# The root menu opened at (150, 600), below the window: Save
+		# Session at y=637, Clear Session at 660.
+		SEEDED=session-menu
+		at=637
+		[ "$1" = save-session ] || { SEEDED=saved; at=660; }
+		CLIENT="-g 300x200 -t Other -c 80c0ff -a other"
+		printf 'motion 150 600\ndown 3\nsleep 400\nmotion 150 %s\nsleep 300\nup 3\nsleep 500\nmotion 500 400\n' "$at" >"$s"
 		;;
 	restore-x)
 		# Both sides run X clients (waystep through XWayland).
@@ -256,14 +288,21 @@ EOF
 }
 
 [ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit ws-mini ws-back \
-	session session-mini session-hide restore restore-x \
+	session session-mini session-hide save-session clear-session restore restore-x \
 	menu-dock menu-dockicon menu-clip menu-appicon menu-mini
 result=0
 for name in "$@"; do
 	scenario "$name"
 	homes=$TMP/homes-$name
 	setup=$SEED_BASE
-	case "$SEEDED" in 1) setup=$SEED ;; session) setup=$SEED_SESSION ;; restore) setup=$SEED_RESTORE ;; restore-x) setup=$SEED_RESTORE_X ;; esac
+	case "$SEEDED" in
+	1) setup=$SEED ;;
+	session) setup=$SEED_SESSION ;;
+	session-menu) setup=$SEED_SESSION_MENU ;;
+	saved) setup=$SEED_SAVED ;;
+	restore) setup=$SEED_RESTORE ;;
+	restore-x) setup=$SEED_RESTORE_X ;;
+	esac
 	st=0
 	HOME_SETUP=$setup KEEP_HOMES=$homes "$ROOT/scripts/compare-input.sh" $XMODE "icons-$name" 1024x768 \
 		"$CLIENT" "$TMP/$name" >"$TMP/$name.log" 2>&1 || st=$?
