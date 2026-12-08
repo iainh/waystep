@@ -279,8 +279,10 @@ fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *font
     }
 }
 
-/// XFillPolygon of a triangle: the pixels whose centres are inside, with
-/// left and top edges included and right and bottom edges left out.
+/// XFillPolygon of a triangle as the X server's miFillConvexPoly fills it:
+/// each scanline y from the top vertex to the one above the bottom vertex,
+/// with its edges sampled at y, takes the pixels from ceil(left) up to
+/// ceil(right) - 1.
 fn fillTriangle(cv: font.Canvas, p: [3][2]i32, col: raster.Color) void {
     var ymin = p[0][1];
     var ymax = p[0][1];
@@ -290,23 +292,21 @@ fn fillTriangle(cv: font.Canvas, p: [3][2]i32, col: raster.Color) void {
     }
     var y = ymin;
     while (y < ymax) : (y += 1) {
-        const cy = @as(f64, @floatFromInt(y)) + 0.5;
+        const fy: f64 = @floatFromInt(y);
         var xl: f64 = std.math.inf(f64);
         var xr: f64 = -std.math.inf(f64);
         for (0..3) |i| {
             const a = p[i];
             const b = p[(i + 1) % 3];
-            const y0: f64 = @floatFromInt(@min(a[1], b[1]));
-            const y1: f64 = @floatFromInt(@max(a[1], b[1]));
-            if (a[1] == b[1] or cy < y0 or cy >= y1) continue;
-            const t = (cy - @as(f64, @floatFromInt(a[1]))) / @as(f64, @floatFromInt(b[1] - a[1]));
+            if (a[1] == b[1] or y < @min(a[1], b[1]) or y > @max(a[1], b[1])) continue;
+            const t = (fy - @as(f64, @floatFromInt(a[1]))) / @as(f64, @floatFromInt(b[1] - a[1]));
             const x = @as(f64, @floatFromInt(a[0])) + t * @as(f64, @floatFromInt(b[0] - a[0]));
             xl = @min(xl, x);
             xr = @max(xr, x);
         }
         if (xl > xr) continue;
-        const x0: i32 = @intFromFloat(@ceil(xl - 0.5));
-        const x1: i32 = @intFromFloat(@ceil(xr - 0.5));
+        const x0: i32 = @intFromFloat(@ceil(xl));
+        const x1: i32 = @intFromFloat(@ceil(xr));
         fill(cv, x0, y, x1 - x0, 1, col);
     }
 }
