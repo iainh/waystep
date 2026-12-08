@@ -909,6 +909,7 @@ pub const Icons = struct {
     /// The end of wApplicationDestroy, once no window holds the
     /// application.
     pub fn destroyApplication(ic: *Icons, a: *Application) void {
+        ic.server.anim.finishNow();
         if (ic.active_app == a) ic.active_app = null;
         ic.removeAppIconFor(a);
         for (ic.apps.items, 0..) |x, i| if (x == a) {
@@ -1177,24 +1178,66 @@ pub const Icons = struct {
 
     fn noop(_: ?*anyopaque) void {}
 
+    /// wHideApplication and wUnhideApplication walk the application's
+    /// windows; an animation on the way holds the rest of the walk until it
+    /// ends, as the X loop would.
+    const AppWalk = struct {
+        ic: *Icons,
+        a: *Application,
+        /// A copy of the focus list, last focused last.
+        list: []*View,
+        i: usize,
+        animate: bool,
+        hadfocus: bool = false,
+        focused: ?*View = null,
+        miniwindows: bool = false,
+
+        fn create(ic: *Icons, a: *Application) ?*AppWalk {
+            const w = gpa.create(AppWalk) catch return null;
+            const list = gpa.dupe(*View, ic.server.views.items) catch {
+                gpa.destroy(w);
+                return null;
+            };
+            w.* = .{ .ic = ic, .a = a, .list = list, .i = 0, .animate = !a.skip_next_animation };
+            return w;
+        }
+
+        fn destroy(w: *AppWalk) void {
+            gpa.free(w.list);
+            gpa.destroy(w);
+        }
+    };
+
     /// wHideApplication.
     pub fn hideApplication(ic: *Icons, a: *Application) void {
         const s = ic.server;
+        s.anim.finishNow();
         const focused = s.focused orelse return;
         a.last_focused = if (focused.iconic.app == a) focused else null;
-        var hadfocus = false;
-        var animate = !a.skip_next_animation;
-        var i = s.views.items.len;
-        while (i > 0) {
-            i -= 1;
-            const w = s.views.items[i];
+        const w = AppWalk.create(ic, a) orelse return;
+        // From the focused window down the list.
+        w.i = w.list.len;
+        hideWalk(w);
+    }
+
+    fn hideWalk(ctx: ?*anyopaque) void {
+        const wk: *AppWalk = @ptrCast(@alignCast(ctx));
+        const ic = wk.ic;
+        const a = wk.a;
+        const s = ic.server;
+        while (wk.i > 0) {
+            wk.i -= 1;
+            const w = wk.list[wk.i];
             if (w.iconic.app != a) continue;
-            if (w.focused) hadfocus = true;
+            if (w.focused) wk.hadfocus = true;
             if (a.app_icon) |ai| {
-                ic.hideWindow(w, ai, animate);
-                animate = false;
+                ic.hideWindow(w, ai, wk.animate);
+                wk.animate = false;
+                if (s.anim.running()) return s.anim.then(hideWalk, wk);
             }
         }
+        const hadfocus = wk.hadfocus;
+        wk.destroy();
         a.skip_next_animation = false;
         if (hadfocus) {
             if (s.focused) |f| if (f.hidden) s.viewHidden(f);
@@ -1209,15 +1252,23 @@ pub const Icons = struct {
     pub fn unhideApplication(ic: *Icons, a: *Application, miniwindows: bool, bring_here: bool) void {
         _ = bring_here;
         const s = ic.server;
+        s.anim.finishNow();
         if (s.views.items.len == 0) return;
-        var focused: ?*View = null;
-        var animate = !a.skip_next_animation;
-        // A copy: deiconifying reorders the focus list.
-        const list = gpa.dupe(*View, s.views.items) catch return;
-        defer gpa.free(list);
-        for (list) |w| {
+        const w = AppWalk.create(ic, a) orelse return;
+        w.miniwindows = miniwindows;
+        unhideWalk(w);
+    }
+
+    fn unhideWalk(ctx: ?*anyopaque) void {
+        const wk: *AppWalk = @ptrCast(@alignCast(ctx));
+        const ic = wk.ic;
+        const a = wk.a;
+        const s = ic.server;
+        while (wk.i < wk.list.len) {
+            const w = wk.list[wk.i];
+            wk.i += 1;
             if (w.iconic.app != a) continue;
-            if (w.focused) focused = w else if (focused == null or !focused.?.focused) focused = w;
+            if (w.focused) wk.focused = w else if (wk.focused == null or !wk.focused.?.focused) wk.focused = w;
             const st = &w.iconic;
             if (st.miniaturized) {
                 if (st.mini) |m| {
@@ -1231,33 +1282,30 @@ pub const Icons = struct {
                     c.wlr_scene_node_raise_to_top(m.node());
                 }
                 st.hidden = false;
-                if (miniwindows) ic.deiconify(w);
+                if (wk.miniwindows) ic.deiconify(w);
             } else if (st.hidden) {
                 st.hidden = false;
                 // unhideWindow: the animation from the application icon,
                 // then the window maps.
-                if (a.app_icon != null and ic.ready and !ic.prefs.no_animations and animate) {
+                if (a.app_icon != null and ic.ready and !ic.prefs.no_animations and wk.animate) {
                     anim.animateResize(s, ic.prefs.iconification_style, a.app_icon.?.icon.rect(ic.prefs.icon_size), frameRect(w), unhideDone, w);
                 } else unhideDone(w);
-                animate = false;
+                wk.animate = false;
             } else {
                 w.raise();
             }
+            if (s.anim.running()) return s.anim.then(unhideWalk, wk);
         }
+        const focused = wk.focused;
+        wk.destroy();
         a.skip_next_animation = false;
         a.hidden = false;
-        // Shown, or being shown once an animation ends.
-        const shown = struct {
-            fn f(w: *const View) bool {
-                return !w.iconic.hidden and !w.iconic.miniaturized;
-            }
-        }.f;
         if (a.last_focused) |lf| {
-            if (lf.mapped and shown(lf)) {
+            if (lf.mapped and !lf.hidden) {
                 lf.raise();
                 s.focusView(lf);
-            } else if (focused) |f| if (shown(f)) s.focusView(f);
-        } else if (focused) |f| if (shown(f)) s.focusView(f);
+            } else if (focused) |f| if (!f.hidden) s.focusView(f);
+        } else if (focused) |f| if (!f.hidden) s.focusView(f);
         a.last_focused = null;
         if (ic.prefs.auto_arrange) ic.arrange(true);
         if (a.app_icon) |ai| ic.paintAppIcon(ai);

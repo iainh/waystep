@@ -39,6 +39,9 @@ pub const Animator = struct {
     server: *Server,
     timer: ?*c.struct_wl_event_source = null,
     current: ?Player = null,
+    /// What runs once the current animation ended: the rest of the code
+    /// that started it (`then`).
+    after: ?struct { cb: Done, ctx: ?*anyopaque } = null,
     start: i64 = 0,
     capture_dir: ?[]u8 = null,
     capture_n: u32 = 0,
@@ -67,14 +70,29 @@ pub const Animator = struct {
         a.advance();
     }
 
-    /// Runs the current animation to its end at once.
+    /// Runs `cb` once the current animation and what follows it ended, or
+    /// at once when none runs.
+    pub fn then(a: *Animator, cb: Done, ctx: ?*anyopaque) void {
+        if (a.current == null) return cb(ctx);
+        std.debug.assert(a.after == null);
+        a.after = .{ .cb = cb, .ctx = ctx };
+    }
+
+    /// Runs the current animation, and anything it was to be followed by,
+    /// to the end at once.
     pub fn finishNow(a: *Animator) void {
-        const p = a.current orelse return;
-        a.current = null;
-        if (a.timer) |t| _ = c.wl_event_source_timer_update(t, 0);
-        while (p.step(p.ctx) != null) {}
-        p.finish(p.ctx);
-        a.server.interact.setAnimRects(&.{});
+        while (true) {
+            if (a.current) |p| {
+                a.current = null;
+                if (a.timer) |t| _ = c.wl_event_source_timer_update(t, 0);
+                while (p.step(p.ctx) != null) {}
+                p.finish(p.ctx);
+                a.server.interact.setAnimRects(&.{});
+            }
+            const t = a.after orelse break;
+            a.after = null;
+            t.cb(t.ctx);
+        }
     }
 
     fn end(a: *Animator) void {
@@ -82,6 +100,10 @@ pub const Animator = struct {
         a.current = null;
         p.finish(p.ctx);
         a.server.interact.setAnimRects(&.{});
+        if (a.after) |t| {
+            a.after = null;
+            t.cb(t.ctx);
+        }
     }
 
     fn advance(a: *Animator) void {

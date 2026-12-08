@@ -106,6 +106,11 @@ scenario() {
 		[ "$1" = shade ] || SETUP=$(seed slow ShadeSpeed slow)
 		printf 'motion 500 266\nsleep 100\nanim on\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\nanim off\n' >"$s"
 		;;
+	hide)
+		# Mod1+H (HideKey), then a double-click on the application icon.
+		CLIENT="$CLIENT -a xsolid"
+		printf 'motion 500 400\nsleep 100\nanim on\nkeydown Alt_L\nkey h\nkeyup Alt_L\nsleep 1500\nmotion 32 736\nsleep 100\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\nanim off\n' >"$s"
+		;;
 	*)
 		echo "unknown scenario: $1" >&2
 		exit 2
@@ -214,7 +219,7 @@ run() {
 	[ "$nr" -eq "$no" ] && [ $bad -eq 0 ]
 }
 
-[ $# -gt 0 ] || set -- zoom twist flip none disabled shade shade-slow
+[ $# -gt 0 ] || set -- zoom twist flip none disabled shade shade-slow hide
 status=0
 for n in "$@"; do
 	r=0
