@@ -344,6 +344,9 @@ pub const XView = struct {
     window_type: ?client.WindowType = null,
     instance: ?[]u8 = null,
     class: ?[]u8 = null,
+    /// main_window: the WM_HINTS window group, else WM_CLIENT_LEADER (0
+    /// for none). Windows with the same one are one application.
+    group_leader: c.xcb_window_t = 0,
 
     destroy_l: c.struct_wl_listener = .{},
     associate: c.struct_wl_listener = .{},
@@ -531,6 +534,10 @@ pub const XView = struct {
 
         self.instance = p.instance;
         self.class = p.class;
+        self.group_leader = p.client_leader;
+        if (p.hints) |h| if (h.flags & c.XCB_ICCCM_WM_HINT_WINDOW_GROUP != 0) {
+            self.group_leader = h.window_group;
+        };
         p.instance = null;
         p.class = null;
         self.transient_for = p.transient_for;

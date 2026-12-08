@@ -16,6 +16,7 @@ const Protocols = @import("protocols.zig").Protocols;
 const Interact = @import("interact.zig").Interact;
 const Workspaces = @import("workspaces.zig").Workspaces;
 const Pager = @import("pager.zig").Pager;
+const icons_mod = @import("icons.zig");
 const font = @import("render/font.zig");
 const wm_theme = @import("wm/theme.zig");
 const dock = @import("dock.zig");
@@ -264,6 +265,8 @@ pub const Server = struct {
     pager: Pager = undefined,
     /// The switch panel, balloons and dialogs.
     ui: *Ui = undefined,
+    /// Miniwindows, application icons, the Dock and Clips.
+    icons: icons_mod.Icons = undefined,
     /// Mapped views in focus order: the last one was focused last.
     views: std.ArrayList(*View) = .empty,
     focused: ?*View = null,
@@ -376,6 +379,7 @@ pub const Server = struct {
         s.pager.init(s);
         try s.protocols.init(s);
         try s.menus.init(s);
+        try s.icons.init(s);
 
         wl.connect(&backend.*.events.new_output, Server, "new_output", s, onNewOutput);
         wl.connect(&backend.*.events.new_input, Server, "new_input", s, onNewInput);
@@ -469,6 +473,7 @@ pub const Server = struct {
             if (t.dock) |n| c.wlr_scene_node_set_enabled(&n.node, !f.nodock);
             if (t.clip) |n| c.wlr_scene_node_set_enabled(&n.node, !f.noclip);
         }
+        s.icons.lookChanged();
     }
 
     pub fn level(s: *Server, l: Level) *c.struct_wlr_scene_tree {
@@ -483,6 +488,8 @@ pub const Server = struct {
     }
 
     pub fn destroy(s: *Server) void {
+        // Saved while the docked applications still run.
+        s.icons.saveState();
         if (s.xwayland) |x| {
             s.xwayland = null;
             x.destroy();
@@ -490,6 +497,7 @@ pub const Server = struct {
         c.wl_display_destroy_clients(s.display);
         s.menus.deinit();
         s.protocols.deinit();
+        s.icons.deinit();
         s.interact.deinit();
         s.pager.deinit();
         s.workspaces.deinit();
@@ -552,7 +560,10 @@ pub const Server = struct {
         c.wlr_scene_rect_set_size(s.background, box.width, box.height);
 
         // The Dock and Clip come with the first screen.
-        if (s.tiles == null) s.redrawDock();
+        if (s.tiles == null) {
+            s.redrawDock();
+            s.icons.screenReady(box.width, box.height);
+        }
     }
 
     /// The usable area of the head under the pointer: what layer-shell
@@ -665,6 +676,7 @@ pub const Server = struct {
         if (s.interact.motion(time)) return;
         if (s.menus.motion()) return;
         if (s.ui.pointerMotion()) return;
+        if (s.icons.motion()) return;
         switch (s.cursor_mode) {
             .button => {
                 // buttonMouseDown: the button looks pushed while the pointer
@@ -702,7 +714,7 @@ pub const Server = struct {
     }
 
     /// IsDoubleClick.
-    fn isDoubleClick(s: *Server, time: u32, xb: u32, window: *const anyopaque) bool {
+    pub fn isDoubleClick(s: *Server, time: u32, xb: u32, window: *const anyopaque) bool {
         const dblclick_time: u32 = @intCast(s.settings.defaults.int("DoubleClickTime"));
         if (s.last_click_time > 0 and time -% s.last_click_time <= dblclick_time and
             xb == s.last_click_button and window == s.last_click_window)
@@ -750,7 +762,7 @@ pub const Server = struct {
                 },
                 .passthrough => {},
             }
-            if (s.interact.buttonEvent(button, false)) s.processMotion(time);
+            if (s.interact.buttonEvent(button, false) or s.icons.release(button)) s.processMotion(time);
             if (s.consumed_buttons & bit != 0) {
                 s.consumed_buttons &= ~bit;
             } else {
@@ -759,7 +771,7 @@ pub const Server = struct {
             return;
         }
 
-        if (s.cursor_mode != .passthrough or s.interact.buttonEvent(button, true)) {
+        if (s.cursor_mode != .passthrough or s.icons.grabbing() or s.interact.buttonEvent(button, true)) {
             // Presses during a grab belong to the grab.
             s.consumed_buttons |= bit;
             return;
@@ -810,6 +822,9 @@ pub const Server = struct {
             s.cursor_mode = .clip;
             s.grab_button = button;
             s.saveClick(time, xb, &s.workspaces);
+        } else if (s.icons.press(time, xb, mods, button)) |icon_window| {
+            forward = false;
+            s.saveClick(time, xb, icon_window);
         } else {
             // The root window (executeButtonAction).
             if (s.menus.rootPress(xb, mods)) {
@@ -993,6 +1008,7 @@ pub const Server = struct {
             s.removeFromFocusList(v);
             s.views.append(gpa, v) catch {};
             s.focused = v;
+            s.icons.focusChanged(v);
         }
         focus.windowFocus(v, old);
         if (v.surface()) |surface| s.keyboardEnter(surface);
@@ -1034,6 +1050,7 @@ pub const Server = struct {
             const v = s.views.items[i];
             if (v.isVisible()) return s.focusView(v);
         }
+        s.icons.focusChanged(null);
         c.wlr_seat_keyboard_clear_focus(s.seat);
     }
 
@@ -1046,6 +1063,7 @@ pub const Server = struct {
         s.protocols.viewMapped(v);
         if (!v.isVisible()) return;
         v.raise();
+        s.icons.viewMapped(v);
         if (!v.flags.no_focusable) s.focusView(v);
         s.menus.viewMapped(v);
         s.processMotion(nowMs());
@@ -1069,6 +1087,7 @@ pub const Server = struct {
         s.protocols.viewGone(v);
         s.menus.viewUnmapped(v);
         s.forgetView(v);
+        s.icons.viewUnmanaged(v);
         s.removeFromFocusList(v);
         if (s.focused == v) {
             v.focused = false;
@@ -1210,6 +1229,8 @@ pub const Server = struct {
             return s.workspaces.command(&it, &s.reply_buf);
         } else if (std.mem.eql(u8, cmd, "wm")) {
             return s.interact.runCommand(&it);
+        } else if (std.mem.eql(u8, cmd, "icons")) {
+            return icons_mod.runCommand(&s.icons, &it);
         } else if (s.ui.runCommand(cmd, &it, line)) |r| {
             return r;
         } else if (std.mem.eql(u8, cmd, "quit")) {

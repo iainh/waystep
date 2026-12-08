@@ -22,6 +22,7 @@ pub const Shell = union(enum) {
     xwayland: *XView,
 };
 const session = @import("session.zig");
+const icons_mod = @import("icons.zig");
 
 const Max = maximize_mod.Max;
 pub const MAX_HORIZONTAL = Max.horizontal;
@@ -65,7 +66,7 @@ pub const View = struct {
     /// The client_flags its hints set (X windows only so far).
     flags: client.ClientFlags = .{},
     shaded: bool = false,
-    /// Placeholder for miniaturize until icons exist: the window is hidden.
+    /// Not shown: miniaturized or hidden with its application (icons.zig).
     hidden: bool = false,
     /// flags.maximized, old_geometry and the rest of the maximize state.
     max: maximize_mod.State = .{},
@@ -82,6 +83,8 @@ pub const View = struct {
     workspace: u32 = 0,
     /// Unmapped because its workspace is not the current one.
     ws_hidden: bool = false,
+    /// Miniwindow and application state (icons.zig).
+    iconic: icons_mod.WindowState = .{},
     /// The serial of the last size asked for; commits before the client
     /// acknowledges it still have the old size.
     pending_serial: ?u32 = null,
@@ -310,6 +313,7 @@ pub const View = struct {
         v.frame.setTitle(v.shell.xdg.title);
         v.server.protocols.syncView(v);
         v.server.menus.viewTitleChanged(v);
+        v.server.icons.titleChanged(v);
     }
 
     fn onRequestMove(v: *View, _: ?*anyopaque) void {
@@ -492,12 +496,9 @@ pub const View = struct {
         }
     }
 
-    /// wIconifyWindow, until miniwindows exist: hides the window.
+    /// wIconifyWindow.
     pub fn iconify(v: *View) void {
-        if (v.hidden) return;
-        v.hidden = true;
-        c.wlr_scene_node_set_enabled(&v.tree.node, false);
-        v.server.viewHidden(v);
+        v.server.icons.iconify(v);
     }
 
     /// wShadeWindow.

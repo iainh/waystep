@@ -9,6 +9,7 @@ const std = @import("std");
 const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
 const dialog = @import("ui/dialog.zig");
+const docks = @import("docks.zig");
 
 const log = std.log.scoped(.hooks);
 
@@ -47,19 +48,20 @@ pub fn rootMenuPerformShortcut(s: *Server, keycode: u32, mods: u32) bool {
 // ---- application icons and the Dock ----
 
 /// wHideAll.
-pub fn hideAll(_: *Server) void {
-    missing("wHideAll");
+pub fn hideAll(s: *Server) void {
+    s.icons.hideAll();
 }
 
 /// wHideApplication for the window's application, unless it has no
 /// application icon.
-pub fn hideApplication(_: *View) void {
-    missing("wHideApplication");
+pub fn hideApplication(v: *View) void {
+    const a = v.iconic.app orelse return;
+    if (a.app_icon != null) v.server.icons.hideApplication(a);
 }
 
 /// wHideOtherApplications.
-pub fn hideOtherApplications(_: *View) void {
-    missing("wHideOtherApplications");
+pub fn hideOtherApplications(v: *View) void {
+    v.server.icons.hideOthers(v);
 }
 
 /// wDeiconifyWindow.
@@ -68,18 +70,18 @@ pub fn deiconifyWindow(_: *View) void {
 }
 
 /// RelaunchWindow.
-pub fn relaunchWindow(_: *View) void {
-    missing("RelaunchWindow");
+pub fn relaunchWindow(v: *View) void {
+    v.server.icons.relaunchWindow(v);
 }
 
 /// wDockRaiseLower(scr->dock).
-pub fn dockRaiseLower(_: *Server) void {
-    missing("wDockRaiseLower (Dock)");
+pub fn dockRaiseLower(s: *Server) void {
+    if (s.icons.dock) |d| docks.raiseLower(&s.icons, d);
 }
 
 /// wDockRaiseLower on the current workspace's Clip.
-pub fn clipRaiseLower(_: *Server) void {
-    missing("wDockRaiseLower (Clip)");
+pub fn clipRaiseLower(s: *Server) void {
+    if (s.icons.currentClip()) |d| docks.raiseLower(&s.icons, d);
 }
 
 // ---- workspaces ----
