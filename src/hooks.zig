@@ -246,6 +246,18 @@ pub fn restartCommand(s: *Server, manager: ?[]const u8) void {
     @import("session.zig").restart(s, manager);
 }
 
+/// The root menu's SAVE_SESSION entry: saves the running applications
+/// and the current workspace to WMState.
+pub fn saveSession(s: *Server) void {
+    @import("session.zig").saveSessionCommand(s);
+}
+
+/// The root menu's CLEAR_SESSION entry: removes the saved session from
+/// WMState.
+pub fn clearSession(s: *Server) void {
+    @import("session.zig").clearSessionCommand(s);
+}
+
 /// wShowInfoPanel (INFO_PANEL).
 pub fn showInfoPanel(s: *Server) void {
     s.ui.showInfoPanel();

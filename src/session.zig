@@ -488,6 +488,27 @@ fn saveSession(s: *Server, st: *PropList) !void {
     try putString(st, "Workspace", hooks.workspaceName(s, hooks.currentWorkspace(s)));
 }
 
+/// The root menu's SAVE_SESSION (saveSessionCommand): the session goes
+/// into WMState now, as it would at exit with SaveSessionOnExit.
+pub fn saveSessionCommand(s: *Server) void {
+    if (!s.ui.prefs.save_session_on_exit) {
+        if (session_state == null) session_state = PropList.createDictionary(gpa) catch return;
+        saveSession(s, session_state.?) catch |e| log.err("cannot save the session: {t}", .{e});
+    }
+    saveState(s);
+}
+
+/// The root menu's CLEAR_SESSION (clearSessionCommand and
+/// wSessionClearState): forgets the saved applications and workspace.
+/// With SaveSessionOnExit, saving the state puts the current ones back.
+pub fn clearSessionCommand(s: *Server) void {
+    if (session_state) |st| {
+        st.removeStr("Applications");
+        st.removeStr("Workspace");
+    }
+    saveState(s);
+}
+
 /// wScreenSaveState: writes WMState, keeping the keys of the parts that
 /// are switched off, and the saved session unless SaveSessionOnExit.
 pub fn saveState(s: *Server) void {
