@@ -107,9 +107,10 @@ options.
   Maker's X server lines.
 - Images: XPM, PNG, JPEG and PNM load; TIFF, GIF and WebP do not yet.
   The installed defaults name the XPM icons.
-- Not implemented yet: sloppy focus and the other focus modes beyond
-  click-to-focus, AutoFocus and RaiseDelay; mouse wheel and hot corner
-  actions; window shortcuts; the iconify, shade and slide animations;
+- Builtin cursors show the xcursor theme's cursor of the same X cursor
+  font name (left_ptr, fleur and so on); a theme without one shows its
+  default cursor.
+- Not implemented yet: the iconify, shade and slide animations;
   balloons; the window inspector; multi-head options; dockapps (withdrawn
   X windows in the Dock and Clip); and some workspace and Clip options.
 - waystep adds what a Wayland session needs from its compositor: panels
