@@ -26,6 +26,7 @@ const iconyard = @import("wm/iconyard.zig");
 const config = @import("config/defaults.zig");
 const window_attributes = config.window_attributes;
 const session = @import("session.zig");
+const iconmenus = @import("iconmenus.zig");
 const proplist = @import("config/proplist.zig");
 const PropList = proplist.PropList;
 const dock_tiles = @import("dock.zig");
@@ -245,6 +246,8 @@ pub const Icons = struct {
     hover_dock: ?*Dock = null,
 
     open_menu_hook: ?OpenMenuHook = null,
+    /// The Dock, Clip, drawer and application icon menus.
+    menu_state: iconmenus.State = .{},
     open_menu_ctx: ?*anyopaque = null,
 
     pub fn init(ic: *Icons, s: *Server) !void {
@@ -1651,9 +1654,21 @@ pub const Icons = struct {
         }
     }
 
+    /// openDockMenu, openApplicationMenu and OpenMiniwindowMenu for a
+    /// Button3 press; open_menu_hook, when set, takes them instead.
     fn openMenu(ic: *Icons, target: MenuTarget) void {
         const p = ic.cursor();
-        if (ic.open_menu_hook) |h| h(ic.open_menu_ctx, .{ .target = target, .x = p[0], .y = p[1] }) else log("the icon menus are not available yet", .{});
+        if (ic.open_menu_hook) |h| return h(ic.open_menu_ctx, .{ .target = target, .x = p[0], .y = p[1] });
+        switch (target) {
+            .dock_icon => |ai| iconmenus.openDockMenu(ic, ai, p[0], p[1], 3),
+            .appicon => |ai| if (ai.app) |a| iconmenus.openApplicationMenu(ic, a, p[0], p[1], 3),
+            .miniwindow => |v| ic.server.menus.openMiniwindowMenu(v, p[0], p[1]),
+        }
+    }
+
+    /// Destroys the icon menus while the menus area still runs.
+    pub fn closeMenus(ic: *Icons) void {
+        iconmenus.deinit(ic);
     }
 
     /// miniwindowMouseDown.

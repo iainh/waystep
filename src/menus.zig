@@ -614,8 +614,8 @@ pub const Menus = struct {
             .shutdown_quick => hooks.shutdownCommand(s, true),
             .restart => hooks.restartCommand(s, arg),
             .refresh => {},
-            .arrange_icons => log.info("not implemented: wArrangeIcons", .{}),
-            .show_all => log.info("not implemented: wShowAllWindows", .{}),
+            .arrange_icons => hooks.arrangeIcons(s),
+            .show_all => hooks.showAllWindows(s),
             .hide_others => if (s.focused) |v| hooks.hideOtherApplications(v),
             .save_session, .clear_session => log.info("not implemented: sessions", .{}),
             .info_panel => hooks.showInfoPanel(s),
@@ -1087,6 +1087,16 @@ pub const Menus = struct {
         if (nx < v.frame_x) nx = v.frame_x;
         m.prepareMenuPosition(wm, &nx, &ny);
         wm.mapAt(nx, ny, keyboard);
+    }
+
+    /// OpenMiniwindowMenu, with the press that opened it (icon.c
+    /// miniwindowMouseDown's Button3).
+    pub fn openMiniwindowMenu(m: *Menus, v: *View, x: i32, y: i32) void {
+        defer m.sync();
+        const wm = m.windowMenuCore(v) orelse return;
+        wm.mapAt(x - @divTrunc(wm.width, 2), y, false);
+        const p = m.pointer();
+        menu.track(&m.ctx, wm, .{ .button = 3, .x = p.x, .y = p.y, .synthetic = true });
     }
 
     /// window.c titlebarMouseDown's Button3: opens the window menu below

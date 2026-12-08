@@ -496,6 +496,7 @@ pub const Server = struct {
             x.destroy();
         }
         c.wl_display_destroy_clients(s.display);
+        s.icons.closeMenus();
         s.menus.deinit();
         s.protocols.deinit();
         s.icons.deinit();

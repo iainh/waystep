@@ -190,6 +190,35 @@ fn indexOfHole(d: *const Dock, moving: *const AppIcon, redocking: bool) i32 {
     return hole;
 }
 
+/// drawerConsolidateIcons: closes the holes removed icons left.
+pub fn consolidate(ic: *Icons, d: *Dock) void {
+    var max_remaining: i32 = 0;
+    var sum: i32 = 0;
+    for (d.icon_array) |slot| if (slot) |ai| {
+        const x: i32 = @intCast(@abs(ai.xindex));
+        sum += x;
+        if (x > max_remaining) max_remaining = x;
+    };
+    var list: std.ArrayList(*AppIcon) = .empty;
+    defer list.deinit(gpa);
+    while (sum != @divTrunc(max_remaining * (max_remaining + 1), 2)) {
+        var max_deleted = max_remaining - 1;
+        while (max_deleted > 0) : (max_deleted -= 1) {
+            var found = false;
+            for (d.icon_array) |slot| if (slot) |ai| if (@abs(ai.xindex) == max_deleted) {
+                found = true;
+            };
+            if (!found) break;
+        }
+        if (max_deleted <= 0) return;
+        list.clearRetainingCapacity();
+        for (d.icon_array) |slot| if (slot) |ai| if (@abs(ai.xindex) > max_deleted) list.append(gpa, ai) catch return;
+        slide(ic, list.items, !d.on_right_side);
+        max_remaining -= 1;
+        sum -= @intCast(list.items.len);
+    }
+}
+
 /// wDrawerFillTheGap: the icons past the one leaving slide over.
 pub fn fillTheGap(ic: *Icons, d: *Dock, ai: *AppIcon, redocking: bool) void {
     const hole = indexOfHole(d, ai, redocking);

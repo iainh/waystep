@@ -64,6 +64,16 @@ pub fn hideOtherApplications(v: *View) void {
     v.server.icons.hideOthers(v);
 }
 
+/// wArrangeIcons(scr, True).
+pub fn arrangeIcons(s: *Server) void {
+    s.icons.arrange(true);
+}
+
+/// wShowAllWindows.
+pub fn showAllWindows(s: *Server) void {
+    s.icons.showAll();
+}
+
 /// wDeiconifyWindow.
 pub fn deiconifyWindow(v: *View) void {
     v.server.icons.deiconify(v);
