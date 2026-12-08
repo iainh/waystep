@@ -458,6 +458,12 @@ pub const Server = struct {
         // A redraw shows the current workspace (wClipIconPaint); the first
         // draw shows workspace 1 even when WMState renamed it.
         if (redraw) s.workspaces.paintClip();
+        // --no-dock, --no-clip and the Disable options.
+        if (s.tiles) |t| {
+            const f = s.settings.defaults.flags;
+            if (t.dock) |n| c.wlr_scene_node_set_enabled(&n.node, !f.nodock);
+            if (t.clip) |n| c.wlr_scene_node_set_enabled(&n.node, !f.noclip);
+        }
     }
 
     pub fn level(s: *Server, l: Level) *c.struct_wlr_scene_tree {

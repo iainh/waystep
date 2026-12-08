@@ -80,7 +80,10 @@ int ws_spawn(const char *cmd)
 int ws_system(const char *cmd)
 {
 	int status = -1;
-	signal(SIGCHLD, SIG_DFL);
+	/* The reaper must not take this child before waitpid does. */
+	struct sigaction dfl = { .sa_handler = SIG_DFL }, old;
+	sigemptyset(&dfl.sa_mask);
+	sigaction(SIGCHLD, &dfl, &old);
 	pid_t pid = fork();
 	if (pid == 0) {
 		execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
@@ -90,7 +93,7 @@ int ws_system(const char *cmd)
 		while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
 			;
 	}
-	signal(SIGCHLD, SIG_IGN);
+	sigaction(SIGCHLD, &old, NULL);
 	return pid < 0 ? -1 : status;
 }
 

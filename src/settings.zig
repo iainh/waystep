@@ -30,6 +30,7 @@ const wm_theme = @import("wm/theme.zig");
 const dock = @import("dock.zig");
 const moveres = @import("wm/moveres.zig");
 const Server = @import("server.zig").Server;
+const session = @import("session.zig");
 
 const gpa = std.heap.c_allocator;
 const log = std.log.scoped(.settings);
@@ -101,6 +102,7 @@ pub const Settings = struct {
             .pixmapdir = build_options.pixmapdir,
             .image_found = imageFound,
             .ctx = s,
+            .flags = session.commandLineFlags(),
         }, s.window_maker.global_path, s.window_maker.user_path);
         errdefer s.defaults.deinit();
         s.attributes = try config.readDomain(gpa, io, s.window_attr.global_path, s.window_attr.user_path, true, config.logWarning);

@@ -102,6 +102,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "c", .module = c_mod }},
     });
     for (system_libs) |lib| test_mod.linkSystemLibrary(lib, .{});
+    test_mod.addOptions("build_options", build_options);
     test_mod.addCSourceFile(.{ .file = b.path("src/render/raster/codec.c") });
     const tests = b.addTest(.{ .root_module = test_mod });
     const run_tests = b.addRunArtifact(tests);

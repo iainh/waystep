@@ -21,4 +21,5 @@ test {
     _ = @import("ui/wings.zig");
     _ = @import("ui/complete.zig");
     _ = @import("session.zig");
+    _ = @import("wmaker_inst.zig");
 }

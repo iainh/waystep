@@ -62,6 +62,11 @@ pub const SavedState = struct {
     }
 };
 
+/// The Dock and Clip flags the defaults start from.
+pub fn commandLineFlags() config.Flags {
+    return .{ .nodock = flags.no_dock, .noclip = flags.no_clip, .nodrawer = flags.no_drawer };
+}
+
 /// The WMState dictionary, for the Dock, Clip, workspaces and drawers to
 /// restore and save their keys.
 pub fn state() ?*PropList {
