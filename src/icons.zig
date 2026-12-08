@@ -840,16 +840,14 @@ pub const Icons = struct {
             if (found != null) break;
         };
         if (found) |ai| {
-            a.app_icon = ai;
-            ai.app = a;
-            ai.running = true;
-            ai.owner = a.leader;
-            // A dockapp's tile is the bare tile under its icon window.
-            if (a.dockapp) |d| if (d.icon_window != 0) {
-                setImage(&ai.icon, null);
-                d.setIcon(ai);
-            };
-            ic.paintAppIcon(ai);
+            // After the launch slide, if one runs.
+            if (ic.server.anim.running()) {
+                if (gpa.create(DockedFound)) |df| {
+                    df.* = .{ .ic = ic, .a = a, .ai = ai };
+                    return ic.server.anim.then(dockedFoundLater, df);
+                } else |_| {}
+            }
+            ic.dockedFound(a, ai);
             return;
         }
         // wAppIconCreate, then paint_app_icon.
@@ -861,6 +859,34 @@ pub const Icons = struct {
             a.dockapp.?.setIcon(ai);
         } else setImage(&ai.icon, ic.iconImage(a.instance, a.class));
         ic.paintAppIconFor(a);
+    }
+
+    const DockedFound = struct { ic: *Icons, a: *Application, ai: *AppIcon };
+
+    fn dockedFoundLater(ctx: ?*anyopaque) void {
+        const df: *DockedFound = @ptrCast(@alignCast(ctx));
+        const ic = df.ic;
+        const a = df.a;
+        const ai = df.ai;
+        gpa.destroy(df);
+        ic.dockedFound(a, ai);
+    }
+
+    /// The application's icon is the docked one: create_appicon_from_dock's
+    /// end.
+    fn dockedFound(ic: *Icons, a: *Application, ai: *AppIcon) void {
+        {
+            a.app_icon = ai;
+            ai.app = a;
+            ai.running = true;
+            ai.owner = a.leader;
+            // A dockapp's tile is the bare tile under its icon window.
+            if (a.dockapp) |d| if (d.icon_window != 0) {
+                setImage(&ai.icon, null);
+                d.setIcon(ai);
+            };
+            ic.paintAppIcon(ai);
+        }
     }
 
     /// paint_app_icon.
@@ -914,12 +940,57 @@ pub const Icons = struct {
                 if (ai.wm_class) |wc| if (a.class == null or !std.mem.eql(u8, wc, a.class.?)) continue;
                 if (first) if (command) |cm| if (ai.command == null or !std.mem.eql(u8, ai.command.?, cm)) continue;
                 if (!ai.relaunching and !ai.forced_dock) ai.app = a;
-                // The launch slide animation is not drawn.
+                if (ic.ready and !ic.prefs.no_animations and !ai.launching and !d.collapsed) {
+                    // A temporary icon slides from the icon yard to the
+                    // docked one, which shows as launching meanwhile.
+                    ai.launching = true;
+                    ic.paintAppIcon(ai);
+                    if (ic.newAppIcon(a.instance, a.class)) |tmp| {
+                        ic.addToList(tmp);
+                        setImage(&tmp.icon, ic.iconImage(a.instance, a.class));
+                        const p = ic.placeIcon();
+                        ic.moveAppIcon(tmp, p.x, p.y);
+                        if (d.lowered) ic.lowerIcon(tmp) else ic.raiseIcon(tmp);
+                        tmp.launching = true;
+                        ic.setIconMapped(tmp, true);
+                        ic.paintAppIcon(tmp);
+                        const ctx = gpa.create(LaunchSlide) catch {
+                            ic.destroyAppIcon(tmp);
+                            ic.finishLaunch(ai);
+                            return;
+                        };
+                        ctx.* = .{ .ic = ic, .tmp = tmp, .ai = ai };
+                        anim.slideNodesMoved(ic.server, &.{tmp.icon.node()}, p.x, p.y, ai.x_pos, ai.y_pos, launchSlideDone, ctx, launchSlideMoved);
+                        return;
+                    } else |_| {}
+                }
                 ic.finishLaunch(ai);
                 return;
             }
             if (!first) return;
         }
+    }
+
+    const LaunchSlide = struct { ic: *Icons, tmp: *AppIcon, ai: *AppIcon };
+
+    /// The launching stipple, drawn on the temporary icon's window, is gone
+    /// once it moved.
+    fn launchSlideMoved(ctx: ?*anyopaque) void {
+        const ls: *LaunchSlide = @ptrCast(@alignCast(ctx));
+        ls.tmp.launching = false;
+        ls.ic.paintAppIcon(ls.tmp);
+    }
+
+    /// After the launch slide: the temporary icon goes, then
+    /// wDockFinishLaunch.
+    fn launchSlideDone(ctx: ?*anyopaque) void {
+        const ls: *LaunchSlide = @ptrCast(@alignCast(ctx));
+        const ic = ls.ic;
+        const ai = ls.ai;
+        ic.setIconMapped(ls.tmp, false);
+        ic.destroyAppIcon(ls.tmp);
+        gpa.destroy(ls);
+        ic.finishLaunch(ai);
     }
 
     /// wDockFinishLaunch.

@@ -117,6 +117,15 @@ scenario() {
 		SETUP=$(seed arrange AutoArrangeIcons YES IconificationStyle None)
 		printf 'client -g 200x150 -t Second -c 80c0ff\nmotion 900 600\nkeydown Alt_L\nkey m\nkeyup Alt_L\nsleep 500\nkeydown Alt_L\nkey m\nkeyup Alt_L\nsleep 500\nmotion 32 736\nsleep 100\nanim on\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\nanim off\n' >"$s"
 		;;
+	launch)
+		# A docked application, not running, started from elsewhere: a
+		# temporary icon slides from the icon yard to its Dock icon.
+		SETUP=$(seed launch)
+		cat "$DOCKSTATE" >"$TMP/dockstate-launch"
+		printf "#!/bin/sh\nset -eu\n'%s'\ncp '%s' \"\$HOME/GNUstep/Defaults/WMState\"\n" "$(seed launch0)" "$DOCKSTATE" >"$SETUP"
+		CLIENT="-g 200x150 -t Other -c 80c0ff"
+		printf 'motion 500 700\nsleep 100\nanim on\nclient -g 300x200 -t Untitled -c ffffff -a xsolid\nsleep 1500\nanim off\n' >"$s"
+		;;
 	*)
 		echo "unknown scenario: $1" >&2
 		exit 2
@@ -225,7 +234,7 @@ run() {
 	[ "$nr" -eq "$no" ] && [ $bad -eq 0 ]
 }
 
-[ $# -gt 0 ] || set -- zoom twist flip none disabled shade shade-slow hide arrange
+[ $# -gt 0 ] || set -- zoom twist flip none disabled shade shade-slow hide arrange launch
 status=0
 for n in "$@"; do
 	r=0

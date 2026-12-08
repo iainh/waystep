@@ -35,13 +35,15 @@ pub const Player = struct {
     timed: bool = false,
 };
 
+const After = struct { cb: Done, ctx: ?*anyopaque };
+
 pub const Animator = struct {
     server: *Server,
     timer: ?*c.struct_wl_event_source = null,
     current: ?Player = null,
     /// What runs once the current animation ended: the rest of the code
     /// that started it (`then`).
-    after: ?struct { cb: Done, ctx: ?*anyopaque } = null,
+    after: std.ArrayList(After) = .empty,
     start: i64 = 0,
     capture_dir: ?[]u8 = null,
     capture_n: u32 = 0,
@@ -58,6 +60,7 @@ pub const Animator = struct {
         a.finishNow();
         if (a.timer) |t| _ = c.wl_event_source_remove(t);
         if (a.capture_dir) |d| gpa.free(d);
+        a.after.deinit(gpa);
     }
 
     pub fn running(a: *const Animator) bool {
@@ -76,13 +79,30 @@ pub const Animator = struct {
     /// at once when none runs.
     pub fn then(a: *Animator, cb: Done, ctx: ?*anyopaque) void {
         if (a.current == null) return cb(ctx);
-        std.debug.assert(a.after == null);
-        a.after = .{ .cb = cb, .ctx = ctx };
+        a.after.append(gpa, .{ .cb = cb, .ctx = ctx }) catch cb(ctx);
+    }
+
+    /// Runs what waited for the animation that just ended, in order, until
+    /// one of them starts another animation: the rest then waits for that
+    /// one, after what it is to be followed by.
+    fn runAfter(a: *Animator) void {
+        if (a.after.items.len == 0) return;
+        const pending = a.after.toOwnedSlice(gpa) catch return;
+        defer gpa.free(pending);
+        for (pending, 0..) |t, i| {
+            if (a.current != null) {
+                a.after.appendSlice(gpa, pending[i..]) catch {};
+                return;
+            }
+            t.cb(t.ctx);
+        }
     }
 
     /// Runs the current animation, and anything it was to be followed by,
     /// to the end at once.
     pub fn finishNow(a: *Animator) void {
+        // Called from an animation's own end: what follows runs after it.
+        if (a.current == null) return;
         while (true) {
             if (a.current) |p| {
                 a.current = null;
@@ -91,9 +111,9 @@ pub const Animator = struct {
                 p.finish(p.ctx);
                 a.server.interact.setAnimRects(&.{});
             }
-            const t = a.after orelse break;
-            a.after = null;
-            t.cb(t.ctx);
+            if (a.after.items.len == 0) break;
+            a.runAfter();
+            if (a.current == null and a.after.items.len == 0) break;
         }
     }
 
@@ -102,10 +122,7 @@ pub const Animator = struct {
         a.current = null;
         p.finish(p.ctx);
         a.server.interact.setAnimRects(&.{});
-        if (a.after) |t| {
-            a.after = null;
-            t.cb(t.ctx);
-        }
+        a.runAfter();
     }
 
     fn advance(a: *Animator) void {
@@ -234,6 +251,11 @@ const Slide = struct {
     to_y: i32,
     done: ?Done,
     ctx: ?*anyopaque,
+    /// Runs before the second step: X repaints a moved window from its
+    /// background, losing what was drawn on it directly.
+    moved: ?Done = null,
+    moved_ctx: ?*anyopaque = null,
+    steps: u32 = 0,
 
     const max_nodes = 64;
     /// ICON_SIZE.
@@ -246,6 +268,8 @@ const Slide = struct {
     fn step(p: *anyopaque) ?u32 {
         const sl: *Slide = @ptrCast(@alignCast(p));
         const pos = sl.slide.next() orelse return null;
+        sl.steps += 1;
+        if (sl.steps == 2) if (sl.moved) |m| m(sl.moved_ctx);
         sl.place(pos[0], pos[1]);
         return sl.slide.delay_ms * 1000;
     }
@@ -262,6 +286,11 @@ const Slide = struct {
 
 /// slide_windows with the IconSlideSpeed preference.
 pub fn slideNodes(s: *Server, nodes: []const *c.struct_wlr_scene_node, from_x: i32, from_y: i32, to_x: i32, to_y: i32, done: ?Done, ctx: ?*anyopaque) void {
+    slideNodesMoved(s, nodes, from_x, from_y, to_x, to_y, done, ctx, null);
+}
+
+/// slideNodes, with `moved` run once the first step moved them.
+pub fn slideNodesMoved(s: *Server, nodes: []const *c.struct_wlr_scene_node, from_x: i32, from_y: i32, to_x: i32, to_y: i32, done: ?Done, ctx: ?*anyopaque, moved: ?Done) void {
     s.anim.finishNow();
     const sl = gpa.create(Slide) catch {
         for (nodes, 0..) |nd, i| c.wlr_scene_node_set_position(nd, to_x + @as(i32, @intCast(i)) * Slide.icon_size, to_y);
@@ -277,6 +306,8 @@ pub fn slideNodes(s: *Server, nodes: []const *c.struct_wlr_scene_node, from_x: i
         .to_y = to_y,
         .done = done,
         .ctx = ctx,
+        .moved = moved,
+        .moved_ctx = ctx,
     };
     @memcpy(sl.nodes[0..sl.n], nodes[0..sl.n]);
     s.anim.run(.{ .ctx = sl, .step = Slide.step, .finish = Slide.finish, .timed = true });

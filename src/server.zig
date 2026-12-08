@@ -1072,7 +1072,17 @@ pub const Server = struct {
         s.protocols.viewMapped(v);
         if (!v.isVisible()) return;
         v.raise();
+        // A launch slide runs before the window maps (wManageWindow).
+        c.wlr_scene_node_set_enabled(&v.tree.node, false);
         s.icons.viewMapped(v);
+        if (s.anim.running()) return s.anim.then(viewMappedRest, v);
+        viewMappedRest(v);
+    }
+
+    fn viewMappedRest(ctx: ?*anyopaque) void {
+        const v: *View = @ptrCast(@alignCast(ctx));
+        const s = v.server;
+        c.wlr_scene_node_set_enabled(&v.tree.node, v.isVisible());
         if (!v.flags.no_focusable) s.focusView(v);
         s.menus.viewMapped(v);
         s.processMotion(nowMs());
