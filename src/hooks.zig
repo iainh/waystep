@@ -10,6 +10,7 @@ const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
 const dialog = @import("ui/dialog.zig");
 const docks = @import("docks.zig");
+const shortcuts = @import("shortcuts.zig");
 
 const log = std.log.scoped(.hooks);
 
@@ -175,24 +176,22 @@ pub fn startWorkspaceMap(s: *Server) void {
 
 // ---- window operations ----
 
-
-
-
 /// The WindowShortcutNKey actions (index 0 to 9) on scr->shortcutWindows.
-pub fn windowShortcut(_: *Server, _: usize) void {
-    missing("window shortcuts");
+pub fn windowShortcut(s: *Server, index: usize) void {
+    shortcuts.run(s, index);
 }
 
 /// makeShortcutCommand: binds window shortcut `index` (0 to 9) to the
 /// window, or to the selected windows when it is selected.
-pub fn setWindowShortcut(_: *View, _: usize) void {
-    missing("setting window shortcuts");
+pub fn setWindowShortcut(v: *View, index: usize) void {
+    shortcuts.bind(v.server, v, index);
 }
 
 /// Whether window shortcut `index` (0 to 9) holds windows, and whether
 /// one of them is `v` (updateMakeShortcutMenu's indicators).
-pub fn windowShortcutState(_: *View, _: usize) struct { set: bool, has_window: bool } {
-    return .{ .set = false, .has_window = false };
+pub fn windowShortcutState(v: *View, index: usize) struct { set: bool, has_window: bool } {
+    const list = v.server.shortcuts.lists[index].items;
+    return .{ .set = list.len > 0, .has_window = std.mem.indexOfScalar(*View, list, v) != null };
 }
 
 /// moveBetweenHeads: 0 moves from the 12 o'clock head to the 6 o'clock

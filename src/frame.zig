@@ -93,6 +93,10 @@ pub const Frame = struct {
     title_rect: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     /// wSelectWindow: the border is drawn in FrameSelectedBorderColor.
     selected: bool = false,
+    /// The border shows the selection: wSelectWindow sets the border
+    /// colour, and wFrameWindowChangeState sets it back to the focused or
+    /// normal colour even on a selected window.
+    border_selected: bool = false,
     /// wWindowUpdateButtonImages: kill_close windows show the kill image.
     kill_image: bool = false,
 
@@ -156,6 +160,7 @@ pub const Frame = struct {
     pub fn setSelected(f: *Frame, selected: bool) void {
         if (f.selected == selected) return;
         f.selected = selected;
+        f.border_selected = selected;
         f.paintBorder();
     }
 
@@ -216,6 +221,7 @@ pub const Frame = struct {
     pub fn setState(f: *Frame, state: State) void {
         if (f.state == state) return;
         f.state = state;
+        f.border_selected = false;
         f.paintBorder();
         f.paintTitlebar();
         f.paintButton(.left_button);
@@ -251,7 +257,7 @@ pub const Frame = struct {
 
     fn paintBorder(f: *Frame) void {
         const t = f.style.theme;
-        const col = if (f.selected) t.frame_selected_border_color else if (f.state == .focused) t.frame_focused_border_color else t.frame_border_color;
+        const col = if (f.border_selected) t.frame_selected_border_color else if (f.state == .focused) t.frame_focused_border_color else t.frame_border_color;
         const rgba = [4]f32{
             @as(f32, @floatFromInt(col.red >> 8)) / 255.0,
             @as(f32, @floatFromInt(col.green >> 8)) / 255.0,

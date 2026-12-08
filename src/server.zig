@@ -15,6 +15,7 @@ const xwayland_mod = @import("xwayland.zig");
 const focus = @import("focus.zig");
 const pointer_mod = @import("pointer.zig");
 const cursors = @import("cursors.zig");
+const shortcuts_mod = @import("shortcuts.zig");
 const Protocols = @import("protocols.zig").Protocols;
 const Interact = @import("interact.zig").Interact;
 const Workspaces = @import("workspaces.zig").Workspaces;
@@ -293,6 +294,8 @@ pub const Server = struct {
     pointer: pointer_mod.State = .{},
     /// The cursor Window Maker shows.
     cursors: cursors.State = .{},
+    /// scr->shortcutWindows.
+    shortcuts: shortcuts_mod.State = .{},
 
     // IsDoubleClick state (WScreen).
     last_click_time: u32 = 0,
@@ -520,6 +523,7 @@ pub const Server = struct {
         s.ipc.deinit();
         s.ui.destroy();
         s.pointer.deinit();
+        s.shortcuts.deinit();
         if (s.capture_timer) |t| _ = c.wl_event_source_remove(t);
         inline for (.{ "new_output", "new_input", "new_xdg_toplevel", "new_xdg_popup", "new_decoration", "cursor_motion", "cursor_motion_absolute", "cursor_button", "cursor_axis", "cursor_frame", "request_cursor", "request_set_selection", "request_set_primary_selection" }) |f|
             wl.disconnect(&@field(s, f));
@@ -1203,6 +1207,7 @@ pub const Server = struct {
         s.ui.viewGone(v);
         s.interact.viewGone(v);
         s.pointer.viewGone(v);
+        s.shortcuts.viewGone(v);
         // The view's frame parts may be the last clicked window.
         if (s.last_click_window) |w| {
             const addr = @intFromPtr(w);

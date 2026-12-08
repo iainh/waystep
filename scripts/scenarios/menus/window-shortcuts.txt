@@ -1,0 +1,33 @@
+# Window shortcuts: Mod4+1 binds shortcut 1 to the focused window and
+# Mod4+2 shortcut 2 to another; Mod4+1 then brings the first back. Its
+# window menu's Options submenu marks shortcut 1 with a diamond (this
+# window) and shortcut 2 with a check (another window).
+defaults WindowShortcut1Key "Mod4+1"
+defaults WindowShortcut2Key "Mod4+2"
+client -g 200x150 -t Second -c ffcc00
+keydown Super_L
+key 1
+keyup Super_L
+sleep 100
+motion 450 267
+down 1
+up 1
+sleep 100
+keydown Super_L
+key 2
+keyup Super_L
+sleep 100
+keydown Super_L
+key 1
+keyup Super_L
+sleep 200
+keydown Control_L
+key Escape
+keyup Control_L
+sleep 200
+key Up
+key Up
+key Up
+key Up
+key Right
+sleep 400

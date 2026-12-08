@@ -1,0 +1,31 @@
+# A window shortcut bound with the selected windows brings them all to
+# the current workspace, selected.
+defaults WindowShortcut1Key "Mod4+1"
+client -g 200x150 -t Second -c ffcc00
+keydown Shift_L
+motion 350 125
+down 1
+up 1
+motion 200 38
+down 1
+up 1
+keyup Shift_L
+sleep 100
+keydown Super_L
+key 1
+keyup Super_L
+sleep 100
+motion 600 440
+down 1
+up 1
+sleep 100
+motion 60 3
+keydown Control_L
+down 1
+up 1
+keyup Control_L
+sleep 1500
+keydown Super_L
+key 1
+keyup Super_L
+sleep 300
