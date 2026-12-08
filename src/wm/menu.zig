@@ -204,6 +204,9 @@ pub const Context = struct {
     jump_back: ?struct { menu: *Menu, ox: i32, oy: i32 } = null,
     /// scr->flags.jump_back_pending.
     jump_back_pending: bool = false,
+    /// Whoever builds menus with commands (the root menu loader), for
+    /// entry callbacks to find.
+    owner: ?*anyopaque = null,
 
     fn h(ctx: *Context) *const Hooks {
         return &ctx.hooks;
@@ -523,7 +526,7 @@ pub const Menu = struct {
         m.changed();
     }
 
-    fn ensureRealized(m: *Menu) void {
+    pub fn ensureRealized(m: *Menu) void {
         if (!m.realized) m.realize() catch {};
     }
 
@@ -2015,7 +2018,7 @@ fn forgetMenu(ctx: *Context, m: *Menu) void {
 
 const testing = std.testing;
 
-const TestEnv = struct {
+pub const TestEnv = struct {
     lib: font.Library,
     theme: @import("theme.zig").Theme,
     ctx: Context,
@@ -2069,7 +2072,7 @@ const TestEnv = struct {
         };
     }
 
-    fn init(env: *TestEnv) !void {
+    pub fn init(env: *TestEnv) !void {
         const gpa = testing.allocator;
         env.menus = @splat(null);
         env.pointer = .{ .x = 0, .y = 0 };
@@ -2096,7 +2099,7 @@ const TestEnv = struct {
         };
     }
 
-    fn deinit(env: *TestEnv) void {
+    pub fn deinit(env: *TestEnv) void {
         // The first menu owns the others as cascades.
         if (env.menus[0]) |m| m.destroy(true);
         env.theme.deinit();

@@ -25,4 +25,5 @@ test {
     _ = @import("wm/menucmd.zig");
     _ = @import("wm/menuparser.zig");
     _ = @import("wm/menu.zig");
+    _ = @import("wm/rootmenu.zig");
 }
