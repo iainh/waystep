@@ -1576,7 +1576,13 @@ pub const Icons = struct {
         }
     }
 
-    fn dockAlive(ic: *Icons, d: *Dock) bool {
+    /// Whether `ai` still exists, after a dialog or an animation.
+    pub fn appIconAlive(ic: *Icons, ai: *AppIcon) bool {
+        for (ic.appicons.items) |x| if (x == ai) return true;
+        return false;
+    }
+
+    pub fn dockAlive(ic: *Icons, d: *Dock) bool {
         if (ic.dock == d) return true;
         for (ic.clips.items) |x| if (x == d) return true;
         for (ic.drawers.items) |x| if (x == d) return true;
@@ -1587,8 +1593,9 @@ pub const Icons = struct {
         cb(ic, d);
     }
 
-    /// GetCommandForWindow: the client's /proc/PID/cmdline, read to EOF,
-    /// as wtokenjoin joins WM_COMMAND.
+    /// GetCommandForWindow: an X window's WM_COMMAND, or a Wayland
+    /// client's /proc/PID/cmdline, read to EOF, as wtokenjoin joins
+    /// WM_COMMAND.
     pub fn commandForView(ic: *Icons, v: *View) ?[]u8 {
         _ = ic;
         var pid: c.pid_t = 0;
@@ -1596,7 +1603,13 @@ pub const Icons = struct {
         var gid: c.gid_t = 0;
         switch (v.shell) {
             .xdg => |t| c.wl_client_get_credentials(c.wl_resource_get_client(t.resource), &pid, &uid, &gid),
-            .xwayland => |xv| pid = xv.xs.pid,
+            // GetCommandForWindow: an X client's WM_COMMAND, or, as
+            // fixLeaderProperties sets it, its process's command line
+            // (wlroots finds the pid with XRes, like getWindowPid).
+            .xwayland => |xv| {
+                if (DockApp.windowCommand(xv.xw, xv.xs.window_id)) |cmd| return cmd;
+                pid = xv.xs.pid;
+            },
         }
         if (pid <= 0) return null;
         var path_buf: [64]u8 = undefined;
@@ -2426,50 +2439,62 @@ pub const Icons = struct {
 
     fn appIconMoveDrop(ic: *Icons, g: AppIconMove) void {
         const ai = g.ai;
-        var docked = false;
         if (g.ondock) {
             const last = g.last.?;
             ic.moveAppIcon(ai, g.shad_x, g.shad_y);
             ic.hideShadow();
-            if (g.original == null) {
-                docked = docks.attachIcon(ic, last, ai, g.ix, g.iy, false);
-                if (!docked) {
-                    // Rejected (no command): it slides back.
-                    if (last.kind == .drawer) drawers.fillTheGap(ic, last, ai, false);
-                    ic.slideAppIcon(ai, g.x, g.y, g.old_x, g.old_y);
-                }
-            } else if (g.original == last) {
-                docked = true;
+            if (g.original == last) {
                 docks.reattachIcon(ic, last, ai, g.ix, g.iy);
                 ic.moveAppIcon(ai, ai.x_pos, ai.y_pos);
-            } else {
-                const orig = g.original.?;
-                docked = docks.moveIconBetweenDocks(ic, orig, last, ai, g.ix, g.iy);
-                if (!docked) {
-                    if (last.kind == .drawer) drawers.fillTheGap(ic, last, ai, false);
-                    ic.slideAppIcon(ai, g.x, g.y, g.old_x, g.old_y);
-                    docks.reattachIcon(ic, orig, ai, ai.xindex, ai.yindex);
-                } else {
-                    if (orig.auto_collapse and !orig.collapsed) {
-                        orig.collapsed = true;
-                        docks.hideIcons(ic, orig);
-                    }
-                    if (orig.auto_raise_lower) docks.lower(ic, orig);
-                }
+                return ic.appIconMoveDropDone(g, true);
             }
-        } else {
-            ic.hideShadow();
-            if (g.original) |orig| {
-                // DoKaboom is not drawn.
-                docks.detach(ic, orig, ai);
-                if (orig.auto_collapse and !orig.collapsed) {
-                    orig.collapsed = true;
-                    docks.hideIcons(ic, orig);
-                }
-                if (orig.auto_raise_lower) docks.lower(ic, orig);
-            }
+            // The dock may ask for a command first.
+            const t = gpa.create(DropTail) catch return ic.appIconMoveDropDone(g, false);
+            t.* = .{ .g = g, .docked = false };
+            if (g.original) |orig|
+                docks.moveIconBetweenDocksAsking(ic, orig, last, ai, g.ix, g.iy, dockedLater, t)
+            else
+                docks.attachIconAsking(ic, last, ai, g.ix, g.iy, dockedLater, t);
+            return;
         }
-        // After a slide back.
+        ic.hideShadow();
+        if (g.original) |orig| {
+            // DoKaboom is not drawn.
+            docks.detach(ic, orig, ai);
+            if (orig.auto_collapse and !orig.collapsed) {
+                orig.collapsed = true;
+                docks.hideIcons(ic, orig);
+            }
+            if (orig.auto_raise_lower) docks.lower(ic, orig);
+        }
+        ic.appIconMoveDropDone(g, false);
+    }
+
+    fn dockedLater(ctx: ?*anyopaque, docked: bool) void {
+        const t: *DropTail = @ptrCast(@alignCast(ctx));
+        const g = t.g;
+        gpa.destroy(t);
+        const ic = the_icons orelse return;
+        const ai = g.ai;
+        const last = g.last.?;
+        if (!ic.appIconAlive(ai) or !ic.dockAlive(last)) return;
+        if (!docked) {
+            // Rejected (no command): it slides back.
+            if (last.kind == .drawer) drawers.fillTheGap(ic, last, ai, false);
+            ic.slideAppIcon(ai, g.x, g.y, g.old_x, g.old_y);
+            if (g.original) |orig| docks.reattachIcon(ic, orig, ai, ai.xindex, ai.yindex);
+        } else if (g.original) |orig| {
+            if (orig.auto_collapse and !orig.collapsed) {
+                orig.collapsed = true;
+                docks.hideIcons(ic, orig);
+            }
+            if (orig.auto_raise_lower) docks.lower(ic, orig);
+        }
+        ic.appIconMoveDropDone(g, docked);
+    }
+
+    /// The tail runs after a slide back.
+    fn appIconMoveDropDone(ic: *Icons, g: AppIconMove, docked: bool) void {
         if (ic.server.anim.running()) {
             if (gpa.create(DropTail)) |t| {
                 t.* = .{ .g = g, .docked = docked };
@@ -2492,10 +2517,7 @@ pub const Icons = struct {
         const ai = g.ai;
         if (ic.prefs.auto_arrange and !(g.original != null and docked)) ic.arrange(true);
         // A detached icon may be gone now: look it up before using it.
-        const still = for (ic.appicons.items) |x| {
-            if (x == ai) break true;
-        } else false;
-        if (still and ic.prefs.single_click and !g.has_moved) {
+        if (ic.appIconAlive(ai) and ic.prefs.single_click and !g.has_moved) {
             if (ai.dock != null) ic.dockIconDblClick(ai, 1, 0) else ic.appIconDblClick(ai, 1, 0);
         }
     }

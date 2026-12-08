@@ -23,6 +23,8 @@
 #   ws-rename   the Clip menu's Rename Workspace: "xy" typed, then Return
 #   save-session  the root menu's Save Session without SaveSessionOnExit
 #   clear-session  the root menu's Clear Session on a saved session
+#   dock-x      an X client's icon dropped on the Dock: without
+#               WM_COMMAND it is docked with its process's command line
 #   menu-dock, menu-dockicon, menu-clip, menu-appicon, menu-mini
 #               the menu Button3 opens on the Dock tile, the docked
 #               xsolid, the Clip, an application icon and a miniwindow,
@@ -276,6 +278,15 @@ EOF
 	ws-rename)
 		printf 'motion 32 32\ndown 3\nsleep 400\nmotion 60 69\nsleep 300\nup 3\nsleep 800\nkey x\nkey y\nkey Return\nsleep 500\nmotion 500 400\n' >"$s"
 		;;
+	dock-x)
+		# An X client that sets no WM_COMMAND: its icon dragged to the
+		# Dock's third slot is docked with its process's command line, so
+		# no "Dock Icon" dialog asks for one.
+		SEEDED=1
+		XMODE=-x
+		CLIENT="-g 300x200 -t Other -c 80c0ff -a other"
+		printf 'motion 32 736\ndown 1\nmotion 60 700\nmotion 400 400\nmotion 980 150\nmotion 990 160\nsleep 300\nup 1\nsleep 1500\nmotion 500 400\n' >"$s"
+		;;
 	twoapps)
 		CLIENT="-t First -c ffffff -a appa"
 		printf "client -g 200x150 -t Second -c 80c0ff -a appb\nmotion 500 400\n" >"$s"
@@ -293,7 +304,7 @@ EOF
 
 [ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit ws-mini ws-back ws-rename \
 	session session-mini session-hide save-session clear-session restore restore-x \
-	menu-dock menu-dockicon menu-clip menu-appicon menu-mini
+	menu-dock menu-dockicon menu-clip menu-appicon menu-mini dock-x
 result=0
 for name in "$@"; do
 	scenario "$name"
