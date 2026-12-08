@@ -1,0 +1,11 @@
+# Dragging the title tears the menu off: it gets a close button.
+motion 400 200
+down 3
+up 3
+sleep 200
+motion 400 210
+down 1
+motion 420 230
+motion 600 300
+up 1
+sleep 300

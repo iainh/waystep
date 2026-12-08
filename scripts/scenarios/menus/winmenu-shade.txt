@@ -1,0 +1,6 @@
+# Releasing on Shade shades the window.
+motion 450 267
+down 3
+motion 450 348
+up 3
+sleep 300

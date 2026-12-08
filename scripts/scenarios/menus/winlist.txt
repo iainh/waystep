@@ -1,0 +1,5 @@
+# Middle click on the root window: the window list.
+motion 600 550
+down 2
+up 2
+sleep 300

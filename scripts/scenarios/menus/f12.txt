@@ -1,0 +1,7 @@
+# F12 opens the root menu for keyboard navigation.
+key F12
+sleep 200
+key Down
+sleep 100
+key Right
+sleep 300

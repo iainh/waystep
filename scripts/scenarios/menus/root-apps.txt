@@ -1,0 +1,9 @@
+# The Applications submenu, opened by clicking its entry.
+motion 400 200
+down 3
+up 3
+sleep 200
+motion 410 232
+down 1
+up 1
+sleep 300

@@ -1,0 +1,4 @@
+# Button 3 held on the titlebar: the window menu.
+motion 450 267
+down 3
+sleep 300

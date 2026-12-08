@@ -1,0 +1,9 @@
+# Leaving the edge jumps the scrolled menu back.
+motion 400 700
+down 3
+up 3
+sleep 300
+motion 400 767
+sleep 1000
+motion 700 400
+sleep 1000

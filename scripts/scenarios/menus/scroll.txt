@@ -1,0 +1,7 @@
+# A menu below the screen scrolls up while the pointer is at the edge.
+motion 400 700
+down 3
+up 3
+sleep 300
+motion 400 767
+sleep 1000

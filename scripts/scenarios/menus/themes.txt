@@ -1,0 +1,13 @@
+# Appearance, then its first submenu (an OPEN_MENU directory).
+motion 400 200
+down 3
+up 3
+sleep 200
+motion 410 273
+down 1
+up 1
+sleep 200
+motion 500 273
+down 1
+up 1
+sleep 300

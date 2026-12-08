@@ -1,0 +1,5 @@
+# Dragging onto Other maximization opens its submenu.
+motion 450 267
+down 3
+motion 450 305
+sleep 600

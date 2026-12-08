@@ -1,0 +1,4 @@
+# The window menu near the right edge of the window stays inside it.
+motion 630 267
+down 3
+sleep 300
