@@ -274,3 +274,104 @@ fn slideSpeed(s: *Server) wsmap.Speed {
 pub fn disabled(s: *Server) bool {
     return s.settings.defaults.boolean("DisableAnimations");
 }
+
+// ---- shade_animate ----
+
+/// shadePars: SHADE_STEPS_* and SHADE_DELAY_* (ms) for each ShadeSpeed.
+const shade_pars = [_]struct { steps: i32, delay: i32 }{
+    .{ .steps = 5, .delay = 0 },
+    .{ .steps = 10, .delay = 0 },
+    .{ .steps = 15, .delay = 0 },
+    .{ .steps = 30, .delay = 0 },
+    .{ .steps = 40, .delay = 10 },
+};
+
+const View = @import("view.zig").View;
+
+const Shade = struct {
+    v: *View,
+    shading: bool,
+    h: i32,
+    y: i32,
+    s: i32,
+    end_h: i32,
+    bar_y: i32,
+    delay_us: u32,
+    started: bool = false,
+    bg: ?*c.struct_wlr_scene_buffer = null,
+    done: *const fn (*View) void,
+
+    fn step(p: *anyopaque) ?u32 {
+        const sh: *Shade = @ptrCast(@alignCast(p));
+        if (sh.started) {
+            sh.h += if (sh.shading) -sh.s else sh.s;
+            sh.y += if (sh.shading) -sh.s else sh.s;
+        }
+        sh.started = true;
+        if (sh.shading and sh.h <= sh.end_h) return null;
+        if (!sh.shading and sh.h >= sh.end_h) return null;
+        const v = sh.v;
+        const srv = v.server;
+        // What the screen shows under the core before it is resized.
+        const bw = v.frame.borderWidth();
+        if (srv.snapshot(v.frame_x + bw, v.frame_y + bw, v.frame.width, sh.h)) |pb| {
+            if (sh.bg == null) sh.bg = c.wlr_scene_buffer_create(v.frame.tree, null);
+            if (sh.bg) |b| c.wlr_scene_buffer_set_buffer(b, &pb.base);
+            pb.drop();
+        }
+        v.shadeStep(sh.h, sh.y, sh.bar_y, sh.bg);
+        return sh.delay_us;
+    }
+
+    fn finish(p: *anyopaque) void {
+        const sh: *Shade = @ptrCast(@alignCast(p));
+        if (sh.bg) |b| c.wlr_scene_node_destroy(&b.node);
+        sh.v.shadeStepsEnd();
+        const v = sh.v;
+        const done = sh.done;
+        gpa.destroy(sh);
+        done(v);
+    }
+};
+
+/// shade_animate for wShadeWindow (`shading`) or wUnshadeWindow, then
+/// `done`, at once when there is no animation.
+pub fn shade(v: *View, shading: bool, done: *const fn (*View) void) void {
+    const s = v.server;
+    if (v.skip_next_animation or disabled(s) or !v.mapped or !v.isVisible() or !s.icons.ready) return done(v);
+    const config = @import("config/defaults.zig");
+    const speed = @intFromEnum(s.settings.defaults.enumeration("ShadeSpeed", config.Speed));
+    const pars = shade_pars[if (speed < shade_pars.len) speed else 1];
+    const f = &v.frame;
+    const sh = gpa.create(Shade) catch return done(v);
+    if (shading) {
+        const h = f.height;
+        sh.* = .{
+            .v = v,
+            .shading = true,
+            .h = h,
+            .y = f.top_width,
+            .s = @max(1, @divTrunc(h, pars.steps)),
+            .end_h = f.top_width + 1,
+            .bar_y = f.height - frame_mod.RESIZEBAR_HEIGHT,
+            .delay_us = if (pars.delay > 0) @intCast(pars.delay * 1000) else 10,
+            .done = done,
+        };
+    } else {
+        const y = f.top_width - v.client_h;
+        sh.* = .{
+            .v = v,
+            .shading = false,
+            .h = f.top_width + f.bottom_width,
+            .y = y,
+            .s = @max(1, @divTrunc(@as(i32, @intCast(@abs(y))), pars.steps)),
+            .end_h = v.client_h + f.top_width + f.bottom_width,
+            .bar_y = f.height - frame_mod.RESIZEBAR_HEIGHT,
+            .delay_us = if (pars.delay > 0) @intCast(@divTrunc(pars.delay * 2000, 3)) else 10,
+            .done = done,
+        };
+    }
+    s.anim.run(.{ .ctx = sh, .step = Shade.step, .finish = Shade.finish, .timed = true });
+}
+
+const frame_mod = @import("frame.zig");

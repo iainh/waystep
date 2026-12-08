@@ -294,8 +294,15 @@ pub fn applySaved(v: *View, st_: SavedState) void {
     if (st.workspace >= 0 and st.workspace < hooks.workspaceCount(v.server) and st.workspace != @as(i32, @intCast(v.workspace)))
         hooks.windowChangeWorkspace(v, st.workspace);
     if (st.maximized != 0) v.maximizeTo(st.maximized);
-    if (st.shaded) v.shade();
-    if (st.miniaturized or st.hidden) v.iconify();
+    // handleMapRequest: without animations.
+    if (st.shaded) {
+        v.skip_next_animation = true;
+        v.shade();
+    }
+    if (st.miniaturized or st.hidden) {
+        v.iconic.skip_next_animation = true;
+        v.iconify();
+    }
 }
 
 fn same(a: ?[]const u8, b: ?[]const u8) bool {

@@ -213,6 +213,29 @@ pub const Frame = struct {
         f.paint();
     }
 
+    /// An animation resized the core window to `height` without laying out
+    /// its children (XResizeWindow): the border follows, the resizebar
+    /// stays at `bar_y` and is clipped to the core. `configure` ends it.
+    pub fn animResize(f: *Frame, height: i32, bar_y: i32) void {
+        const bw = f.borderWidth();
+        c.wlr_scene_rect_set_size(f.border, f.width + 2 * bw, height + 2 * bw);
+        const rows = @min(bar_y + RESIZEBAR_HEIGHT, height) - bar_y;
+        const on = f.decorations.resizebar and rows > 0 and f.resizebar.buffer != null;
+        c.wlr_scene_node_set_enabled(&f.resizebar.node, on);
+        if (!on) return;
+        c.wlr_scene_node_set_position(&f.resizebar.node, bw, bw + bar_y);
+        const src: c.struct_wlr_fbox = .{ .x = 0, .y = 0, .width = @floatFromInt(f.width), .height = @floatFromInt(rows) };
+        c.wlr_scene_buffer_set_source_box(f.resizebar, &src);
+        c.wlr_scene_buffer_set_dest_size(f.resizebar, f.width, rows);
+    }
+
+    /// Undoes `animResize`'s clipping of the resizebar.
+    pub fn animEnd(f: *Frame) void {
+        c.wlr_scene_buffer_set_source_box(f.resizebar, null);
+        c.wlr_scene_buffer_set_dest_size(f.resizebar, 0, 0);
+        c.wlr_scene_node_set_enabled(&f.resizebar.node, true);
+    }
+
     pub fn setState(f: *Frame, state: State) void {
         if (f.state == state) return;
         f.state = state;

@@ -27,6 +27,7 @@ const Ui = @import("ui/ui.zig").Ui;
 const wm_session = @import("session.zig");
 const Menus = @import("menus.zig").Menus;
 const anim_mod = @import("anim.zig");
+const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 
 const gpa = std.heap.c_allocator;
 
@@ -1153,6 +1154,46 @@ pub const Server = struct {
     pub fn captureNow(s: *Server, path: [:0]const u8) ?bool {
         if (s.outputs.items.len == 0) return null;
         return s.renderPng(s.outputs.items[0], path);
+    }
+
+    /// What the first output shows now in the w x h area at (x, y), as a
+    /// PixelBuffer (null if nothing could be rendered). The frame is not
+    /// committed; the next one renders the whole output.
+    pub fn snapshot(s: *Server, x: i32, y: i32, w: i32, h: i32) ?*PixelBuffer {
+        if (s.outputs.items.len == 0 or w <= 0 or h <= 0) return null;
+        const o = s.outputs.items[0];
+        var state: c.struct_wlr_output_state = undefined;
+        c.wlr_output_state_init(&state);
+        defer c.wlr_output_state_finish(&state);
+        c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
+        defer {
+            c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
+            c.wlr_output_schedule_frame(o.wlr_output);
+        }
+        if (!c.wlr_scene_output_build_state(o.scene_output, &state, null) or state.buffer == null) return null;
+        const pb = PixelBuffer.create(@intCast(w), @intCast(h)) catch return null;
+        var ptr: ?*anyopaque = null;
+        var format: u32 = 0;
+        var stride: usize = 0;
+        if (!c.wlr_buffer_begin_data_ptr_access(state.buffer, c.WLR_BUFFER_DATA_PTR_ACCESS_READ, &ptr, &format, &stride)) return pb;
+        defer c.wlr_buffer_end_data_ptr_access(state.buffer);
+        const src: [*]const u8 = @ptrCast(ptr.?);
+        const bw = state.buffer.*.width;
+        const bh = state.buffer.*.height;
+        const ox = o.scene_output.x;
+        const oy = o.scene_output.y;
+        for (0..@intCast(h)) |row| {
+            const sy = y + @as(i32, @intCast(row)) - oy;
+            if (sy < 0 or sy >= bh) continue;
+            for (0..@intCast(w)) |col| {
+                const sx = x + @as(i32, @intCast(col)) - ox;
+                if (sx < 0 or sx >= bw) continue;
+                const p = src + @as(usize, @intCast(sy)) * stride + @as(usize, @intCast(sx)) * 4;
+                // XRGB8888 in memory: B, G, R, X.
+                pb.pixels[(row * @as(usize, @intCast(w)) + col) * 4 ..][0..4].* = .{ p[2], p[1], p[0], 0xff };
+            }
+        }
+        return pb;
     }
 
     fn renderPng(s: *Server, o: *Output, path: [:0]const u8) ?bool {

@@ -23,6 +23,7 @@ pub const Shell = union(enum) {
 };
 const session = @import("session.zig");
 const icons_mod = @import("icons.zig");
+const anim = @import("anim.zig");
 
 const Max = maximize_mod.Max;
 pub const MAX_HORIZONTAL = Max.horizontal;
@@ -88,6 +89,8 @@ pub const View = struct {
     /// The serial of the last size asked for; commits before the client
     /// acknowledges it still have the old size.
     pending_serial: ?u32 = null,
+    /// flags.skip_next_animation for shading.
+    skip_next_animation: bool = false,
     /// flags.omnipresent: shown on every workspace.
     omnipresent: bool = false,
     /// The WMWindowAttributes the window got when first mapped
@@ -203,7 +206,7 @@ pub const View = struct {
     // ---- surface lifecycle ----
 
     /// The client's window geometry within its surface.
-    fn geometry(v: *const View) c.struct_wlr_box {
+    pub fn geometry(v: *const View) c.struct_wlr_box {
         return switch (v.shell) {
             .xdg => |t| t.base.*.geometry,
             .xwayland => .{ .x = 0, .y = 0, .width = v.client_w, .height = v.client_h },
@@ -503,19 +506,68 @@ pub const View = struct {
         v.server.icons.iconify(v);
     }
 
-    /// wShadeWindow.
+    /// wShadeWindow. The frame shrinks to the titlebar in steps first
+    /// (shade_animate).
     pub fn shade(v: *View) void {
+        v.server.anim.finishNow();
         if (v.shaded) return;
+        anim.shade(v, true, shadeDone);
+    }
+
+    fn shadeDone(v: *View) void {
+        v.skip_next_animation = false;
         v.shaded = true;
         v.layoutFrame();
     }
 
-    /// wUnshadeWindow.
+    /// wUnshadeWindow, after the frame grew back in steps.
     pub fn unshade(v: *View) void {
+        v.server.anim.finishNow();
         if (!v.shaded) return;
+        anim.shade(v, false, unshadeDone);
+    }
+
+    fn unshadeDone(v: *View) void {
+        v.skip_next_animation = false;
         v.shaded = false;
         v.layoutFrame();
         if (v.focused) v.server.focusView(v);
+    }
+
+    /// One step of shade_animate: the core window `h` high (XResizeWindow,
+    /// its resizebar left at `bar_y`) over `bg`, what the screen showed
+    /// there before (frame windows have no background), and the client
+    /// window at `cy` in it, below the titlebar.
+    pub fn shadeStep(v: *View, h: i32, cy: i32, bar_y: i32, bg: ?*c.struct_wlr_scene_buffer) void {
+        const f = &v.frame;
+        f.animResize(h, bar_y);
+        if (bg) |b| {
+            c.wlr_scene_node_set_position(&b.node, v.bw(), v.bw());
+            c.wlr_scene_node_place_above(&b.node, &f.border.node);
+        }
+        const geo = v.geometry();
+        c.wlr_scene_node_set_position(&v.surface_tree.node, v.bw() - geo.x, v.bw() + cy - geo.y);
+        const top = @max(f.top_width, cy);
+        const bottom = @min(h, cy + v.client_h);
+        const shown = bottom > top and v.hasClientTree();
+        c.wlr_scene_node_set_enabled(&v.surface_tree.node, shown);
+        if (shown) {
+            const clip: c.struct_wlr_box = .{ .x = geo.x, .y = geo.y + top - cy, .width = f.width, .height = bottom - top };
+            c.wlr_scene_subsurface_tree_set_clip(&v.surface_tree.node, &clip);
+        }
+    }
+
+    /// Ends the steps: the frame is laid out again by the caller.
+    pub fn shadeStepsEnd(v: *View) void {
+        v.frame.animEnd();
+        if (v.hasClientTree()) c.wlr_scene_subsurface_tree_set_clip(&v.surface_tree.node, null);
+    }
+
+    fn hasClientTree(v: *const View) bool {
+        return switch (v.shell) {
+            .xdg => true,
+            .xwayland => |xv| xv.client_tree != null,
+        };
     }
 
     // ---- size hints and capabilities ----
@@ -602,7 +654,10 @@ pub const View = struct {
             .maximize => maximize_mod.maximize(&w, env, others, dirs),
             .unmaximize => maximize_mod.unmaximize(&w, env),
         }
-        if (v.shaded and !w.shaded) v.unshade();
+        if (v.shaded and !w.shaded) {
+            v.skip_next_animation = true;
+            v.unshade();
+        }
         v.max = w.st;
         if (w.configured) v.configure(w.frame_x, w.frame_y, w.client_w, w.client_h);
         const full = Max.horizontal | Max.vertical;
