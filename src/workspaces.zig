@@ -326,6 +326,10 @@ pub const Workspaces = struct {
             while (to_unmap.pop()) |v| v.setWorkspaceHidden(true);
             if (foc == null) foc = foc2;
             if (foc == null and head.isVisible()) foc = head;
+            // Sloppy focus prefers the window under the pointer.
+            if (!srv.clickToFocus()) {
+                if (@import("pointer.zig").viewUnderPointer(srv, null)) |v| foc = v;
+            }
             srv.setFocus(foc);
         }
 

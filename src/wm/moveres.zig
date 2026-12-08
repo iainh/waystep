@@ -783,17 +783,6 @@ pub fn resizeDirection(core_w: i32, corner_w: i32, client_w: i32, client_h: i32,
     return dir;
 }
 
-/// The xcursor name for a resize direction (the WCUR_*RESIZE cursors).
-pub fn resizeCursor(res: u32) ?[:0]const u8 {
-    if (res == Dir.up | Dir.left) return "top_left_corner";
-    if (res == Dir.up | Dir.right) return "top_right_corner";
-    if (res == Dir.down | Dir.left) return "bottom_left_corner";
-    if (res == Dir.down | Dir.right) return "bottom_right_corner";
-    if (res & (Dir.up | Dir.down) != 0) return "sb_v_double_arrow";
-    if (res & (Dir.left | Dir.right) != 0) return "sb_h_double_arrow";
-    return null;
-}
-
 /// The maximize flags a resize clears when the width or height changed.
 pub fn resizeClearsMax(width_changed: bool, height_changed: bool) u32 {
     var m: u32 = 0;

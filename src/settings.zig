@@ -376,6 +376,8 @@ pub fn apply(srv: *Server, ch: Changed) void {
         retheme(srv) catch |e| log.err("cannot apply the new look: {t}", .{e});
         srv.ui.reload();
         srv.menus.applySettings();
+        // The root window's cursor, which the frames and menus inherit.
+        if (!srv.pointerGrabbed() and srv.seat.pointer_state.focused_surface == null) @import("cursors.zig").set(srv, .root);
     }
     if (ch.window_attributes) srv.redrawDock();
 }

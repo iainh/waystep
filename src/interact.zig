@@ -15,6 +15,7 @@ const server_mod = @import("server.zig");
 const Server = server_mod.Server;
 const View = @import("view.zig").View;
 const moveres = @import("wm/moveres.zig");
+const cursors = @import("cursors.zig");
 const maximize = @import("wm/maximize.zig");
 const font = @import("render/font.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
@@ -231,8 +232,8 @@ pub const Interact = struct {
         return buf[0..n];
     }
 
-    fn setCursor(self: *Interact, name: [:0]const u8) void {
-        if (self.server.cursor_mgr) |m| c.wlr_cursor_set_xcursor(self.server.cursor, m, name.ptr);
+    fn setCursor(self: *Interact, kind: cursors.Kind) void {
+        cursors.set(self.server, kind);
     }
 
     // ---- selection (wSelectWindow, wUnselectWindows) ----
@@ -485,7 +486,7 @@ pub const Interact = struct {
         self.session = .none;
         self.gview.mapped = false;
         self.sync();
-        self.setCursor("default");
+        self.setCursor(.root);
     }
 
     /// The view is going away or hiding: drop what refers to it.
@@ -711,7 +712,7 @@ pub const Interact = struct {
                 }
             }
             m.started = true;
-            self.setCursor("fleur");
+            self.setCursor(.move);
             if (!m.group) self.mapPositionDisplay(v, m.data.real_x, m.data.real_y, m.data.win_width, m.data.win_height);
         }
     }
@@ -741,7 +742,7 @@ pub const Interact = struct {
                 if (r.resizebar and (r.shift or @abs(r.st.orig_y - py) < moveres.HRESIZE_THRESHOLD)) flags |= moveres.HCONSTRAIN;
                 r.st.res = moveres.resizeDirection(v.frame.width, v.frame.resizebar_corner_width, v.client_w, v.client_h, tx, ty, r.st.orig_y - py, flags);
             }
-            if (moveres.resizeCursor(r.st.res)) |name| self.setCursor(name);
+            if (cursors.forResize(r.st.res)) |kind| self.setCursor(kind);
             self.mapGeometryDisplay(v, r.st.fx, r.st.fy, r.st.fw, r.st.fh);
             r.started = true;
         }

@@ -1,0 +1,13 @@
+# Sloppy focus with RaiseDelay: the window the pointer rests in is raised
+# after the delay; one the pointer only passes through is not.
+defaults FocusMode Sloppy
+defaults RaiseDelay 300
+motion 600 460
+client -g 200x150 -t Second -c ffcc00
+client -g 150x100 -t Third -c 00cc66
+motion 400 300
+sleep 800
+motion 120 60
+sleep 100
+motion 600 460
+sleep 800

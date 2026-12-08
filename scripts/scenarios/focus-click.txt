@@ -1,0 +1,11 @@
+# A click in an unfocused window focuses and raises it and goes on to the
+# client, which inverts its colour.
+client -g 200x150 -t Second -c ffcc00 -k
+motion 350 125
+down 1
+up 1
+sleep 200
+motion 120 100
+down 1
+up 1
+sleep 300

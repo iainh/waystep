@@ -20,6 +20,8 @@
  *   -T WxH   also map a window "Transient", WM_TRANSIENT_FOR the first one
  *   -M HEX   _MOTIF_WM_HINTS with MWM_HINTS_DECORATIONS and decorations HEX
  *   -y TYPE  _NET_WM_WINDOW_TYPE_TYPE, e.g. DIALOG, TOOLBAR or SPLASH
+ *   -k       each button press a window gets inverts its colour, to show
+ *            which clicks reach the client
  * -P, -D, -f, -M, -y and -i apply to the main windows, not the transient.
  */
 #include <X11/Xatom.h>
@@ -32,7 +34,7 @@
 static void usage(void)
 {
 	fprintf(stderr, "usage: xsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a NAME]\n"
-			"              [-P] [-D] [-f] [-T WxH] [-M HEX] [-y TYPE]\n");
+			"              [-P] [-D] [-f] [-T WxH] [-M HEX] [-y TYPE] [-k]\n");
 	exit(2);
 }
 
@@ -40,7 +42,7 @@ int main(int argc, char **argv)
 {
 	unsigned w = 300, h = 200;
 	int x = 0, y = 0, positioned = 0, iconic = 0, count = 1;
-	int program_pos = 0, no_delete = 0, fixed = 0, motif = -1;
+	int program_pos = 0, no_delete = 0, fixed = 0, motif = -1, clicks = 0;
 	unsigned tw = 0, th = 0;
 	const char *title = "xsolid", *app = NULL, *type = NULL;
 	unsigned long rgb = 0xffffff;
@@ -54,6 +56,9 @@ int main(int argc, char **argv)
 			continue;
 		} else if (!strcmp(argv[i], "-f")) {
 			fixed = 1;
+			continue;
+		} else if (!strcmp(argv[i], "-k")) {
+			clicks = 1;
 			continue;
 		}
 		if (i + 1 >= argc)
@@ -120,6 +125,13 @@ int main(int argc, char **argv)
 		.flags = DoRed | DoGreen | DoBlue,
 	};
 	XAllocColor(dpy, cmap, &col);
+	XColor inv = {
+		.red = (0xff - ((rgb >> 16) & 0xff)) * 257,
+		.green = (0xff - ((rgb >> 8) & 0xff)) * 257,
+		.blue = (0xff - (rgb & 0xff)) * 257,
+		.flags = DoRed | DoGreen | DoBlue,
+	};
+	XAllocColor(dpy, cmap, &inv);
 
 	Atom wm_delete = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
 	Atom net_wm_name = XInternAtom(dpy, "_NET_WM_NAME", False);
@@ -127,16 +139,22 @@ int main(int argc, char **argv)
 	Window leader = None;
 	if (tw)
 		count++;
+	Window *wins = calloc(count, sizeof *wins);
+	char *inverted = calloc(count, 1);
 
 	for (int n = 0; n < count; n++) {
 		/* The last window is the transient, when there is one. */
 		int tr = tw && n == count - 1;
 		unsigned ww = tr ? tw : w, wh = tr ? th : h;
-		XSetWindowAttributes attrs = { .background_pixel = col.pixel, .event_mask = StructureNotifyMask };
+		XSetWindowAttributes attrs = {
+			.background_pixel = col.pixel,
+			.event_mask = StructureNotifyMask | (clicks ? ButtonPressMask : 0),
+		};
 		Window win = XCreateWindow(dpy, RootWindow(dpy, scr), tr ? 0 : x, tr ? 0 : y, ww, wh, 0, CopyFromParent,
 					   InputOutput, CopyFromParent, CWBackPixel | CWEventMask, &attrs);
 		if (leader == None)
 			leader = win;
+		wins[n] = win;
 
 		XSizeHints *size = XAllocSizeHints();
 		if (tr)
@@ -203,6 +221,16 @@ int main(int argc, char **argv)
 	for (;;) {
 		XEvent ev;
 		XNextEvent(dpy, &ev);
+		if (ev.type == ButtonPress) {
+			for (int n = 0; n < count; n++) {
+				if (wins[n] != ev.xbutton.window)
+					continue;
+				inverted[n] = !inverted[n];
+				XSetWindowBackground(dpy, wins[n], inverted[n] ? inv.pixel : col.pixel);
+				XClearWindow(dpy, wins[n]);
+				XFlush(dpy);
+			}
+		}
 		if (ev.type == ClientMessage && (Atom)ev.xclient.data.l[0] == wm_delete) {
 			XDestroyWindow(dpy, ev.xclient.window);
 			XFlush(dpy);

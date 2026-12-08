@@ -20,6 +20,12 @@
 #   ref CMD...          a shell command for the reference only ($XINPUT
 #                       is tools/xinput, $HOME the session's home)
 #   ours CMD...         a waystepctl command for waystep only
+#   defaults KEY VALUE  set KEY in ~/GNUstep/Defaults/WindowMaker before the
+#                       window manager starts (on top of the global
+#                       domain); @SOLID@ in VALUE is each side's client
+#   cursor              record the pointer's cursor; both sides' records
+#                       must match (the reference uses the Adwaita theme
+#                       so its cursors have names)
 #
 # The reference wmaker runs with tools/nograb.so preloaded, so the
 # captures are not blocked while it grabs the server to draw outlines.
@@ -93,6 +99,10 @@ OURS=$TMP/ours.sh
 } >"$OURS"
 
 MODS=
+: >"$TMP/defaults"
+: >"$TMP/ref-cursors"
+: >"$TMP/ours-cursors"
+NCURSOR=0
 setmods() {
 	echo "\"\$C\" mods ${MODS:-none} >/dev/null" >>"$OURS"
 }
@@ -156,6 +166,16 @@ while IFS= read -r line || [ -n "$line" ]; do
 	ref)
 		echo "${line#*ref }" >>"$REF"
 		;;
+	defaults)
+		printf '%s\n' "${line#*defaults }" >>"$TMP/defaults"
+		;;
+	cursor)
+		NCURSOR=$((NCURSOR + 1))
+		echo "\"\$XINPUT\" sleep 100" >>"$REF"
+		echo "'$T/xcursorname' >>'$TMP/ref-cursors'" >>"$REF"
+		echo 'sleep 0.1' >>"$OURS"
+		echo "\"\$C\" cursor >>'$TMP/ours-cursors'" >>"$OURS"
+		;;
 	ours)
 		echo "\"\$C\" $* >/dev/null" >>"$OURS"
 		;;
@@ -176,15 +196,43 @@ echo '"$XINPUT" sleep 300' >>"$REF"
 } >>"$OURS"
 chmod +x "$REF" "$OURS"
 
+# setup SIDE SOLID: an executable that runs HOME_SETUP, then writes the
+# defaults steps into the user WindowMaker domain, starting from the
+# global one so the reference's wmaker.inst does not run.
+setup() {
+	f=$TMP/setup-$1.sh
+	{
+		echo '#!/bin/sh'
+		echo 'set -eu'
+		[ -z "${HOME_SETUP:-}" ] || echo "'$HOME_SETUP'"
+		if [ -s "$TMP/defaults" ]; then
+			echo 'd=$HOME/GNUstep/Defaults'
+			echo 'mkdir -p "$d"'
+			echo "[ -e \"\$d/WindowMaker\" ] || cp '$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker' \"\$d/WindowMaker\""
+			while IFS= read -r kv; do
+				key=${kv%% *}
+				val=$(printf '%s' "${kv#* }" | sed "s|@SOLID@|$2|g; s/'/'\\\\''/g")
+				echo "'$ROOT/deps/wmaker-prefix/bin/wdwrite' WindowMaker '$key' '$val'"
+			done <"$TMP/defaults"
+		fi
+	} >"$f"
+	chmod +x "$f"
+}
+setup ref "$T/xsolid"
+setup ours "$T/$OURCLIENT"
+[ "$NCURSOR" -eq 0 ] || [ -x "$T/xcursorname" ] || { echo "missing tools/xcursorname; run make -C tools" >&2; exit 2; }
+
 # 1. The reference.
 REF_KEEP=
 [ -z "${KEEP_HOMES:-}" ] || REF_KEEP=$KEEP_HOMES/ref
-REF_HOME_SETUP=${HOME_SETUP:-} REF_KEEP_HOME=$REF_KEEP REF_PRELOAD=$T/nograb.so \
+REF_ENV=
+[ "$NCURSOR" -eq 0 ] || REF_ENV=XCURSOR_THEME=Adwaita
+REF_ENV=$REF_ENV REF_HOME_SETUP=$TMP/setup-ref.sh REF_KEEP_HOME=$REF_KEEP REF_PRELOAD=$T/nograb.so \
 	"$ROOT/scripts/ref-capture.sh" "$ART/cmp-$NAME-ref.png" "$W" "$H" "$REF"
 
 # 2. waystep, headless, with a fresh HOME.
 mkdir "$TMP/home"
-[ -z "${HOME_SETUP:-}" ] || HOME="$TMP/home" "$HOME_SETUP"
+HOME="$TMP/home" "$TMP/setup-ours.sh"
 rm -f "$ART/cmp-$NAME-ours.png"
 status=0
 env -u DISPLAY HOME="$TMP/home" timeout 60 "$ROOT/zig-out/bin/waystep" --headless "${W}x${H}" --system-fontconfig \
@@ -206,4 +254,13 @@ set -- "$ART/cmp-$NAME-ref.png" "$ART/cmp-$NAME-ours.png" "$ART/cmp-$NAME-diff.p
 [ -z "${REGION:-}" ] || set -- "$@" --region "$REGION"
 status=0
 "$T/pngdiff" "$@" || status=$?
+if [ "$NCURSOR" -gt 0 ]; then
+	if cmp -s "$TMP/ref-cursors" "$TMP/ours-cursors"; then
+		echo "cursors: $NCURSOR same: $(tr '\n' ' ' <"$TMP/ours-cursors")"
+	else
+		echo "cursors differ (reference, waystep):"
+		paste "$TMP/ref-cursors" "$TMP/ours-cursors"
+		[ "$status" -ne 0 ] || status=1
+	fi
+fi
 exit "$status"

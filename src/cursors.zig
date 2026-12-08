@@ -1,0 +1,143 @@
+//! Window Maker's cursors (wPreferences.cursor[WCUR_*]): the *Cursor
+//! defaults shown as xcursor theme images. A builtin cursor is an X cursor
+//! font glyph, shown as the theme cursor of the same (legacy) name; a
+//! bitmap cursor is drawn from its two XBM files, black on white.
+
+const std = @import("std");
+const c = @import("c");
+const Server = @import("server.zig").Server;
+const config = @import("config/defaults.zig");
+const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const xbm = @import("render/xbm.zig");
+
+const gpa = std.heap.c_allocator;
+const log = std.log.scoped(.cursors);
+
+pub const Kind = enum {
+    /// NormalCursor (WCUR_ROOT): the root window's, which Window Maker's
+    /// own windows inherit.
+    root,
+    arrow,
+    move,
+    resize,
+    top_left_resize,
+    top_right_resize,
+    bottom_left_resize,
+    bottom_right_resize,
+    vertical_resize,
+    horizontal_resize,
+    wait,
+    question,
+    text,
+    select,
+    capture,
+};
+
+pub const State = struct {
+    /// What the pointer shows, for the control socket's `cursor`: an X
+    /// cursor font glyph name, "bitmap", or "client" when a client chose.
+    name: []const u8 = "left_ptr",
+};
+
+fn spec(d: *const config.Defaults, kind: Kind) ?config.Cursor {
+    return switch (kind) {
+        .root => d.cursor("NormalCursor"),
+        .arrow => d.cursor("ArrowCursor"),
+        .move => d.cursor("MoveCursor"),
+        .resize => d.cursor("ResizeCursor"),
+        .top_left_resize => d.cursor("TopLeftResizeCursor"),
+        .top_right_resize => d.cursor("TopRightResizeCursor"),
+        .bottom_left_resize => d.cursor("BottomLeftResizeCursor"),
+        .bottom_right_resize => d.cursor("BottomRightResizeCursor"),
+        .vertical_resize => d.cursor("VerticalResizeCursor"),
+        .horizontal_resize => d.cursor("HorizontalResizeCursor"),
+        .wait => d.cursor("WaitCursor"),
+        .question => d.cursor("QuestionCursor"),
+        .text => d.cursor("TextCursor"),
+        .select => d.cursor("SelectCursor"),
+        .capture => d.cursor("CaptureCursor"),
+    };
+}
+
+/// The cursor for a resize direction (moveres.Dir bits), as wMouseResizeWindow
+/// picks it; null for no direction.
+pub fn forResize(res: u32) ?Kind {
+    const Dir = @import("wm/moveres.zig").Dir;
+    if (res == Dir.up | Dir.left) return .top_left_resize;
+    if (res == Dir.up | Dir.right) return .top_right_resize;
+    if (res == Dir.down | Dir.left) return .bottom_left_resize;
+    if (res == Dir.down | Dir.right) return .bottom_right_resize;
+    if (res & (Dir.up | Dir.down) != 0) return .vertical_resize;
+    if (res & (Dir.left | Dir.right) != 0) return .horizontal_resize;
+    return null;
+}
+
+/// Shows the cursor `kind`. A cursor set to None shows the root window's
+/// (a grab with no cursor shows the grab window's, the root).
+pub fn set(s: *Server, kind: Kind) void {
+    const sp = spec(&s.settings.defaults, kind) orelse return;
+    switch (sp) {
+        .none => {
+            if (kind != .root) return set(s, .root);
+            showGlyph(s, "left_ptr");
+        },
+        .builtin => |g| showGlyph(s, config.glyphName(g) orelse "left_ptr"),
+        .bitmap => |b| {
+            s.cursors.name = "bitmap";
+            const mgr_present = s.cursor_mgr != null;
+            if (!mgr_present) return;
+            showBitmap(s, b.bitmap, b.mask) catch |e| {
+                log.warn("could not load cursor bitmap \"{s}\" ({t})", .{ b.bitmap, e });
+                showGlyph(s, "left_ptr");
+            };
+        },
+    }
+}
+
+/// A client set its own cursor.
+pub fn clientSet(s: *Server) void {
+    s.cursors.name = "client";
+}
+
+fn showGlyph(s: *Server, name: [:0]const u8) void {
+    s.cursors.name = name;
+    if (s.cursor_mgr) |m| c.wlr_cursor_set_xcursor(s.cursor, m, name.ptr);
+}
+
+fn showBitmap(s: *Server, bitmap_file: []const u8, mask_file: []const u8) !void {
+    const bitmap = try loadXbm(s, bitmap_file);
+    defer gpa.free(bitmap.bits);
+    const mask = try loadXbm(s, mask_file);
+    defer gpa.free(mask.bits);
+    // XCreatePixmapCursor: both are the cursor's size.
+    if (bitmap.w != mask.w or bitmap.h != mask.h) return error.SizeMismatch;
+    const buf = try PixelBuffer.createAlpha(@intCast(bitmap.w), @intCast(bitmap.h));
+    defer buf.drop();
+    for (0..@intCast(bitmap.h)) |y| for (0..@intCast(bitmap.w)) |x| {
+        if (!mask.at(x, y)) continue;
+        const v: u8 = if (bitmap.at(x, y)) 0 else 0xff;
+        const i = (y * @as(usize, @intCast(bitmap.w)) + x) * 4;
+        buf.pixels[i..][0..4].* = .{ v, v, v, 0xff };
+    };
+    c.wlr_cursor_set_buffer(s.cursor, &buf.base, @max(bitmap.x_hot, 0), @max(bitmap.y_hot, 0), 1);
+}
+
+fn loadXbm(s: *Server, file: []const u8) !xbm.Bitmap {
+    const path = s.settings.findPixmap(file) orelse return error.FileNotFound;
+    defer gpa.free(path);
+    const fd = c.open(path.ptr, c.O_RDONLY);
+    if (fd < 0) return error.FileNotFound;
+    defer _ = c.close(fd);
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(gpa);
+    var chunk: [4096]u8 = undefined;
+    while (true) {
+        const n = c.read(fd, &chunk, chunk.len);
+        if (n < 0) return error.ReadFailed;
+        if (n == 0) break;
+        try text.appendSlice(gpa, chunk[0..@intCast(n)]);
+        if (text.items.len > 1 << 20) return error.FileTooBig;
+    }
+    return xbm.parse(gpa, text.items);
+}
+

@@ -18,6 +18,7 @@ const gnustep_paths = @import("config/gnustep_paths.zig");
 const build_options = @import("build_options");
 const shrinkString = @import("frame.zig").shrinkString;
 const hooks = @import("hooks.zig");
+const cursors = @import("cursors.zig");
 const wl = @import("wl.zig");
 const server_mod = @import("server.zig");
 const Server = server_mod.Server;
@@ -473,9 +474,16 @@ pub const Menus = struct {
     /// Pointer motion. True when a menu grab takes it from everything else.
     pub fn motion(m: *Menus) bool {
         const p = m.pointer();
+        const was_dragging = m.titleDragging();
         const taken = menu.motion(&m.ctx, p.x, p.y);
+        // menuTitleMouseDown grabs with MoveCursor once the drag starts.
+        if (!was_dragging and m.titleDragging()) cursors.set(m.server, .move);
         m.sync();
         return taken;
+    }
+
+    fn titleDragging(m: *const Menus) bool {
+        return if (m.ctx.title_grab) |g| g.started else false;
     }
 
     /// IsDoubleClick on a menu window.
@@ -495,7 +503,12 @@ pub const Menus = struct {
     pub fn button(m: *Menus, time: u32, xb: u32, mods: u32, pressed: bool) bool {
         defer m.sync();
         const ctx = &m.ctx;
-        if (!pressed) return menu.release(ctx, xb);
+        if (!pressed) {
+            const was_dragging = m.titleDragging();
+            const taken = menu.release(ctx, xb);
+            if (was_dragging and !m.titleDragging()) cursors.set(m.server, .root);
+            return taken;
+        }
         // keyboardMenu ends on any press, which is then handled as usual.
         if (ctx.keynav != null) menu.endKeyNav(ctx);
         if (ctx.grabbing()) return true;
@@ -892,7 +905,7 @@ pub const Menus = struct {
     }
 
     /// wMakeWindowVisible.
-    fn makeWindowVisible(m: *Menus, v: *View) void {
+    pub fn makeWindowVisible(m: *Menus, v: *View) void {
         const s = m.server;
         const ws = hooks.windowWorkspace(v);
         if (ws != hooks.currentWorkspace(s)) hooks.workspaceChange(s, ws);
