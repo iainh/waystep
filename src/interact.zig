@@ -40,6 +40,8 @@ const Move = struct {
     press_y: i32,
     data: moveres.MoveData,
     started: bool = false,
+    /// The pointer was just warped to another workspace's side.
+    warped: bool = false,
     opaque_move: bool,
     group: bool,
     /// Started by the client (xdg_toplevel.move): the release goes to it.
@@ -222,7 +224,7 @@ pub const Interact = struct {
         while (i > 0 and n < buf.len) {
             i -= 1;
             const o = views[i];
-            if (o == v or !o.mapped or o.hidden or o.level == .sunken) continue;
+            if (o == v or !o.isVisible() or o.level == .sunken) continue;
             buf[n] = self.edgesOf(o);
             n += 1;
         }
@@ -670,8 +672,23 @@ pub const Interact = struct {
                     self.gviewCenter(m.data.real_x + @divTrunc(m.data.win_width, 2), m.data.real_y + @divTrunc(m.data.win_height, 2));
                 if (!m.group) self.showPosition(m.data.real_x, m.data.real_y);
             }
-            // Moving to another workspace at the screen edge needs
-            // workspaces, which are not here yet.
+            // checkWorkspaceChange: against the screen edge the window
+            // goes to the next or previous workspace, and the pointer
+            // warps to the other side; the warped position is the next
+            // motion, which is not checked again.
+            if (!m.warped and !self.prefs.no_autowrap) {
+                const d = &m.data;
+                const old = self.server.workspaces.current;
+                if (self.server.workspaces.checkEdgeChange(v, &d.rub_count, d.mouse_x, d.mouse_y, d.omouse_x, d.omouse_y, m.opaque_move)) {
+                    if (self.server.workspaces.current != old and self.prefs.edge_resistance > 0 and !m.group) {
+                        var buf: [256]moveres.Edges = undefined;
+                        d.setOthers(self.edgesOf(v), self.collectOthers(v, &buf));
+                    }
+                    m.warped = true;
+                    const q = self.pointer();
+                    return self.moveMotion(q[0], q[1]);
+                }
+            } else m.warped = false;
         } else if (@abs(m.press_x - px) >= moveres.MOVE_THRESHOLD or @abs(m.press_y - py) >= moveres.MOVE_THRESHOLD) {
             if (v.max.maximized != 0) {
                 switch (self.prefs.drag_maximized_window) {
@@ -816,7 +833,7 @@ pub const Interact = struct {
         while (i > 0) {
             i -= 1;
             const v = views[i];
-            if (!v.mapped or v.hidden) continue;
+            if (!v.isVisible()) continue;
             if (v.frame_x >= x1 and v.frame_y >= y1 and v.frame.width + v.frame_x <= x2 and v.frame.height + v.frame_y <= y2)
                 self.selectWindow(v, true);
         }

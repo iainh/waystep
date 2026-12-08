@@ -60,6 +60,10 @@ pub const View = struct {
     level: Level = .normal,
     /// flags.selected.
     selected: bool = false,
+    /// frame->workspace (0-based).
+    workspace: u32 = 0,
+    /// Unmapped because its workspace is not the current one.
+    ws_hidden: bool = false,
     /// The serial of the last size asked for; commits before the client
     /// acknowledges it still have the old size.
     pending_serial: ?u32 = null,
@@ -188,6 +192,8 @@ pub const View = struct {
         v.layoutFrame();
         if (!v.placed) {
             v.placed = true;
+            // wManageWindow puts new windows on the current workspace.
+            v.server.workspaces.adoptView(v);
             // Manual placement shows the window once the user placed it.
             if (v.server.interact.beginPlace(v)) return;
             const pt = v.server.placeWindow(v, v.client_w, v.client_h);
@@ -199,9 +205,24 @@ pub const View = struct {
 
     /// Shows a mapped window at its frame position.
     pub fn show(v: *View) void {
+        v.ws_hidden = v.workspace != v.server.workspaces.current and !v.omnipresent;
         c.wlr_scene_node_set_position(&v.tree.node, v.frame_x, v.frame_y);
-        c.wlr_scene_node_set_enabled(&v.tree.node, true);
+        c.wlr_scene_node_set_enabled(&v.tree.node, v.isVisible());
         v.server.viewMapped(v);
+    }
+
+    /// Mapped, on the current workspace (or omnipresent) and not iconified:
+    /// what Window Maker's flags.mapped means.
+    pub fn isVisible(v: *const View) bool {
+        return v.mapped and !v.ws_hidden and !v.hidden;
+    }
+
+    /// wWindowUnmap and wWindowMap for workspace changes. Focus is left to
+    /// the caller, as wWorkspaceForceChange ignores focus events meanwhile.
+    pub fn setWorkspaceHidden(v: *View, hidden: bool) void {
+        v.ws_hidden = hidden;
+        c.wlr_scene_node_set_enabled(&v.tree.node, v.isVisible());
+        if (hidden) v.server.viewLeftWorkspace(v);
     }
 
     fn onUnmap(v: *View, _: ?*anyopaque) void {
@@ -451,7 +472,7 @@ pub const View = struct {
         while (i > 0 and n < buf.len) {
             i -= 1;
             const o = views[i];
-            if (!o.mapped or o.hidden) continue;
+            if (!o.isVisible()) continue;
             buf[n] = .{ .x = o.frame_x, .y = o.frame_y, .w = o.frame.width, .h = o.frame.height };
             n += 1;
         }
@@ -536,7 +557,7 @@ pub const View = struct {
             v.configureBorders();
             if (s.interact.bfs_focused) |f| {
                 s.interact.bfs_focused = null;
-                if (f.mapped and !f.hidden) s.focusView(f);
+                if (f.isVisible()) s.focusView(f);
             }
         }
     }
@@ -561,7 +582,7 @@ pub const View = struct {
             .y = v.frame_y,
             .width = v.frame.width,
             .height = v.frame.height,
-            .visible = (v.mapped and !v.shaded and !v.hidden) or (v.shaded and !v.hidden),
+            .visible = ((v.mapped and !v.shaded and !v.hidden) or (v.shaded and !v.hidden)) and !v.ws_hidden,
         };
     }
 };

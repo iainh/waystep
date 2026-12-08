@@ -14,6 +14,9 @@ pub const PixelBuffer = struct {
     pixels: []u8,
     width: u32,
     height: u32,
+    /// DRM_FORMAT_XBGR8888, or DRM_FORMAT_ABGR8888 (premultiplied) for a
+    /// buffer with transparent parts.
+    format: u32 = c.DRM_FORMAT_XBGR8888,
 
     const impl: c.struct_wlr_buffer_impl = .{
         .destroy = destroy,
@@ -32,6 +35,14 @@ pub const PixelBuffer = struct {
         while (i < pixels.len) : (i += 4) pixels[i..][0..4].* = .{ 0, 0, 0, 0xff };
         b.* = .{ .base = .{}, .pixels = pixels, .width = width, .height = height };
         c.wlr_buffer_init(&b.base, &impl, @intCast(width), @intCast(height));
+        return b;
+    }
+
+    /// Like `create`, cleared to transparent, with the alpha bytes used.
+    pub fn createAlpha(width: u32, height: u32) !*PixelBuffer {
+        const b = try create(width, height);
+        b.format = c.DRM_FORMAT_ABGR8888;
+        @memset(b.pixels, 0);
         return b;
     }
 
@@ -59,7 +70,7 @@ pub const PixelBuffer = struct {
         if (flags & c.WLR_BUFFER_DATA_PTR_ACCESS_WRITE != 0) return false;
         const b = fromBase(buf);
         data.* = b.pixels.ptr;
-        format.* = c.DRM_FORMAT_XBGR8888;
+        format.* = b.format;
         stride.* = @as(usize, b.width) * 4;
         return true;
     }

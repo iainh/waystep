@@ -11,6 +11,7 @@ const frame_mod = @import("frame.zig");
 const placement = @import("wm/placement.zig");
 const ipc_mod = @import("ipc.zig");
 const Interact = @import("interact.zig").Interact;
+const Workspaces = @import("workspaces.zig").Workspaces;
 const font = @import("render/font.zig");
 const wm_theme = @import("wm/theme.zig");
 const dock = @import("dock.zig");
@@ -61,7 +62,7 @@ const modifiers_mask: u32 = 0xff & ~LockMask;
 
 const background_colour = [4]f32{ 0x50.0 / 255.0, 0x50.0 / 255.0, 0x75.0 / 255.0, 1 };
 
-const CursorMode = enum { passthrough, button };
+const CursorMode = enum { passthrough, button, clip };
 
 /// X button number for an evdev button code (0 for others).
 fn xButton(code: u32) u32 {
@@ -237,6 +238,7 @@ pub const Server = struct {
     /// Interactive move, resize, placement and selection.
     interact: Interact = undefined,
     keys: keybind.State = .{},
+    workspaces: Workspaces = undefined,
     /// Mapped views in focus order: the last one was focused last.
     views: std.ArrayList(*View) = .empty,
     focused: ?*View = null,
@@ -260,6 +262,8 @@ pub const Server = struct {
     ipc: ipc_mod.Ipc = undefined,
     /// Modifiers set with the control socket's `mods` command.
     ipc_mods: u32 = 0,
+    /// Room for replies longer than a literal.
+    reply_buf: [4000]u8 = undefined,
     capture_path: ?[:0]u8 = null,
     capture_waiters: std.ArrayList(*ipc_mod.Client) = .empty,
     exit_after_capture: bool = false,
@@ -340,6 +344,7 @@ pub const Server = struct {
 
         try s.loadLook();
         s.interact = try Interact.init(s);
+        try s.workspaces.init(s);
 
         wl.connect(&backend.*.events.new_output, Server, "new_output", s, onNewOutput);
         wl.connect(&backend.*.events.new_input, Server, "new_input", s, onNewInput);
@@ -429,14 +434,15 @@ pub const Server = struct {
     pub fn destroy(s: *Server) void {
         c.wl_display_destroy_clients(s.display);
         s.interact.deinit();
+        s.workspaces.deinit();
         s.ipc.deinit();
         if (s.capture_timer) |t| _ = c.wl_event_source_remove(t);
         inline for (.{ "new_output", "new_input", "new_xdg_toplevel", "new_xdg_popup", "new_decoration", "cursor_motion", "cursor_motion_absolute", "cursor_button", "cursor_axis", "cursor_frame", "request_cursor", "request_set_selection", "request_set_primary_selection" }) |f|
             wl.disconnect(&@field(s, f));
         s.vkbd_handler.deinit();
         c.wlr_keyboard_finish(&s.vkbd);
-        c.wlr_scene_node_destroy(&s.scene.tree.node);
         if (s.tiles) |*t| t.deinit();
+        c.wlr_scene_node_destroy(&s.scene.tree.node);
         s.fonts.deinit();
         s.theme.deinit();
         s.settings.destroy();
@@ -479,6 +485,7 @@ pub const Server = struct {
         wl.connect(&wlr_output.events.request_state, Output, "request_state", o, Output.onRequestState);
         wl.connect(&wlr_output.events.destroy, Output, "destroy", o, Output.onDestroy);
         s.outputs.append(gpa, o) catch {};
+        s.workspaces.outputAdded(wlr_output);
 
         var box: c.struct_wlr_box = undefined;
         c.wlr_output_layout_get_box(s.output_layout, null, &box);
@@ -552,6 +559,7 @@ pub const Server = struct {
 
     fn onCursorAxis(s: *Server, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_pointer_axis_event = @ptrCast(@alignCast(data));
+        if (s.cursor_mode == .passthrough and !s.interact.active() and s.workspaces.clipAxis(ev)) return;
         c.wlr_seat_pointer_notify_axis(s.seat, ev.time_msec, ev.orientation, ev.delta, ev.delta_discrete, ev.source, ev.relative_direction);
     }
 
@@ -600,6 +608,7 @@ pub const Server = struct {
                 v.frame.setPushed(if (hit.tag == s.grab_tag) s.grab_tag.?.part else null);
                 return;
             },
+            .clip => return s.workspaces.clipMotion(),
             .passthrough => {},
         }
         const hit = s.hitTest(s.cursor.x, s.cursor.y);
@@ -612,7 +621,7 @@ pub const Server = struct {
         }
     }
 
-    fn endGrab(s: *Server) void {
+    pub fn endGrab(s: *Server) void {
         s.cursor_mode = .passthrough;
         s.grab_view = null;
         s.grab_tag = null;
@@ -656,6 +665,10 @@ pub const Server = struct {
         if (!pressed) {
             switch (s.cursor_mode) {
                 .button => if (button == s.grab_button) s.buttonRelease(xb),
+                .clip => if (button == s.grab_button) {
+                    s.endGrab();
+                    s.workspaces.clipRelease();
+                },
                 .passthrough => {},
             }
             if (s.interact.buttonEvent(button, false)) s.processMotion(time);
@@ -706,6 +719,12 @@ pub const Server = struct {
                     s.saveClick(time, xb, tag);
                 },
             }
+        } else if (s.workspaces.clipPress(button, mods)) {
+            // handleClipChangeWorkspace until the release.
+            forward = false;
+            s.cursor_mode = .clip;
+            s.grab_button = button;
+            s.saveClick(time, xb, &s.workspaces);
         } else {
             // The root window: MouseLeftButtonAction = SelectWindows; its
             // menus are not ported yet.
@@ -893,6 +912,14 @@ pub const Server = struct {
         }
     }
 
+    /// wSetFocusTo, which takes NULL to focus no window. Does not raise.
+    pub fn setFocus(s: *Server, view: ?*View) void {
+        if (view) |v| return s.focusView(v);
+        if (s.focused) |old| old.setFocused(false);
+        s.focused = null;
+        c.wlr_seat_keyboard_clear_focus(s.seat);
+    }
+
     /// Focuses the most recently focused visible window, or nothing.
     fn focusNext(s: *Server) void {
         s.focused = null;
@@ -900,7 +927,7 @@ pub const Server = struct {
         while (i > 0) {
             i -= 1;
             const v = s.views.items[i];
-            if (v.mapped and !v.hidden) return s.focusView(v);
+            if (v.isVisible()) return s.focusView(v);
         }
         c.wlr_seat_keyboard_clear_focus(s.seat);
     }
@@ -910,6 +937,7 @@ pub const Server = struct {
         // (AutoFocus = YES).
         s.removeFromFocusList(v);
         s.views.insert(gpa, 0, v) catch {};
+        if (!v.isVisible()) return;
         v.raise();
         s.focusView(v);
         s.processMotion(nowMs());
@@ -935,6 +963,13 @@ pub const Server = struct {
             v.focused = false;
             s.focusNext();
         }
+    }
+
+    /// A window unmapped by a workspace change: grabs on it end; focus is
+    /// the workspace change's business.
+    pub fn viewLeftWorkspace(s: *Server, v: *View) void {
+        if (s.grab_view == v) s.endGrab();
+        s.interact.viewGone(v);
     }
 
     pub fn viewHidden(s: *Server, v: *View) void {
@@ -1059,6 +1094,8 @@ pub const Server = struct {
             const path = it.next() orelse return "error: usage: capture FILE";
             s.requestCapture(path, client) catch return "error: capture failed";
             return null;
+        } else if (std.mem.eql(u8, cmd, "workspace")) {
+            return s.workspaces.command(&it, &s.reply_buf);
         } else if (std.mem.eql(u8, cmd, "wm")) {
             return s.interact.runCommand(&it);
         } else if (std.mem.eql(u8, cmd, "quit")) {

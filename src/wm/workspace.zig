@@ -84,6 +84,61 @@ pub fn clipTarget(prefs: Prefs, current: u32, count: u32, button: ClipButton, ne
     return null;
 }
 
+/// MOVE_THRESHOLD in wconfig.h.
+const MOVE_THRESHOLD = 5;
+
+/// A drag's move to another workspace at the screen edge.
+pub const Cross = struct {
+    workspace: u32,
+    /// Moved to the previous workspace: the pointer warps to the right.
+    rewind: bool,
+    /// A new workspace is created first (rubbing the last one's edge).
+    create: bool = false,
+};
+
+/// checkWorkspaceChange (moveres.c) for the pointer at `mouse`, the
+/// previous motion at `omouse`, on a screen `screen_width` wide.
+/// `rub_count` is MoveData.rubCount, updated as there.
+pub fn edgeCheck(prefs: Prefs, current: u32, count: u32, screen_width: i32, mouse: [2]i32, omouse: [2]i32, rub_count: *i32) ?Cross {
+    if (mouse[0] <= 1) {
+        if (current > 0) {
+            rub_count.* = 0;
+            return .{ .workspace = current - 1, .rewind = true };
+        }
+        if (prefs.ws_cycle) {
+            rub_count.* = 0;
+            return .{ .workspace = count - 1, .rewind = true };
+        }
+        return null;
+    }
+    if (mouse[0] < screen_width - 2) {
+        rub_count.* = 0;
+        return null;
+    }
+    if (current + 1 < count) {
+        rub_count.* = 0;
+        return .{ .workspace = current + 1, .rewind = false };
+    }
+    if (prefs.ws_cycle or count == MAX_WORKSPACES) {
+        rub_count.* = 0;
+        return .{ .workspace = 0, .rewind = false };
+    }
+    // Rubbing the window up and down against the edge of the last
+    // workspace makes a new one.
+    if (omouse[0] == mouse[0] and prefs.ws_advance) {
+        if (rub_count.* > 0 and omouse[1] - mouse[1] > MOVE_THRESHOLD) {
+            rub_count.* = -(rub_count.* + 1);
+        } else if (rub_count.* <= 0 and mouse[1] - omouse[1] > MOVE_THRESHOLD) {
+            rub_count.* = -rub_count.* + 1;
+        }
+    }
+    if (@abs(rub_count.*) > 2) {
+        rub_count.* = 0;
+        return .{ .workspace = current + 1, .rewind = false, .create = true };
+    }
+    return null;
+}
+
 /// The name wWorkspaceNew gives workspace `index` (0-based).
 pub fn defaultName(buf: []u8, index: u32) []const u8 {
     return std.fmt.bufPrint(buf, "Workspace {d}", .{index + 1}) catch unreachable;
@@ -265,6 +320,28 @@ test "clip arrows" {
     try testing.expectEqual(@as(?u32, 0), clipTarget(.{ .ws_cycle = true }, 1, 2, .forward, false));
     try testing.expectEqual(@as(?u32, null), clipTarget(p, 0, 2, .rewind, true));
     try testing.expectEqual(@as(?u32, 1), clipTarget(.{ .ws_cycle = true }, 0, 2, .rewind, false));
+}
+
+test "edge crossing" {
+    var rub: i32 = 0;
+    const p: Prefs = .{};
+    try testing.expectEqual(@as(?Cross, null), edgeCheck(p, 0, 2, 1024, .{ 1, 300 }, .{ 5, 300 }, &rub));
+    try testing.expectEqual(@as(?Cross, .{ .workspace = 1, .rewind = false }), edgeCheck(p, 0, 2, 1024, .{ 1022, 300 }, .{ 1000, 300 }, &rub));
+    try testing.expectEqual(@as(?Cross, null), edgeCheck(p, 0, 2, 1024, .{ 1021, 300 }, .{ 1000, 300 }, &rub));
+    try testing.expectEqual(@as(?Cross, .{ .workspace = 0, .rewind = true }), edgeCheck(p, 1, 2, 1024, .{ 0, 300 }, .{ 9, 300 }, &rub));
+    try testing.expectEqual(@as(?Cross, .{ .workspace = 1, .rewind = true }), edgeCheck(.{ .ws_cycle = true }, 0, 2, 1024, .{ 1, 3 }, .{ 9, 3 }, &rub));
+    // Down, up, down against the last workspace's right edge: rubCount
+    // goes 1, -2, 3 and a workspace is made.
+    const adv: Prefs = .{ .ws_advance = true };
+    try testing.expectEqual(@as(?Cross, null), edgeCheck(adv, 0, 1, 1024, .{ 1023, 310 }, .{ 1023, 300 }, &rub));
+    try testing.expectEqual(@as(i32, 1), rub);
+    try testing.expectEqual(@as(?Cross, null), edgeCheck(adv, 0, 1, 1024, .{ 1023, 300 }, .{ 1023, 310 }, &rub));
+    try testing.expectEqual(@as(i32, -2), rub);
+    // Too small a step changes nothing.
+    try testing.expectEqual(@as(?Cross, null), edgeCheck(adv, 0, 1, 1024, .{ 1023, 305 }, .{ 1023, 300 }, &rub));
+    try testing.expectEqual(@as(i32, -2), rub);
+    try testing.expectEqual(@as(?Cross, .{ .workspace = 1, .rewind = false, .create = true }), edgeCheck(adv, 0, 1, 1024, .{ 1023, 312 }, .{ 1023, 300 }, &rub));
+    try testing.expectEqual(@as(i32, 0), rub);
 }
 
 test "names" {

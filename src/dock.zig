@@ -151,6 +151,7 @@ pub const Tiles = struct {
     pub fn deinit(t: *Tiles) void {
         if (t.dock) |d| c.wlr_scene_node_destroy(&d.node);
         if (t.clip) |cl| c.wlr_scene_node_destroy(&cl.node);
+        if (t.clip_base) |b| b.release();
         t.* = .{};
     }
 
@@ -192,10 +193,6 @@ pub const Tiles = struct {
         return t;
     }
 
-    pub fn deinit(t: *Tiles) void {
-        if (t.clip_base) |b| b.release();
-        t.clip_base = null;
-    }
 
     /// wClipIconPaint: the Clip's tile, then the workspace's name and
     /// number and the arrows as `state` says.
