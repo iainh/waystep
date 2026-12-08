@@ -77,38 +77,38 @@ pub fn clipRaiseLower(_: *Server) void {
 // ---- workspaces ----
 
 /// scr->current_workspace.
-pub fn currentWorkspace(_: *Server) i32 {
-    return 0;
+pub fn currentWorkspace(s: *Server) i32 {
+    return @intCast(s.workspaces.current);
 }
 
 /// scr->workspace_count.
-pub fn workspaceCount(_: *Server) i32 {
-    return 1;
+pub fn workspaceCount(s: *Server) i32 {
+    return @intCast(s.workspaces.count());
 }
 
 /// scr->last_workspace.
-pub fn lastWorkspace(_: *Server) i32 {
-    return 0;
+pub fn lastWorkspace(s: *Server) i32 {
+    return @intCast(s.workspaces.last);
 }
 
 /// wWorkspaceChange.
-pub fn workspaceChange(_: *Server, _: i32) void {
-    missing("wWorkspaceChange");
+pub fn workspaceChange(s: *Server, workspace: i32) void {
+    if (workspace >= 0) s.workspaces.switchTo(@intCast(workspace));
 }
 
 /// wWorkspaceRelativeChange.
-pub fn workspaceRelativeChange(_: *Server, _: i32) void {
-    missing("wWorkspaceRelativeChange");
+pub fn workspaceRelativeChange(s: *Server, amount: i32) void {
+    s.workspaces.relativeChange(amount);
 }
 
 /// wWindowChangeWorkspace.
-pub fn windowChangeWorkspace(_: *View, _: i32) void {
-    missing("wWindowChangeWorkspace");
+pub fn windowChangeWorkspace(v: *View, workspace: i32) void {
+    if (workspace >= 0) v.server.workspaces.moveViewTo(v, @intCast(workspace));
 }
 
 /// wWindowChangeWorkspaceRelative.
-pub fn windowChangeWorkspaceRelative(_: *View, _: i32) void {
-    missing("wWindowChangeWorkspaceRelative");
+pub fn windowChangeWorkspaceRelative(v: *View, amount: i32) void {
+    v.server.workspaces.moveViewRelative(v, amount);
 }
 
 /// StartWorkspaceMap: the workspace pager.

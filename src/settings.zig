@@ -370,6 +370,7 @@ fn findImage(paths: []const u8, env: *const std.process.Environ.Map, home_dir: [
 pub fn apply(srv: *Server, ch: Changed) void {
     if (ch.window_maker != null) {
         srv.interact.prefs = moveres.Prefs.fromDefaults(&srv.settings.defaults);
+        srv.workspaces.applyDefaults(&srv.settings.defaults);
         retheme(srv) catch |e| log.err("cannot apply the new look: {t}", .{e});
     }
     if (ch.window_attributes) srv.redrawDock();

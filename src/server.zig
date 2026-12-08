@@ -409,6 +409,7 @@ pub const Server = struct {
 
     /// Draws the Dock and Clip tiles again, for a new look or icons.
     pub fn redrawDock(s: *Server) void {
+        const redraw = s.tiles != null;
         if (s.tiles) |*t| t.deinit();
         s.tiles = null;
         if (s.outputs.items.len == 0) return;
@@ -418,6 +419,9 @@ pub const Server = struct {
             c.ws_log(c.WLR_ERROR, "cannot draw the Dock and Clip");
             break :blk null;
         };
+        // A redraw shows the current workspace (wClipIconPaint); the first
+        // draw shows workspace 1 even when WMState renamed it.
+        if (redraw) s.workspaces.paintClip();
     }
 
     pub fn level(s: *Server, l: Level) *c.struct_wlr_scene_tree {

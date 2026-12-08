@@ -1,0 +1,20 @@
+# The stock workspace keys: Control-click the Clip's right arrow to make
+# workspace 2, go back with Mod1+Control+Left, then to workspace 2 again
+# with Mod1+2. The window stays on workspace 1, so the end shows an empty
+# workspace 2 after the name has faded.
+motion 60 3
+keydown Control_L
+down 1
+up 1
+keyup Control_L
+sleep 1500
+keydown Alt_L
+keydown Control_L
+key Left
+keyup Control_L
+keyup Alt_L
+sleep 1500
+keydown Alt_L
+key 2
+keyup Alt_L
+sleep 1500

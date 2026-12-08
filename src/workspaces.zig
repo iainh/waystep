@@ -390,7 +390,7 @@ pub const Workspaces = struct {
 
     // ---- the Clip (dock.c) ----
 
-    fn paintClip(self: *Workspaces) void {
+    pub fn paintClip(self: *Workspaces) void {
         const t = if (self.server.tiles) |*t| t else return;
         t.paintClip(.{
             .workspace = self.current,
