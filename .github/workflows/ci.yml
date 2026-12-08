@@ -34,7 +34,7 @@ jobs:
       - name: Report test failures
         if: failure()
         shell: bash
-        run: grep -E 'error|fail|expected|found|panic' test.log | head -40 | sed 's/^/::error::/'
+        run: grep -E 'error|fail|expected|found|panic|mismatch|differ' test.log | head -40 | sed 's/^/::error::/'
 
       - name: Install into a prefix
         run: |
