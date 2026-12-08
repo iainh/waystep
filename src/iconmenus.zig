@@ -227,7 +227,7 @@ pub fn openDockMenu(ic: *Icons, ai: *AppIcon, x_root: i32, y_root: i32, button: 
     const m = menuFor(ic, d) orelse return;
     const st = &ic.menu_state;
     const data = @intFromPtr(ai);
-    const running = ai.running and ai.owner != null;
+    const running = ai.running and ai.hasOwner();
     var index: i32 = 0;
     if (d.kind == .dock) {
         if (st.dock_pos_menu) |p| updateDockPositionMenu(p, d);
@@ -291,7 +291,7 @@ pub fn openDockMenu(ic: *Icons, ai: *AppIcon, x_root: i32, y_root: i32, button: 
         index += 1;
         m.entry(index).data = data;
     }
-    const app: ?*Application = if (ai.owner != null) ai.app else null;
+    const app: ?*Application = if (ai.hasOwner()) ai.app else null;
     const hidden = if (app) |a| a.hidden else false;
     // Launch
     index += 1;
@@ -679,6 +679,8 @@ fn killApplication(ic: *Icons, a: *Application) void {
     const list = gpa.dupe(*@import("view.zig").View, ic.server.views.items) catch return;
     defer gpa.free(list);
     for (list) |v| if (v.iconic.app == a) v.kill();
+    // wClientKill of the main window, which a dockapp does not show.
+    if (a.dockapp) |d| d.kill();
 }
 
 fn killCb(_: *Menu, e: *Entry) void {
@@ -698,7 +700,7 @@ fn onKillDocked(ctx: ?*anyopaque, a: dialog.Answer) void {
     if (!alive(ic, ai)) return;
     ai.editing = false;
     if (a.result != .default) return;
-    if (ai.owner != null) if (ai.app) |app| killApplication(ic, app);
+    if (ai.hasOwner()) if (ai.app) |app| killApplication(ic, app);
 }
 
 fn removeDrawerCb(_: *Menu, e: *Entry) void {

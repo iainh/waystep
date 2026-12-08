@@ -1,6 +1,7 @@
 /pngdiff
 /xcapture
 /xsolid
+/xdockapp
 /xinput
 /wlsolid
 /*-protocol.c

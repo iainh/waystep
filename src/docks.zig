@@ -261,7 +261,7 @@ pub fn attachIcon(icons: *Icons, d: *Dock, ai: *AppIcon, x: i32, y: i32, update_
     _ = update_icon; // the icon is always repainted
     ai.editing = false;
     if (ai.command == null) {
-        if (ai.owner) |o| ai.command = icons.commandForView(o);
+        ai.command = icons.ownerCommand(ai);
         if (ai.command == null) {
             if (d.kind != .clip or !ai.attracted) {
                 // wInputDialog("Dock Icon", ...) belongs to the panels
@@ -317,7 +317,7 @@ fn slotOf(d: *const Dock, ai: *const AppIcon) ?usize {
 pub fn moveIconBetweenDocks(icons: *Icons, src: *Dock, dest: *Dock, ai: *AppIcon, x: i32, y: i32) bool {
     if (src == dest) return true;
     if (dest.kind == .dock and ai.command == null) {
-        if (ai.owner) |o| ai.command = icons.commandForView(o);
+        ai.command = icons.ownerCommand(ai);
         if (ai.command == null) {
             icons_mod.log("dock: no command for {s}; the input dialog is not available", .{ai.wm_instance orelse ""});
             return false;
@@ -847,13 +847,8 @@ pub fn execCommand(command: []const u8) c.pid_t {
         made += 1;
     }
     cargs[argv.len] = null;
-    const pid = c.fork();
-    if (pid == 0) {
-        _ = c.signal(c.SIGCHLD, c.SIG_DFL);
-        _ = c.setsid();
-        _ = c.execvp(cargs[0].?, @ptrCast(cargs.ptr));
-        c._exit(111);
-    }
+    // Without the signals the event loop blocks, which exec would keep.
+    const pid = c.ws_spawn_argv(@ptrCast(cargs.ptr));
     return if (pid < 0) 0 else pid;
 }
 

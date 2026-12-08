@@ -19,6 +19,7 @@ const client = @import("wm/client.zig");
 const moveres = @import("wm/moveres.zig");
 const config = @import("config/defaults.zig");
 const session = @import("session.zig");
+const dockapps = @import("dockapps.zig");
 
 const gpa = std.heap.c_allocator;
 
@@ -61,6 +62,8 @@ pub const XWayland = struct {
     root: c.xcb_window_t = 0,
     /// Every X window wlroots knows.
     xviews: std.ArrayList(*XView) = .empty,
+    /// The applications of withdrawn windows (dockapps.zig).
+    dockapps: std.ArrayList(*dockapps.DockApp) = .empty,
     ready_timer: ?*c.struct_wl_event_source = null,
     started: bool = false,
 
@@ -89,6 +92,7 @@ pub const XWayland = struct {
         c.wlr_xwayland_destroy(self.wlr);
         // Destroying the server destroys every surface, and so every XView.
         self.xviews.deinit(gpa);
+        dockapps.deinit(self);
         gpa.destroy(self);
     }
 
@@ -321,8 +325,9 @@ fn levelFor(l: i32) Level {
     return .screensaver;
 }
 
-/// One X window: managed with a View, unframed (override-redirect), or
-/// left alone (withdrawn dockapps, not managed yet).
+/// One X window: managed with a View, unframed (override-redirect), a
+/// dockapp's withdrawn main window or icon window (dockapps.zig), or
+/// left alone.
 pub const XView = struct {
     xw: *XWayland,
     xs: *c.struct_wlr_xwayland_surface,
@@ -335,6 +340,8 @@ pub const XView = struct {
     surface_mapped: bool = false,
     /// Started withdrawn (a dockapp): not managed.
     withdrawn: bool = false,
+    /// Unmaps the withdrawn window once wlroots has mapped it.
+    unmap_idle: ?*c.struct_wl_event_source = null,
 
     // What manage read.
     hints: client.NormalHints = .{},
@@ -391,7 +398,9 @@ pub const XView = struct {
     }
 
     fn onDestroy(self: *XView, _: ?*anyopaque) void {
+        if (self.unmap_idle) |src| _ = c.wl_event_source_remove(src);
         self.unmanage();
+        dockapps.destroyed(self);
         _ = self.dropUnmanaged();
         inline for (.{ "destroy_l", "associate", "dissociate", "map_request", "request_configure", "request_activate", "request_close", "set_title", "set_geometry", "surface_map", "surface_unmap" }) |f|
             wl.disconnect(&@field(self, f));
@@ -438,6 +447,7 @@ pub const XView = struct {
             if (c.wlr_xwayland_surface_override_redirect_wants_focus(self.xs)) s.keyboardEnter(surf);
             return;
         }
+        if (dockapps.surfaceMapped(self)) return;
         // Mapped before the XWM took over: manage it now, as
         // manageAllWindows does at startup.
         if (self.view == null and !self.withdrawn) self.manage();
@@ -454,6 +464,7 @@ pub const XView = struct {
         if (!self.surface_mapped) return;
         self.surface_mapped = false;
         if (self.dropUnmanaged()) return;
+        if (dockapps.surfaceUnmapped(self)) return;
         // The client withdrew the window: wUnmanageWindow.
         self.unmanage();
     }
@@ -493,6 +504,9 @@ pub const XView = struct {
 
     fn onMapRequest(self: *XView, _: ?*anyopaque) void {
         if (self.xs.override_redirect or self.view != null) return;
+        // A dockapp's icon window, mapped by its client, stays on its tile.
+        if (dockapps.isIconWindow(self.xw, self.xs.window_id)) return;
+        self.withdrawn = false;
         self.manage();
     }
 
@@ -522,7 +536,8 @@ pub const XView = struct {
         defer p.deinit();
 
         // wManageWindow treats WithdrawnState and the DockApp class as
-        // dockapps, which are not ported yet: leave them alone.
+        // dockapps: their main window gets an application, and the
+        // window is withdrawn again.
         var iconic = false;
         if (p.hints) |h| if (h.flags & c.XCB_ICCCM_WM_HINT_STATE != 0) {
             if (h.initial_state == c.XCB_ICCCM_WM_STATE_WITHDRAWN) self.withdrawn = true;
@@ -531,7 +546,18 @@ pub const XView = struct {
         if (p.class) |cl| if (std.mem.eql(u8, cl, "DockApp")) {
             self.withdrawn = true;
         };
-        if (self.withdrawn) return;
+        if (self.withdrawn) {
+            var leader = p.client_leader;
+            // window_group has priority over CLIENT_LEADER
+            if (p.hints) |h| if (h.flags & c.XCB_ICCCM_WM_HINT_WINDOW_GROUP != 0) {
+                leader = h.window_group;
+            };
+            dockapps.manage(self.xw, leader);
+            // wlroots maps every window after its MapRequest.
+            if (self.unmap_idle == null)
+                self.unmap_idle = c.wl_event_loop_add_idle(s.loop, onUnmapIdle, self);
+            return;
+        }
 
         self.instance = p.instance;
         self.class = p.class;
@@ -640,6 +666,16 @@ pub const XView = struct {
         v.show();
     }
 
+    /// wClientSetState(WithdrawnState) and the unmap of wUnmanageWindow.
+    fn onUnmapIdle(data: ?*anyopaque) callconv(.c) void {
+        const self: *XView = @ptrCast(@alignCast(data));
+        self.unmap_idle = null;
+        if (!self.withdrawn) return;
+        const xc = self.xw.conn() orelse return;
+        _ = c.xcb_unmap_window(xc, self.xs.window_id);
+        _ = c.xcb_flush(xc);
+    }
+
     fn emptyTree(tree: *c.struct_wlr_scene_tree, _: @import("view.zig").Shell) ?*c.struct_wlr_scene_tree {
         return c.wlr_scene_tree_create(tree);
     }
@@ -650,6 +686,7 @@ pub const XView = struct {
     fn onRequestConfigure(self: *XView, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_xwayland_surface_configure_event = @ptrCast(@alignCast(data));
         const v = self.view orelse {
+            if (dockapps.configureRequest(self, ev.width, ev.height)) return;
             // Not managed by us: do what it asks.
             c.wlr_xwayland_surface_configure(self.xs, ev.x, ev.y, ev.width, ev.height);
             return;

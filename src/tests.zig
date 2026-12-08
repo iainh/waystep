@@ -29,4 +29,5 @@ test {
     _ = @import("wm/iconyard.zig");
     _ = @import("wm/icon.zig");
     _ = @import("filechooser.zig");
+    _ = @import("dockapps.zig");
 }
