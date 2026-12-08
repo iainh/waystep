@@ -1,0 +1,10 @@
+# Drag the resizebar's right corner: the XOR outline and the size display.
+motion 455 339
+down 1
+sleep 50
+motion 462 345
+sleep 50
+motion 490 370
+sleep 50
+motion 520 400
+sleep 100

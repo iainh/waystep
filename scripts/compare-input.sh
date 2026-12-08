@@ -1,0 +1,184 @@
+#!/bin/sh
+# Compares real Window Maker with waystep after scripted pointer and key
+# input, such as a window drag captured while the button is still held.
+#
+# Usage: scripts/compare-input.sh NAME WxH 'CLIENT-ARGS' STEPS
+#
+# Both sides start one solid-colour client (tools/xsolid or tools/wlsolid
+# with CLIENT-ARGS), wait a second, run the steps from the file STEPS (or
+# standard input for -), and capture the screen. Steps, one per line, with
+# '#' starting a comment:
+#
+#   motion X Y          move the pointer
+#   down N | up N       press or release button N
+#   key K               press and release the key with keysym K
+#   keydown K | keyup K hold or release K (Shift_L, Control_L, Alt_L are
+#                       modifiers on waystep's side)
+#   sleep MS            wait
+#   client 'ARGS'       start another solid-colour client and wait 1 s
+#   ref CMD...          a shell command for the reference only ($XINPUT
+#                       is tools/xinput, $HOME the session's home)
+#   ours CMD...         a waystepctl command for waystep only
+#
+# The reference wmaker runs with tools/nograb.so preloaded, so the
+# captures are not blocked while it grabs the server to draw outlines.
+# Writes .amp/in/artifacts/cmp-NAME-{ref,ours,diff}.png and exits with
+# pngdiff's status: 0 identical, 1 different, 2 error.
+#
+# Environment:
+#   REGION    X,Y,W,H to compare only part of the screen
+#   KEEP_LOG  copy waystep's log to .amp/in/artifacts/cmp-NAME-ours.log
+set -eu
+
+[ $# -eq 4 ] || { echo "usage: $0 NAME WxH 'CLIENT-ARGS' STEPS|-" >&2; exit 2; }
+NAME=$1
+SIZE=$2
+CLIENT=$3
+STEPS=$4
+case "$NAME" in *[!A-Za-z0-9._-]*|'') echo "bad name: $NAME" >&2; exit 2 ;; esac
+W=${SIZE%x*}
+H=${SIZE#*x}
+case "$W$H" in *[!0-9]*|'') echo "bad size: $SIZE" >&2; exit 2 ;; esac
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+T=$ROOT/tools
+ART=$ROOT/.amp/in/artifacts
+CTL=$ROOT/zig-out/bin/waystepctl
+[ -x "$ROOT/zig-out/bin/waystep" ] && [ -x "$CTL" ] || { echo "missing zig-out/bin; run zig build" >&2; exit 2; }
+for t in xsolid wlsolid xinput pngdiff nograb.so; do
+	[ -e "$T/$t" ] || { echo "missing tools/$t; run make -C tools" >&2; exit 2; }
+done
+mkdir -p "$ART"
+TMP=$(mktemp -d "$ROOT/.amp/in/cmpinput.XXXXXX")
+trap 'rm -rf "${TMP:?}"' EXIT
+
+if [ "$STEPS" = - ]; then
+	cat >"$TMP/steps"
+else
+	cp "$STEPS" "$TMP/steps"
+fi
+
+# Both scripts get the steps translated line by line.
+REF=$TMP/ref.sh
+OURS=$TMP/ours.sh
+{
+	echo '#!/bin/sh'
+	echo 'set -eu'
+	echo "XINPUT='$T/xinput'"
+	echo 'export XINPUT'
+	echo "'$T/xsolid' $CLIENT >/dev/null 2>&1 &"
+	echo 'sleep 1'
+} >"$REF"
+{
+	echo '#!/bin/sh'
+	echo 'set -eu'
+	echo "C='$CTL'"
+	echo "'$T/wlsolid' $CLIENT >/dev/null 2>&1 &"
+	echo 'sleep 1'
+} >"$OURS"
+
+MODS=
+setmods() {
+	echo "\"\$C\" mods ${MODS:-none} >/dev/null" >>"$OURS"
+}
+seconds() {
+	awk -v ms="$1" 'BEGIN { printf "%.3f", ms / 1000 }'
+}
+
+while IFS= read -r line || [ -n "$line" ]; do
+	line=${line%%#*}
+	set -- $line
+	[ $# -gt 0 ] || continue
+	cmd=$1
+	shift
+	case "$cmd" in
+	motion)
+		echo "\"\$XINPUT\" motion $1 $2" >>"$REF"
+		echo "\"\$C\" motion $1 $2 >/dev/null" >>"$OURS"
+		;;
+	down|up)
+		echo "\"\$XINPUT\" $cmd $1" >>"$REF"
+		act=press
+		[ "$cmd" = up ] && act=release
+		echo "\"\$C\" button $1 $act >/dev/null" >>"$OURS"
+		;;
+	key)
+		echo "\"\$XINPUT\" key $1" >>"$REF"
+		echo "\"\$C\" key $1 >/dev/null" >>"$OURS"
+		;;
+	keydown|keyup)
+		echo "\"\$XINPUT\" $cmd $1" >>"$REF"
+		case "$1" in
+		Shift_L|Shift_R) m=shift ;;
+		Control_L|Control_R) m=ctrl ;;
+		Alt_L|Alt_R) m=alt ;;
+		*) m= ;;
+		esac
+		if [ -z "$m" ]; then
+			[ "$cmd" = keyup ] || echo "\"\$C\" key $1 >/dev/null" >>"$OURS"
+		elif [ "$cmd" = keydown ]; then
+			MODS="$MODS $m"
+			setmods
+			# The modifier's own key press, which moves and resizes see.
+			[ "$m" != shift ] || echo "\"\$C\" key $1 >/dev/null" >>"$OURS"
+		else
+			MODS=$(echo "$MODS" | sed "s/ $m//")
+			setmods
+		fi
+		;;
+	sleep)
+		echo "\"\$XINPUT\" sleep $1" >>"$REF"
+		echo "sleep $(seconds "$1")" >>"$OURS"
+		;;
+	client)
+		echo "'$T/xsolid' $* >/dev/null 2>&1 &" >>"$REF"
+		echo 'sleep 1' >>"$REF"
+		echo "'$T/wlsolid' $* >/dev/null 2>&1 &" >>"$OURS"
+		echo 'sleep 1' >>"$OURS"
+		;;
+	ref)
+		echo "${line#*ref }" >>"$REF"
+		;;
+	ours)
+		echo "\"\$C\" $* >/dev/null" >>"$OURS"
+		;;
+	*)
+		echo "bad step: $line" >&2
+		exit 2
+		;;
+	esac
+done <"$TMP/steps"
+
+# The reference session must outlive its capture.
+echo '"$XINPUT" sleep 300' >>"$REF"
+{
+	echo 'sleep 0.3'
+	echo "\"\$C\" capture '$ART/cmp-$NAME-ours.png' >/dev/null"
+	echo 'sleep 0.3'
+	echo '"$C" quit >/dev/null'
+} >>"$OURS"
+chmod +x "$REF" "$OURS"
+
+# 1. The reference.
+REF_PRELOAD=$T/nograb.so "$ROOT/scripts/ref-capture.sh" "$ART/cmp-$NAME-ref.png" "$W" "$H" "$REF"
+
+# 2. waystep, headless, with a fresh HOME.
+mkdir "$TMP/home"
+rm -f "$ART/cmp-$NAME-ours.png"
+status=0
+env HOME="$TMP/home" timeout 60 "$ROOT/zig-out/bin/waystep" --headless "${W}x${H}" --system-fontconfig \
+	-s "exec '$OURS' >'$TMP/steps.log' 2>&1" >"$TMP/waystep.log" 2>&1 || status=$?
+[ -z "${KEEP_LOG:-}" ] || cp "$TMP/waystep.log" "$ART/cmp-$NAME-ours.log"
+if [ $status -ne 0 ] || [ ! -s "$ART/cmp-$NAME-ours.png" ]; then
+	tail -n 20 "$TMP/waystep.log" >&2
+	cat "$TMP/steps.log" >&2 2>/dev/null || true
+	echo "waystep failed" >&2
+	exit 2
+fi
+
+# 3. The difference.
+set -- "$ART/cmp-$NAME-ref.png" "$ART/cmp-$NAME-ours.png" "$ART/cmp-$NAME-diff.png"
+[ -z "${REGION:-}" ] || set -- "$@" --region "$REGION"
+status=0
+"$T/pngdiff" "$@" || status=$?
+exit "$status"

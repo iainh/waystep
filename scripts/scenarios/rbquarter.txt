@@ -1,0 +1,9 @@
+# The BRCMaximizeKey binding (Alt+F5) on the focused window.
+client -g 100x80 -t Other -c 80c080
+ref wdwrite WindowMaker BRCMaximizeKey Mod1+F5; sleep 1.1; d=$HOME/GNUstep/Defaults/WindowMaker; echo >> $d
+sleep 2500
+keydown Alt_L
+ref "$XINPUT" key F5
+keyup Alt_L
+ours wm action rbcmaximize
+sleep 300

@@ -1,0 +1,10 @@
+# A rubber band around the window: it is selected (white border).
+motion 150 100
+down 1
+sleep 50
+motion 300 250
+sleep 50
+motion 500 400
+sleep 50
+up 1
+sleep 200

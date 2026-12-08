@@ -1,0 +1,9 @@
+# Alt+Button3 in the upper left of the client: resize up and left.
+keydown Alt_L
+motion 190 150
+down 3
+sleep 50
+motion 180 140
+sleep 50
+motion 150 120
+sleep 100

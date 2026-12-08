@@ -1,0 +1,8 @@
+# A rubber band from the root window, held: the XOR rectangle.
+motion 90 420
+down 1
+sleep 50
+motion 200 200
+sleep 50
+motion 520 80
+sleep 100

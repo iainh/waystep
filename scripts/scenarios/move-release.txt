@@ -1,0 +1,12 @@
+# A whole titlebar drag past the left edge's resistance.
+motion 250 123
+down 1
+sleep 50
+motion 240 123
+sleep 50
+motion 100 150
+sleep 50
+motion 70 150
+sleep 50
+up 1
+sleep 200

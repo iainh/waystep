@@ -1,0 +1,11 @@
+# Drag the titlebar and capture with the button still held: the window
+# moves with the floating position display.
+motion 250 123
+down 1
+sleep 50
+motion 260 130
+sleep 50
+motion 300 170
+sleep 50
+motion 330 200
+sleep 100

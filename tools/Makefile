@@ -9,7 +9,7 @@ PROGS = pngdiff xcapture xsolid xinput wlsolid
 GENERATED = xdg-shell-client-protocol.h xdg-shell-protocol.c \
 	xdg-decoration-unstable-v1-client-protocol.h xdg-decoration-unstable-v1-protocol.c
 
-all: $(PROGS)
+all: $(PROGS) nograb.so
 
 pngdiff: pngdiff.c
 	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs libpng)
@@ -19,6 +19,9 @@ xcapture: xcapture.c
 
 xsolid: xsolid.c
 	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs x11)
+
+nograb.so: nograb.c
+	$(CC) $(CFLAGS) -shared -fPIC -o $@ $< $$(pkg-config --cflags --libs x11)
 
 xinput: xinput.c
 	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs x11 xtst)
@@ -37,6 +40,6 @@ wlsolid: wlsolid.c $(GENERATED)
 		$$(pkg-config --cflags --libs wayland-client)
 
 clean:
-	rm -f $(PROGS) $(GENERATED)
+	rm -f $(PROGS) nograb.so $(GENERATED)
 
 .PHONY: all clean
