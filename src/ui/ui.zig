@@ -194,6 +194,8 @@ pub const Ui = struct {
         if (ui.focused_dialog) |old| old.setFocused(false);
         ui.focused_dialog = d;
         if (ui.server.focused) |v| if (v.focused) v.setFocused(false);
+        // The application of the focused window is no longer active.
+        ui.server.icons.focusChanged(null);
         c.wlr_seat_keyboard_clear_focus(ui.server.seat);
         d.setFocused(true);
     }
@@ -216,6 +218,7 @@ pub const Ui = struct {
         if (ui.dialogs.items.len > 0) {
             ui.focusDialog(ui.dialogs.items[ui.dialogs.items.len - 1]);
         } else if (ui.server.focused) |v| {
+            ui.server.icons.focusChanged(v);
             ui.server.focusView(v);
         }
     }
