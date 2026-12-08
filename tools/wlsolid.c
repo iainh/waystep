@@ -3,11 +3,13 @@
  * counterpart of xsolid for waystep.
  *
  * Usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT]
- *                [-i normal|iconic] [-a APP_ID]
+ *                [-i normal|iconic] [-a APP_ID] [-k]
  *
  * Asks for server-side decorations. The position and -i are accepted for
  * compatibility with xsolid and ignored (xdg-shell cannot express them).
  * The app_id is set only with -a. A 0x0 configure keeps the current size.
+ * With -k, each button press a window gets inverts its colour, as xsolid
+ * -k does.
  * Runs until the compositor closes every window.
  */
 #define _GNU_SOURCE
@@ -29,22 +31,27 @@ struct win {
 	struct wl_buffer *buffer;
 	int width, height, pending_w, pending_h;
 	int open;
+	uint32_t colour;
 };
 
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct xdg_wm_base *wm_base;
 static struct zxdg_decoration_manager_v1 *deco_mgr;
+static struct wl_seat *seat;
+static struct win *pointer_win;
+static struct win *wins;
+static int win_count;
 static uint32_t colour = 0xffffffff;
 static int open_count;
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a APP_ID]\n");
+	fprintf(stderr, "usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a APP_ID] [-k]\n");
 	exit(2);
 }
 
-static struct wl_buffer *make_buffer(int w, int h)
+static struct wl_buffer *make_buffer(int w, int h, uint32_t colour)
 {
 	int stride = w * 4, size = stride * h;
 	int fd = memfd_create("wlsolid", MFD_CLOEXEC);
@@ -80,7 +87,7 @@ static void xdg_surface_configure(void *data, struct xdg_surface *xdg, uint32_t 
 		win->buffer = NULL;
 	}
 	if (!win->buffer)
-		win->buffer = make_buffer(win->width, win->height);
+		win->buffer = make_buffer(win->width, win->height, win->colour);
 	wl_surface_attach(win->surface, win->buffer, 0, 0);
 	wl_surface_damage_buffer(win->surface, 0, 0, win->width, win->height);
 	wl_surface_commit(win->surface);
@@ -134,6 +141,61 @@ static void wm_base_ping(void *data, struct xdg_wm_base *base, uint32_t serial)
 
 static const struct xdg_wm_base_listener wm_base_listener = { .ping = wm_base_ping };
 
+static struct win *win_for(struct wl_surface *surface)
+{
+	for (int n = 0; n < win_count; n++)
+		if (wins[n].open && wins[n].surface == surface)
+			return &wins[n];
+	return NULL;
+}
+
+static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *surface,
+			  wl_fixed_t x, wl_fixed_t y)
+{
+	(void)data, (void)p, (void)serial, (void)x, (void)y;
+	pointer_win = win_for(surface);
+}
+
+static void pointer_leave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *surface)
+{
+	(void)data, (void)p, (void)serial, (void)surface;
+	pointer_win = NULL;
+}
+
+static void pointer_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y)
+{
+	(void)data, (void)p, (void)time, (void)x, (void)y;
+}
+
+static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button,
+			   uint32_t state)
+{
+	(void)data, (void)p, (void)serial, (void)time, (void)button;
+	struct win *win = pointer_win;
+	if (state != WL_POINTER_BUTTON_STATE_PRESSED || !win || !win->open)
+		return;
+	win->colour ^= 0x00ffffff;
+	if (win->buffer)
+		wl_buffer_destroy(win->buffer);
+	win->buffer = make_buffer(win->width, win->height, win->colour);
+	wl_surface_attach(win->surface, win->buffer, 0, 0);
+	wl_surface_damage_buffer(win->surface, 0, 0, win->width, win->height);
+	wl_surface_commit(win->surface);
+}
+
+static void pointer_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value)
+{
+	(void)data, (void)p, (void)time, (void)axis, (void)value;
+}
+
+static const struct wl_pointer_listener pointer_listener = {
+	.enter = pointer_enter,
+	.leave = pointer_leave,
+	.motion = pointer_motion,
+	.button = pointer_button,
+	.axis = pointer_axis,
+};
+
 static void global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t version)
 {
 	(void)data;
@@ -144,7 +206,9 @@ static void global(void *data, struct wl_registry *reg, uint32_t name, const cha
 	else if (!strcmp(iface, xdg_wm_base_interface.name)) {
 		wm_base = wl_registry_bind(reg, name, &xdg_wm_base_interface, version < 5 ? version : 5);
 		xdg_wm_base_add_listener(wm_base, &wm_base_listener, NULL);
-	} else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name))
+	} else if (!strcmp(iface, wl_seat_interface.name))
+		seat = wl_registry_bind(reg, name, &wl_seat_interface, 1);
+	else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name))
 		deco_mgr = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
 }
 
@@ -159,8 +223,13 @@ int main(int argc, char **argv)
 {
 	int w = 300, h = 200, count = 1;
 	const char *title = "xsolid", *app_id = NULL;
+	int clicks = 0;
 
 	for (int i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "-k")) {
+			clicks = 1;
+			continue;
+		}
 		if (i + 1 >= argc)
 			usage();
 		if (!strcmp(argv[i], "-g")) {
@@ -201,9 +270,13 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	struct win *wins = calloc(count, sizeof *wins);
+	if (clicks && seat)
+		wl_pointer_add_listener(wl_seat_get_pointer(seat), &pointer_listener, NULL);
+	wins = calloc(count, sizeof *wins);
+	win_count = count;
 	for (int n = 0; n < count; n++) {
 		struct win *win = &wins[n];
+		win->colour = colour;
 		win->width = w;
 		win->height = h;
 		win->open = 1;

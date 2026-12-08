@@ -1,0 +1,23 @@
+# Two wheel steps up on a titlebar within DoubleClickTime shade the window,
+# two down unshade it; one step only focuses it.
+client -g 200x150 -t Second -c ffcc00
+motion 350 125
+down 4
+up 4
+down 4
+up 4
+sleep 300
+motion 200 38
+down 5
+up 5
+sleep 400
+down 4
+up 4
+down 4
+up 4
+sleep 400
+down 5
+up 5
+down 5
+up 5
+sleep 300

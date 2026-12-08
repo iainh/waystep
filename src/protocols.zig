@@ -369,9 +369,10 @@ pub const Protocols = struct {
     fn onRequestShape(p: *Protocols, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_cursor_shape_manager_v1_request_set_shape_event = @ptrCast(@alignCast(data));
         const s = p.server;
-        const mgr = s.cursor_mgr orelse return;
         if (ev.device_type != c.WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER) return;
         if (s.seat.pointer_state.focused_client != ev.seat_client) return;
+        @import("cursors.zig").clientSet(s);
+        const mgr = s.cursor_mgr orelse return;
         c.wlr_cursor_set_xcursor(s.cursor, mgr, c.wlr_cursor_shape_v1_name(ev.shape));
     }
 

@@ -1,0 +1,32 @@
+# The cursors Window Maker shows: NormalCursor on the root window and the
+# titlebar, MoveCursor while a titlebar drag moves the window, and the
+# resize cursors while the resizebar's middle and corner resize it. The
+# last drag stays held for the capture.
+motion 560 440
+cursor
+motion 250 123
+cursor
+down 1
+sleep 50
+motion 260 130
+sleep 50
+motion 300 170
+sleep 50
+cursor
+up 1
+sleep 200
+cursor
+motion 360 386
+down 1
+sleep 50
+motion 360 400
+sleep 50
+cursor
+up 1
+sleep 200
+motion 510 389
+down 1
+sleep 50
+motion 530 420
+sleep 50
+cursor

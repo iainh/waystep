@@ -1,0 +1,11 @@
+# Sloppy focus: closing the focused window focuses the window under the
+# pointer.
+defaults FocusMode Sloppy
+defaults CloseKey "Mod1+W"
+client -g 200x150 -t Second -c ffcc00
+motion 250 150
+sleep 200
+keydown Alt_L
+key w
+keyup Alt_L
+sleep 500

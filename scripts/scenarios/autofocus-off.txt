@@ -1,0 +1,4 @@
+# AutoFocus NO: a new window is raised but does not take the focus.
+defaults AutoFocus NO
+client -g 200x150 -t Second -c ffcc00
+sleep 300

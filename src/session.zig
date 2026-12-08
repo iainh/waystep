@@ -294,6 +294,7 @@ pub fn applySaved(v: *View, st_: SavedState) void {
     if (st.workspace >= 0 and st.workspace < hooks.workspaceCount(v.server) and st.workspace != @as(i32, @intCast(v.workspace)))
         hooks.windowChangeWorkspace(v, st.workspace);
     if (st.maximized != 0) v.maximizeTo(st.maximized);
+    v.server.shortcuts.restore(v, st.shortcuts);
     if (st.shaded) v.shade();
     if (st.miniaturized or st.hidden) v.iconify();
 }
@@ -456,7 +457,7 @@ fn windowStateOf(a: std.mem.Allocator, s: *Server, v: *View) !?*PropList {
     try putString(d, "Miniaturized", if (v.iconic.miniaturized) "Yes" else "No");
     try putString(d, "Maximized", try std.fmt.allocPrint(a, "0x{X:0>4}", .{v.max.maximized}));
     try putString(d, "Hidden", if (Icons.appHidden(v)) "Yes" else "No");
-    try putString(d, "ShortcutMask", "0");
+    try putString(d, "ShortcutMask", try std.fmt.allocPrint(a, "{d}", .{s.shortcuts.mask(v)}));
     try putString(d, "Geometry", try std.fmt.allocPrint(a, "{d}x{d}+{d}+{d}", .{ v.client_w, v.client_h, v.frame_x, v.frame_y }));
     if (s.icons.sessionDockName(v)) |in_dock| try putString(d, "Dock", in_dock);
     return d;

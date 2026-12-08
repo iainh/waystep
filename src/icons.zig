@@ -15,6 +15,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const cursors = @import("cursors.zig");
 const server_mod = @import("server.zig");
 const Server = server_mod.Server;
 const View = @import("view.zig").View;
@@ -195,6 +196,14 @@ const Grab = union(enum) {
     mini: struct { v: *View, dx: i32, dy: i32, x: i32, y: i32, grabbed: bool, moved: bool, button: u32 },
     appicon: AppIconMove,
     dock_move: struct { dock: *Dock, ai: *AppIcon, ofs_x: i32, ofs_y: i32, grabbed: bool, prev_right: bool, prev_x: i32, button: u32, shad: [2]i32 },
+
+    /// Past MOVE_THRESHOLD, where the grab changes to MoveCursor.
+    fn moving(g: Grab) bool {
+        return switch (g) {
+            .none => false,
+            inline else => |x| x.grabbed,
+        };
+    }
 };
 
 /// wHandleAppIconMove's state between events.
@@ -1989,6 +1998,8 @@ pub const Icons = struct {
 
     /// Pointer motion during an icon grab. Returns false without a grab.
     pub fn motion(ic: *Icons) bool {
+        const was_moving = ic.grab.moving();
+        defer if (!was_moving and ic.grab.moving()) cursors.set(ic.server, .move);
         const p = ic.cursor();
         switch (ic.grab) {
             .none => {
@@ -2109,6 +2120,8 @@ pub const Icons = struct {
     /// A button release during an icon grab. Returns false when it does
     /// not end one.
     pub fn release(ic: *Icons, button: u32) bool {
+        const was_moving = ic.grab.moving();
+        defer if (was_moving and ic.grab == .none) cursors.set(ic.server, .root);
         switch (ic.grab) {
             .none => return false,
             .mini => |g| {

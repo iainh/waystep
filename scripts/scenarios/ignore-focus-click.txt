@@ -1,0 +1,16 @@
+# IgnoreFocusClick: the click that focuses a window does not reach the
+# client, so its colour stays; the next click, on the focused window, does.
+defaults IgnoreFocusClick YES
+client -g 200x150 -t Second -c ffcc00 -k
+motion 350 125
+down 1
+up 1
+sleep 200
+motion 120 100
+down 1
+up 1
+sleep 300
+motion 130 90
+down 1
+up 1
+sleep 200

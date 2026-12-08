@@ -1,0 +1,9 @@
+# FocusMode Sloppy: the pointer moving into a window focuses it without
+# raising it, and moving out to the root window keeps the focus.
+defaults FocusMode Sloppy
+motion 600 460
+client -g 200x150 -t Second -c ffcc00
+motion 250 300
+sleep 300
+motion 600 460
+sleep 300

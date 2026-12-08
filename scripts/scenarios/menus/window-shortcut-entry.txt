@@ -1,0 +1,36 @@
+# The window menu's Set Shortcut 3 binds the window; after another window
+# maps, Mod4+3 brings it back, and its Options submenu shows the diamond.
+defaults WindowShortcut3Key "Mod4+3"
+keydown Control_L
+key Escape
+keyup Control_L
+sleep 200
+key Up
+key Up
+key Up
+key Up
+key Right
+sleep 200
+key Down
+key Down
+key Down
+key Down
+key Down
+sleep 100
+key Return
+sleep 300
+client -g 200x150 -t Second -c ffcc00
+keydown Super_L
+key 3
+keyup Super_L
+sleep 200
+keydown Control_L
+key Escape
+keyup Control_L
+sleep 200
+key Up
+key Up
+key Up
+key Up
+key Right
+sleep 400

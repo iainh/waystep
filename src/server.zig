@@ -9,9 +9,13 @@ const view_mod = @import("view.zig");
 const View = view_mod.View;
 const frame_mod = @import("frame.zig");
 const placement = @import("wm/placement.zig");
+const moveres = @import("wm/moveres.zig");
 const ipc_mod = @import("ipc.zig");
 const xwayland_mod = @import("xwayland.zig");
 const focus = @import("focus.zig");
+const pointer_mod = @import("pointer.zig");
+const cursors = @import("cursors.zig");
+const shortcuts_mod = @import("shortcuts.zig");
 const Protocols = @import("protocols.zig").Protocols;
 const Interact = @import("interact.zig").Interact;
 const Workspaces = @import("workspaces.zig").Workspaces;
@@ -80,6 +84,8 @@ fn xButton(code: u32) u32 {
         c.BTN_LEFT => 1,
         c.BTN_MIDDLE => 2,
         c.BTN_RIGHT => 3,
+        c.BTN_SIDE => 8,
+        c.BTN_EXTRA => 9,
         else => 0,
     };
 }
@@ -113,6 +119,8 @@ pub const Output = struct {
         } else {
             _ = c.wlr_scene_output_commit(o.scene_output, null);
         }
+        // The scene may have changed under the pointer.
+        pointer_mod.crossing(s);
         var ts: c.struct_timespec = undefined;
         _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
         c.wlr_scene_output_send_frame_done(o.scene_output, &ts);
@@ -280,6 +288,14 @@ pub const Server = struct {
     /// Buttons whose press the window manager kept from the client, so their
     /// release is kept too (bit per X button number).
     consumed_buttons: u32 = 0,
+    /// Buttons held down (bit per X button number): X's implicit grab.
+    held_buttons: u32 = 0,
+    /// Sloppy focus, auto-raise and hot corners.
+    pointer: pointer_mod.State = .{},
+    /// The cursor Window Maker shows.
+    cursors: cursors.State = .{},
+    /// scr->shortcutWindows.
+    shortcuts: shortcuts_mod.State = .{},
 
     // IsDoubleClick state (WScreen).
     last_click_time: u32 = 0,
@@ -426,6 +442,7 @@ pub const Server = struct {
             _ = file;
         }
         s.settings.watch(s);
+        cursors.set(s, .root);
         // X clients among the startup commands wait for XWayland.
         if (opts.xwayland) s.xwayland = xwayland_mod.XWayland.create(s, compositor) catch blk: {
             c.ws_log(c.WLR_ERROR, "XWayland is not available");
@@ -505,6 +522,8 @@ pub const Server = struct {
         s.workspaces.deinit();
         s.ipc.deinit();
         s.ui.destroy();
+        s.pointer.deinit();
+        s.shortcuts.deinit();
         if (s.capture_timer) |t| _ = c.wl_event_source_remove(t);
         inline for (.{ "new_output", "new_input", "new_xdg_toplevel", "new_xdg_popup", "new_decoration", "cursor_motion", "cursor_motion_absolute", "cursor_button", "cursor_axis", "cursor_frame", "request_cursor", "request_set_selection", "request_set_primary_selection" }) |f|
             wl.disconnect(&@field(s, f));
@@ -600,8 +619,10 @@ pub const Server = struct {
     fn onRequestCursor(s: *Server, data: ?*anyopaque) void {
         if (s.cursor_mgr == null) return;
         const ev: *c.struct_wlr_seat_pointer_request_set_cursor_event = @ptrCast(@alignCast(data));
-        if (s.seat.pointer_state.focused_client == ev.seat_client)
+        if (s.seat.pointer_state.focused_client == ev.seat_client) {
             c.wlr_cursor_set_surface(s.cursor, ev.surface, ev.hotspot_x, ev.hotspot_y);
+            cursors.clientSet(s);
+        }
     }
 
     fn onRequestSetSelection(s: *Server, data: ?*anyopaque) void {
@@ -633,9 +654,14 @@ pub const Server = struct {
     }
 
     fn onCursorAxis(s: *Server, data: ?*anyopaque) void {
-        const ev: *c.struct_wlr_pointer_axis_event = @ptrCast(@alignCast(data));
+        s.handleAxis(@ptrCast(@alignCast(data)));
+    }
+
+    fn handleAxis(s: *Server, ev: *c.struct_wlr_pointer_axis_event) void {
         if (s.pager.handleAxis(ev)) return;
         if (s.cursor_mode == .passthrough and !s.interact.active() and s.workspaces.clipAxis(ev)) return;
+        const xb = pointer_mod.wheelButton(ev);
+        if (xb != 0 and !s.pointerGrabbed() and s.wheel(ev.time_msec, xb)) return;
         c.wlr_seat_pointer_notify_axis(s.seat, ev.time_msec, ev.orientation, ev.delta, ev.delta_discrete, ev.source, ev.relative_direction);
     }
 
@@ -673,7 +699,18 @@ pub const Server = struct {
         return hit;
     }
 
+    /// Whether the window manager or a held button has the pointer, so
+    /// crossings and root motion are not reported.
+    pub fn pointerGrabbed(s: *Server) bool {
+        return s.cursor_mode != .passthrough or s.held_buttons != 0 or s.interact.active() or
+            s.icons.grabbing() or s.pager.phase != .idle;
+    }
+
     pub fn processMotion(s: *Server, time: u32) void {
+        if (!s.pointerGrabbed()) {
+            pointer_mod.crossing(s);
+            pointer_mod.motion(s);
+        }
         if (s.pager.handleMotion()) return;
         if (s.interact.motion(time)) return;
         if (s.menus.motion()) return;
@@ -697,7 +734,7 @@ pub const Server = struct {
             c.wlr_seat_pointer_notify_motion(s.seat, time, hit.sx, hit.sy);
         } else {
             c.wlr_seat_pointer_clear_focus(s.seat);
-            if (s.cursor_mgr) |m| c.wlr_cursor_set_xcursor(s.cursor, m, "default");
+            cursors.set(s, .root);
         }
     }
 
@@ -740,9 +777,12 @@ pub const Server = struct {
     }
 
     fn handleButton(s: *Server, time: u32, button: u32, pressed: bool) void {
-        if (s.pager.handleButton(button, pressed)) return;
         const xb = xButton(button);
         const bit: u32 = if (xb != 0) @as(u32, 1) << @intCast(xb) else 0;
+        if (pressed) s.held_buttons |= bit else s.held_buttons &= ~bit;
+        // Ending the implicit grab reports the window now under the pointer.
+        defer if (!pressed) pointer_mod.crossing(s);
+        if (s.pager.handleButton(button, pressed)) return;
         // Open menus take their clicks before the panels do, and end their
         // grabs; nothing opens while the session is locked.
         if (s.cursor_mode == .passthrough and !s.interact.active() and (!pressed or !s.protocols.locked) and
@@ -780,19 +820,14 @@ pub const Server = struct {
         }
         const hit = s.hitTest(s.cursor.x, s.cursor.y);
         const mods = s.modifiers() & modifiers_mask;
-        const MOD_MASK = s.modMask();
         var forward = true;
         if (hit.tag) |tag| {
             const v = View.fromFrame(tag.frame);
             switch (tag.part) {
                 .client => {
-                    // The passive grabs of wWindowResetMouseGrabs: any button
-                    // on an unfocused window, Mod+any button, Ctrl+wheel.
-                    const grabbed = !v.focused or (mods & MOD_MASK != 0 and !v.attributes.contains(.no_bind_mouse));
-                    if (grabbed) {
+                    if (s.clientGrabs(v, xb, mods)) {
                         s.frameMouseDown(v, xb, mods, button);
-                        // ReplayPointer unless a modifier was held.
-                        forward = mods & (MOD_MASK | ControlMask) == 0;
+                        forward = s.replayClick(mods);
                         s.saveClick(time, xb, tag);
                     }
                 },
@@ -830,7 +865,7 @@ pub const Server = struct {
             s.saveClick(time, xb, icon_window);
         } else {
             // The root window (executeButtonAction).
-            if (s.menus.rootPress(xb, mods)) {
+            if (s.menus.rootPress(xb, mods) or pointer_mod.rootButton(s, xb)) {
                 forward = false;
             } else if (xb == 1 and s.settings.defaults.enumeration("MouseLeftButtonAction", config.MouseAction) == .select_windows)
                 s.interact.beginSelect(button);
@@ -843,11 +878,101 @@ pub const Server = struct {
         }
     }
 
+    /// The passive grabs of wWindowResetMouseGrabs: any button on an
+    /// unfocused window, Mod+any button, and with a ResizeIncrement,
+    /// Ctrl+wheel and Mod+Ctrl+wheel.
+    fn clientGrabs(s: *Server, v: *View, xb: u32, mods: u32) bool {
+        if (!v.focused and !v.flags.no_focusable) return true;
+        if (v.attributes.contains(.no_bind_mouse)) return false;
+        if (mods & s.modMask() != 0) return true;
+        return mods & ControlMask != 0 and (xb == 4 or xb == 5) and
+            s.settings.defaults.int("ResizeIncrement") > 0;
+    }
+
+    /// Whether a grabbed click in the client area goes on to the client
+    /// (ReplayPointer): not with a modifier, nor with IgnoreFocusClick.
+    fn replayClick(s: *Server, mods: u32) bool {
+        return mods & (s.modMask() | ControlMask) == 0 and !s.settings.defaults.boolean("IgnoreFocusClick");
+    }
+
+    /// FocusMode Manual (or ClickToFocus).
+    pub fn clickToFocus(s: *Server) bool {
+        return pointer_mod.focusMode(s) != .sloppy;
+    }
+
+    /// frameMouseDown's wheel: Ctrl changes the width and Mod the height by
+    /// ResizeIncrement (or the client's size increments).
+    fn wheelResize(s: *Server, v: *View, xb: u32, mods: u32) void {
+        const ri = s.settings.defaults.int("ResizeIncrement");
+        const hints = v.sizeHints();
+        var winc = ri;
+        var hinc = ri;
+        if (v.shell == .xwayland and hints.w_inc > 0 and hints.h_inc > 0) {
+            winc = hints.w_inc * @divTrunc(ri + hints.w_inc - 1, hints.w_inc);
+            hinc = hints.h_inc * @divTrunc(ri + hints.h_inc - 1, hints.h_inc);
+            if (winc <= 1 and hinc <= 1) {
+                winc = ri;
+                hinc = ri;
+            }
+        }
+        var area: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(s.output_layout, null, &area);
+        const scr: moveres.ScreenSize = .{ .w = area.width, .h = area.height, .icon_size = s.settings.defaults.int("IconSize") };
+        const sign: i32 = if (xb == 4) -1 else 1;
+        if (mods & ControlMask != 0) {
+            var w = v.client_w + sign * winc;
+            var h = v.client_h;
+            moveres.constrainSize(hints, v.max.maximized != 0, scr, &w, &h);
+            v.configure(v.frame_x, v.frame_y, w, v.client_h);
+        }
+        if (mods & s.modMask() != 0) {
+            var w = v.client_w;
+            var h = v.client_h + sign * hinc;
+            moveres.constrainSize(hints, v.max.maximized != 0, scr, &w, &h);
+            v.configure(v.frame_x, v.frame_y, v.client_w, h);
+        }
+    }
+
+    /// One wheel step as X button 4 to 7 (handleButtonPress for a wheel
+    /// "click"). True when the window manager took it from the client.
+    fn wheel(s: *Server, time: u32, xb: u32) bool {
+        const hit = s.hitTest(s.cursor.x, s.cursor.y);
+        const mods = s.modifiers() & modifiers_mask;
+        if (hit.tag) |tag| {
+            const v = View.fromFrame(tag.frame);
+            switch (tag.part) {
+                .client => {
+                    if (!s.clientGrabs(v, xb, mods)) return false;
+                    s.frameMouseDown(v, xb, mods, 0);
+                    s.saveClick(time, xb, tag);
+                    return !s.replayClick(mods);
+                },
+                .titlebar => {
+                    if (s.isDoubleClick(time, xb, tag)) {
+                        s.titlebarDblClick(v, xb, mods);
+                    } else if (s.clickToFocus() and mods & ControlMask == 0) s.focusView(v);
+                },
+                // A resize that ends with the wheel's release.
+                .resizebar => if (s.clickToFocus() and mods & ControlMask == 0) s.focusView(v),
+                // Pushed and released: only buttons 1 to 3 act.
+                .left_button, .right_button => {},
+            }
+            s.saveClick(time, xb, tag);
+            return true;
+        }
+        if (hit.surface != null or s.protocols.locked) return false;
+        if (pointer_mod.over(s) != .root) return false;
+        _ = pointer_mod.rootButton(s, xb);
+        s.saveClick(time, xb, s);
+        return true;
+    }
+
     /// frameMouseDown (window.c), for clicks in the client area.
     fn frameMouseDown(s: *Server, v: *View, xb: u32, mods: u32, button: u32) void {
         const MOD_MASK = s.modMask();
         if (mods & ControlMask == 0) s.focusView(v);
         if (xb == 1) v.raise();
+        if (xb == 4 or xb == 5) return s.wheelResize(v, xb, mods);
         if (mods & MOD_MASK != 0) {
             if (xb == 3) {
                 s.interact.beginResize(v, button, false, mods & ShiftMask != 0);
@@ -862,7 +987,7 @@ pub const Server = struct {
     fn titlebarMouseDown(s: *Server, v: *View, tag: *frame_mod.NodeTag, time: u32, xb: u32, mods: u32, button: u32) void {
         const MOD_MASK = s.modMask();
         if (s.isDoubleClick(time, xb, tag)) return s.titlebarDblClick(v, xb, mods);
-        if (mods & ControlMask == 0) s.focusView(v);
+        if (s.clickToFocus() and mods & ControlMask == 0) s.focusView(v);
         if (xb == 1 or xb == 2) {
             if (xb == 1) {
                 if (mods & MOD_MASK != 0) v.lower() else v.raise();
@@ -876,6 +1001,9 @@ pub const Server = struct {
     /// titlebarDblClick (window.c) with DoubleClickFullscreen = NO.
     fn titlebarDblClick(s: *Server, v: *View, xb: u32, mods: u32) void {
         if (xb == 2) return s.interact.toggleSelect(v);
+        // The wheel shades up and unshades down.
+        if (xb == 4) return v.shade();
+        if (xb == 5) return v.unshade();
         if (xb != 1) return; // Button3 with Mod hides others.
         if (mods == 0) {
             if (v.shaded) v.unshade() else v.shade();
@@ -927,7 +1055,7 @@ pub const Server = struct {
     /// resizebarMouseDown (window.c).
     fn resizebarMouseDown(s: *Server, v: *View, xb: u32, mods: u32, button: u32) void {
         const MOD_MASK = s.modMask();
-        if (mods & ControlMask == 0) s.focusView(v);
+        if (s.clickToFocus() and mods & ControlMask == 0) s.focusView(v);
         if (xb == 1) v.raise();
         if (mods & MOD_MASK != 0) return s.interact.beginMove(v, button);
         s.interact.beginResize(v, button, true, mods & ShiftMask != 0);
@@ -1032,9 +1160,11 @@ pub const Server = struct {
     /// wSetFocusTo, which takes NULL to focus no window. Does not raise.
     pub fn setFocus(s: *Server, view: ?*View) void {
         if (view) |v| return s.focusView(v);
-        if (s.focused) |old| old.setFocused(false);
+        if (s.focused) |old| focus.windowUnfocus(old);
         s.focused = null;
+        s.icons.focusChanged(null);
         c.wlr_seat_keyboard_clear_focus(s.seat);
+        s.protocols.focusChanged();
     }
 
     /// Gives the keyboard back to the focused window after a surface that
@@ -1058,8 +1188,8 @@ pub const Server = struct {
     }
 
     pub fn viewMapped(s: *Server, v: *View) void {
-        // Added at the start of the focus list, then raised and focused
-        // (AutoFocus = YES).
+        // Added at the start of the focus list, then raised, and focused
+        // with AutoFocus or when its owner has the focus.
         s.removeFromFocusList(v);
         s.views.insert(gpa, 0, v) catch {};
         // Taskbars list windows on every workspace.
@@ -1067,7 +1197,8 @@ pub const Server = struct {
         if (!v.isVisible()) return;
         v.raise();
         s.icons.viewMapped(v);
-        if (!v.flags.no_focusable) s.focusView(v);
+        const owner_focused = if (v.transientOwner()) |o| o.focused else false;
+        if ((owner_focused or s.settings.defaults.boolean("AutoFocus")) and !v.flags.no_focusable) s.focusView(v);
         s.menus.viewMapped(v);
         s.processMotion(nowMs());
     }
@@ -1076,6 +1207,8 @@ pub const Server = struct {
         if (s.grab_view == v) s.endGrab();
         s.ui.viewGone(v);
         s.interact.viewGone(v);
+        s.pointer.viewGone(v);
+        s.shortcuts.viewGone(v);
         // The view's frame parts may be the last clicked window.
         if (s.last_click_window) |w| {
             const addr = @intFromPtr(w);
@@ -1094,7 +1227,11 @@ pub const Server = struct {
         s.removeFromFocusList(v);
         if (s.focused == v) {
             v.focused = false;
-            s.focusNext();
+            // With sloppy focus, the window under the pointer or none.
+            if (s.clickToFocus()) s.focusNext() else {
+                s.focused = null;
+                s.setFocus(pointer_mod.viewUnderPointer(s, v));
+            }
         }
     }
 
@@ -1110,7 +1247,9 @@ pub const Server = struct {
         s.interact.viewGone(v);
         if (s.focused == v) {
             v.setFocused(false);
-            s.focusNext();
+            // wIconifyWindow and wHideApplication focus nothing with
+            // sloppy focus.
+            if (s.clickToFocus()) s.focusNext() else s.setFocus(null);
         }
         s.protocols.syncView(v);
     }
@@ -1196,12 +1335,31 @@ pub const Server = struct {
                 1 => c.BTN_LEFT,
                 2 => c.BTN_MIDDLE,
                 3 => c.BTN_RIGHT,
-                else => return "error: button must be 1, 2 or 3",
+                4...7 => 0,
+                8 => c.BTN_SIDE,
+                9 => c.BTN_EXTRA,
+                else => return "error: button must be 1 to 9",
             };
             const action = it.next() orelse "click";
             const press = std.mem.eql(u8, action, "press") or std.mem.eql(u8, action, "click");
             const release = std.mem.eql(u8, action, "release") or std.mem.eql(u8, action, "click");
             if (!press and !release) return "error: action must be press, release or click";
+            if (code == 0) {
+                // Buttons 4 to 7 are one wheel step each, on press.
+                if (press) {
+                    var ev: c.struct_wlr_pointer_axis_event = .{
+                        .time_msec = nowMs(),
+                        .source = c.WL_POINTER_AXIS_SOURCE_WHEEL,
+                        .orientation = if (n < 6) c.WL_POINTER_AXIS_VERTICAL_SCROLL else c.WL_POINTER_AXIS_HORIZONTAL_SCROLL,
+                        .relative_direction = c.WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL,
+                        .delta = if (n == 4 or n == 6) -15 else 15,
+                        .delta_discrete = if (n == 4 or n == 6) -120 else 120,
+                    };
+                    s.handleAxis(&ev);
+                    c.wlr_seat_pointer_notify_frame(s.seat);
+                }
+                return "ok";
+            }
             if (press) {
                 s.handleButton(nowMs(), code, true);
                 c.wlr_seat_pointer_notify_frame(s.seat);
@@ -1224,6 +1382,8 @@ pub const Server = struct {
             s.keys.outcome = .none;
             const r = s.typeKey(name);
             return if (std.mem.eql(u8, r, "ok")) s.keys.outcome.reply() else r;
+        } else if (std.mem.eql(u8, cmd, "cursor")) {
+            return s.cursors.name;
         } else if (std.mem.eql(u8, cmd, "capture")) {
             const path = it.next() orelse return "error: usage: capture FILE";
             s.requestCapture(path, client) catch return "error: capture failed";

@@ -1,0 +1,16 @@
+# With a ResizeIncrement, Ctrl+wheel in a window changes its width and
+# Mod1+wheel its height.
+defaults ResizeIncrement 20
+motion 300 250
+keydown Control_L
+down 5
+up 5
+down 5
+up 5
+keyup Control_L
+sleep 200
+keydown Alt_L
+down 4
+up 4
+keyup Alt_L
+sleep 300
