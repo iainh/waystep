@@ -1,0 +1,27 @@
+# Drag a window into the right screen edge with DontLinkWorkspaces = NO
+# (the reference needs REF_HOME_SETUP to seed it, see
+# scripts/compare-workspace-edge.sh): the window and pointer cross to
+# workspace 2, which the Clip shows. Captured with the button still held,
+# after the workspace name has faded.
+ours wm set DontLinkWorkspaces NO
+# Make workspace 2 with the Clip, then go back to workspace 1.
+motion 60 3
+keydown Control_L
+down 1
+up 1
+keyup Control_L
+sleep 1500
+motion 3 60
+down 1
+up 1
+sleep 1500
+# Drag the titlebar to the right edge.
+motion 500 265
+down 1
+sleep 50
+motion 520 265
+sleep 50
+motion 800 265
+sleep 50
+motion 1023 265
+sleep 1500
