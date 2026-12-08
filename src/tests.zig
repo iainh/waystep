@@ -28,4 +28,5 @@ test {
     _ = @import("wm/rootmenu.zig");
     _ = @import("wm/iconyard.zig");
     _ = @import("wm/icon.zig");
+    _ = @import("filechooser.zig");
 }

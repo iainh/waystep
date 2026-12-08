@@ -30,6 +30,8 @@ const PropList = proplist.PropList;
 const dock_tiles = @import("dock.zig");
 pub const docks = @import("docks.zig");
 pub const drawers = @import("drawers.zig");
+pub const dockedapp = @import("dockedapp.zig");
+const filechooser = @import("filechooser.zig");
 pub const Dock = docks.Dock;
 
 const gpa = std.heap.c_allocator;
@@ -477,6 +479,15 @@ pub const Icons = struct {
     /// then wIconUpdate for an icon without a client image).
     fn iconImage(ic: *Icons, instance: ?[]const u8, class: ?[]const u8) ?*raster.Image {
         return ic.databaseImage(instance, class) orelse ic.defaultImage();
+    }
+
+    /// wIconChangeImageFile: false when the file is not found on
+    /// IconPath or does not load.
+    pub fn changeImageFile(ic: *Icons, ai: *AppIcon, file: []const u8) bool {
+        const img = ic.loadFile(file) orelse return false;
+        setImage(&ai.icon, img);
+        ic.paintAppIcon(ai);
+        return true;
     }
 
     fn setImage(i: *Icon, img: ?*raster.Image) void {
@@ -1938,11 +1949,15 @@ pub const Icons = struct {
 
 // ---- the `icons` control command ----
 
+fn logChoice(_: ?*anyopaque, path: ?[]const u8) void {
+    log("file chooser: {s}", .{path orelse "(cancelled)"});
+}
+
 /// waystepctl icons iconify|deiconify|hide|hideothers|unhide|showall|
-/// hideall|arrange|adddrawer|removedrawer N|save: the actions on the focused window, or for
+/// hideall|arrange|adddrawer|removedrawer N|appsettings Y F=V...|browse|save: the actions on the focused window, or for
 /// deiconify and unhide, the most recently focused hidden one.
 pub fn runCommand(ic: *Icons, it: anytype) []const u8 {
-    const sub = it.next() orelse return "error: usage: icons iconify|deiconify|hide|hideothers|unhide|showall|hideall|arrange|adddrawer|removedrawer N|save";
+    const sub = it.next() orelse return "error: usage: icons iconify|deiconify|hide|hideothers|unhide|showall|hideall|arrange|adddrawer|removedrawer N|appsettings Y F=V...|browse|save";
     const s = ic.server;
     const eql = std.mem.eql;
     if (eql(u8, sub, "iconify")) {
@@ -1980,6 +1995,27 @@ pub fn runCommand(ic: *Icons, it: anytype) []const u8 {
         const n = std.fmt.parseInt(usize, it.next() orelse "0", 10) catch return "error: bad drawer index";
         if (n >= ic.drawers.items.len) return "error: no such drawer";
         drawers.remove(ic, ic.drawers.items[n]);
+    } else if (eql(u8, sub, "appsettings")) {
+        // appsettings Y [autolaunch=yes|no] [lock=yes|no] [command=..]
+        // [paste=..] [drop=..] [icon=..]: OK in the Docked Application
+        // Settings panel of the Dock icon in slot Y, with those fields
+        // changed (values without spaces).
+        const y = std.fmt.parseInt(i32, it.next() orelse return "error: usage: icons appsettings Y FIELD=VALUE...", 10) catch return "error: bad slot";
+        const d = ic.dock orelse return "error: no Dock";
+        const ai = for (d.icon_array) |slot| {
+            if (slot) |x| if (x.yindex == y) break x;
+        } else return "error: no icon in that slot";
+        var f = dockedapp.fieldsOf(ic, ai);
+        while (it.next()) |kv| {
+            const eq = std.mem.indexOfScalar(u8, kv, '=') orelse return "error: fields are FIELD=VALUE";
+            const k = kv[0..eq];
+            const v = kv[eq + 1 ..];
+            if (eql(u8, k, "autolaunch")) f.auto_launch = eql(u8, v, "yes") else if (eql(u8, k, "lock")) f.lock = eql(u8, v, "yes") else if (eql(u8, k, "command")) f.command = v else if (eql(u8, k, "paste")) f.paste_command = v else if (eql(u8, k, "drop")) f.drop_command = v else if (eql(u8, k, "icon")) f.icon = v else return "error: unknown field";
+        }
+        dockedapp.apply(ic, ai, f) catch return "error: could not open the icon file";
+    } else if (eql(u8, sub, "browse")) {
+        // The Browse button's chooser; the choice is logged.
+        _ = dockedapp.browse(ic, logChoice, null) catch return "error: no file chooser";
     } else if (eql(u8, sub, "save")) {
         ic.saveState();
     } else return "error: unknown icons command";
