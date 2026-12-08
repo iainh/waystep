@@ -24,4 +24,5 @@ test {
     _ = @import("wmaker_inst.zig");
     _ = @import("wm/menucmd.zig");
     _ = @import("wm/menuparser.zig");
+    _ = @import("wm/menu.zig");
 }
