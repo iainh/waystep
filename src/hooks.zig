@@ -105,12 +105,6 @@ pub fn lastWorkspace(s: *Server) i32 {
     return @intCast(s.workspaces.last);
 }
 
-/// scr->workspaces[i]->name. Returns the name written to `buf`.
-pub fn workspaceName(s: *Server, i: i32, buf: []u8) []const u8 {
-    if (i < 0 or i >= workspaceCount(s)) return std.fmt.bufPrint(buf, "Workspace {d}", .{i + 1}) catch "";
-    return s.workspaces.name(@intCast(i));
-}
-
 /// wWorkspaceNew: the new workspace's number, or null when none was made.
 pub fn workspaceNew(s: *Server) ?i32 {
     const w = s.workspaces.create() orelse return null;
@@ -210,13 +204,6 @@ pub fn runDialog(s: *Server) void {
 /// wShowInspectorForWindow.
 pub fn showInspector(_: *View) void {
     missing("the window inspector");
-}
-
-/// The window menu's Kill: asks for confirmation (wMessageDialog) unless
-/// DontConfirmKill is set, then kills the client.
-pub fn killWindow(v: *View) void {
-    if (v.server.settings.defaults.boolean("DontConfirmKill")) return v.kill();
-    missing("the Kill Application dialog");
 }
 
 /// ExecuteExitCommand(scr, 0).

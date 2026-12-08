@@ -122,9 +122,6 @@ pub const Menus = struct {
 
     /// Keys whose press went to a menu, so their release does too.
     keys_held: std.StaticBitSet(1024) = .empty,
-    /// RESTART: the command to run in place of the compositor, or an empty
-    /// list to run it again. main.zig execs it after shutting down.
-    restart: ?[]const [:0]const u8 = null,
 
     // The workspaces' changed, created, destroyed and renamed signals.
     ws_changed: c.struct_wl_listener = .{},
@@ -610,61 +607,21 @@ pub const Menus = struct {
         const m = self(ctx);
         const s = m.server;
         switch (cmd) {
-            .exec => m.executeInputCommand(arg orelse return),
-            .exit => hooks.exitCommand(s),
-            .exit_quick, .shutdown_quick => c.wl_display_terminate(s.display),
-            .shutdown => hooks.exitCommand(s),
-            .restart => m.requestRestart(arg),
+            .exec => hooks.executeInputCommand(s, arg orelse return),
+            .exit => hooks.exitSession(s, false),
+            .exit_quick => hooks.exitSession(s, true),
+            .shutdown => hooks.shutdownCommand(s, false),
+            .shutdown_quick => hooks.shutdownCommand(s, true),
+            .restart => hooks.restartCommand(s, arg),
             .refresh => {},
             .arrange_icons => log.info("not implemented: wArrangeIcons", .{}),
             .show_all => log.info("not implemented: wShowAllWindows", .{}),
             .hide_others => if (s.focused) |v| hooks.hideOtherApplications(v),
             .save_session, .clear_session => log.info("not implemented: sessions", .{}),
-            .info_panel => log.info("not implemented: the Info panel", .{}),
-            .legal_panel => log.info("not implemented: the Legal panel", .{}),
+            .info_panel => hooks.showInfoPanel(s),
+            .legal_panel => hooks.showLegalPanel(s),
             .open_menu, .open_plmenu => {},
         }
-    }
-
-    /// ExecuteInputCommand: expands the %-escapes and runs the command
-    /// with /bin/sh.
-    pub fn executeInputCommand(m: *Menus, cmdline: []const u8) void {
-        const s = m.server;
-        const r = menucmd.expandOptions(gpa, cmdline, .{
-            .focused_window = null,
-            .current_workspace = @intCast(@max(hooks.currentWorkspace(s), 0)),
-            .user_input = userInput,
-        }) catch return;
-        switch (r) {
-            .ok => |cmd| {
-                defer gpa.free(cmd);
-                const z = gpa.dupeSentinel(u8, cmd, 0) catch return;
-                defer gpa.free(z);
-                if (c.ws_spawn(z.ptr) != 0) log.err("cannot run {s}", .{cmd});
-            },
-            .failed => |f| if (f == .no_selection) log.warn("selection not available", .{}),
-        }
-    }
-
-    /// %a and %A ask with an input dialog, which is not there yet.
-    fn userInput(_: ?*anyopaque, _: std.mem.Allocator, req: menucmd.UserInput) ?[]u8 {
-        log.info("not implemented: the input dialog for \"{s}\"", .{req.title orelse ""});
-        return null;
-    }
-
-    /// Restart: shuts the compositor down and runs `arg` (split into
-    /// words) in its place, or the compositor again.
-    fn requestRestart(m: *Menus, arg: ?[]const u8) void {
-        var words: std.ArrayList([:0]const u8) = .empty;
-        if (arg) |a| {
-            var buf: [menucmd.max_restart_args - 1][]const u8 = undefined;
-            for (menucmd.splitRestart(a, &buf)) |w| {
-                const z = gpa.dupeSentinel(u8, w, 0) catch return;
-                words.append(gpa, z) catch return;
-            }
-        }
-        m.restart = words.toOwnedSlice(gpa) catch return;
-        c.wl_display_terminate(m.server.display);
     }
 
     fn editEntry(ctx: *anyopaque, mm: *Menu, entry_no: i32) void {
@@ -795,8 +752,7 @@ pub const Menus = struct {
 
     fn workspaceRtext(m: *Menus, v: *View) ?[]u8 {
         if (hooks.isOmnipresent(v)) return gpa.dupe(u8, "[*]") catch null;
-        var nb: [256]u8 = undefined;
-        const name = hooks.workspaceName(m.server, hooks.windowWorkspace(v), &nb);
+        const name = hooks.workspaceName(m.server, hooks.windowWorkspace(v));
         var buf: [max_workspacename_width + 8]u8 = undefined;
         // snprintf with a MAX_WORKSPACENAME_WIDTH buffer.
         const full = std.fmt.bufPrint(&buf, "[{s}]", .{name}) catch buf[0..];
@@ -1071,8 +1027,7 @@ pub const Menus = struct {
         const current = hooks.currentWorkspace(s);
         var i: i32 = 0;
         while (i < count) : (i += 1) {
-            var nb: [256]u8 = undefined;
-            const full = hooks.workspaceName(s, i, &nb);
+            const full = hooks.workspaceName(s, i);
             const name = full[0..@min(full.len, max_workspacename_width)];
             var e: *Entry = undefined;
             if (i < ws.count()) {
@@ -1338,8 +1293,7 @@ pub const Menus = struct {
         const last = hooks.lastWorkspace(s);
         while (ws.count() < count + mc_workspace1) {
             const i = ws.count() - mc_workspace1;
-            var nb: [256]u8 = undefined;
-            const full = hooks.workspaceName(s, i, &nb);
+            const full = hooks.workspaceName(s, i);
             const e = ws.addCallback(full[0..@min(full.len, max_workspacename_width - 1)], switchWorkspaceCommand, @intCast(i)) catch return;
             e.indicator = true;
             e.editable = true;
