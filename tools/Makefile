@@ -4,10 +4,12 @@ CFLAGS ?= -O2 -Wall -Wextra
 PROTO_DIR = $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 XDG_SHELL = $(PROTO_DIR)/stable/xdg-shell/xdg-shell.xml
 XDG_DECO = $(PROTO_DIR)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
+EXT_WS = $(PROTO_DIR)/staging/ext-workspace/ext-workspace-v1.xml
 
-PROGS = pngdiff xcapture xsolid xinput wlsolid
+PROGS = pngdiff xcapture xsolid xinput wlsolid wlworkspaces
 GENERATED = xdg-shell-client-protocol.h xdg-shell-protocol.c \
-	xdg-decoration-unstable-v1-client-protocol.h xdg-decoration-unstable-v1-protocol.c
+	xdg-decoration-unstable-v1-client-protocol.h xdg-decoration-unstable-v1-protocol.c \
+	ext-workspace-v1-client-protocol.h ext-workspace-v1-protocol.c
 
 all: $(PROGS) nograb.so
 
@@ -34,6 +36,15 @@ xdg-decoration-unstable-v1-client-protocol.h: $(XDG_DECO)
 	wayland-scanner client-header $< $@
 xdg-decoration-unstable-v1-protocol.c: $(XDG_DECO)
 	wayland-scanner private-code $< $@
+
+ext-workspace-v1-client-protocol.h: $(EXT_WS)
+	wayland-scanner client-header $< $@
+ext-workspace-v1-protocol.c: $(EXT_WS)
+	wayland-scanner private-code $< $@
+
+wlworkspaces: wlworkspaces.c ext-workspace-v1-client-protocol.h ext-workspace-v1-protocol.c
+	$(CC) $(CFLAGS) -I. -o $@ wlworkspaces.c ext-workspace-v1-protocol.c \
+		$$(pkg-config --cflags --libs wayland-client)
 
 wlsolid: wlsolid.c $(GENERATED)
 	$(CC) $(CFLAGS) -I. -o $@ wlsolid.c xdg-shell-protocol.c xdg-decoration-unstable-v1-protocol.c \
