@@ -16,4 +16,5 @@ test {
     _ = @import("wm/texture.zig");
     _ = @import("wm/theme.zig");
     _ = @import("wm/workspace.zig");
+    _ = @import("wm/wsmap.zig");
 }
