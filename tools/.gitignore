@@ -1,2 +1,7 @@
 /pngdiff
 /xcapture
+/xsolid
+/xinput
+/wlsolid
+/*-protocol.c
+/*-client-protocol.h

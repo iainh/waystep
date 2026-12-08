@@ -1,0 +1,231 @@
+/*
+ * wlsolid: a Wayland client that maps solid-colour xdg toplevels, the
+ * counterpart of xsolid for waystep.
+ *
+ * Usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT]
+ *                [-i normal|iconic] [-a APP_ID]
+ *
+ * Asks for server-side decorations. The position and -i are accepted for
+ * compatibility with xsolid and ignored (xdg-shell cannot express them).
+ * The app_id is set only with -a. A 0x0 configure keeps the current size.
+ * Runs until the compositor closes every window.
+ */
+#define _GNU_SOURCE
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <wayland-client.h>
+
+#include "xdg-decoration-unstable-v1-client-protocol.h"
+#include "xdg-shell-client-protocol.h"
+
+struct win {
+	struct wl_surface *surface;
+	struct xdg_surface *xdg;
+	struct xdg_toplevel *toplevel;
+	struct wl_buffer *buffer;
+	int width, height, pending_w, pending_h;
+	int open;
+};
+
+static struct wl_compositor *compositor;
+static struct wl_shm *shm;
+static struct xdg_wm_base *wm_base;
+static struct zxdg_decoration_manager_v1 *deco_mgr;
+static uint32_t colour = 0xffffffff;
+static int open_count;
+
+static void usage(void)
+{
+	fprintf(stderr, "usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a APP_ID]\n");
+	exit(2);
+}
+
+static struct wl_buffer *make_buffer(int w, int h)
+{
+	int stride = w * 4, size = stride * h;
+	int fd = memfd_create("wlsolid", MFD_CLOEXEC);
+	if (fd < 0 || ftruncate(fd, size) < 0) {
+		perror("wlsolid: memfd");
+		exit(1);
+	}
+	uint32_t *px = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (px == MAP_FAILED) {
+		perror("wlsolid: mmap");
+		exit(1);
+	}
+	for (int i = 0; i < w * h; i++)
+		px[i] = colour;
+	munmap(px, size);
+	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
+	struct wl_buffer *buf = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_XRGB8888);
+	wl_shm_pool_destroy(pool);
+	close(fd);
+	return buf;
+}
+
+static void xdg_surface_configure(void *data, struct xdg_surface *xdg, uint32_t serial)
+{
+	struct win *win = data;
+	xdg_surface_ack_configure(xdg, serial);
+	if (win->pending_w > 0 && win->pending_h > 0 &&
+	    (win->pending_w != win->width || win->pending_h != win->height || !win->buffer)) {
+		win->width = win->pending_w;
+		win->height = win->pending_h;
+		if (win->buffer)
+			wl_buffer_destroy(win->buffer);
+		win->buffer = NULL;
+	}
+	if (!win->buffer)
+		win->buffer = make_buffer(win->width, win->height);
+	wl_surface_attach(win->surface, win->buffer, 0, 0);
+	wl_surface_damage_buffer(win->surface, 0, 0, win->width, win->height);
+	wl_surface_commit(win->surface);
+}
+
+static const struct xdg_surface_listener xdg_surface_listener = { .configure = xdg_surface_configure };
+
+static void toplevel_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states)
+{
+	(void)t;
+	(void)states;
+	struct win *win = data;
+	win->pending_w = w > 0 ? w : win->width;
+	win->pending_h = h > 0 ? h : win->height;
+}
+
+static void toplevel_close(void *data, struct xdg_toplevel *t)
+{
+	struct win *win = data;
+	if (!win->open)
+		return;
+	win->open = 0;
+	xdg_toplevel_destroy(t);
+	xdg_surface_destroy(win->xdg);
+	wl_surface_destroy(win->surface);
+	open_count--;
+}
+
+static void toplevel_bounds(void *data, struct xdg_toplevel *t, int32_t w, int32_t h)
+{
+	(void)data, (void)t, (void)w, (void)h;
+}
+
+static void toplevel_caps(void *data, struct xdg_toplevel *t, struct wl_array *caps)
+{
+	(void)data, (void)t, (void)caps;
+}
+
+static const struct xdg_toplevel_listener toplevel_listener = {
+	.configure = toplevel_configure,
+	.close = toplevel_close,
+	.configure_bounds = toplevel_bounds,
+	.wm_capabilities = toplevel_caps,
+};
+
+static void wm_base_ping(void *data, struct xdg_wm_base *base, uint32_t serial)
+{
+	(void)data;
+	xdg_wm_base_pong(base, serial);
+}
+
+static const struct xdg_wm_base_listener wm_base_listener = { .ping = wm_base_ping };
+
+static void global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t version)
+{
+	(void)data;
+	if (!strcmp(iface, wl_compositor_interface.name))
+		compositor = wl_registry_bind(reg, name, &wl_compositor_interface, 4);
+	else if (!strcmp(iface, wl_shm_interface.name))
+		shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
+	else if (!strcmp(iface, xdg_wm_base_interface.name)) {
+		wm_base = wl_registry_bind(reg, name, &xdg_wm_base_interface, version < 5 ? version : 5);
+		xdg_wm_base_add_listener(wm_base, &wm_base_listener, NULL);
+	} else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name))
+		deco_mgr = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
+}
+
+static void global_remove(void *data, struct wl_registry *reg, uint32_t name)
+{
+	(void)data, (void)reg, (void)name;
+}
+
+static const struct wl_registry_listener registry_listener = { .global = global, .global_remove = global_remove };
+
+int main(int argc, char **argv)
+{
+	int w = 300, h = 200, count = 1;
+	const char *title = "xsolid", *app_id = NULL;
+
+	for (int i = 1; i < argc; i++) {
+		if (i + 1 >= argc)
+			usage();
+		if (!strcmp(argv[i], "-g")) {
+			if (sscanf(argv[++i], "%dx%d", &w, &h) != 2 || w < 1 || h < 1)
+				usage();
+		} else if (!strcmp(argv[i], "-t"))
+			title = argv[++i];
+		else if (!strcmp(argv[i], "-c")) {
+			char *end;
+			unsigned long rgb = strtoul(argv[++i], &end, 16);
+			if (*end || strlen(argv[i]) != 6)
+				usage();
+			colour = 0xff000000u | (uint32_t)rgb;
+		} else if (!strcmp(argv[i], "-n")) {
+			count = atoi(argv[++i]);
+			if (count < 1)
+				usage();
+		} else if (!strcmp(argv[i], "-i")) {
+			i++;
+			if (strcmp(argv[i], "normal") && strcmp(argv[i], "iconic"))
+				usage();
+		} else if (!strcmp(argv[i], "-a"))
+			app_id = argv[++i];
+		else
+			usage();
+	}
+
+	struct wl_display *dpy = wl_display_connect(NULL);
+	if (!dpy) {
+		fprintf(stderr, "wlsolid: cannot connect to the Wayland display\n");
+		return 1;
+	}
+	struct wl_registry *reg = wl_display_get_registry(dpy);
+	wl_registry_add_listener(reg, &registry_listener, NULL);
+	wl_display_roundtrip(dpy);
+	if (!compositor || !shm || !wm_base) {
+		fprintf(stderr, "wlsolid: compositor lacks wl_compositor, wl_shm or xdg_wm_base\n");
+		return 1;
+	}
+
+	struct win *wins = calloc(count, sizeof *wins);
+	for (int n = 0; n < count; n++) {
+		struct win *win = &wins[n];
+		win->width = w;
+		win->height = h;
+		win->open = 1;
+		win->surface = wl_compositor_create_surface(compositor);
+		win->xdg = xdg_wm_base_get_xdg_surface(wm_base, win->surface);
+		xdg_surface_add_listener(win->xdg, &xdg_surface_listener, win);
+		win->toplevel = xdg_surface_get_toplevel(win->xdg);
+		xdg_toplevel_add_listener(win->toplevel, &toplevel_listener, win);
+		xdg_toplevel_set_title(win->toplevel, title);
+		if (app_id)
+			xdg_toplevel_set_app_id(win->toplevel, app_id);
+		if (deco_mgr) {
+			struct zxdg_toplevel_decoration_v1 *d =
+				zxdg_decoration_manager_v1_get_toplevel_decoration(deco_mgr, win->toplevel);
+			zxdg_toplevel_decoration_v1_set_mode(d, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+		}
+		wl_surface_commit(win->surface);
+		open_count++;
+	}
+
+	while (open_count > 0 && wl_display_dispatch(dpy) != -1)
+		;
+	wl_display_disconnect(dpy);
+	return 0;
+}
