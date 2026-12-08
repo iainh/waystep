@@ -31,6 +31,8 @@ const font = @import("render/font.zig");
 const raster = @import("render/raster.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const config = @import("config/defaults.zig");
+const gnustep_paths = @import("config/gnustep_paths.zig");
+const PropList = @import("config/proplist.zig").PropList;
 
 const gpa = std.heap.c_allocator;
 const log = std.log.scoped(.workspaces);
@@ -116,8 +118,10 @@ pub const Workspaces = struct {
         }
 
         self.applyDefaults(&server.settings.defaults);
-        // The first workspace (wScreenInit makes one).
+        // The first workspace (wScreenInit makes one), then the names saved
+        // in WMState.
         _ = self.create();
+        self.restoreStateFromFile();
     }
 
     /// Runs before the display is destroyed: wlroots asserts that nothing
@@ -214,6 +218,40 @@ pub const Workspaces = struct {
         self.extSync();
         self.paintClip();
         emit(&self.events.renamed, index);
+    }
+
+    /// wWorkspaceRestoreState for ~/GNUstep/Defaults/WMState (the screen's
+    /// session_state). Only the names: each workspace's Clip is the Dock
+    /// area's.
+    fn restoreStateFromFile(self: *Workspaces) void {
+        const srv = self.server;
+        const home = gnustep_paths.homeDir(srv.opts.env);
+        const path = gnustep_paths.defaultsPathForDomain(gpa, srv.opts.env, home, "WMState") catch return;
+        defer gpa.free(path);
+        const state = (config.readDomainFile(gpa, srv.opts.io, path, config.logWarning) catch return) orelse return;
+        defer state.release();
+        self.restoreState(state);
+    }
+
+    /// wWorkspaceRestoreState: makes as many workspaces as the state lists
+    /// and names them. The Clip keeps showing the name it was painted
+    /// with.
+    pub fn restoreState(self: *Workspaces, state: *const PropList) void {
+        if (!state.isDictionary()) return;
+        const parr = state.getStr("Workspaces") orelse return;
+        if (!parr.isArray()) return;
+        const n = @min(parr.count(), ws.MAX_WORKSPACES);
+        for (0..n) |i| {
+            const wks = parr.at(i) orelse continue;
+            const pstr = if (wks.isDictionary()) wks.getStr("Name") else wks;
+            if (i >= self.count()) _ = self.create();
+            const str = (pstr orelse continue).getString() orelse continue;
+            const dup = gpa.dupe(u8, str) catch continue;
+            gpa.free(self.list.items[i].name);
+            self.list.items[i].name = dup;
+            emit(&self.events.renamed, @intCast(i));
+        }
+        self.extSync();
     }
 
     /// wGetWorkspaceNumber: a 1-based number or a name; -1 when neither.
