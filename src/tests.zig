@@ -4,4 +4,5 @@
 test {
     _ = @import("std");
     _ = @import("render/font.zig");
+    _ = @import("wm/placement.zig");
 }
