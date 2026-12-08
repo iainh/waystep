@@ -35,7 +35,8 @@ pub const Kind = enum {
 
 pub const State = struct {
     /// What the pointer shows, for the control socket's `cursor`: an X
-    /// cursor font glyph name, "bitmap", or "client" when a client chose.
+    /// cursor font glyph name, "-" for a bitmap (which has no name, as
+    /// XFixes reports it), or "client" when a client chose.
     name: []const u8 = "left_ptr",
 };
 
@@ -83,7 +84,7 @@ pub fn set(s: *Server, kind: Kind) void {
         },
         .builtin => |g| showGlyph(s, config.glyphName(g) orelse "left_ptr"),
         .bitmap => |b| {
-            s.cursors.name = "bitmap";
+            s.cursors.name = "-";
             const mgr_present = s.cursor_mgr != null;
             if (!mgr_present) return;
             showBitmap(s, b.bitmap, b.mask) catch |e| {

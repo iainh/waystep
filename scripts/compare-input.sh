@@ -22,7 +22,8 @@
 #   ours CMD...         a waystepctl command for waystep only
 #   defaults KEY VALUE  set KEY in ~/GNUstep/Defaults/WindowMaker before the
 #                       window manager starts (on top of the global
-#                       domain); @SOLID@ in VALUE is each side's client
+#                       domain); in VALUE, @SOLID@ is each side's client and
+#                       @DATA@ the scripts/testdata directory
 #   cursor              record the pointer's cursor; both sides' records
 #                       must match (the reference uses the Adwaita theme
 #                       so its cursors have names)
@@ -211,7 +212,7 @@ setup() {
 			echo "[ -e \"\$d/WindowMaker\" ] || cp '$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker' \"\$d/WindowMaker\""
 			while IFS= read -r kv; do
 				key=${kv%% *}
-				val=$(printf '%s' "${kv#* }" | sed "s|@SOLID@|$2|g; s/'/'\\\\''/g")
+				val=$(printf '%s' "${kv#* }" | sed "s|@SOLID@|$2|g; s|@DATA@|$ROOT/scripts/testdata|g; s/'/'\\\\''/g")
 				echo "'$ROOT/deps/wmaker-prefix/bin/wdwrite' WindowMaker '$key' '$val'"
 			done <"$TMP/defaults"
 		fi

@@ -1,0 +1,16 @@
+# A bitmap MoveCursor: a titlebar drag shows it (a cursor without a
+# name), and the root window keeps NormalCursor.
+defaults MoveCursor (bitmap, "@DATA@/cursor.xbm", "@DATA@/cursor-mask.xbm")
+motion 560 440
+cursor
+motion 250 123
+down 1
+sleep 50
+motion 260 130
+sleep 50
+motion 300 170
+sleep 50
+cursor
+up 1
+sleep 200
+cursor
