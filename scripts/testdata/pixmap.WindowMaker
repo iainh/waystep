@@ -1,0 +1,6 @@
+{
+  FTitleBack = (tpixmap, "tile.xpm", black);
+  UTitleBack = (spixmap, "swtile.png", gray);
+  ResizebarBack = (cpixmap, "swback.png", "rgb:30/30/30");
+  PTitleBack = (thgradient, "swback.png", 100, "rgb:60/30/30", "rgb:c0/90/90");
+}

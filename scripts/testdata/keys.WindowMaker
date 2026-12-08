@@ -1,0 +1,6 @@
+{
+  VMaximizeKey = "Control+Shift+V";
+  ShadeKey = "Mod4+S";
+  LowerKey = None;
+  CloseKey = "Mod1+F4";
+}

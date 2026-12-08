@@ -12,8 +12,8 @@
 #   motion X Y          move the pointer
 #   down N | up N       press or release button N
 #   key K               press and release the key with keysym K
-#   keydown K | keyup K hold or release K (Shift_L, Control_L, Alt_L are
-#                       modifiers on waystep's side)
+#   keydown K | keyup K hold or release K (Shift_L, Control_L, Alt_L and
+#                       Super_L are modifiers on waystep's side)
 #   sleep MS            wait
 #   client 'ARGS'       start another solid-colour client and wait 1 s
 #   ref CMD...          a shell command for the reference only ($XINPUT
@@ -28,6 +28,8 @@
 # Environment:
 #   REGION    X,Y,W,H to compare only part of the screen
 #   KEEP_LOG  copy waystep's log to .amp/in/artifacts/cmp-NAME-ours.log
+#   HOME_SETUP  executable run with HOME set to each side's fresh home
+#             before the window manager starts (to write ~/GNUstep files)
 set -eu
 
 [ $# -eq 4 ] || { echo "usage: $0 NAME WxH 'CLIENT-ARGS' STEPS|-" >&2; exit 2; }
@@ -112,6 +114,7 @@ while IFS= read -r line || [ -n "$line" ]; do
 		Shift_L|Shift_R) m=shift ;;
 		Control_L|Control_R) m=ctrl ;;
 		Alt_L|Alt_R) m=alt ;;
+		Super_L|Super_R) m=logo ;;
 		*) m= ;;
 		esac
 		if [ -z "$m" ]; then
@@ -161,10 +164,11 @@ echo '"$XINPUT" sleep 300' >>"$REF"
 chmod +x "$REF" "$OURS"
 
 # 1. The reference.
-REF_PRELOAD=$T/nograb.so "$ROOT/scripts/ref-capture.sh" "$ART/cmp-$NAME-ref.png" "$W" "$H" "$REF"
+REF_HOME_SETUP=${HOME_SETUP:-} REF_PRELOAD=$T/nograb.so "$ROOT/scripts/ref-capture.sh" "$ART/cmp-$NAME-ref.png" "$W" "$H" "$REF"
 
 # 2. waystep, headless, with a fresh HOME.
 mkdir "$TMP/home"
+[ -z "${HOME_SETUP:-}" ] || HOME="$TMP/home" "$HOME_SETUP"
 rm -f "$ART/cmp-$NAME-ours.png"
 status=0
 env HOME="$TMP/home" timeout 60 "$ROOT/zig-out/bin/waystep" --headless "${W}x${H}" --system-fontconfig \

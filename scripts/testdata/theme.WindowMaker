@@ -1,0 +1,16 @@
+{
+  FTitleBack = (hgradient, "rgb:20/40/a0", "rgb:a0/c0/ff");
+  UTitleBack = (dgradient, gray80, gray45);
+  PTitleBack = (dgradient, "rgb:60/30/30", "rgb:c0/90/90");
+  ResizebarBack = (vgradient, "rgb:80/90/a0", "rgb:30/40/50");
+  FTitleColor = yellow;
+  UTitleColor = "rgb:20/20/40";
+  WindowTitleFont = "Serif:bold:pixelsize=14";
+  TitleJustify = left;
+  FrameBorderWidth = 3;
+  FrameBorderColor = "rgb:40/00/00";
+  FrameFocusedBorderColor = red;
+  IconBack = (tvgradient, "tile.xpm", 128, "rgb:90/50/50", "rgb:20/10/10");
+  ClipTitleFont = "Serif:pixelsize=11";
+  ClipTitleColor = white;
+}

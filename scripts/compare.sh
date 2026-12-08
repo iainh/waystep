@@ -11,6 +11,11 @@
 # Environment:
 #   OURS_DELAY  milliseconds before waystep captures (default 1500)
 #   REGION      X,Y,W,H to compare only part of the screen
+#   HOME_SETUP  executable run with HOME set to each side's fresh home
+#               before the window manager starts (to write ~/GNUstep files)
+#   RELOAD_SETUP  executable run with HOME set, 1.1 s after the client
+#               starts on each side, to change the defaults while running;
+#               the reference is then poked so it reads its inotify queue
 set -eu
 
 [ $# -ge 2 ] || { echo "usage: $0 NAME WxH [client args...]" >&2; exit 2; }
@@ -48,15 +53,25 @@ HOOK=$TMP/hook.sh
 	echo 'set -eu'
 	echo "$(quote "$T/xsolid")$ARGS >/dev/null 2>&1 &"
 	echo 'sleep 1'
+	if [ -n "${RELOAD_SETUP:-}" ]; then
+		# Window Maker compares whole-second mtimes.
+		echo 'sleep 1.1'
+		echo "$(quote "$RELOAD_SETUP")"
+		echo 'xprop -root -f _WAYSTEP_POKE 8s -set _WAYSTEP_POKE 1'
+		echo 'sleep 1'
+	fi
 } >"$HOOK"
 chmod +x "$HOOK"
-"$ROOT/scripts/ref-capture.sh" "$ART/cmp-$NAME-ref.png" "$W" "$H" "$HOOK"
+REF_HOME_SETUP=${HOME_SETUP:-} "$ROOT/scripts/ref-capture.sh" "$ART/cmp-$NAME-ref.png" "$W" "$H" "$HOOK"
 
 # 2. waystep, headless, with a fresh HOME.
 mkdir "$TMP/home"
+[ -z "${HOME_SETUP:-}" ] || HOME="$TMP/home" "$HOME_SETUP"
+set -- -s "exec $(quote "$T/wlsolid")$ARGS"
+[ -z "${RELOAD_SETUP:-}" ] || set -- "$@" -s "sleep 1.1; exec $(quote "$RELOAD_SETUP")"
 env HOME="$TMP/home" timeout 60 "$ROOT/zig-out/bin/waystep" --headless "${W}x${H}" --system-fontconfig \
 	--capture "$ART/cmp-$NAME-ours.png" --capture-delay "${OURS_DELAY:-1500}" \
-	-s "exec $(quote "$T/wlsolid")$ARGS" >"$TMP/waystep.log" 2>&1 || {
+	"$@" >"$TMP/waystep.log" 2>&1 || {
 	tail -n 20 "$TMP/waystep.log" >&2
 	echo "waystep failed" >&2
 	exit 2

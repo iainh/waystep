@@ -1,0 +1,4 @@
+{
+  XSolid = { NoTitlebar = Yes; NoBorder = Yes; };
+  xsolid = { NoTitlebar = Yes; NoBorder = Yes; };
+}

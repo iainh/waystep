@@ -1,0 +1,4 @@
+{
+  XSolid = { NoResizebar = Yes; NoCloseButton = Yes; NoMiniaturizeButton = Yes; };
+  xsolid = { NoResizebar = Yes; NoCloseButton = Yes; NoMiniaturizeButton = Yes; };
+}
