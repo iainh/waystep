@@ -143,6 +143,8 @@ programs. WayStep supports the Wayland protocols those programs use:
 | Remote and scripted input | virtual keyboard and pointer | wtype, wayvnc |
 | Games and 3D programs | pointer constraints, relative pointer | most SDL programs |
 | Pointer shapes | cursor-shape | GTK 4, Qt 6 |
+| Input methods | text-input-v3, input-method-v2 | IBus, fcitx5; GTK, Qt and foot as applications |
+| The bell | xdg-system-bell-v1 | foot, GTK 4, Qt 6 |
 
 Layer-shell surfaces sit on Window Maker's stacking levels: background
 surfaces on the desktop level, bottom surfaces on the sunken level, top
@@ -156,10 +158,47 @@ and sends all keys to the locker. If the locker crashes the screen stays
 locked; start it again (for example from another console with
 `WAYLAND_DISPLAY=wayland-0 swaylock`) to unlock.
 
+### Input methods
+
+An input method such as IBus or fcitx5 connects with input-method-v2 and
+serves the window with the keyboard, if that window uses text-input-v3.
+While the window's text field is active, the input method grabs the
+keyboard: the keys Window Maker binds, its menus and panels still come
+first, and the rest go to the input method instead of the window. The
+input method's preedit, committed text and deletions reach the window,
+and the window's surrounding text, content type and text cursor reach the
+input method. Its candidate list opens below the text cursor, or above it
+when there is no room below, and is kept on the cursor's screen. One input
+method runs at a time; a second is told it is unavailable.
+
+Start the input method in the session, for example
+`waystep -s 'exec fcitx5 -d'` or `-s 'exec ibus-daemon -drx'`. X programs
+reach it through the input method's own X support (XIM), not these
+protocols.
+
+### The bell
+
+Programs ring the bell with xdg-system-bell-v1. The WindowMaker domain's
+`BellMode` option says what a ring does:
+
+| BellMode | A ring |
+| --- | --- |
+| `Visual` (the default) | Flashes the title bar of the window that rang, or of the focused window when the ring names none, for 150 ms. With no such window, or one without a title bar, the whole screen flashes. |
+| `Sound` | Plays the sound theme's `bell` with `canberra-gtk-play`, which must be installed. |
+| `None` | Nothing. |
+
+Set it with `waystep-wdwrite WindowMaker BellMode Sound`; a running
+WayStep applies it at once. Xwayland 24.1 does not pass X programs' bells
+on and wlroots 0.20 does not report them, so X programs' bells are not
+heard or seen; an Xwayland built with xdg-system-bell support sends them
+through the protocol like any other program's.
+
 ## Checking a setup
 
 `scripts/protocols-test.sh` runs these protocols against a headless
-WayStep with `tools/wlproto` (build it with `make -C tools`). It does not
+WayStep with `tools/wlproto` (build it with `make -C tools`), and
+`scripts/ime-bell-test.sh` runs the input method and bell protocols with
+`tools/wlime`. It does not
 cover the DRM session, VT switching, cursor-shape, pointer constraints or
 virtual keyboards, which need real hardware or a client that the tests do
 not have yet.

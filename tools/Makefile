@@ -6,12 +6,18 @@ XDG_SHELL = $(PROTO_DIR)/stable/xdg-shell/xdg-shell.xml
 XDG_DECO = $(PROTO_DIR)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
 EXT_WS = $(PROTO_DIR)/staging/ext-workspace/ext-workspace-v1.xml
 TOPLEVEL_ICON = $(PROTO_DIR)/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml
+TEXT_INPUT = $(PROTO_DIR)/unstable/text-input/text-input-unstable-v3.xml
+SYSTEM_BELL = $(PROTO_DIR)/staging/xdg-system-bell/xdg-system-bell-v1.xml
+INPUT_METHOD = ../protocol/input-method-unstable-v2.xml
 
-PROGS = pngdiff xcapture xsolid xdockapp xtree xdndsend xinput xcursorname wlsolid wlworkspaces xslidecap wlproto
+PROGS = pngdiff xcapture xsolid xdockapp xtree xdndsend xinput xcursorname wlsolid wlworkspaces xslidecap wlproto wlime
 GENERATED = xdg-shell-client-protocol.h xdg-shell-protocol.c \
 	xdg-decoration-unstable-v1-client-protocol.h xdg-decoration-unstable-v1-protocol.c \
 	ext-workspace-v1-client-protocol.h ext-workspace-v1-protocol.c \
-	xdg-toplevel-icon-v1-client-protocol.h xdg-toplevel-icon-v1-protocol.c
+	xdg-toplevel-icon-v1-client-protocol.h xdg-toplevel-icon-v1-protocol.c \
+	text-input-unstable-v3-client-protocol.h text-input-unstable-v3-protocol.c \
+	xdg-system-bell-v1-client-protocol.h xdg-system-bell-v1-protocol.c \
+	input-method-unstable-v2-client-protocol.h input-method-unstable-v2-protocol.c
 
 # The protocols wlproto speaks, and each one's XML.
 WLPROTO_NAMES = ext-session-lock-v1 ext-idle-notify-v1 idle-inhibit-unstable-v1 \
@@ -85,6 +91,24 @@ xdg-toplevel-icon-v1-client-protocol.h: $(TOPLEVEL_ICON)
 	wayland-scanner client-header $< $@
 xdg-toplevel-icon-v1-protocol.c: $(TOPLEVEL_ICON)
 	wayland-scanner private-code $< $@
+
+text-input-unstable-v3-client-protocol.h: $(TEXT_INPUT)
+	wayland-scanner client-header $< $@
+text-input-unstable-v3-protocol.c: $(TEXT_INPUT)
+	wayland-scanner private-code $< $@
+xdg-system-bell-v1-client-protocol.h: $(SYSTEM_BELL)
+	wayland-scanner client-header $< $@
+xdg-system-bell-v1-protocol.c: $(SYSTEM_BELL)
+	wayland-scanner private-code $< $@
+input-method-unstable-v2-client-protocol.h: $(INPUT_METHOD)
+	wayland-scanner client-header $< $@
+input-method-unstable-v2-protocol.c: $(INPUT_METHOD)
+	wayland-scanner private-code $< $@
+
+wlime: wlime.c $(GENERATED)
+	$(CC) $(CFLAGS) -I. -o $@ wlime.c xdg-shell-protocol.c xdg-decoration-unstable-v1-protocol.c \
+		text-input-unstable-v3-protocol.c xdg-system-bell-v1-protocol.c input-method-unstable-v2-protocol.c \
+		$$(pkg-config --cflags --libs wayland-client)
 
 wlworkspaces: wlworkspaces.c ext-workspace-v1-client-protocol.h ext-workspace-v1-protocol.c
 	$(CC) $(CFLAGS) -I. -o $@ wlworkspaces.c ext-workspace-v1-protocol.c \

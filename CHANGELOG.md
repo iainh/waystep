@@ -24,6 +24,10 @@ Window Maker and now changes where Wayland calls for it.
   session locking, idle notification and inhibition, output management,
   foreign toplevels, activation, virtual input, pointer constraints and
   cursor shapes. See [docs/session.md](docs/session.md).
+- Input methods (IBus, fcitx5) through text-input-v3 and input-method-v2,
+  with the candidate list at the text cursor, and the system bell
+  (xdg-system-bell-v1), which flashes the window's title bar or, with the
+  new BellMode option, plays a sound or does nothing.
 - Several outputs as Xinerama heads, at mixed and fractional scales.
 - Configuration in the XDG directories (`~/.config/waystep` and the like),
   imported from `~/GNUstep` on the first start, or else set up from the
