@@ -454,6 +454,9 @@ pub fn apply(srv: *Server, ch: Changed) void {
         const ch_wm = ch.window_maker.?;
         // updateDock: wDockSwap puts the Dock back on its side's edge.
         if (config.changed(ch_wm, "KeepDockOnPrimaryHead")) if (srv.icons.dock) |d| @import("docks.zig").swap(&srv.icons, d);
+        if (config.changed(ch_wm, "OutputScales")) srv.applyOutputScales();
+        // Clients started from now on get the new XCURSOR_THEME and size.
+        if (config.changed(ch_wm, "CursorTheme") or config.changed(ch_wm, "CursorSize")) srv.loadCursorTheme();
         // updateUsableArea: wScreenUpdateUsableArea rearranges the icons.
         if ((config.changed(ch_wm, "NoWindowOverDock") or config.changed(ch_wm, "NoWindowOverIcons")) and srv.icons.prefs.auto_arrange) srv.icons.arrange(true);
         // The root window's cursor, which the frames and menus inherit.

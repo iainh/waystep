@@ -131,7 +131,19 @@ pub const XWayland = struct {
         self.server.protocols.publishWorkarea();
         self.xdnd = xdnd.Xdnd.create(self.server.loop, self.wlr.display_name);
         self.server.icons.syncDrops();
+        self.setDefaultCursor();
         self.start();
+    }
+
+    /// The cursor X shows over windows that set none: the theme's default
+    /// arrow, at scale 1 as Xwayland draws it.
+    pub fn setDefaultCursor(self: *XWayland) void {
+        const mgr = self.server.cursor_mgr orelse return;
+        if (!c.wlr_xcursor_manager_load(mgr, 1)) return;
+        const xc = c.wlr_xcursor_manager_get_xcursor(mgr, "default", 1) orelse
+            c.wlr_xcursor_manager_get_xcursor(mgr, "left_ptr", 1) orelse return;
+        const img = xc.*.images[0];
+        c.wlr_xwayland_set_cursor(self.wlr, c.wlr_xcursor_image_get_buffer(img), @intCast(img.*.hotspot_x), @intCast(img.*.hotspot_y));
     }
 
     fn onReadyTimeout(data: ?*anyopaque) callconv(.c) c_int {

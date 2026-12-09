@@ -502,10 +502,14 @@ pub const Protocols = struct {
                 ok = ok and c.wlr_output_test_state(out, &state);
                 continue;
             }
+            const old_scale = out.*.scale;
             if (!c.wlr_output_commit_state(out, &state)) {
                 ok = false;
                 continue;
             }
+            // wlr-randr and kanshi's scale lasts the session, also across
+            // unplugging; it is not written to OutputScales.
+            if (out.*.scale != old_scale) s.rememberScale(out);
             if (head.state.enabled) {
                 _ = c.wlr_output_layout_add(s.output_layout, out, head.state.x, head.state.y);
             } else c.wlr_output_layout_remove(s.output_layout, out);

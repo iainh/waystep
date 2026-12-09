@@ -37,6 +37,8 @@ const Ui = @import("ui/ui.zig").Ui;
 const wm_session = @import("session.zig");
 const Menus = @import("menus.zig").Menus;
 const anim_mod = @import("anim.zig");
+const outputscale = @import("wm/outputscale.zig");
+const cursortheme = @import("cursortheme.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 
 const gpa = @import("alloc.zig").gpa;
@@ -60,6 +62,9 @@ pub const Level = enum(u8) {
     overlay, // drag outlines, geometry display, cursor-attached feedback
 };
 const level_count = std.enums.values(Level).len;
+
+/// A scale output management set, by outputId.
+const RememberedScale = struct { id: []u8, scale: f32 };
 
 /// One headless output: its mode and scale.
 pub const HeadlessOutput = struct { w: u32, h: u32, scale: f32 = 1 };
@@ -125,6 +130,12 @@ pub const Output = struct {
     server: *Server,
     wlr_output: *c.struct_wlr_output,
     scene_output: *c.struct_wlr_scene_output,
+    /// The command line's scale for a headless output, which stands in for
+    /// the automatic choice.
+    headless_scale: ?f32,
+    /// The output's OutputScales entry when its scale was last set from
+    /// the defaults (null: none, or Auto).
+    configured: ?f32,
     frame: c.struct_wl_listener = .{},
     request_state: c.struct_wl_listener = .{},
     destroy: c.struct_wl_listener = .{},
@@ -263,7 +274,12 @@ pub const Server = struct {
     xdg_shell: *c.struct_wlr_xdg_shell,
     xdg_deco: *c.struct_wlr_xdg_decoration_manager_v1,
     cursor: *c.struct_wlr_cursor,
-    cursor_mgr: ?*c.struct_wlr_xcursor_manager,
+    /// Null in a headless session, whose captures have no cursor.
+    cursor_mgr: ?*c.struct_wlr_xcursor_manager = null,
+    /// The xcursor theme and size, as XCURSOR_THEME and XCURSOR_SIZE give
+    /// them to clients.
+    cursor_theme: ?[:0]u8 = null,
+    cursor_size: u32 = 0,
     seat: *c.struct_wlr_seat,
     socket_name: [:0]const u8 = "",
 
@@ -310,6 +326,9 @@ pub const Server = struct {
     cascade_index: i32 = 0,
     /// Headless outputs are being created: the screen is not ready.
     adding_outputs: bool = false,
+    /// The scales output management set in this session, by output, so an
+    /// output that comes back gets the scale it had.
+    scale_memory: std.ArrayList(RememberedScale) = .empty,
     /// The rectangles `heads` returns.
     head_rects: [xinerama.max_heads]xinerama.Rect = undefined,
 
@@ -421,13 +440,12 @@ pub const Server = struct {
             .xdg_shell = try nonNull(c.wlr_xdg_shell_create(display, 6)),
             .xdg_deco = try nonNull(c.wlr_xdg_decoration_manager_v1_create(display)),
             .cursor = cursor,
-            // Headless captures must match XGetImage, which has no cursor.
-            .cursor_mgr = if (opts.headless.len == 0) c.wlr_xcursor_manager_create(null, 24) else null,
             .seat = try nonNull(c.wlr_seat_create(display, "seat0")),
             .session = session,
         };
 
         try s.loadLook();
+        s.loadCursorTheme();
         s.ui = try Ui.create(s);
         s.interact = try Interact.init(s);
         s.anim.init(s);
@@ -593,6 +611,9 @@ pub const Server = struct {
         s.theme.deinit();
         s.settings.destroy();
         if (s.cursor_mgr) |m| c.wlr_xcursor_manager_destroy(m);
+        if (s.cursor_theme) |t| gpa.free(t);
+        for (s.scale_memory.items) |r| gpa.free(r.id);
+        s.scale_memory.deinit(gpa);
         c.wlr_cursor_destroy(s.cursor);
         c.wlr_backend_destroy(s.backend);
         c.wlr_allocator_destroy(s.allocator);
@@ -617,8 +638,15 @@ pub const Server = struct {
         c.wlr_output_state_set_enabled(&state, true);
         const mode = c.wlr_output_preferred_mode(wlr_output);
         if (mode != null) c.wlr_output_state_set_mode(&state, mode);
-        if (s.outputs.items.len < s.opts.headless.len)
-            c.wlr_output_state_set_scale(&state, s.opts.headless[s.outputs.items.len].scale);
+        const headless_scale: ?f32 = if (s.outputs.items.len < s.opts.headless.len)
+            s.opts.headless[s.outputs.items.len].scale
+        else if (c.wlr_output_is_headless(wlr_output)) 1 else null;
+        const configured = s.configuredScale(wlr_output);
+        const w = if (mode != null) mode.*.width else wlr_output.width;
+        const h = if (mode != null) mode.*.height else wlr_output.height;
+        const scale = s.rememberedScale(wlr_output) orelse configured orelse
+            headless_scale orelse s.automaticScale(wlr_output, w, h);
+        c.wlr_output_state_set_scale(&state, scale);
         _ = c.wlr_output_commit_state(wlr_output, &state);
 
         s.outputs.ensureUnusedCapacity(gpa, 1) catch |e| return log.err("cannot add an output: {t}", .{e});
@@ -629,7 +657,7 @@ pub const Server = struct {
             gpa.destroy(o);
             return log.err("cannot add an output to the layout", .{});
         }
-        o.* = .{ .server = s, .wlr_output = wlr_output, .scene_output = scene_output };
+        o.* = .{ .server = s, .wlr_output = wlr_output, .scene_output = scene_output, .headless_scale = headless_scale, .configured = configured };
         c.wlr_scene_output_layout_add_output(s.scene_layout, l_output, scene_output);
         wl.connect(&wlr_output.events.frame, Output, "frame", o, Output.onFrame);
         wl.connect(&wlr_output.events.request_state, Output, "request_state", o, Output.onRequestState);
@@ -1691,6 +1719,159 @@ pub const Server = struct {
         const h = std.fmt.parseInt(c_uint, v[x + 1 ..], 10) catch return null;
         if (w == 0 or h == 0 or w > 16384 or h > 16384) return null;
         return .{ w, h };
+    }
+
+    // ---- output scales ----
+
+    /// KWin's choice from the EDID's physical size and the mode.
+    fn automaticScale(s: *Server, o: *c.struct_wlr_output, mode_w: i32, mode_h: i32) f32 {
+        _ = s;
+        const name = std.mem.span(o.name);
+        const scale = outputscale.choose(o.phys_width, o.phys_height, mode_w, mode_h, outputscale.isInternal(name));
+        log.info("{s}: {d}x{d} mm at {d}x{d}, automatic scale {d}", .{ name, o.phys_width, o.phys_height, mode_w, mode_h, scale });
+        return scale;
+    }
+
+    /// The output's OutputScales entry, if it has one other than Auto.
+    fn configuredScale(s: *Server, o: *c.struct_wlr_output) ?f32 {
+        return outputscale.lookup(s.settings.defaults.get("OutputScales").proplist, std.mem.span(o.name), config.logWarning);
+    }
+
+    /// Who the output is, for remembering its scale: make, model and
+    /// serial when the EDID has a serial (a monitor keeps them on another
+    /// connector), else the connector's name.
+    fn outputId(o: *c.struct_wlr_output, buf: []u8) []const u8 {
+        const str = struct {
+            fn get(p: [*c]u8) []const u8 {
+                return if (p != null) std.mem.span(p) else "";
+            }
+        }.get;
+        const serial = str(o.serial);
+        if (serial.len > 0) return std.fmt.bufPrint(buf, "{s}|{s}|{s}", .{ str(o.make), str(o.model), serial }) catch std.mem.span(o.name);
+        return std.mem.span(o.name);
+    }
+
+    fn rememberedScale(s: *Server, o: *c.struct_wlr_output) ?f32 {
+        var buf: [256]u8 = undefined;
+        const id = outputId(o, &buf);
+        for (s.scale_memory.items) |r| if (std.mem.eql(u8, r.id, id)) return r.scale;
+        return null;
+    }
+
+    /// Output management set the output's scale: it keeps it if it is
+    /// unplugged and comes back in this session.
+    pub fn rememberScale(s: *Server, o: *c.struct_wlr_output) void {
+        var buf: [256]u8 = undefined;
+        const id = outputId(o, &buf);
+        for (s.scale_memory.items) |*r| if (std.mem.eql(u8, r.id, id)) {
+            r.scale = o.scale;
+            return;
+        };
+        const copy = gpa.dupe(u8, id) catch return;
+        s.scale_memory.append(gpa, .{ .id = copy, .scale = o.scale }) catch gpa.free(copy);
+    }
+
+    fn forgetScale(s: *Server, o: *c.struct_wlr_output) void {
+        var buf: [256]u8 = undefined;
+        const id = outputId(o, &buf);
+        for (s.scale_memory.items, 0..) |r, i| if (std.mem.eql(u8, r.id, id)) {
+            gpa.free(r.id);
+            _ = s.scale_memory.swapRemove(i);
+            return;
+        };
+    }
+
+    /// OutputScales changed: each output whose entry changed takes it, or
+    /// goes back to its automatic scale when the entry went away. This
+    /// replaces a scale output management set.
+    pub fn applyOutputScales(s: *Server) void {
+        for (s.outputs.items) |o| {
+            const configured = s.configuredScale(o.wlr_output);
+            if (configured == o.configured) continue;
+            o.configured = configured;
+            s.forgetScale(o.wlr_output);
+            const scale = configured orelse o.headless_scale orelse s.automaticScale(o.wlr_output, o.wlr_output.width, o.wlr_output.height);
+            if (scale == o.wlr_output.scale) continue;
+            var state: c.struct_wlr_output_state = undefined;
+            c.wlr_output_state_init(&state);
+            defer c.wlr_output_state_finish(&state);
+            c.wlr_output_state_set_scale(&state, scale);
+            if (!c.wlr_output_commit_state(o.wlr_output, &state)) log.err("{s} refused scale {d}", .{ std.mem.span(o.wlr_output.name), scale });
+        }
+    }
+
+    // ---- cursor theme ----
+
+    /// Chooses the xcursor theme and size (cursortheme.zig), loads them
+    /// for the pointer and exports them to clients. wlr_cursor loads each
+    /// output's scale of the theme as the pointer reaches it.
+    pub fn loadCursorTheme(s: *Server) void {
+        const d = &s.settings.defaults;
+        const env = s.opts.env;
+        const size_default = d.int("CursorSize");
+        var dconf_theme: [256]u8 = undefined;
+        var dconf_size: [64]u8 = undefined;
+        var index: [4096]u8 = undefined;
+        // The environment waystep started with, not what it exported.
+        const ch = cursortheme.choose(&.{
+            .{
+                .theme = cursortheme.themeName(if (d.get("CursorTheme").proplist) |p| p.getString() else null),
+                .size = if (size_default >= 1 and size_default <= 512) @intCast(size_default) else null,
+            },
+            .{ .theme = cursortheme.themeName(env.get("XCURSOR_THEME")), .size = cursortheme.sizeValue(env.get("XCURSOR_SIZE")) },
+            .{
+                .theme = cursortheme.themeName(cursortheme.dconfValue(runOutput("dconf read /org/gnome/desktop/interface/cursor-theme 2>/dev/null", &dconf_theme))),
+                .size = cursortheme.sizeValue(cursortheme.dconfValue(runOutput("dconf read /org/gnome/desktop/interface/cursor-size 2>/dev/null", &dconf_size))),
+            },
+            .{ .theme = defaultThemeInherits(env.get("HOME"), &index) },
+        });
+        const theme = gpa.dupeSentinel(u8, ch.theme, 0) catch return;
+        if (s.cursor_theme) |t| gpa.free(t);
+        s.cursor_theme = theme;
+        s.cursor_size = ch.size;
+        var size_buf: [16]u8 = undefined;
+        const size_z = std.fmt.bufPrintSentinel(&size_buf, "{d}", .{ch.size}, 0) catch unreachable;
+        _ = c.setenv("XCURSOR_THEME", theme.ptr, 1);
+        _ = c.setenv("XCURSOR_SIZE", size_z.ptr, 1);
+        log.info("cursor theme {s} at {d} pixels", .{ theme, ch.size });
+        // Headless captures must match XGetImage, which has no cursor.
+        if (s.opts.headless.len > 0) return;
+        const mgr = c.wlr_xcursor_manager_create(theme.ptr, ch.size) orelse return log.err("cannot load the cursor theme {s}", .{theme});
+        const old = s.cursor_mgr;
+        s.cursor_mgr = mgr;
+        if (old) |m| {
+            // Nothing may show the old theme's images once it is gone.
+            c.wlr_cursor_unset_image(s.cursor);
+            c.wlr_xcursor_manager_destroy(m);
+            cursors.set(s, .root);
+        }
+        if (s.xwayland) |x| x.setDefaultCursor();
+    }
+
+    /// The first line `cmd` prints (empty when it fails).
+    fn runOutput(cmd: [:0]const u8, buf: []u8) []const u8 {
+        const f = c.popen(cmd.ptr, "r") orelse return "";
+        defer _ = c.pclose(f);
+        const n = c.fread(buf.ptr, 1, buf.len, f);
+        const out = buf[0..n];
+        return out[0 .. std.mem.indexOfScalar(u8, out, '\n') orelse out.len];
+    }
+
+    /// The theme the default cursor theme inherits, as libXcursor finds it.
+    fn defaultThemeInherits(home: ?[]const u8, buf: []u8) ?[]const u8 {
+        var path_buf: [4096]u8 = undefined;
+        const dirs = [_][2][]const u8{ .{ home orelse "", "/.icons" }, .{ home orelse "", "/.local/share/icons" }, .{ "", "/usr/share/icons" } };
+        for (dirs, 0..) |p, i| {
+            if (i < 2 and home == null) continue;
+            const path = std.fmt.bufPrintSentinel(&path_buf, "{s}{s}/default/index.theme", .{ p[0], p[1] }, 0) catch continue;
+            const fd = c.open(path.ptr, c.O_RDONLY);
+            if (fd < 0) continue;
+            defer _ = c.close(fd);
+            const n = c.read(fd, buf.ptr, buf.len);
+            if (n <= 0) continue;
+            if (cursortheme.inherits(buf[0..@intCast(n)])) |t| return t;
+        }
+        return null;
     }
 
     /// The scale waystep draws its own chrome at: the highest output
