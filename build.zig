@@ -89,6 +89,25 @@ pub fn build(b: *std.Build) void {
     }) });
     b.installArtifact(ctl);
 
+    // Window Maker's configuration tools (util/), writing the XDG
+    // directories: waystep-setstyle and the rest. They need neither
+    // wlroots nor the C headers.
+    for (tools) |name| {
+        const opts = b.addOptions();
+        opts.addOption([]const u8, "tool", name);
+        const tool = b.addExecutable(.{ .name = b.fmt("waystep-{s}", .{name}), .root_module = b.createModule(.{
+            .root_source_file = b.path("src/wtools.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "build_options", .module = build_options_mod },
+                .{ .name = "tool_options", .module = opts.createModule() },
+            },
+        }) });
+        b.installArtifact(tool);
+    }
+
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
     run_cmd.addPassthruArgs();
@@ -99,6 +118,9 @@ pub fn build(b: *std.Build) void {
     const tests = b.addTest(.{ .root_module = appModule(b, "src/tests.zig", target, optimize, c_mod, build_options_mod) });
     b.step("test", "Run unit tests").dependOn(&b.addRunArtifact(tests).step);
 }
+
+/// The configuration tools, installed as waystep-NAME (src/wtools.zig).
+const tools = [_][]const u8{ "setstyle", "getstyle", "seticons", "geticonset", "wdwrite", "wdread", "setbg" };
 
 /// A module of the compositor or of its unit tests, with what both link.
 fn appModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, c_mod: *std.Build.Module, build_options: *std.Build.Module) *std.Build.Module {

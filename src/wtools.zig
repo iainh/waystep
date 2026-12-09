@@ -1,0 +1,53 @@
+//! main for WayStep's configuration tools. build.zig builds this once per
+//! tool, choosing it with the `tool` option, and installs each as
+//! waystep-NAME: setstyle, getstyle, seticons, geticonset, wdwrite, wdread
+//! and setbg (Window Maker's wmsetbg).
+
+const std = @import("std");
+const build_options = @import("build_options");
+const tool = @import("tool_options").tool;
+const common = @import("tools/common.zig");
+
+const run = if (std.mem.eql(u8, tool, "setstyle"))
+    @import("tools/setstyle.zig").run
+else if (std.mem.eql(u8, tool, "getstyle"))
+    @import("tools/getstyle.zig").run
+else if (std.mem.eql(u8, tool, "seticons"))
+    @import("tools/iconsets.zig").seticons
+else if (std.mem.eql(u8, tool, "geticonset"))
+    @import("tools/iconsets.zig").geticonset
+else if (std.mem.eql(u8, tool, "wdwrite"))
+    @import("tools/wdefaults.zig").wdwrite
+else if (std.mem.eql(u8, tool, "wdread"))
+    @import("tools/wdefaults.zig").wdread
+else if (std.mem.eql(u8, tool, "setbg"))
+    @import("tools/setbg.zig").run
+else
+    @compileError("unknown tool " ++ tool);
+
+pub fn main(init: std.process.Init) u8 {
+    const gpa = init.arena.allocator();
+    const args = init.minimal.args.toSlice(gpa) catch return 1;
+    var out_buf: [4096]u8 = undefined;
+    var out = std.Io.File.stdout().writer(init.io, &out_buf);
+    // Unbuffered, as C's stderr, so errors come before what stdout prints
+    // after them.
+    var err = std.Io.File.stderr().writer(init.io, &.{});
+    var ctx: common.Ctx = .{
+        .gpa = gpa,
+        .io = init.io,
+        .env = init.environ_map,
+        .prog = if (args.len > 0) args[0] else "waystep-" ++ tool,
+        .out = &out.interface,
+        .err = &err.interface,
+        .pkgconfdir = init.environ_map.get("WAYSTEP_PKGCONFDIR") orelse build_options.pkgconfdir,
+        .version = build_options.version,
+    };
+    const code = run(&ctx, if (args.len > 0) args[1..] else &.{}) catch |e| blk: {
+        ctx.warn("{t}", .{e});
+        break :blk 1;
+    };
+    out.interface.flush() catch {};
+    err.interface.flush() catch {};
+    return code;
+}

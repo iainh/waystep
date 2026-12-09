@@ -40,4 +40,11 @@ test {
     _ = @import("xdnd.zig");
     _ = @import("toplevelicon.zig");
     _ = @import("docks.zig");
+    _ = @import("tools/common.zig");
+    _ = @import("tools/fontconv.zig");
+    _ = @import("tools/setstyle.zig");
+    _ = @import("tools/getstyle.zig");
+    _ = @import("tools/iconsets.zig");
+    _ = @import("tools/wdefaults.zig");
+    _ = @import("tools/setbg.zig");
 }
