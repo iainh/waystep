@@ -2112,6 +2112,7 @@ pub const Icons = struct {
                 }
                 docks.keepInside(ic, &x, &y, ic.iconSize(), ic.iconSize());
                 docks.moveDock(ic, d, d.x_pos, y);
+                if (ic.server.settings.defaults.flags.wrap_appicons_in_dock) docks.wrapIcons(ic, d);
             },
             .drawer => drawers.moveMotion(ic, d, g.ai, x, y, &g.shad),
         }

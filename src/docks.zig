@@ -234,6 +234,36 @@ pub fn moveDock(icons: *Icons, d: *Dock, new_x: i32, new_y: i32) void {
     };
 }
 
+/// handleDockMove's WrapAppiconsInDock: after the Dock moved, an icon or
+/// drawer pushed off the screen goes round to the free slot as far down
+/// the Dock's height from the top, when that slot is on the screen. The
+/// icons take their new slots on the next moveDock, as in wmaker.
+pub fn wrapIcons(icons: *Icons, d: *Dock) void {
+    const size = icons.iconSize();
+    const span = size * @as(i32, @intCast(d.icon_array.len));
+    for (d.icon_array) |slot| {
+        const ai = slot orelse continue;
+        const new_index = wrapIndex(icons, d, ai, span) orelse continue;
+        reattachIcon(icons, d, ai, ai.xindex, new_index);
+    }
+    for (icons.drawers.items) |dr| {
+        const ai = dr.icon_array[0] orelse continue;
+        const new_index = wrapIndex(icons, d, ai, span) orelse continue;
+        moveDock(icons, dr, ai.x_pos, d.y_pos + new_index * size);
+    }
+}
+
+/// The wrapped slot for an icon off the screen, or null when it stays.
+fn wrapIndex(icons: *Icons, d: *const Dock, ai: *const AppIcon, span: i32) ?i32 {
+    if (onScreen(icons, ai.x_pos, ai.y_pos)) return null;
+    const new_y = @rem(ai.y_pos + span, span);
+    const new_index = @divTrunc(new_y - d.y_pos, icons.iconSize());
+    if (!onScreen(icons, ai.x_pos, new_y)) return null;
+    for (d.icon_array) |slot| if (slot) |o| if (o.yindex == new_index) return null;
+    if (icons.drawerAt(new_index) != null) return null;
+    return new_index;
+}
+
 /// wDockSwap: the Dock moved to the other side of the screen.
 pub fn swap(icons: *Icons, d: *Dock) void {
     const x = dockXPosition(icons, d.on_right_side);
