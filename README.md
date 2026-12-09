@@ -41,16 +41,18 @@ pacman -S wlroots0.20 wayland xorg-xwayland libxkbcommon pixman libdrm \
 Build and install:
 
 ```sh
-zig build -Doptimize=ReleaseSafe -Dwlroots-prefix=/usr --prefix /usr/local install
+zig build -Doptimize=ReleaseSafe --prefix /usr/local install
 ```
 
 - `--prefix` sets where everything goes; without it, `zig-out` in the
   source tree. `DESTDIR` works for packaging.
-- `-Dwlroots-prefix` is the prefix holding `include/wlroots-0.20` and
-  `lib/libwlroots-0.20.so`. It defaults to `deps/prefix` in the source
-  tree, for a private wlroots build.
-- `-Ddatadir` and `-Dsysconfdir` change `share` and `etc` under the
-  prefix.
+- wlroots 0.20 is found with pkg-config. `-Dwlroots-prefix` uses a
+  private wlroots build instead, with its `wlroots-0.20.pc` in `lib` or
+  `lib64`, and links it with a RUNPATH. It defaults to `deps/prefix` in
+  the source tree when that exists.
+- `-Ddatadir` and `-Dsysconfdir` change `share` and `etc`, relative to the
+  prefix. `-Dsysconfdir=../etc` with `--prefix /usr` installs the global
+  defaults in `/etc/waystep`, and waystep looks for them there.
 
 `zig build install` puts these under the prefix:
 

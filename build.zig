@@ -18,10 +18,8 @@ const system_libs = [_][]const u8{
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const wlr_prefix = b.option([]const u8, "wlroots-prefix", "Install prefix of wlroots 0.20") orelse
-        (b.root.joinString(b.allocator, "deps/prefix") catch @panic("OOM"));
-    const wlr_include = b.pathJoin(&.{ wlr_prefix, "include", "wlroots-0.20" });
-    const wlr_lib = b.pathJoin(&.{ wlr_prefix, "lib" });
+    const wlr = findWlroots(b);
+    const wlr_include = b.pathJoin(&.{ wlr.includedir, "wlroots-0.20" });
 
     // Window Maker's data (Icons, Pixmaps, Styles, Themes, menus) and
     // global defaults install under the prefix, as PKGDATADIR and
@@ -73,11 +71,13 @@ pub fn build(b: *std.Build) void {
     const exe_mod = appModule(b, "src/main.zig", target, optimize, c_mod, build_options_mod);
     exe_mod.addIncludePath(.{ .cwd_relative = wlr_include });
     exe_mod.addIncludePath(proto_dir.getDirectory());
-    exe_mod.addLibraryPath(.{ .cwd_relative = wlr_lib });
-    exe_mod.addRPath(.{ .cwd_relative = wlr_lib });
+    exe_mod.addLibraryPath(.{ .cwd_relative = wlr.libdir });
+    if (wlr.private) exe_mod.addRPath(.{ .cwd_relative = wlr.libdir });
     exe_mod.linkSystemLibrary("wlroots-0.20", .{ .use_pkg_config = .no });
     exe_mod.addCSourceFile(.{ .file = b.path("src/shim.c"), .flags = &.{"-DWLR_USE_UNSTABLE"} });
     const exe = b.addExecutable(.{ .name = "waystep", .root_module = exe_mod });
+    // Only a private wlroots needs a RUNPATH, added above.
+    exe.each_lib_rpath = false;
     b.installArtifact(exe);
 
     const ctl = b.addExecutable(.{ .name = "waystepctl", .root_module = b.createModule(.{
@@ -141,6 +141,41 @@ fn appModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget, 
 
 const zon = @import("build.zig.zon");
 
+/// Where wlroots 0.20's headers and library are, from its pkg-config file.
+/// A private prefix (-Dwlroots-prefix, or deps/prefix in the source tree
+/// when it exists) is linked with an rpath; otherwise pkg-config finds the
+/// system's wlroots, wherever its libdir is.
+const Wlroots = struct { includedir: []const u8, libdir: []const u8, private: bool };
+
+fn findWlroots(b: *std.Build) Wlroots {
+    const option = b.option([]const u8, "wlroots-prefix", "Install prefix of a private wlroots 0.20 (default: deps/prefix if present, else pkg-config)");
+    const deps_prefix = b.root.joinString(b.allocator, "deps/prefix") catch @panic("OOM");
+    const prefix = option orelse if (exists(b, deps_prefix)) deps_prefix else null;
+    // pkg-config takes a .pc file's path in place of a package name.
+    var pkg: []const u8 = "wlroots-0.20";
+    if (prefix) |p| {
+        pkg = for ([_][]const u8{ "lib", "lib64" }) |lib| {
+            const pc = b.pathJoin(&.{ p, lib, "pkgconfig", "wlroots-0.20.pc" });
+            if (exists(b, pc)) break pc;
+        } else std.debug.panic("no lib/pkgconfig/wlroots-0.20.pc or lib64/pkgconfig/wlroots-0.20.pc under {s}", .{p});
+    }
+    return .{
+        .includedir = pkgConfigVariable(b, pkg, "includedir"),
+        .libdir = pkgConfigVariable(b, pkg, "libdir"),
+        .private = prefix != null,
+    };
+}
+
+fn pkgConfigVariable(b: *std.Build, pkg: []const u8, name: []const u8) []const u8 {
+    const out = b.run(&.{ "pkg-config", b.fmt("--variable={s}", .{name}), pkg });
+    return std.mem.trimEnd(u8, out, "\n");
+}
+
+fn exists(b: *std.Build, path: []const u8) bool {
+    std.Io.Dir.cwd().access(b.graph.io, path, .{}) catch return false;
+    return true;
+}
+
 /// A replacement for `subst`: fixed text, or a path under the deployed
 /// prefix.
 const Value = union(enum) { text: []const u8, path: std.Build.LazyPath };
@@ -151,14 +186,20 @@ fn deployed(b: *std.Build, sub_path: []const u8) Value {
 }
 
 /// `sed -e s:PLACEHOLDER:VALUE:` over `source`, as Window Maker's
-/// Makefiles fill in its .in files: the first match on each line.
+/// Makefiles fill in its .in files: the first match on each line. A path
+/// has its "DIR/../" parts removed on the lines it lands on, so
+/// -Dsysconfdir=../etc gives /etc rather than /usr/../etc.
 fn subst(b: *std.Build, source: std.Build.LazyPath, basename: []const u8, replacements: []const Replacement) std.Build.LazyPath {
     const sed = b.addSystemCommand(&.{"sed"});
-    for (replacements) |r| switch (r[1]) {
+    for (replacements, 0..) |r, i| switch (r[1]) {
         .text => |text| sed.addArgs(&.{ "-e", b.fmt("s|{s}|{s}|", .{ r[0], text }) }),
         .path => |path| {
             sed.addArg("-e");
-            sed.addDirectoryArg2(path, .{ .prefix = b.fmt("s|{s}|", .{r[0]}), .suffix = "|", .make_absolute = true });
+            sed.addDirectoryArg2(path, .{
+                .prefix = b.fmt("/{s}/{{s|{s}|", .{ r[0], r[0] }),
+                .suffix = b.fmt("|;:p{d};s|/[^/][^/]*/\\.\\./|/|;tp{d};}}", .{ i, i }),
+                .make_absolute = true,
+            });
         },
     };
     sed.addFileArg(source);
