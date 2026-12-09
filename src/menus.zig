@@ -18,6 +18,7 @@ const gnustep_paths = @import("config/gnustep_paths.zig");
 const build_options = @import("build_options");
 const shrinkString = @import("frame.zig").shrinkString;
 const hooks = @import("hooks.zig");
+const dialog = @import("ui/dialog.zig");
 const cursors = @import("cursors.zig");
 const wl = @import("wl.zig");
 const server_mod = @import("server.zig");
@@ -123,6 +124,9 @@ pub const Menus = struct {
     last_click_button: u32 = 0,
     last_click_menu: ?*Menu = null,
 
+    /// The workspace "Rename Workspace" is asking for, or -1.
+    rename_workspace: i32 = -1,
+
     /// Keys whose press went to a menu, so their release does too.
     keys_held: std.StaticBitSet(1024) = .empty,
 
@@ -152,7 +156,7 @@ pub const Menus = struct {
         wl.connect(&ev.changed, Menus, "ws_changed", m, onWorkspaces);
         wl.connect(&ev.created, Menus, "ws_created", m, onWorkspaces);
         wl.connect(&ev.destroyed, Menus, "ws_destroyed", m, onWorkspaces);
-        wl.connect(&ev.renamed, Menus, "ws_renamed", m, onWorkspaces);
+        wl.connect(&ev.renamed, Menus, "ws_renamed", m, onWorkspaceRenamed);
         menu.track_hooks = .{ .switch_menu_button3 = switchMenuButton3, .edit_entry = editEntry };
     }
 
@@ -640,10 +644,28 @@ pub const Menus = struct {
         }
     }
 
+    /// Control-click on an editable entry, a workspace of a workspace menu
+    /// (after New, Destroy Last and Last Used): the root menu closes and
+    /// "Rename Workspace" asks for the workspace's new name.
     fn editEntry(ctx: *anyopaque, mm: *Menu, entry_no: i32) void {
-        _ = ctx;
         _ = mm;
-        log.info("not implemented: editing menu entry {d}", .{entry_no});
+        const m = self(ctx);
+        const number = entry_no - mc_workspace1;
+        if (number < 0 or number >= hooks.workspaceCount(m.server)) return;
+        if (m.loader.root_menu) |r| r.unmap();
+        var buf: [128]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "Type the name for workspace {d}:", .{number + 1}) catch return;
+        m.rename_workspace = number;
+        hooks.inputDialog(m.server, "Rename Workspace", msg, hooks.workspaceName(m.server, number), onRenameAnswer, m);
+        m.sync();
+    }
+
+    fn onRenameAnswer(ctx: ?*anyopaque, a: dialog.Answer) void {
+        const m: *Menus = @ptrCast(@alignCast(ctx.?));
+        const number = m.rename_workspace;
+        m.rename_workspace = -1;
+        if (a.result != .default or number < 0) return;
+        hooks.workspaceRename(m.server, number, a.text orelse "");
     }
 
     // ---- shortcut labels ----
@@ -1370,6 +1392,22 @@ pub const Menus = struct {
     }
 
     fn onWorkspaces(m: *Menus, _: ?*anyopaque) void {
+        m.workspacesChanged();
+    }
+
+    /// wWorkspaceRename's part: the workspace menus' entries take the new
+    /// name.
+    fn onWorkspaceRenamed(m: *Menus, data: ?*anyopaque) void {
+        const i: i32 = @intCast(@as(*const u32, @ptrCast(@alignCast(data.?))).*);
+        const name = hooks.workspaceName(m.server, i);
+        for ([_]?*Menu{ m.clip_ws_menu, m.workspace_menu }) |slot| {
+            const ws = slot orelse continue;
+            if (i + mc_workspace1 >= ws.count()) continue;
+            const e = ws.entry(i + mc_workspace1);
+            if (std.mem.eql(u8, e.text, name)) continue;
+            e.setText(gpa, name) catch continue;
+            ws.realize() catch {};
+        }
         m.workspacesChanged();
     }
 

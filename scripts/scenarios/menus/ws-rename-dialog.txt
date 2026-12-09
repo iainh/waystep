@@ -1,0 +1,18 @@
+# Control-click on Workspaces > the first workspace (the fourth entry,
+# 23 px each, of the submenu that opens beside Workspaces): the root menu
+# closes and Rename Workspace asks for the name, the old one in its field.
+motion 400 200
+down 3
+up 3
+sleep 200
+motion 410 306
+down 1
+up 1
+sleep 300
+keydown Control_L
+motion 540 375
+sleep 100
+down 1
+up 1
+keyup Control_L
+sleep 100
