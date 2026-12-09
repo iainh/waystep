@@ -6,7 +6,7 @@ const std = @import("std");
 const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 /// MAX_WINDOW_SHORTCUTS.
 pub const count = 10;

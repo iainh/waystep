@@ -20,7 +20,7 @@ const moveres = @import("wm/moveres.zig");
 const wideline = @import("wm/wideline.zig");
 const wsmap = @import("wm/wsmap.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 /// MAX_ANIMATION_TIME (seconds).
 const max_animation_time = wsmap.MAX_ANIMATION_TIME;

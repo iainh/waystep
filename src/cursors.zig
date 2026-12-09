@@ -10,7 +10,7 @@ const config = @import("config/defaults.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const xbm = @import("render/xbm.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.cursors);
 
 pub const Kind = enum {

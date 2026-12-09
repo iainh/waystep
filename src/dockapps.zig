@@ -23,7 +23,7 @@ const AppIcon = icons_mod.AppIcon;
 const Application = icons_mod.Application;
 const iconyard = @import("wm/iconyard.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 const ButtonPressMask: u32 = 1 << 2;
 

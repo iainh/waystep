@@ -10,7 +10,7 @@ const Icons = icons_mod.Icons;
 const Application = icons_mod.Application;
 const AppIcon = icons_mod.AppIcon;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 const motion = @import("wm/bounce.zig");
 const Motion = motion.Motion;

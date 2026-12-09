@@ -14,7 +14,7 @@ const PixelBuffer = buffer.PixelBuffer;
 const wm_theme = @import("wm/theme.zig");
 const texture = @import("wm/texture.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 pub const RESIZEBAR_HEIGHT = 8;
 pub const RESIZEBAR_CORNER_WIDTH = 28;

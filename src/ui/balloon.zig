@@ -12,7 +12,7 @@ const wings = @import("wings.zig");
 const Ui = @import("ui.zig").Ui;
 const raster = @import("../render/raster.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("../alloc.zig").gpa;
 
 /// BALLOON_DELAY.
 pub const delay_ms = 1000;

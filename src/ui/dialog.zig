@@ -17,7 +17,7 @@ const Ui = @import("ui.zig").Ui;
 const complete = @import("complete.zig");
 const PixelBuffer = @import("../render/buffer.zig").PixelBuffer;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("../alloc.zig").gpa;
 
 /// WAPRDefault, WAPRAlternate, WAPROther.
 pub const Result = enum { default, alternate, other };

@@ -9,7 +9,7 @@ const c = @import("c");
 const gnustep_paths = @import("config/gnustep_paths.zig");
 const session = @import("session.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.wmaker_inst);
 const Env = std.process.Environ.Map;
 

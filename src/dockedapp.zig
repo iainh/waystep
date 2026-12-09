@@ -15,7 +15,7 @@ const wings = @import("ui/wings.zig");
 const dialog = @import("ui/dialog.zig");
 const Dialog = dialog.Dialog;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 /// The panel's fields.
 pub const Fields = struct {

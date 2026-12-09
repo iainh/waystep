@@ -19,7 +19,7 @@ const menu = @import("wm/menu.zig");
 const Menu = menu.Menu;
 const Entry = menu.Entry;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 /// scr->dock_pos_menu, scr->clip_options, scr->clip_menu,
 /// scr->clip_submenu, scr->drawer_menu, the Dock's menu and

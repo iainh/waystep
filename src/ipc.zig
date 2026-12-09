@@ -7,7 +7,7 @@ const std = @import("std");
 const c = @import("c");
 const Server = @import("server.zig").Server;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 pub const Client = struct {
     ipc: *Ipc,

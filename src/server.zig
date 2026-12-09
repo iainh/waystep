@@ -37,7 +37,7 @@ const Menus = @import("menus.zig").Menus;
 const anim_mod = @import("anim.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 /// Window Maker's stacking levels (WindowMaker.h), bottom to top, each a
 /// scene tree.

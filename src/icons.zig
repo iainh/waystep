@@ -44,7 +44,7 @@ const clienticon = @import("clienticon.zig");
 const xdnd_mod = @import("xdnd.zig");
 pub const Dock = docks.Dock;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 pub fn log(comptime fmt: []const u8, args: anytype) void {
     var buf: [512]u8 = undefined;

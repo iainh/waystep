@@ -24,7 +24,7 @@ const xdnd = @import("xdnd.zig");
 const raster = @import("render/raster.zig");
 const clienticon = @import("clienticon.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 /// How long the startup commands wait for XWayland at most.
 const ready_timeout_ms = 3000;

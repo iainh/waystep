@@ -9,7 +9,7 @@ const HeadlessOutput = @import("server.zig").HeadlessOutput;
 const session = @import("session.zig");
 const wmaker_inst = @import("wmaker_inst.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 /// print_help, with waystep's own options after Window Maker's.
 const help = "The Window Maker window manager for the X window system\n\n" ++

@@ -10,7 +10,7 @@ const frame_mod = @import("../frame.zig");
 const PixelBuffer = @import("../render/buffer.zig").PixelBuffer;
 const wings = @import("wings.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("../alloc.zig").gpa;
 
 pub const Window = struct {
     server: *Server,

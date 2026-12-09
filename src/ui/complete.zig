@@ -4,7 +4,7 @@
 const std = @import("std");
 const c = @import("c");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("../alloc.zig").gpa;
 
 /// ScanFiles: names in `dir` starting with `prefix` (and longer), whose
 /// mode has a bit of `accept` and none of `decline`, as the rest of the

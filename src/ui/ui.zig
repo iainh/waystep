@@ -24,7 +24,7 @@ const HelpBalloon = @import("balloon.zig").HelpBalloon;
 const inspector = @import("../inspector.zig");
 const cursors = @import("../cursors.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("../alloc.zig").gpa;
 const log = std.log.scoped(.ui);
 
 /// The wPreferences fields the panels read.

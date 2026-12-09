@@ -17,7 +17,7 @@ const icons_mod = @import("icons.zig");
 const Icons = icons_mod.Icons;
 const AppIcon = icons_mod.AppIcon;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 /// XDND_VERSION.
 const xdnd_version: u32 = 3;

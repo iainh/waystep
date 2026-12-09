@@ -30,7 +30,7 @@ const View = view_mod.View;
 const Menu = menu.Menu;
 const Entry = menu.Entry;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.menus);
 
 /// MAX_WINDOWLIST_WIDTH, MAX_WORKSPACENAME_WIDTH, MAX_WINDOW_SHORTCUTS.

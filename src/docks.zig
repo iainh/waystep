@@ -13,7 +13,7 @@ const proplist = @import("config/proplist.zig");
 const iconyard = @import("wm/iconyard.zig");
 const dialog = @import("ui/dialog.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 /// DOCK_MAX_ICONS, DOCK_DETTACH_THRESHOLD, CLIP_ATTACH_VICINITY.
 pub const dock_max_icons = 32;

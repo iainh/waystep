@@ -17,7 +17,7 @@ const raster = @import("render/raster.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const config = @import("config/defaults.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.pager);
 
 /// The info_text_font: WMBoldSystemFontOfSize(12) with BoldSystemFont =

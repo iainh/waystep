@@ -22,7 +22,7 @@ const font = @import("render/font.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const defaults = @import("config/defaults.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 const Max = moveres.Max;
 const Dir = moveres.Dir;
 const XorRect = moveres.XorRect;

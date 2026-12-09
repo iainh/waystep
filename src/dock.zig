@@ -16,7 +16,7 @@ const PropList = @import("config/proplist.zig").PropList;
 const gnustep_paths = @import("config/gnustep_paths.zig");
 const fill = @import("frame.zig").fill;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 const Environ = std.process.Environ;
 
 /// CLIP_BUTTON_SIZE in wconfig.h.

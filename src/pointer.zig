@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const gpa = @import("alloc.zig").gpa;
 const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
 const frame_mod = @import("frame.zig");
@@ -179,8 +180,8 @@ fn onCornerTimer(data: ?*anyopaque) callconv(.c) c_int {
     st.corner_armed = false;
     if (st.corner == .none) return 0;
     const cmd = s.settings.defaults.hot_corner_actions[@backingInt(st.corner) - 1] orelse return 0;
-    const z = std.heap.c_allocator.dupeSentinel(u8, cmd, 0) catch return 0;
-    defer std.heap.c_allocator.free(z);
+    const z = gpa.dupeSentinel(u8, cmd, 0) catch return 0;
+    defer gpa.free(z);
     if (c.ws_spawn(z.ptr) != 0) std.log.err("cannot fork a new process", .{});
     return 0;
 }

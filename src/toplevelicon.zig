@@ -12,7 +12,7 @@ const View = @import("view.zig").View;
 const raster = @import("render/raster.zig");
 const clienticon = @import("clienticon.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 pub const Manager = struct {
     server: *Server,

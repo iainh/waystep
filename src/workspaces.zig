@@ -35,7 +35,7 @@ const config = @import("config/defaults.zig");
 const gnustep_paths = @import("config/gnustep_paths.zig");
 const PropList = @import("config/proplist.zig").PropList;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.workspaces);
 
 pub const Workspace = struct {

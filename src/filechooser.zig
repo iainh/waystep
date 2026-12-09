@@ -10,7 +10,7 @@
 const std = @import("std");
 const c = @import("c");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 pub const Done = *const fn (ctx: ?*anyopaque, path: ?[]const u8) void;
 

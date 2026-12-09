@@ -33,7 +33,7 @@ const moveres = @import("wm/moveres.zig");
 const Server = @import("server.zig").Server;
 const session = @import("session.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.settings);
 
 /// DEFAULTS_CHECK_INTERVAL in wconfig.h, in milliseconds.

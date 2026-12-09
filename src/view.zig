@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const gpa = @import("alloc.zig").gpa;
 const wl = @import("wl.zig");
 const Server = @import("server.zig").Server;
 const frame_mod = @import("frame.zig");
@@ -123,8 +124,8 @@ pub const View = struct {
     /// A view with a frame and an empty, disabled tree on the normal level.
     /// `surface_tree` builds the client's surface tree under the view's.
     pub fn init(server: *Server, shell: Shell, comptime surface_tree: fn (*c.struct_wlr_scene_tree, Shell) ?*c.struct_wlr_scene_tree) !*View {
-        const v = try std.heap.c_allocator.create(View);
-        errdefer std.heap.c_allocator.destroy(v);
+        const v = try gpa.create(View);
+        errdefer gpa.destroy(v);
         const tree: *c.struct_wlr_scene_tree = c.wlr_scene_tree_create(server.level(.normal)) orelse return error.OutOfMemory;
         errdefer c.wlr_scene_node_destroy(&tree.node);
         v.* = .{
@@ -359,7 +360,7 @@ pub const View = struct {
         v.frame.deinit();
         if (v.net_icon) |i| i.release();
         c.wlr_scene_node_destroy(&v.tree.node);
-        std.heap.c_allocator.destroy(v);
+        gpa.destroy(v);
     }
 
     fn onSetTitle(v: *View, _: ?*anyopaque) void {

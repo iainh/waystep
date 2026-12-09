@@ -16,7 +16,7 @@ const gnustep_paths = @import("config/gnustep_paths.zig");
 const dock = @import("dock.zig");
 const settings_mod = @import("settings.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.session);
 
 /// wPreferences.flags set from the command line.

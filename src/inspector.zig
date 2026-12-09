@@ -23,7 +23,7 @@ const dialog = @import("ui/dialog.zig");
 const Dialog = dialog.Dialog;
 const Ui = @import("ui/ui.zig").Ui;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.inspector);
 
 const pwidth = 290;

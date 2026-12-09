@@ -16,7 +16,7 @@ const wings = @import("wings.zig");
 const Ui = @import("ui.zig").Ui;
 const session = @import("../session.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("../alloc.zig").gpa;
 
 /// SCREEN_BORDER_SPACING.
 const screen_border_spacing = 2 * 20;

@@ -21,7 +21,7 @@ const icon_paint = @import("wm/icon.zig");
 const raster = @import("render/raster.zig");
 const fill = @import("frame.zig").fill;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 fn size(ic: *const Icons) i32 {
     return ic.iconSize();

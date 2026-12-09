@@ -7,7 +7,7 @@ const std = @import("std");
 const c = @import("c");
 const font = @import("font.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("../alloc.zig").gpa;
 
 /// Device pixels per logical pixel waystep draws its own chrome at: the
 /// highest output scale (Server.updateScale sets it).

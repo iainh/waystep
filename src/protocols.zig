@@ -14,7 +14,7 @@ const Server = server_mod.Server;
 const Level = server_mod.Level;
 const View = @import("view.zig").View;
 
-const gpa = std.heap.c_allocator;
+const gpa = @import("alloc.zig").gpa;
 
 /// The Window Maker level each layer-shell layer lives on.
 fn layerLevel(layer: c_uint) Level {
