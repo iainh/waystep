@@ -403,30 +403,7 @@ fn blit(cv: font.Canvas, img: *const raster.Image, x: i32, y: i32, clip: Rect) v
 /// does not spill out of it.
 fn drawClipped(cv: font.Canvas, clip: Rect, f: *font.WMFont, color: font.Color, x: i32, y: i32, text: []const u8) void {
     if (clip.w <= 0 or clip.h <= 0) return;
-    const w: u32 = @intCast(clip.w);
-    const h: u32 = @intCast(clip.h);
-    var buf: [256 * 64 * 4]u8 = undefined;
-    if (@as(usize, w) * h * 4 > buf.len) return;
-    const px = buf[0 .. @as(usize, w) * h * 4];
-    for (0..h) |r| {
-        const sy: usize = @intCast(clip.y + @as(i32, @intCast(r)));
-        if (sy >= cv.height) continue;
-        for (0..w) |col| {
-            const sx: usize = @intCast(clip.x + @as(i32, @intCast(col)));
-            if (sx >= cv.width) continue;
-            px[(r * w + col) * 4 ..][0..4].* = cv.pixels[(sy * cv.width + sx) * 4 ..][0..4].*;
-        }
-    }
-    f.drawString(.{ .width = w, .height = h, .pixels = px }, color, x - clip.x, y - clip.y, text) catch return;
-    for (0..h) |r| {
-        const sy: usize = @intCast(clip.y + @as(i32, @intCast(r)));
-        if (sy >= cv.height) continue;
-        for (0..w) |col| {
-            const sx: usize = @intCast(clip.x + @as(i32, @intCast(col)));
-            if (sx >= cv.width) continue;
-            cv.pixels[(sy * cv.width + sx) * 4 ..][0..4].* = px[(r * w + col) * 4 ..][0..4].*;
-        }
-    }
+    f.drawString(cv.clipped(clip.x, clip.y, clip.x + clip.w, clip.y + clip.h), color, x, y, text) catch return;
 }
 
 const testing = std.testing;

@@ -62,6 +62,17 @@ pub const Indicator = enum(u5) {
     snap_br,
     snap_tiled,
 
+    /// The indicators with diagonals as lines (x0, y0, x1, y1, width) in
+    /// their bitmap's pixels, for scaled chrome; the others are made of
+    /// rectangles and stay sharp when made bigger.
+    fn strokes(i: Indicator) ?[]const [5]f32 {
+        return switch (i) {
+            .diamond => &.{ .{ 4.5, 1.5, 7.5, 4.5, 2 }, .{ 7.5, 4.5, 4.5, 7.5, 2 }, .{ 4.5, 7.5, 1.5, 4.5, 2 }, .{ 1.5, 4.5, 4.5, 1.5, 2 } },
+            .check => &.{ .{ 1, 2, 1, 8, 2 }, .{ 1.5, 7.5, 8, 1, 1.6 } },
+            else => null,
+        };
+    }
+
     fn bitmap(i: Indicator) ?pixmaps.Xbm {
         return switch (i) {
             .none => null,
@@ -1060,26 +1071,19 @@ const Win = struct {
         }
     }
 
+    /// An antialiased line between logical points of the window, drawn at
+    /// device pixels; for scaled chrome only (`cv.log` is set).
+    fn stroke(w: Win, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, col: Color) void {
+        if (w.cx1 <= w.cx0 or w.cy1 <= w.cy0) return;
+        const ox: f32 = @floatFromInt(w.ox);
+        const oy: f32 = @floatFromInt(w.oy);
+        w.cv.clipped(w.cx0, w.cy0, w.cx1, w.cy1).line(ox + x0, oy + y0, ox + x1, oy + y1, width, .round, .{ col.red, col.green, col.blue });
+    }
+
     fn text(w: Win, fnt: *font.WMFont, col: defaults.Color, x: i32, y: i32, s: []const u8) void {
-        // Draw into a scratch canvas the size of the window clip so the
-        // glyphs are clipped like the X window clips them.
-        const cw = w.cx1 - w.cx0;
-        const chh = w.cy1 - w.cy0;
-        if (cw <= 0 or chh <= 0) return;
-        const buf = w.gpa.alloc(u8, @as(usize, @intCast(cw)) * @as(usize, @intCast(chh)) * 4) catch return;
-        defer w.gpa.free(buf);
-        var row: i32 = 0;
-        while (row < chh) : (row += 1) {
-            const src = ((@as(usize, @intCast(w.cy0 + row)) * w.cv.width) + @as(usize, @intCast(w.cx0))) * 4;
-            @memcpy(buf[@as(usize, @intCast(row * cw)) * 4 ..][0 .. @as(usize, @intCast(cw)) * 4], w.cv.pixels[src..][0 .. @as(usize, @intCast(cw)) * 4]);
-        }
-        const scratch: font.Canvas = .{ .width = @intCast(cw), .height = @intCast(chh), .pixels = buf };
-        fnt.drawString(scratch, fontColor(col), w.ox + x - w.cx0, w.oy + y - w.cy0, s) catch return;
-        row = 0;
-        while (row < chh) : (row += 1) {
-            const dst = ((@as(usize, @intCast(w.cy0 + row)) * w.cv.width) + @as(usize, @intCast(w.cx0))) * 4;
-            @memcpy(w.cv.pixels[dst..][0 .. @as(usize, @intCast(cw)) * 4], buf[@as(usize, @intCast(row * cw)) * 4 ..][0 .. @as(usize, @intCast(cw)) * 4]);
-        }
+        // The glyphs are clipped like the X window clips them.
+        if (w.cx1 <= w.cx0 or w.cy1 <= w.cy0) return;
+        fnt.drawString(w.cv.clipped(w.cx0, w.cy0, w.cx1, w.cy1), fontColor(col), w.ox + x, w.oy + y, s) catch return;
     }
 };
 
@@ -1243,15 +1247,22 @@ fn paintCloseButton(m: *Menu, win: Win, back: ?*raster.Image) void {
     const x = @divTrunc(bw - width, 2) + d;
     const y = @divTrunc(bh - ih, 2) + d;
     const ink = if (pushed) black else pixel(s.title_color);
-    var py: i32 = 0;
-    while (py < bh) : (py += 1) {
-        const my = py - y;
-        if (my < 0 or my >= ih) continue;
-        var px: i32 = 0;
-        while (px < bw) : (px += 1) {
-            const mx = px - (x - left);
-            if (mx < 0 or mx >= iw) continue;
-            if (image.mask[@intCast(my * iw + mx)]) win.put(px, py, ink);
+    const strokes = if (win.cv.log != null) image.strokes else null;
+    if (strokes) |ls| {
+        const ox: f32 = @floatFromInt(x - left);
+        const oy: f32 = @floatFromInt(y);
+        for (ls) |l| win.stroke(ox + l[0], oy + l[1], ox + l[2], oy + l[3], l[4], ink);
+    } else {
+        var py: i32 = 0;
+        while (py < bh) : (py += 1) {
+            const my = py - y;
+            if (my < 0 or my >= ih) continue;
+            var px: i32 = 0;
+            while (px < bw) : (px += 1) {
+                const mx = px - (x - left);
+                if (mx < 0 or mx >= iw) continue;
+                if (image.mask[@intCast(my * iw + mx)]) win.put(px, py, ink);
+            }
         }
     }
 }
@@ -1337,9 +1348,22 @@ fn paintEntry(m: *Menu, win: Win, index: i32, selected: bool) void {
     win.text(s.entry_font, color, x, 3 + y + s.text_clearance, e.text);
 
     if (e.cascade >= 0) {
-        win.line(w - 11, y + 6, w - 6, y + @divTrunc(h, 2) - 1, aux.dim);
-        win.line(w - 11, y + h - 8, w - 6, y + @divTrunc(h, 2) - 1, aux.light);
-        win.line(w - 12, y + 6, w - 12, y + h - 8, aux.dark);
+        const mid = y + @divTrunc(h, 2) - 1;
+        const edges = [_]struct { i32, i32, i32, i32, Color }{
+            .{ w - 11, y + 6, w - 6, mid, aux.dim },
+            .{ w - 11, y + h - 8, w - 6, mid, aux.light },
+            .{ w - 12, y + 6, w - 12, y + h - 8, aux.dark },
+        };
+        // On scaled chrome the edges are drawn at device pixels, through
+        // the pixels' centres.
+        for (edges) |l| if (win.cv.log != null) {
+            const f = struct {
+                fn c(v: i32) f32 {
+                    return @as(f32, @floatFromInt(v)) + 0.5;
+                }
+            }.c;
+            win.stroke(f(l[0]), f(l[1]), f(l[2]), f(l[3]), 1, l[4]);
+        } else win.line(l[0], l[1], l[2], l[3], l[4]);
     }
 
     if (e.indicator and e.indicator_on) if (e.indicator_type.bitmap()) |bm| {
@@ -1347,11 +1371,17 @@ fn paintEntry(m: *Menu, win: Win, index: i32, selected: bool) void {
         const ih: i32 = @intCast(bm.height);
         const iy = y + @divTrunc(h - ih, 2);
         const ink = pixel(if (!e.enabled) s.disabled_color else if (selected) s.highlight_text_color else s.text_color);
-        var py: i32 = 0;
-        while (py < ih) : (py += 1) {
-            var px: i32 = 0;
-            while (px < iw) : (px += 1) {
-                if (bm.bit(@intCast(px), @intCast(py))) win.put(5 + px, iy + py, ink);
+        const strokes = if (win.cv.log != null) e.indicator_type.strokes() else null;
+        if (strokes) |ls| {
+            const fy: f32 = @floatFromInt(iy);
+            for (ls) |l| win.stroke(5 + l[0], fy + l[1], 5 + l[2], fy + l[3], l[4], ink);
+        } else {
+            var py: i32 = 0;
+            while (py < ih) : (py += 1) {
+                var px: i32 = 0;
+                while (px < iw) : (px += 1) {
+                    if (bm.bit(@intCast(px), @intCast(py))) win.put(5 + px, iy + py, ink);
+                }
             }
         }
     };

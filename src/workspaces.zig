@@ -30,7 +30,8 @@ const View = @import("view.zig").View;
 const dock = @import("dock.zig");
 const font = @import("render/font.zig");
 const raster = @import("render/raster.zig");
-const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const buffer = @import("render/buffer.zig");
+const PixelBuffer = buffer.PixelBuffer;
 const config = @import("config/defaults.zig");
 const gnustep_paths = @import("config/gnustep_paths.zig");
 const xdg_paths = @import("config/xdg_paths.zig");
@@ -562,7 +563,7 @@ pub const Workspaces = struct {
         if (self.name_data) |*d| d.deinit();
         self.name_data = null;
 
-        var pic = ws.renderName(gpa, self.name_font, self.name(workspace)) catch return self.nameError();
+        var pic = ws.renderName(gpa, self.name_font, self.name(workspace), buffer.chrome_scale) catch return self.nameError();
         const srv = self.server;
         const scr = self.layoutBox();
         var head = scr;
@@ -581,7 +582,7 @@ pub const Workspaces = struct {
         c.wlr_scene_node_raise_to_top(&self.name_node.node);
 
         // RGetXImage of the screen under the name, before it maps.
-        const back = self.snapshot(pos[0], pos[1], w, h, true) orelse {
+        const back = self.snapshot(pos[0], pos[1], w, h, pic.dw, pic.dh, true) orelse {
             c.wlr_scene_node_set_enabled(&self.name_node.node, true);
             pic.deinit();
             return self.nameError();
@@ -605,14 +606,18 @@ pub const Workspaces = struct {
     /// The name window's pixels: inside the shape, the text, blended over
     /// `back` at `opacity` when given; outside it, nothing.
     fn setNamePixels(self: *Workspaces, pic: *const ws.NamePicture, back: ?[]const u32, opacity: ?u32) void {
-        const buf = PixelBuffer.createAlpha(pic.width, pic.height) catch return;
+        const buf = PixelBuffer.createAlpha(pic.dw, pic.dh) catch return;
         defer buf.drop();
+        if (pic.dw != pic.width or pic.dh != pic.height) {
+            buf.logical_w = pic.width;
+            buf.logical_h = pic.height;
+        }
         for (pic.text, pic.mask, 0..) |t, m, i| {
             if (!m) continue;
             const p = if (back) |b| ws.combine(b[i], t, opacity.?) else t;
             buf.pixels[i * 4 ..][0..4].* = .{ @truncate(p >> 16), @truncate(p >> 8), @truncate(p), 0xff };
         }
-        buf.present(self.name_node);
+        buf.showOn(self.name_node);
     }
 
     fn onNameTimer(data: ?*anyopaque) callconv(.c) c_int {
@@ -640,16 +645,20 @@ pub const Workspaces = struct {
     fn nameAcceptsInput(sbuf: [*c]c.struct_wlr_scene_buffer, sx: [*c]f64, sy: [*c]f64) callconv(.c) bool {
         const b: *c.struct_wlr_buffer = sbuf.*.buffer orelse return false;
         const buf: *PixelBuffer = @alignCast(@fieldParentPtr("base", b));
-        const x: i64 = @intFromFloat(@floor(sx.*));
-        const y: i64 = @intFromFloat(@floor(sy.*));
+        // (sx, sy) are logical; a scaled buffer holds device pixels.
+        const fx: f64 = if (buf.logical_w != 0) @as(f64, @floatFromInt(buf.width)) / @as(f64, @floatFromInt(buf.logical_w)) else 1;
+        const fy: f64 = if (buf.logical_h != 0) @as(f64, @floatFromInt(buf.height)) / @as(f64, @floatFromInt(buf.logical_h)) else 1;
+        const x: i64 = @intFromFloat(@floor(sx.* * fx));
+        const y: i64 = @intFromFloat(@floor(sy.* * fy));
         if (x < 0 or y < 0 or x >= buf.width or y >= buf.height) return false;
         return buf.pixels[@intCast((y * buf.width + x) * 4 + 3)] != 0;
     }
 
-    /// The screen's pixels in a rectangle (0xRRGGBB), rendered off screen;
-    /// null when the rectangle is not inside one output. With `hide_name`,
-    /// without the workspace name.
-    pub fn snapshot(self: *Workspaces, x: i32, y: i32, w: i32, h: i32, hide_name: bool) ?[]u32 {
+    /// The screen's pixels in a rectangle (0xRRGGBB), rendered off screen,
+    /// as `dw` x `dh` samples spread evenly over it; null when the
+    /// rectangle is not inside one output. With `hide_name`, without the
+    /// workspace name.
+    pub fn snapshot(self: *Workspaces, x: i32, y: i32, w: i32, h: i32, dw: u32, dh: u32, hide_name: bool) ?[]u32 {
         const srv = self.server;
         const out = c.wlr_output_layout_output_at(srv.output_layout, @floatFromInt(x), @floatFromInt(y)) orelse return null;
         var ob: c.struct_wlr_box = .{};
@@ -681,25 +690,30 @@ pub const Workspaces = struct {
         if (!c.wlr_buffer_begin_data_ptr_access(state.buffer, c.WLR_BUFFER_DATA_PTR_ACCESS_READ, &ptr, &format, &stride)) return null;
         defer c.wlr_buffer_end_data_ptr_access(state.buffer);
         if (format != c.DRM_FORMAT_XRGB8888 and format != c.DRM_FORMAT_ARGB8888) return null;
-        const px = gpa.alloc(u32, @intCast(w * h)) catch return null;
+        if (dw == 0 or dh == 0) return null;
+        const px = gpa.alloc(u32, @as(usize, dw) * dh) catch return null;
         const base: [*]const u8 = @ptrCast(ptr.?);
         const ox: usize = @intCast(x - ob.x);
         const oy: usize = @intCast(y - ob.y);
         const scale = out.*.scale;
-        for (0..@intCast(h)) |row| {
-            if (scale != 1) {
-                // A scaled output renders device pixels: one per logical pixel.
-                const dev = struct {
-                    fn f(v: usize, s: f32, n: c_int) usize {
-                        return @min(@as(usize, @intCast(n - 1)), @as(usize, @intFromFloat(@as(f32, @floatFromInt(v)) * s)));
-                    }
-                }.f;
-                const line: [*]align(1) const u32 = @ptrCast(base + dev(oy + row, scale, state.buffer.*.height) * stride);
-                for (0..@intCast(w)) |col| px[row * @as(usize, @intCast(w)) + col] = line[dev(ox + col, scale, state.buffer.*.width)] & 0xffffff;
-                continue;
+        if (scale == 1 and dw == w and dh == h) {
+            for (0..dh) |row| {
+                const line: [*]align(1) const u32 = @ptrCast(base + (oy + row) * stride + ox * 4);
+                for (0..dw) |col| px[row * dw + col] = line[col] & 0xffffff;
             }
-            const line: [*]align(1) const u32 = @ptrCast(base + (oy + row) * stride + ox * 4);
-            for (0..@intCast(w)) |col| px[row * @as(usize, @intCast(w)) + col] = line[col] & 0xffffff;
+            return px;
+        }
+        // Sample i of n over a logical span of `len` from `o`, in the
+        // output's device pixels.
+        const at = struct {
+            fn f(o: usize, i: usize, n: u32, len: i32, s: f32, limit: c_int) usize {
+                const logical = @as(f32, @floatFromInt(o)) + @as(f32, @floatFromInt(i)) * @as(f32, @floatFromInt(len)) / @as(f32, @floatFromInt(n));
+                return @min(@as(usize, @intCast(limit - 1)), @as(usize, @intFromFloat(logical * s)));
+            }
+        }.f;
+        for (0..dh) |row| {
+            const line: [*]align(1) const u32 = @ptrCast(base + at(oy, row, dh, h, scale, state.buffer.*.height) * stride);
+            for (0..dw) |col| px[row * dw + col] = line[at(ox, col, dw, w, scale, state.buffer.*.width)] & 0xffffff;
         }
         return px;
     }
@@ -708,7 +722,7 @@ pub const Workspaces = struct {
     /// scaled to 1/WORKSPACE_MAP_RATIO.
     pub fn mapUpdate(self: *Workspaces) void {
         const box = self.layoutBox();
-        const px = self.snapshot(box.x, box.y, box.width, box.height, false) orelse return;
+        const px = self.snapshot(box.x, box.y, box.width, box.height, @intCast(box.width), @intCast(box.height), false) orelse return;
         defer gpa.free(px);
         const img = raster.Image.create(gpa, @intCast(box.width), @intCast(box.height), false) catch return;
         defer img.release();

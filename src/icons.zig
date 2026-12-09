@@ -504,7 +504,7 @@ pub const Icons = struct {
         // keep their 1x image under the tint.
         const sharp = p.image != null and !p.shadowed and !p.highlighted;
         if (sharp) p.image = null;
-        var text: font.TextLog = .{ .gpa = gpa };
+        var text: font.DeviceLog = .{ .gpa = gpa };
         defer text.deinit();
         var cv = pb.canvas();
         cv.log = &text;
@@ -1590,7 +1590,7 @@ pub const Icons = struct {
         if (x - ax + w > ic.scr_width) w = ic.scr_width - x + ax;
         if (y - ay + h > ic.scr_height) h = ic.scr_height - y + ay;
         if (w <= 0 or h <= 0) return null;
-        const px = ic.server.workspaces.snapshot(x, y, w, h, false) orelse return null;
+        const px = ic.server.workspaces.snapshot(x, y, w, h, @intCast(w), @intCast(h), false) orelse return null;
         defer gpa.free(px);
         const img = raster.Image.create(gpa, @intCast(w), @intCast(h), false) catch return null;
         defer img.release();

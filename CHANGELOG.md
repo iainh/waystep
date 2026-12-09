@@ -41,6 +41,10 @@ Window Maker and now changes where Wayland calls for it.
   cursor theme and size from the new CursorTheme and CursorSize options,
   `XCURSOR_THEME` and `XCURSOR_SIZE`, or the desktop settings, sharp on
   scaled monitors and passed on to programs and Xwayland.
+- Text in menus, title bars, dialogs, the pager and the workspace name,
+  and the menu arrows, check marks and diamonds, the close and miniaturize
+  buttons, the Clip's arrows and the default button's return arrow, drawn
+  at the monitor's resolution, so they stay sharp on scaled monitors.
 - Configuration in the XDG directories (`~/.config/waystep` and the like),
   imported from `~/GNUstep` on the first start, or else set up from the
   installed defaults as `wmaker.inst` does.
@@ -79,9 +83,8 @@ Window Maker and now changes where Wayland calls for it.
 
 - Xwayland windows are not scaled on scaled outputs: wlroots 0.20 has no
   Xwayland scale.
-- On scaled outputs, images in panels and the workspace name shown when
-  switching workspaces are enlarged from their scale 1 drawing, so they
-  look soft at scale 2.
+- On scaled outputs, images in panels are enlarged from their scale 1
+  drawing, so they look soft at scale 2.
 - Windows are not moved back on screen when their output is unplugged or
   made smaller.
 - `waystep-setbg` only saves the background setting, which WayStep then

@@ -214,11 +214,14 @@ pub fn namePosition(pos: DisplayPosition, screen: Rect, head: Rect, w: i32, h: i
 }
 
 /// The name window's contents: `text` as 0xAARRGGBB pixels (white text on
-/// black) and `mask`, its shape.
+/// black) and `mask`, its shape, both `dw` x `dh` device pixels for a
+/// window of `width` x `height` logical pixels.
 pub const NamePicture = struct {
     gpa: Allocator,
     width: u32,
     height: u32,
+    dw: u32,
+    dh: u32,
     text: []u32,
     mask: []bool,
 
@@ -230,33 +233,42 @@ pub const NamePicture = struct {
 
 /// showWorkspaceName's pixmaps: the name drawn white 25 times at offsets
 /// 0..4, the top bit of red of that (XCopyPlane of plane 1 << (depth - 1))
-/// as the shape, then the name once at (2, 2) in white on black.
-pub fn renderName(gpa: Allocator, f: *font.WMFont, name: []const u8) !NamePicture {
+/// as the shape, then the name once at (2, 2) in white on black. At a
+/// `scale` other than 1 it is drawn at device pixels, the name with the
+/// font at that scale and the shape from every device offset in 0..4.
+pub fn renderName(gpa: Allocator, f: *font.WMFont, name: []const u8, scale: f32) !NamePicture {
     const w: u32 = @intCast(try f.widthOfString(name) + 4);
     const h: u32 = f.height + 4;
-    const rgba = try gpa.alloc(u8, @as(usize, w) * h * 4);
+    const sized: font.Canvas = .{ .width = 0, .height = 0, .pixels = &.{}, .scale = scale };
+    const dw: u32 = @intCast(sized.dev(@intCast(w)));
+    const dh: u32 = @intCast(sized.dev(@intCast(h)));
+    const rgba = try gpa.alloc(u8, @as(usize, dw) * dh * 4);
     defer gpa.free(rgba);
-    const cv: font.Canvas = .{ .width = w, .height = h, .pixels = rgba };
+    // Drawn in device pixels with the scaled font.
+    const cv: font.Canvas = .{ .width = dw, .height = dh, .pixels = rgba };
+    const fnt = if (scale == 1) f.font else try f.scaled(scale);
+    const base = sized.dev(f.y);
     const white: font.Color = .{ .red = 0xffff, .green = 0xffff, .blue = 0xffff };
 
     clearBlack(rgba);
+    const spread = sized.dev(4);
     var x: i32 = 0;
-    while (x <= 4) : (x += 1) {
+    while (x <= spread) : (x += 1) {
         var y: i32 = 0;
-        while (y <= 4) : (y += 1) try f.drawString(cv, white, x, y, name);
+        while (y <= spread) : (y += 1) try fnt.drawStringUtf8(cv, white, x, y + base, name);
     }
-    const mask = try gpa.alloc(bool, @as(usize, w) * h);
+    const mask = try gpa.alloc(bool, @as(usize, dw) * dh);
     errdefer gpa.free(mask);
     for (mask, 0..) |*m, i| m.* = rgba[i * 4] & 0x80 != 0;
 
     clearBlack(rgba);
-    try f.drawString(cv, white, 2, 2, name);
-    const text = try gpa.alloc(u32, @as(usize, w) * h);
+    try fnt.drawStringUtf8(cv, white, sized.dev(2), sized.dev(2) + base, name);
+    const text = try gpa.alloc(u32, @as(usize, dw) * dh);
     for (text, 0..) |*t, i| {
         const p = rgba[i * 4 ..][0..4];
         t.* = 0xff000000 | @as(u32, p[0]) << 16 | @as(u32, p[1]) << 8 | p[2];
     }
-    return .{ .gpa = gpa, .width = w, .height = h, .text = text, .mask = mask };
+    return .{ .gpa = gpa, .width = w, .height = h, .dw = dw, .dh = dh, .text = text, .mask = mask };
 }
 
 fn clearBlack(rgba: []u8) void {

@@ -25,9 +25,9 @@ pub const PixelBuffer = struct {
     /// pixels for a scaled output; 0 when it is shown 1:1.
     logical_w: u32 = 0,
     logical_h: u32 = 0,
-    /// For chrome painted at a scale: the text painted on it, drawn again
+    /// For chrome painted at a scale: the text and lines painted on it, drawn again
     /// at device pixels when it is shown.
-    text: ?*font.TextLog = null,
+    log: ?*font.DeviceLog = null,
 
     const impl: c.struct_wlr_buffer_impl = .{
         .destroy = destroy,
@@ -54,12 +54,12 @@ pub const PixelBuffer = struct {
     pub fn createChrome(width: u32, height: u32) !*PixelBuffer {
         const b = try create(width, height);
         if (chrome_scale != 1) {
-            const l = gpa.create(font.TextLog) catch {
+            const l = gpa.create(font.DeviceLog) catch {
                 b.drop();
                 return error.OutOfMemory;
             };
             l.* = .{ .gpa = gpa };
-            b.text = l;
+            b.log = l;
         }
         return b;
     }
@@ -76,7 +76,7 @@ pub const PixelBuffer = struct {
     /// else made bigger with its text drawn at device pixels. The caller
     /// keeps its reference.
     pub fn present(b: *PixelBuffer, sb: *c.struct_wlr_scene_buffer) void {
-        if (chrome_scale != 1) if (b.scaledCopy(chrome_scale, b.text, 0, 0)) |d| {
+        if (chrome_scale != 1) if (b.scaledCopy(chrome_scale, b.log, 0, 0)) |d| {
             defer d.drop();
             return d.showOn(sb);
         };
@@ -92,7 +92,7 @@ pub const PixelBuffer = struct {
     }
 
     pub fn canvas(b: *PixelBuffer) font.Canvas {
-        return .{ .width = b.width, .height = b.height, .pixels = b.pixels, .log = b.text };
+        return .{ .width = b.width, .height = b.height, .pixels = b.pixels, .log = b.log };
     }
 
     /// Shows the buffer on a scene buffer, at its logical size when it is
@@ -104,10 +104,10 @@ pub const PixelBuffer = struct {
 
     /// The buffer painted at logical size, made into one at `scale`:
     /// each logical pixel becomes the device pixels it covers, then the
-    /// text in `log` is drawn again at device pixels, moved by
+    /// text and lines in `log` are drawn again at device pixels, moved by
     /// (dx, dy). Takes over the caller's reference to `b`; at scale 1
     /// returns it unchanged.
-    pub fn toScale(b: *PixelBuffer, scale: f32, log: ?*const font.TextLog, dx: i32, dy: i32) *PixelBuffer {
+    pub fn toScale(b: *PixelBuffer, scale: f32, log: ?*const font.DeviceLog, dx: i32, dy: i32) *PixelBuffer {
         if (scale == 1) return b;
         const d = b.scaledCopy(scale, log, dx, dy) orelse return b;
         b.drop();
@@ -115,7 +115,7 @@ pub const PixelBuffer = struct {
     }
 
     /// The device-pixel copy `toScale` makes, without giving up `b`.
-    fn scaledCopy(b: *PixelBuffer, scale: f32, log: ?*const font.TextLog, dx: i32, dy: i32) ?*PixelBuffer {
+    fn scaledCopy(b: *PixelBuffer, scale: f32, log: ?*const font.DeviceLog, dx: i32, dy: i32) ?*PixelBuffer {
         const dw: u32 = @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(b.width)) * scale))));
         const dh: u32 = @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(b.height)) * scale))));
         const d = create(dw, dh) catch return null;
@@ -153,7 +153,7 @@ pub const PixelBuffer = struct {
 
     fn destroy(buf: [*c]c.struct_wlr_buffer) callconv(.c) void {
         const b = fromBase(buf);
-        if (b.text) |l| {
+        if (b.log) |l| {
             l.deinit();
             gpa.destroy(l);
         }

@@ -291,13 +291,23 @@ pub fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *
     const tp = icon_size - pt;
     const as = pt - 15;
     if (state.right_pushed) {
-        fillTriangle(cv, .{ .{ tp + 1, 1 }, .{ icon_size - 2, 1 }, .{ icon_size - 2, pt - 1 } }, white);
+        triangle(cv, .{ .{ tp + 1, 1 }, .{ icon_size - 2, 1 }, .{ icon_size - 2, pt - 1 } }, white);
     } else if (state.left_pushed) {
-        fillTriangle(cv, .{ .{ 1, tp }, .{ pt, icon_size - 2 }, .{ 1, icon_size - 2 } }, white);
+        triangle(cv, .{ .{ 1, tp }, .{ pt, icon_size - 2 }, .{ 1, icon_size - 2 } }, white);
     }
     // gc and draw_gc are the same GC: after a pushed fill both arrows are
     // drawn black.
     const arrow = if (state.right_pushed or state.left_pushed) black else ink;
+    // On scaled chrome the arrows are drawn at device pixels, their long
+    // edge half a pixel out so they cover what the 1x rows cover.
+    if (cv.log != null) {
+        const rgb = .{ arrow.red, arrow.green, arrow.blue };
+        const r: f32 = icon_size - 5;
+        const n: f32 = @floatFromInt(as);
+        cv.triangle(.{ .{ r - n - 0.5, 5 }, .{ r, 5 }, .{ r, 5 + n + 0.5 } }, rgb);
+        cv.triangle(.{ .{ 5, r - n - 0.5 }, .{ 5, r }, .{ 5 + n + 0.5, r } }, rgb);
+        return;
+    }
     // Top right: (64-5-as, 5), (58, 5), (58, 4+as).
     var yy: i32 = 5;
     while (yy <= 4 + as) : (yy += 1) {
@@ -316,6 +326,15 @@ pub fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *
 /// each scanline y from the top vertex to the one above the bottom vertex,
 /// with its edges sampled at y, takes the pixels from ceil(left) up to
 /// ceil(right) - 1.
+/// fillTriangle at 1x, or the same triangle at device pixels on scaled
+/// chrome.
+fn triangle(cv: font.Canvas, p: [3][2]i32, col: raster.Color) void {
+    if (cv.log == null) return fillTriangle(cv, p, col);
+    var f: [3][2]f32 = undefined;
+    for (p, 0..) |v, i| f[i] = .{ @floatFromInt(v[0]), @floatFromInt(v[1]) };
+    cv.triangle(f, .{ col.red, col.green, col.blue });
+}
+
 fn fillTriangle(cv: font.Canvas, p: [3][2]i32, col: raster.Color) void {
     var ymin = p[0][1];
     var ymax = p[0][1];

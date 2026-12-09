@@ -315,7 +315,7 @@ pub const Frame = struct {
     /// `sb`, clipped to the core, at the frames' scale with the text in
     /// `log` drawn at device pixels. Takes over the caller's reference to
     /// `pb`.
-    fn show(f: *Frame, sb: *c.struct_wlr_scene_buffer, pb: *PixelBuffer, r: Rect, log: ?*const font.TextLog) void {
+    fn show(f: *Frame, sb: *c.struct_wlr_scene_buffer, pb: *PixelBuffer, r: Rect, log: ?*const font.DeviceLog) void {
         const scale = buffer.chrome_scale;
         const bw = f.borderWidth();
         const x0 = @max(r.x, 0);
@@ -401,7 +401,7 @@ pub const Frame = struct {
         const pb = PixelBuffer.create(@intCast(r.w), @intCast(r.h)) catch return;
         var cv = pb.canvas();
         // On a scaled output the title is drawn at device pixels later.
-        var log: font.TextLog = .{ .gpa = gpa };
+        var log: font.DeviceLog = .{ .gpa = gpa };
         defer log.deinit();
         if (buffer.chrome_scale != 1) cv.log = &log;
 
@@ -448,7 +448,7 @@ pub const Frame = struct {
         const bh: u32 = @intCast(h);
         const buf = try gpa.alloc(u8, @as(usize, bw) * bh * 4);
         defer gpa.free(buf);
-        const bcv: font.Canvas = .{ .width = bw, .height = bh, .pixels = buf, .log = cv.log, .log_x = x - 1, .log_y = y };
+        const bcv: font.Canvas = .{ .width = bw, .height = bh, .pixels = buf, .log = cv.log, .log_x = x - 1, .log_y = y, .clip = .{ .x0 = 0, .y0 = 0, .x1 = @intCast(bw), .y1 = @intCast(bh) } };
         fill(bcv, 0, 0, @intCast(bw), @intCast(bh), tex.normal);
         if (back) |img| raster.toCanvas(img, buf, bw, bh, -(x - 1), -y);
         const col = theme.title_colors[@backingInt(f.titleState())];
@@ -466,7 +466,11 @@ pub const Frame = struct {
         const theme = f.style.theme;
         const tex = f.titleTexture();
         const pb = PixelBuffer.create(@intCast(r.w), @intCast(r.h)) catch return;
-        const cv = pb.canvas();
+        var cv = pb.canvas();
+        // On a scaled output a stroked image is drawn at device pixels later.
+        var log: font.DeviceLog = .{ .gpa = gpa };
+        defer log.deinit();
+        if (buffer.chrome_scale != 1) cv.log = &log;
         const image = if (part == .left_button) &theme.button_iconify else if (f.kill_image) &theme.button_kill else &theme.button_close;
         const pushed = f.pushed == part;
         const white = raster.Color.rgb(0xff, 0xff, 0xff);
@@ -510,18 +514,26 @@ pub const Frame = struct {
         const y = @divTrunc(r.h - ih, 2) + d;
         const col = theme.title_colors[@backingInt(f.titleState())];
         const ink = if (pushed) black else raster.Color.rgb(@intCast(col.red >> 8), @intCast(col.green >> 8), @intCast(col.blue >> 8));
-        var py: i32 = 0;
-        while (py < r.h) : (py += 1) {
-            const my = py - y;
-            if (my < 0 or my >= ih) continue;
-            var px: i32 = 0;
-            while (px < r.w) : (px += 1) {
-                const mx = px - (x - left);
-                if (mx < 0 or mx >= iw) continue;
-                if (image.mask[@intCast(my * iw + mx)]) put(cv, px, py, ink);
+        const strokes = if (cv.log != null) image.strokes else null;
+        if (strokes) |ls| {
+            const ox: f32 = @floatFromInt(x - left);
+            const oy: f32 = @floatFromInt(y);
+            const cap: font.Canvas.Cap = if (image.square_caps) .square else .round;
+            for (ls) |l| cv.line(ox + l[0], oy + l[1], ox + l[2], oy + l[3], l[4], cap, .{ ink.red, ink.green, ink.blue });
+        } else {
+            var py: i32 = 0;
+            while (py < r.h) : (py += 1) {
+                const my = py - y;
+                if (my < 0 or my >= ih) continue;
+                var px: i32 = 0;
+                while (px < r.w) : (px += 1) {
+                    const mx = px - (x - left);
+                    if (mx < 0 or mx >= iw) continue;
+                    if (image.mask[@intCast(my * iw + mx)]) put(cv, px, py, ink);
+                }
             }
         }
-        f.show(sb, pb, r, null);
+        f.show(sb, pb, r, if (cv.log != null) &log else null);
     }
 
     fn paintResizebar(f: *Frame) void {

@@ -456,10 +456,10 @@ pub const Dialog = struct {
     fn paintMenu(d: *Dialog) void {
         const m = &(d.menu orelse return);
         const pb = &d.popups.items[m.popup];
-        const buf = PixelBuffer.create(@intCast(pb.rect.w), @intCast(pb.menuHeight())) catch return;
+        const buf = PixelBuffer.createChrome(@intCast(pb.rect.w), @intCast(pb.menuHeight())) catch return;
+        defer buf.drop();
         pb.paintMenu(&d.ui.scr, buf.canvas(), if (m.lit) m.highlighted else -1);
-        c.wlr_scene_buffer_set_buffer(m.node, &buf.base);
-        buf.drop();
+        buf.present(m.node);
     }
 
     fn closeMenu(d: *Dialog) void {
