@@ -192,6 +192,10 @@ cat >"$SEED_ATTRS" <<EOF
 set -eu
 '$SEED'
 cp '$TMP/attrs' "\$HOME/GNUstep/Defaults/WMWindowAttributes"
+# An icon in the icon cache, for the attributes to name.
+c=\$HOME/GNUstep/Library/WindowMaker/CachedPixmaps
+mkdir -p "\$c"
+cp '$ROOT/scripts/testdata/cached-icon.xpm' "\$c/xsolid.xsolid.xpm"
 EOF
 chmod +x "$SEED_ATTRS"
 SEED_BASE_ATTRS=$TMP/seed-base-attrs.sh
@@ -453,17 +457,19 @@ scenario() {
 		CLIENT="-g 300x200 -t Untitled -c ffffff -a xsolid -I 32 -J 3500"
 		printf 'motion 370 266\ndown 1\nup 1\nsleep 3000\nmotion 500 400\n' >"$s"
 		;;
-	cache-dock | cache-keep)
-		# The icon cache: an X application with _NET_WM_ICON dragged into
-		# the Dock saves CachedPixmaps/xsolid.xsolid.xpm and names it in
-		# WMWindowAttributes; cache-keep also undocks it, which removes the
-		# file again only when the Icon names it with its path.
+	cache-dock | cache-remove)
+		# The icon cache: an X application with _NET_WM_ICON (named "cached",
+		# not the seeded xsolid) dragged into the Dock's third slot saves
+		# CachedPixmaps/cached.cached.xpm and names it in WMWindowAttributes.
+		# cache-remove then drags the docked xsolid out of the Dock: its
+		# icon was loaded from the cache, whose file is deleted.
 		SEEDED=1
 		XMODE=-x
-		CLIENT="-g 300x200 -t Other -c 80c0ff -a xsolid -I 32"
+		CLIENT="-g 300x200 -t Other -c 80c0ff -a cached -I 32"
+		[ "$1" = cache-dock ] || { SEEDED=attrs; ATTRS='{ xsolid.xsolid = { Icon = xsolid.xsolid.xpm; }; }'; }
 		{
 			printf 'motion 32 736\ndown 1\nmotion 60 700\nmotion 400 400\nmotion 980 150\nmotion 990 160\nsleep 300\nup 1\nsleep 1500\n'
-			[ "$1" = cache-dock ] || printf 'motion 990 160\ndown 1\nmotion 900 300\nmotion 500 500\nmotion 400 500\nsleep 300\nup 1\nsleep 1000\n'
+			[ "$1" = cache-dock ] || printf 'motion 990 96\ndown 1\nmotion 900 300\nmotion 500 500\nmotion 400 500\nsleep 300\nup 1\nsleep 1000\n'
 			printf 'motion 500 400\n'
 		} >"$s"
 		;;
@@ -472,7 +478,7 @@ scenario() {
 		# the Dock shows it before the application runs.
 		SEEDED=attrs
 		CLIENT="-g 300x200 -t Other -c 80c0ff"
-		ATTRS="{ xsolid.xsolid = { Icon = \"$ROOT/scripts/testdata/cached-icon.xpm\"; }; }"
+		ATTRS='{ xsolid.xsolid = { Icon = xsolid.xsolid.xpm; }; }'
 		printf 'motion 500 400\n' >"$s"
 		;;
 	*)
@@ -488,7 +494,7 @@ scenario() {
 	balloon-dock balloon-clip balloon-appicon balloon-mini balloon-preview balloon-next \
 	clip-merged clip-notitle no-clip no-dock no-drawers wrap clip-wsmenu ws-in-use ws-mouse-off \
 	net-icon net-margin net-big net-user net-always hints-icon hints-mask hints-bitmap net-change \
-	cache-dock cache-keep cache-load
+	cache-dock cache-remove cache-load
 result=0
 for name in "$@"; do
 	scenario "$name"
