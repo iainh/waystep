@@ -74,7 +74,9 @@ const Mod4Mask: u32 = 1 << 6;
 /// w_global.shortcut.modifiers_mask after startup.c.
 const modifiers_mask: u32 = 0xff & ~LockMask;
 
-const background_colour = [4]f32{ 0x50.0 / 255.0, 0x50.0 / 255.0, 0x75.0 / 255.0, 1 };
+/// The X root window's own background, under what wmsetbg draws
+/// (workspaces.zig): Xwayland's is black.
+const background_colour = [4]f32{ 0, 0, 0, 1 };
 
 const CursorMode = enum { passthrough, button, clip };
 
