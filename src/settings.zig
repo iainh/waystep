@@ -386,6 +386,11 @@ pub fn apply(srv: *Server, ch: Changed) void {
         retheme(srv) catch |e| log.err("cannot apply the new look: {t}", .{e});
         srv.ui.reload();
         srv.menus.applySettings();
+        const ch_wm = ch.window_maker.?;
+        // updateDock: wDockSwap puts the Dock back on its side's edge.
+        if (config.changed(ch_wm, "KeepDockOnPrimaryHead")) if (srv.icons.dock) |d| @import("docks.zig").swap(&srv.icons, d);
+        // updateUsableArea: wScreenUpdateUsableArea rearranges the icons.
+        if ((config.changed(ch_wm, "NoWindowOverDock") or config.changed(ch_wm, "NoWindowOverIcons")) and srv.icons.prefs.auto_arrange) srv.icons.arrange(true);
         // The root window's cursor, which the frames and menus inherit.
         if (!srv.pointerGrabbed() and srv.seat.pointer_state.focused_surface == null) @import("cursors.zig").set(srv, .root);
     }

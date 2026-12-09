@@ -110,25 +110,35 @@ pub fn stopTimers(d: *Dock) void {
     }
 }
 
-/// getDockXPosition (KeepDockOnPrimaryHead = NO).
+/// getDockXPosition: the screen's side, or the primary head's with
+/// KeepDockOnPrimaryHead.
 pub fn dockXPosition(icons: *Icons, on_right_side: bool) i32 {
-    return if (on_right_side) icons.scr_width - icons.iconSize() else 0;
+    const size = icons.iconSize();
+    if (icons.server.settings.defaults.boolean("KeepDockOnPrimaryHead")) {
+        const h = icons.server.heads();
+        const r = h.rectFor(h.primary);
+        return if (on_right_side) r.x + r.w - size else r.x;
+    }
+    return if (on_right_side) icons.scr_width - size else 0;
 }
 
 /// onScreen: the icon-sized rectangle is fully on a head.
 pub fn onScreen(icons: *Icons, x: i32, y: i32) bool {
     const s = icons.iconSize();
-    return x >= 0 and y >= 0 and x + s <= icons.scr_width and y + s <= icons.scr_height;
+    const f = icons.server.heads().placementInfo(.{ .x = x, .y = y, .w = s, .h = s }).flags;
+    return !f.dead and !f.partial;
 }
 
-/// wScreenKeepInside.
+/// wScreenKeepInside: inside the head that holds most of the rectangle.
 pub fn keepInside(icons: *Icons, x: *i32, y: *i32, w: i32, h: i32) void {
-    const sw = icons.scr_width;
-    const sh = icons.scr_height;
-    if (x.* + w > sw) x.* = sw - w;
-    if (x.* < 0) x.* = 0;
-    if (y.* + h > sh) y.* = sh - h;
-    if (y.* < 0) y.* = 0;
+    const heads = icons.server.heads();
+    const r = heads.rectFor(heads.forRect(.{ .x = x.*, .y = y.*, .w = w, .h = h }));
+    if (x.* < r.x) {
+        x.* = r.x;
+    } else if (x.* + w > r.x + r.w) x.* = r.x + r.w - w;
+    if (y.* < r.y) {
+        y.* = r.y;
+    } else if (y.* + h > r.y + r.h) y.* = r.y + r.h - h;
 }
 
 // ---- stacking ----

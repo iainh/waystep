@@ -1,0 +1,9 @@
+# Two heads: MoveTo12to6Head moves the focused window to the next head
+# clockwise at the same offset in its usable area.
+defaults MoveTo12to6Head Mod1+F3
+motion 500 300
+client -g 200x150 -t First -c 4080c0
+keydown Alt_L
+key F3
+keyup Alt_L
+sleep 300

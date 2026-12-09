@@ -1,0 +1,12 @@
+# Two heads with KeepDockOnPrimaryHead: the Dock sits on the right edge of
+# the first head, and a maximized window on that head stops at the Dock
+# with NoWindowOverDock.
+defaults KeepDockOnPrimaryHead YES
+defaults NoWindowOverDock YES
+defaults MaximizeKey Mod1+F2
+motion 500 300
+client -g 200x150 -t First -c 4080c0
+keydown Alt_L
+key F2
+keyup Alt_L
+sleep 300

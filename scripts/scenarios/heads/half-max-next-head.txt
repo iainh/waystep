@@ -1,0 +1,11 @@
+# Two heads with MoveHalfMaximizedWindowsBetweenScreens: the right half
+# twice moves the window to the left half of the head to the right.
+defaults MoveHalfMaximizedWindowsBetweenScreens YES
+defaults RHMaximizeKey Mod1+F4
+motion 500 300
+client -g 200x150 -t First -c 4080c0
+keydown Alt_L
+key F4
+key F4
+keyup Alt_L
+sleep 300
