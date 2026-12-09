@@ -1,12 +1,22 @@
 #!/bin/sh
 # Compares the workspace pager (wsmap.c) in real Window Maker and waystep.
 #
-# Usage: scripts/compare-pager.sh two|four [WxH]
-#   two   two workspaces, both visited; the pager opens on workspace 1,
-#         then a click on workspace 2 selects it
-#   four  four workspaces restored from WMState, a window on workspace 1;
-#         the pager opens on workspace 2, so workspaces 3 and 4, never
-#         visited, have no miniature and show "?"
+# Usage: scripts/compare-pager.sh SCENARIO [WxH]
+#   two     two workspaces, both visited; the pager opens on workspace 1,
+#           then a click on workspace 2 selects it
+#   four    four workspaces restored from WMState, a window on workspace
+#           1; the pager opens on workspace 2, so workspaces 3 and 4,
+#           never visited, have no miniature and show "?"
+#   seven   four with seven workspaces: two rows of mini workspaces
+#   twelve  four with twelve workspaces, all visited with the Clip so
+#           each has a miniature; once shown, Right shows the second
+#           bulk (paged-right), 0 the first again (paged-0). (Window
+#           Maker's FocusIn handler writes past its ten mini workspaces
+#           for each workspace without a miniature, so with unvisited
+#           workspaces past ten it crashes; waystep does not.)
+#   mapback two with WorkspaceMapBack a scaled pixmap with alpha: the
+#           pager window is shaped by it
+#   mapgrad two with a gradient WorkspaceMapBack, which wmaker ignores
 #
 # Both sessions start from a seeded HOME: the global Defaults/WindowMaker
 # with EnableWorkspacePager = YES and WorkspaceMapKey = F9, plus a WMState
@@ -70,7 +80,47 @@ cp '$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker' "\$HOME/GNUstep/Defaul
 '$WD' WindowMaker EnableWorkspacePager YES
 '$WD' WindowMaker WorkspaceMapKey F9
 EOF
+# wmstate N: a WMState with N workspaces.
+wmstate() {
+	{
+		echo "cat >\"\$HOME/GNUstep/Defaults/WMState\" <<'END'"
+		echo '{ Workspaces = ('
+		i=1
+		while [ $i -le "$1" ]; do
+			[ $i -eq 1 ] || echo ','
+			echo "{Name = \"Workspace $i\";}"
+			i=$((i + 1))
+		done
+		echo '); }'
+		echo END
+	} >>"$TMP/seed"
+}
+PX=$ROOT/deps/wmaker-prefix/share/WindowMaker/Pixmaps
+REFPAGE= OURPAGE=
+VISITS=1
+BASE=$NAME
 case $NAME in
+mapback)
+	BASE=two
+	echo "'$WD' WindowMaker WorkspaceMapBack '(spixmap, \"$PX/swback.png\", black)'" >>"$TMP/seed"
+	;;
+mapgrad)
+	BASE=two
+	echo "'$WD' WindowMaker WorkspaceMapBack '(hgradient, red, blue)'" >>"$TMP/seed"
+	;;
+seven) BASE=four ;;
+twelve)
+	BASE=four
+	VISITS=11
+	REFPAGE="\$X/xinput key Right sleep 300
+\$X/xcapture \$DISPLAY \$O/paged-right.png >/dev/null
+\$X/xinput key 0 sleep 300
+\$X/xcapture \$DISPLAY \$O/paged-0.png >/dev/null"
+	OURPAGE="\$C key Right; sleep 0.3; \$C capture \$O/paged-right.png
+\$C key 0; sleep 0.3; \$C capture \$O/paged-0.png"
+	;;
+esac
+case $BASE in
 two)
 	REFSETUP="\$X/xinput motion 60 3 keydown Control_L click 1 keyup Control_L sleep 1500
 \$X/xinput motion 3 60 click 1 sleep 1500"
@@ -78,29 +128,28 @@ two)
 \$C motion 3 60; \$C button 1 click; sleep 1.5"
 	;;
 four)
-	cat >>"$TMP/seed" <<'EOF'
-cat >"$HOME/GNUstep/Defaults/WMState" <<'END'
-{
-  Workspaces = (
-    {Name = "Workspace 1";},
-    {Name = "Workspace 2";},
-    {Name = "Workspace 3";},
-    {Name = "Workspace 4";}
-  );
-}
-END
-EOF
-	REFSETUP="\$X/xsolid -g 300x200 -t Untitled -c ffffff >/dev/null 2>&1 & sleep 1
-\$X/xinput motion 60 3 click 1 sleep 1500"
-	OURSETUP="\$X/wlsolid -g 300x200 -t Untitled -c ffffff >/dev/null 2>&1 & sleep 1
-\$C motion 60 3; \$C button 1 click; sleep 1.5"
+	case $NAME in seven) wmstate 7 ;; twelve) wmstate 12 ;; *) wmstate 4 ;; esac
+	REFSETUP="\$X/xsolid -g 300x200 -t Untitled -c ffffff >/dev/null 2>&1 & sleep 1"
+	OURSETUP="\$X/wlsolid -g 300x200 -t Untitled -c ffffff >/dev/null 2>&1 & sleep 1"
+	i=0
+	while [ $i -lt $VISITS ]; do
+		REFSETUP="$REFSETUP
+\$X/xinput motion 60 3 click 1 sleep 300"
+		OURSETUP="$OURSETUP
+\$C motion 60 3; \$C button 1 click; sleep 0.3"
+		i=$((i + 1))
+	done
+	REFSETUP="$REFSETUP
+\$X/xinput sleep 1200"
+	OURSETUP="$OURSETUP
+sleep 1.2"
 	;;
 *) echo "unknown scenario $NAME" >&2; exit 2 ;;
 esac
 chmod +x "$TMP/seed"
 
 REFSELECT= OURSELECT=
-if [ "$NAME" = two ]; then
+if [ "$BASE" = two ]; then
 	REFSELECT="\$X/xinput key F9 sleep 500 motion $BX $BY click 1 sleep 150
 \$X/xcapture \$DISPLAY \$O/select.png >/dev/null
 \$X/xinput sleep 1350
@@ -123,6 +172,7 @@ P=\$!
 wait \$P
 \$X/xinput sleep 1000
 \$X/xcapture \$DISPLAY \$O/shown.png >/dev/null
+$REFPAGE
 \$X/xslidecap wsmap \$O/hide $((5 * D + 1000)) >\$O/hide.txt &
 P=\$!
 \$X/xinput sleep 200 key Escape
@@ -154,6 +204,7 @@ sleep $HALF
 for k in 00 01 02 03; do \$C capture \$O/show-\$k.png; sleep $STEP; done
 sleep 1
 \$C capture \$O/shown.png
+$OURPAGE
 sleep 0.2
 \$C key Escape
 sleep $HALF
@@ -196,6 +247,10 @@ while [ $((k + 1)) -lt "$n" ]; do
 	k=$((k + 1))
 done
 cmp_one shown "$TMP/ref/shown.png" "$TMP/ours/shown.png"
+if [ "$NAME" = twelve ]; then
+	cmp_one paged-right "$TMP/ref/paged-right.png" "$TMP/ours/paged-right.png"
+	cmp_one paged-0 "$TMP/ref/paged-0.png" "$TMP/ours/paged-0.png"
+fi
 # Reference hide frames but the first (the pager before Escape).
 n=$(wc -l <"$TMP/ref/hide.txt")
 echo "reference hide positions: $(cut -d' ' -f3 "$TMP/ref/hide.txt" | tr '\n' ' ')"
@@ -206,7 +261,7 @@ while [ $k -lt "$n" ]; do
 	k=$((k + 1))
 done
 cmp_one hidden "$TMP/ref/hidden.png" "$TMP/ours/hidden.png"
-if [ "$NAME" = two ]; then
+if [ "$BASE" = two ]; then
 	cmp_one select "$TMP/ref/select.png" "$TMP/ours/select.png"
 	cmp_one selected "$TMP/ref/selected.png" "$TMP/ours/selected.png"
 fi

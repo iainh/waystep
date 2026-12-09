@@ -100,7 +100,8 @@ options.
   wmsetbg, setstyle, wmagnify and the rest. waystep reads the defaults
   WPrefs writes, and the menu entries that run these programs work when
   Window Maker's versions are installed (WPrefs and wmsetbg run under
-  Xwayland).
+  Xwayland). waystep draws WorkspaceBack and WorkspaceSpecificBack itself,
+  as wmsetbg would.
 - X-only options (ColormapMode, ColormapSize, UseSaveUnders,
   DisableDithering) are accepted and ignored.
 - The Info panel shows facts about the Wayland session in place of Window
@@ -112,7 +113,8 @@ options.
   default cursor.
 - Not implemented yet: the iconify, shade and slide animations;
   balloons; the window inspector; multi-head options; dockapps (withdrawn
-  X windows in the Dock and Clip); and some workspace and Clip options.
+  X windows in the Dock and Clip); and icons supplied by clients
+  (_NET_WM_ICON), so EnforceIconMargin has no effect.
 - waystep adds what a Wayland session needs from its compositor: panels
   and wallpapers (layer shell), screen locking, idle notification, output
   configuration and the other protocols listed in

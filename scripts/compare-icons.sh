@@ -43,6 +43,21 @@
 #               saved geometry and is shaded. Window Maker leaves the
 #               restored window out of the WMState it then saves and
 #               waystep does not, so only the pixels are compared.
+#   clip-merged  the seeded Dock with ClipMergedInDock: Control-click the
+#               Dock tile's right arrow for workspace 2
+#   clip-notitle  ShowClipTitle = NO, then Control-click the Clip's right
+#               arrow for workspace 2
+#   no-clip, no-dock  DisableClip, DisableDock with the seeded Dock
+#   no-drawers  DisableDrawers: the Dock tile's menu, button held
+#   wrap        the seeded Dock dragged to the bottom: WrapAppiconsInDock
+#               moves the docked xsolid round to the top
+#   clip-wsmenu  Button2 held on the Clip: its workspace menu, after a
+#               Control-click made workspace 2
+#   ws-in-use   a window on a new workspace 2, back to workspace 1,
+#               then the root menu's Workspaces > Destroy Last from the
+#               keyboard: the refusal dialog
+#   ws-mouse-off  DisableWSMouseActions: Button3 held on the root window
+#               opens no menu
 #
 # Writes .amp/in/artifacts/cmp-icons-NAME-{ref,ours,diff}.png and prints
 # the differing pixels and whether WMState is byte-identical (apart from
@@ -150,6 +165,16 @@ set -eu
 printf '%s\n' '("Window Maker", ("Save Session", SAVE_SESSION), ("Clear Session", CLEAR_SESSION))' >"\$HOME/GNUstep/Defaults/WMRootMenu"
 EOF
 chmod +x "$SEED_SESSION_MENU"
+
+# A root menu holding only the Workspaces menu.
+SEED_WS_MENU=$TMP/seed-ws-menu.sh
+cat >"$SEED_WS_MENU" <<EOF
+#!/bin/sh
+set -eu
+'$SEED_BASE'
+printf '%s\n' '("Window Maker", ("Workspaces", WORKSPACE_MENU))' >"\$HOME/GNUstep/Defaults/WMRootMenu"
+EOF
+chmod +x "$SEED_WS_MENU"
 
 SEED_SAVED=$TMP/seed-saved.sh
 cat >"$SEED_SAVED" <<EOF
@@ -328,6 +353,52 @@ scenario() {
 		CLIENT="-t First -c ffffff -a appa"
 		printf "client -g 200x150 -t Second -c 80c0ff -a appb\nmotion 32 736\nkeydown Alt_L\ndown 1\nup 1\ndown 1\nup 1\nkeyup Alt_L\nmotion 500 400\nsleep 500\n" >"$s"
 		;;
+	clip-merged)
+		SEEDED=1
+		PREFS="ClipMergedInDock YES"
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		printf 'motion 1020 3\nkeydown Control_L\ndown 1\nup 1\nkeyup Control_L\nsleep 2500\nmotion 500 400\n' >"$s"
+		;;
+	clip-notitle)
+		PREFS="ShowClipTitle NO"
+		printf 'motion 60 3\nkeydown Control_L\ndown 1\nup 1\nkeyup Control_L\nsleep 2500\nmotion 500 400\n' >"$s"
+		;;
+	no-clip | no-dock)
+		SEEDED=1
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		case "$1" in
+		no-clip) PREFS="DisableClip YES" ;;
+		no-dock) PREFS="DisableDock YES" ;;
+		esac
+		printf 'motion 500 400\n' >"$s"
+		;;
+	no-drawers)
+		SEEDED=1
+		PREFS="DisableDrawers YES"
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		printf 'motion 990 30\ndown 3\nsleep 500\n' >"$s"
+		;;
+	wrap)
+		SEEDED=1
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		printf 'motion 990 30\ndown 1\nmotion 990 200\nmotion 990 400\nmotion 990 600\nmotion 990 760\nmotion 990 765\nup 1\nsleep 500\nmotion 500 400\n' >"$s"
+		;;
+	clip-wsmenu)
+		printf 'motion 60 3\nkeydown Control_L\ndown 1\nup 1\nkeyup Control_L\nsleep 2500\nmotion 32 32\ndown 2\nsleep 500\n' >"$s"
+		;;
+	ws-in-use)
+		SEEDED=ws-menu
+		{
+			printf 'motion 60 3\nkeydown Control_L\ndown 1\nup 1\nkeyup Control_L\nsleep 2500\n'
+			printf "client -g 200x150 -t Second -c 80c0ff\n"
+			printf 'motion 3 60\ndown 1\nup 1\nsleep 2500\n'
+			printf 'motion 150 600\nkey F12\nsleep 400\nkey Down\nsleep 300\nkey Right\nsleep 300\nkey Down\nsleep 300\nkey Return\nsleep 800\n'
+		} >"$s"
+		;;
+	ws-mouse-off)
+		PREFS="DisableWSMouseActions YES"
+		printf 'motion 500 500\ndown 3\nsleep 500\n' >"$s"
+		;;
 	*)
 		echo "unknown scenario: $1" >&2
 		exit 2
@@ -338,7 +409,8 @@ scenario() {
 [ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-panel settings-edit settings-typed ws-mini ws-back ws-rename \
 	session session-mini session-hide save-session clear-session restore restore-x \
 	menu-dock menu-dockicon menu-clip menu-appicon menu-mini dock-x \
-	balloon-dock balloon-clip balloon-appicon balloon-mini balloon-preview balloon-next
+	balloon-dock balloon-clip balloon-appicon balloon-mini balloon-preview balloon-next \
+	clip-merged clip-notitle no-clip no-dock no-drawers wrap clip-wsmenu ws-in-use ws-mouse-off
 result=0
 for name in "$@"; do
 	scenario "$name"
@@ -349,6 +421,7 @@ for name in "$@"; do
 	session) setup=$SEED_SESSION ;;
 	session-menu) setup=$SEED_SESSION_MENU ;;
 	saved) setup=$SEED_SAVED ;;
+	ws-menu) setup=$SEED_WS_MENU ;;
 	restore) setup=$SEED_RESTORE ;;
 	restore-x) setup=$SEED_RESTORE_X ;;
 	esac

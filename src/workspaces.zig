@@ -24,6 +24,7 @@ const std = @import("std");
 const c = @import("c");
 const wl = @import("wl.zig");
 const ws = @import("wm/workspace.zig");
+const wsback = @import("wm/wsback.zig");
 const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
 const dock = @import("dock.zig");
@@ -65,6 +66,50 @@ const NameData = struct {
     }
 };
 
+/// What wmsetbg and its helper know: the textures, which one shows, and
+/// the screens drawn from them (the helper's BackgroundTexture list).
+const Backgrounds = struct {
+    default: ?*PropList = null,
+    specific: ?*PropList = null,
+    /// The helper is running (scr->flags.backimage_helper_launched).
+    helper: bool = false,
+    smooth: bool = false,
+    shown: ?*PropList = null,
+    cache: std.ArrayList(struct { spec: *PropList, image: *raster.Image }) = .empty,
+
+    fn differ(a: ?*PropList, b: ?*PropList) bool {
+        if (a == null or b == null) return a != b;
+        return !a.?.isEqual(b.?);
+    }
+
+    fn store(slot: *?*PropList, v: ?*PropList) void {
+        const new = if (v) |p| p.retain() else null;
+        if (slot.*) |old| old.release();
+        slot.* = new;
+    }
+
+    fn cached(b: *Backgrounds, spec: *const PropList) ?*raster.Image {
+        for (b.cache.items) |e| if (e.spec.isEqual(spec)) return e.image;
+        return null;
+    }
+
+    fn clearCache(b: *Backgrounds) void {
+        for (b.cache.items) |e| {
+            e.spec.release();
+            e.image.release();
+        }
+        b.cache.clearRetainingCapacity();
+    }
+
+    fn deinit(b: *Backgrounds) void {
+        b.clearCache();
+        b.cache.deinit(gpa);
+        store(&b.default, null);
+        store(&b.specific, null);
+        store(&b.shown, null);
+    }
+};
+
 pub const Workspaces = struct {
     server: *Server,
     list: std.ArrayList(Workspace) = .empty,
@@ -95,6 +140,10 @@ pub const Workspaces = struct {
     name_data: ?NameData = null,
     name_font: *font.WMFont = undefined,
 
+    // The background (wmsetbg and its helper).
+    back_node: *c.struct_wlr_scene_buffer = undefined,
+    back: Backgrounds = .{},
+
     // ext-workspace-v1.
     ext_manager: ?*c.struct_wlr_ext_workspace_manager_v1 = null,
     ext_group: ?*c.struct_wlr_ext_workspace_group_handle_v1 = null,
@@ -110,6 +159,8 @@ pub const Workspaces = struct {
         c.wlr_scene_node_set_enabled(&self.name_node.node, false);
         self.name_node.point_accepts_input = nameAcceptsInput;
         self.name_timer = c.wl_event_loop_add_timer(server.loop, onNameTimer, self);
+        self.back_node = c.wlr_scene_buffer_create(server.level(.desktop), null) orelse return error.OutOfMemory;
+        c.wlr_scene_node_place_above(&self.back_node.node, &server.background.node);
 
         self.ext_manager = c.wlr_ext_workspace_manager_v1_create(server.display, 1);
         if (self.ext_manager) |m| {
@@ -135,6 +186,7 @@ pub const Workspaces = struct {
         self.list.deinit(gpa);
         if (self.name_data) |*d| d.deinit();
         self.name_data = null;
+        self.back.deinit();
     }
 
     pub fn count(self: *const Workspaces) u32 {
@@ -175,39 +227,41 @@ pub const Workspaces = struct {
         while (i < n) : (i += 1) _ = self.create();
     }
 
-    /// wWorkspaceDelete. Refuses the first workspace and one with windows
-    /// on it. Window Maker only deletes the last workspace; deleting
-    /// another one (through ext-workspace-v1) moves the later ones down.
+    /// wWorkspaceDelete on the last workspace, the only one Window Maker
+    /// deletes. Refuses the first workspace, and one with windows on it
+    /// with Window Maker's error dialog.
     pub fn delete(self: *Workspaces, index: u32) bool {
-        if (index == 0 or index >= self.count()) return false;
+        if (index == 0 or index + 1 != self.count()) return false;
         for (self.server.views.items) |v| {
             if (!v.omnipresent and v.workspace == index) {
-                // wMessageDialog, until dialogs exist.
-                log.warn("Workspace \"{s}\" in use; cannot delete", .{self.name(index)});
+                var buf: [256]u8 = undefined;
+                const msg = std.fmt.bufPrint(&buf, "Workspace \"{s}\" in use; cannot delete", .{self.name(index)}) catch buf[0..];
+                @import("hooks.zig").messageDialog(self.server, "Error", msg, "OK", null, null, ignoreAnswer, null);
                 return false;
             }
         }
-        var w = self.list.orderedRemove(index);
+        var w = self.list.pop().?;
         if (w.handle) |h| c.wlr_ext_workspace_handle_v1_destroy(h);
         w.deinit();
-        for (self.server.views.items) |v| {
-            if (v.workspace > index) v.workspace -= 1;
-        }
-        const deleted_current = index == self.current;
-        if (self.current > index) self.current -= 1;
-        if (self.last > index) self.last -= 1;
         self.extSync();
-        emit(&self.events.destroyed, self.count() - 1);
-        if (self.current >= self.count()) {
-            self.switchTo(self.count() - 1);
-        } else if (deleted_current) {
-            self.forceChange(self.current);
-        } else {
-            self.paintClip();
-        }
+        emit(&self.events.destroyed, self.count());
+        if (self.current >= self.count()) self.switchTo(self.count() - 1);
         if (self.last >= self.count()) self.last = 0;
         return true;
     }
+
+    /// processClientMessage's _NET_NUMBER_OF_DESKTOPS decrease, which an
+    /// ext-workspace-v1 remove request stands for: deletes the
+    /// workspaces from the last down to `index`, stopping at the first
+    /// one that is refused.
+    pub fn deleteFrom(self: *Workspaces, index: u32) void {
+        if (index == 0) return;
+        while (self.count() > index) {
+            if (!self.delete(self.count() - 1)) break;
+        }
+    }
+
+    fn ignoreAnswer(_: ?*anyopaque, _: @import("ui/dialog.zig").Answer) void {}
 
     /// wWorkspaceRename.
     pub fn rename(self: *Workspaces, index: u32, new_name: []const u8) void {
@@ -333,6 +387,8 @@ pub const Workspaces = struct {
             srv.setFocus(foc);
         }
 
+        // SendHelperMessage(scr, 'C', workspace + 1, NULL).
+        if (self.back.helper) self.showBackFor(workspace + 1);
         self.paintClip();
         self.extSync();
         self.showName(workspace);
@@ -396,22 +452,35 @@ pub const Workspaces = struct {
     // ---- the Clip (dock.c) ----
 
     pub fn paintClip(self: *Workspaces) void {
+        if (self.server.icons.mergedClipTile()) |ai| self.server.icons.paintAppIcon(ai);
         const t = if (self.server.tiles) |*t| t else return;
-        t.paintClip(.{
+        t.paintClip(self.clipState());
+    }
+
+    /// The Clip's main icon: the Clip tile, or the Dock's with
+    /// ClipMergedInDock.
+    fn clipNode(self: *Workspaces) ?*c.struct_wlr_scene_buffer {
+        if (self.server.icons.mergedClipTile()) |ai| return ai.icon.buf;
+        const t = self.server.tiles orelse return null;
+        return t.clip;
+    }
+
+    pub fn clipState(self: *Workspaces) dock.ClipState {
+        return .{
             .workspace = self.current,
             .name = self.name(self.current),
             .collapsed = self.server.icons.clipCollapsed(),
             .left_pushed = self.left_pushed,
             .right_pushed = self.right_pushed,
-        });
+            .show_title = self.server.settings.defaults.boolean("ShowClipTitle"),
+        };
     }
 
     /// The pointer's position in the Clip's main icon, when the Clip is
     /// what is under it.
     fn clipPoint(self: *Workspaces) ?[2]i32 {
         const srv = self.server;
-        const t = srv.tiles orelse return null;
-        const clip = t.clip orelse return null;
+        const clip = self.clipNode() orelse return null;
         var sx: f64 = 0;
         var sy: f64 = 0;
         const node = c.wlr_scene_node_at(&srv.scene.tree.node, srv.cursor.x, srv.cursor.y, &sx, &sy);
@@ -421,7 +490,7 @@ pub const Workspaces = struct {
 
     fn clipRelative(self: *Workspaces) ?[2]i32 {
         const srv = self.server;
-        const clip = (srv.tiles orelse return null).clip orelse return null;
+        const clip = self.clipNode() orelse return null;
         var lx: c_int = 0;
         var ly: c_int = 0;
         _ = c.wlr_scene_node_coords(&clip.node, &lx, &ly);
@@ -647,6 +716,13 @@ pub const Workspaces = struct {
     /// A new output joins the workspace group.
     pub fn outputAdded(self: *Workspaces, output: *c.struct_wlr_output) void {
         if (self.ext_group) |g| c.wlr_ext_workspace_group_handle_v1_output_enter(g, output);
+        // The screen changed size: draw the background again.
+        self.back.clearCache();
+        if (self.back.shown) |spec| {
+            self.back.shown = null;
+            self.showBack(spec);
+            spec.release();
+        }
     }
 
     fn extAdd(self: *Workspaces, index: u32) void {
@@ -654,7 +730,8 @@ pub const Workspaces = struct {
         var idbuf: [32]u8 = undefined;
         const id = std.fmt.bufPrintSentinel(&idbuf, "waystep-{d}", .{self.ext_serial}, 0) catch return;
         self.ext_serial += 1;
-        const caps = c.EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_ACTIVATE | c.EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_REMOVE;
+        const caps = c.EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_ACTIVATE | c.EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_DEACTIVATE |
+            c.EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_REMOVE | c.EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_ASSIGN;
         const h = c.wlr_ext_workspace_handle_v1_create(m, id.ptr, caps) orelse return;
         c.wlr_ext_workspace_handle_v1_set_group(h, self.ext_group);
         h.*.data = self;
@@ -696,10 +773,19 @@ pub const Workspaces = struct {
                 },
                 c.WLR_EXT_WORKSPACE_V1_REQUEST_ACTIVATE => if (self.indexOfHandle(req.unnamed_0.activate.workspace)) |i| self.switchTo(i),
                 c.WLR_EXT_WORKSPACE_V1_REQUEST_REMOVE => if (self.indexOfHandle(req.unnamed_0.remove.workspace)) |i| {
-                    _ = self.delete(i);
+                    self.deleteFrom(i);
                 },
-                // One group, and a workspace is deactivated by activating
-                // another.
+                // Window Maker always shows one workspace: deactivating the
+                // current one goes back to the last one used, as the
+                // workspace menu's "Last used" does.
+                c.WLR_EXT_WORKSPACE_V1_REQUEST_DEACTIVATE => if (self.indexOfHandle(req.unnamed_0.deactivate.workspace)) |i| {
+                    if (i == self.current) self.switchToLast();
+                },
+                // Every workspace is in the one group already.
+                c.WLR_EXT_WORKSPACE_V1_REQUEST_ASSIGN => if (self.indexOfHandle(req.unnamed_0.assign.workspace)) |i| {
+                    const g = req.unnamed_0.assign.group;
+                    if (g != null and g == self.ext_group) c.wlr_ext_workspace_handle_v1_set_group(self.list.items[i].handle, g);
+                },
                 else => {},
             }
         }
@@ -711,6 +797,7 @@ pub const Workspaces = struct {
     /// WorkspaceNameDisplayPosition and EnableWorkspacePager. The config
     /// area calls this again when the defaults change.
     pub fn applyDefaults(self: *Workspaces, d: *const config.Defaults) void {
+        self.applyBackgrounds(d);
         self.prefs.ws_cycle = d.boolean("CycleWorkspaces");
         self.prefs.ws_advance = d.boolean("AdvanceToNewWorkspace");
         self.prefs.enable_pager = d.boolean("EnableWorkspacePager");
@@ -724,6 +811,99 @@ pub const Workspaces = struct {
             .bottom_right => .bottom_right,
             else => .center,
         };
+    }
+
+    // ---- the background (setWorkspaceBack, setWorkspaceSpecificBack) ----
+
+    /// WorkspaceSpecificBack, then WorkspaceBack, as wReadDefaults applies
+    /// them when they change. Without workspace-specific backgrounds
+    /// wmaker runs `wmsetbg -p WorkspaceBack` once; with them it starts
+    /// wmsetbg as a helper that changes the background with the
+    /// workspace.
+    fn applyBackgrounds(self: *Workspaces, d: *const config.Defaults) void {
+        const b = &self.back;
+        b.smooth = d.boolean("SmoothWorkspaceBack");
+        const specific = d.get("WorkspaceSpecificBack").ws_specific_back;
+        const default = d.get("WorkspaceBack").ws_back;
+        var update_default = false;
+        if (Backgrounds.differ(b.specific, specific)) {
+            Backgrounds.store(&b.specific, specific);
+            const n = if (specific) |sp| sp.count() else 0;
+            if (b.helper) {
+                if (n == 0) {
+                    // 'C' 0 then 'K': the default background, and the
+                    // helper quits.
+                    self.showBackFor(0);
+                    b.helper = false;
+                }
+            } else if (n > 0) {
+                b.helper = true;
+                update_default = true;
+            }
+        }
+        if (Backgrounds.differ(b.default, default) or update_default) {
+            Backgrounds.store(&b.default, default);
+            if (b.helper) {
+                if (default != null) self.showBackFor(self.current + 1);
+            } else if (default) |spec| self.showBack(spec);
+        }
+    }
+
+    /// The helper's 'C' message: workspace `n`'s texture (0 is the
+    /// default), or the default one when it has none. With neither, the
+    /// background stays as it is.
+    fn showBackFor(self: *Workspaces, n: u32) void {
+        const b = &self.back;
+        if (n > 0) if (b.specific) |sp| if (sp.at(n - 1)) |t| if (t.isArray() and t.count() > 0) {
+            return self.showBack(t);
+        };
+        if (b.default) |t| self.showBack(t);
+    }
+
+    /// changeTexture: the texture on the whole screen. A texture wmsetbg
+    /// cannot draw leaves the background as it was.
+    fn showBack(self: *Workspaces, spec: *PropList) void {
+        const b = &self.back;
+        if (b.shown) |old| if (old.isEqual(spec)) return;
+        const box = self.layoutBox();
+        if (box.width <= 0 or box.height <= 0) {
+            // No screen yet: outputAdded draws it.
+            Backgrounds.store(&b.shown, spec);
+            return;
+        }
+        const img = b.cached(spec) orelse blk: {
+            const srv = self.server;
+            var heads: std.ArrayList(wsback.Rect) = .empty;
+            defer heads.deinit(gpa);
+            for (srv.outputs.items) |o| {
+                var ob: c.struct_wlr_box = .{};
+                c.wlr_output_layout_get_box(srv.output_layout, o.wlr_output, &ob);
+                if (ob.width > 0) heads.append(gpa, .{ .x = ob.x - box.x, .y = ob.y - box.y, .width = ob.width, .height = ob.height }) catch {};
+            }
+            const r = wsback.render(gpa, spec, .{
+                .width = @intCast(box.width),
+                .height = @intCast(box.height),
+                .heads = heads.items,
+                .smooth = b.smooth,
+                .loader = srv.settings.imageLoader(),
+            }) orelse return;
+            b.cache.append(gpa, .{ .spec = spec.retain(), .image = r }) catch {
+                spec.release();
+                r.release();
+                return;
+            };
+            break :blk r;
+        };
+        const buf = PixelBuffer.createAlpha(img.width, img.height) catch return;
+        defer buf.drop();
+        const n: usize = @as(usize, img.width) * img.height;
+        for (0..n) |i| {
+            const p = img.data[i * 3 ..][0..3];
+            buf.pixels[i * 4 ..][0..4].* = .{ p[0], p[1], p[2], 0xff };
+        }
+        c.wlr_scene_buffer_set_buffer(self.back_node, &buf.base);
+        c.wlr_scene_node_set_position(&self.back_node.node, box.x, box.y);
+        Backgrounds.store(&b.shown, spec);
     }
 
     // ---- the control socket ----

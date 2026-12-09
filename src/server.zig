@@ -76,7 +76,9 @@ const Mod4Mask: u32 = 1 << 6;
 /// w_global.shortcut.modifiers_mask after startup.c.
 const modifiers_mask: u32 = 0xff & ~LockMask;
 
-const background_colour = [4]f32{ 0x50.0 / 255.0, 0x50.0 / 255.0, 0x75.0 / 255.0, 1 };
+/// The X root window's own background, under what wmsetbg draws
+/// (workspaces.zig): Xwayland's is black.
+const background_colour = [4]f32{ 0, 0, 0, 1 };
 
 const CursorMode = enum { passthrough, button, clip };
 
@@ -488,7 +490,11 @@ pub const Server = struct {
         };
         // A redraw shows the current workspace (wClipIconPaint); the first
         // draw shows workspace 1 even when WMState renamed it.
-        if (redraw) s.workspaces.paintClip();
+        if (redraw) {
+            s.workspaces.paintClip();
+        } else if (s.tiles) |*t| {
+            if (!s.settings.defaults.boolean("ShowClipTitle")) t.paintClip(.{ .show_title = false });
+        }
         // --no-dock, --no-clip and the Disable options.
         if (s.tiles) |t| {
             const f = s.settings.defaults.flags;
@@ -602,6 +608,27 @@ pub const Server = struct {
         c.wlr_output_layout_get_box(s.output_layout, out, &box);
         if (s.protocols.usableArea(out)) |u| box = u;
         return .{ .x1 = box.x, .y1 = box.y, .x2 = box.x + box.width, .y2 = box.y + box.height };
+    }
+
+    /// The area windows are placed, maximized and moved in
+    /// (totalUsableArea): the usable area less WorkspaceBorderSize on the
+    /// sides WorkspaceBorder names.
+    pub fn windowArea(s: *Server) placement.Area {
+        var a = s.usableArea();
+        const d = &s.settings.defaults;
+        const size = d.int("WorkspaceBorderSize");
+        const border = d.enumeration("WorkspaceBorder", @import("config/defaults.zig").WorkspaceBorder);
+        if (size > 0) {
+            if (border.left_right) {
+                a.x1 += size;
+                a.x2 -= size;
+            }
+            if (border.top_bottom) {
+                a.y1 += size;
+                a.y2 -= size;
+            }
+        }
+        return a;
     }
 
     // ---- input ----
@@ -870,8 +897,9 @@ pub const Server = struct {
             forward = false;
             s.saveClick(time, xb, icon_window);
         } else {
-            // The root window (executeButtonAction).
-            if (s.menus.rootPress(xb, mods) or pointer_mod.rootButton(s, xb)) {
+            // The root window (executeButtonAction), unless
+            // DisableWSMouseActions.
+            if (s.settings.defaults.boolean("DisableWSMouseActions")) {} else if (s.menus.rootPress(xb, mods) or pointer_mod.rootButton(s, xb)) {
                 forward = false;
             } else if (xb == 1 and s.settings.defaults.enumeration("MouseLeftButtonAction", config.MouseAction) == .select_windows)
                 s.interact.beginSelect(button);
@@ -1122,7 +1150,7 @@ pub const Server = struct {
             },
             .origin_x = origin[0],
             .origin_y = origin[1],
-            .area = s.usableArea(),
+            .area = s.windowArea(),
             .border_width = s.style.borderWidth(),
             .title_height = s.style.titleHeight(),
             .cascade_index = &s.cascade_index,

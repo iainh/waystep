@@ -207,16 +207,48 @@ pub const Tiles = struct {
         c.wlr_scene_buffer_set_buffer(node, &pb.base);
     }
 
-    /// The Clip as the X server shows it before wmaker repaints it after
-    /// an Expose: the tile and logo alone.
-    pub fn paintClipBare(t: *Tiles) void {
+    /// The Clip as the X server shows it after a window covered it, before
+    /// wmaker repaints it on Expose: the tile and logo alone where
+    /// `cover` covered it, as `state` paints it elsewhere.
+    pub fn paintClipBare(t: *Tiles, state: ClipState, cover: Cover) void {
         const node = t.clip orelse return;
         const base = t.clip_base orelse return;
         const size = t.theme.icon_size;
         const pb = PixelBuffer.create(size, size) catch return;
         defer pb.drop();
         raster.toCanvas(base, pb.pixels, size, size, 0, 0);
+        paintClipText(pb.canvas(), t.theme, t.clip_font, state);
+        const bare = PixelBuffer.create(size, size) catch return;
+        defer bare.drop();
+        raster.toCanvas(base, bare.pixels, size, size, 0, 0);
+        var ox: c_int = 0;
+        var oy: c_int = 0;
+        _ = c.wlr_scene_node_coords(&node.node, &ox, &oy);
+        for (0..size) |py| for (0..size) |px| {
+            const x = ox + @as(i32, @intCast(px)) - cover.x;
+            const y = oy + @as(i32, @intCast(py)) - cover.y;
+            if (!cover.covers(x, y)) continue;
+            const i = (py * size + px) * 4;
+            pb.pixels[i..][0..4].* = bare.pixels[i..][0..4].*;
+        };
         c.wlr_scene_buffer_set_buffer(node, &pb.base);
+    }
+};
+
+/// A window over the Clip: its rectangle in layout coordinates and, when
+/// shaped, its mask (`width` wide, true where the window is).
+pub const Cover = struct {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    mask: ?[]const bool = null,
+
+    fn covers(cv: Cover, x: i32, y: i32) bool {
+        if (x < 0 or y < 0 or x >= cv.width or y >= cv.height) return false;
+        const m = cv.mask orelse return true;
+        const i: usize = @intCast(y * cv.width + x);
+        return i < m.len and m[i];
     }
 };
 
@@ -229,11 +261,13 @@ pub const ClipState = struct {
     /// lclip_button_pushed and rclip_button_pushed.
     left_pushed: bool = false,
     right_pushed: bool = false,
+    /// ShowClipTitle: the workspace's name under the number.
+    show_title: bool = true,
 };
 
 /// wClipIconPaint after wIconPaint: the workspace name and number, then
 /// paintClipButtons.
-fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *font.WMFont, state: ClipState) void {
+pub fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *font.WMFont, state: ClipState) void {
     const icon_size = 64; // ICON_SIZE
     const col16 = if (state.collapsed) theme.cclip_title_color else theme.clip_title_color;
     const color: font.Color = .{ .red = col16.red, .green = col16.green, .blue = col16.blue };
@@ -241,9 +275,8 @@ fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *font
     const ws_number = std.fmt.bufPrint(&nbuf, "{d}", .{state.workspace + 1}) catch "?";
     const fh: i32 = @intCast(clip_font.height);
 
-    // ShowClipTitle = YES.
     const ty = icon_size - fh - 3;
-    clip_font.drawString(cv, color, clip_button_size * icon_size / 64, ty, state.name) catch {};
+    if (state.show_title) clip_font.drawString(cv, color, clip_button_size * icon_size / 64, ty, state.name) catch {};
     const nw = clip_font.widthOfString(ws_number) catch 0;
     clip_font.drawString(cv, color, @divTrunc(icon_size / 2 - nw, 2), 2, ws_number) catch {};
 

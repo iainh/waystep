@@ -23,7 +23,9 @@
 #
 # Both HOMEs are seeded with the global Defaults/WindowMaker; with
 # POSITION set (a WorkspaceNameDisplayPosition such as topright) it is
-# written there too, so each side reads it at startup.
+# written there too, so each side reads it at startup. EXTRA holds more
+# defaults for the WindowMaker domain, one "KEY VALUE" per line, VALUE a
+# property list such as (vgradient, red, blue).
 #
 # Writes .amp/in/artifacts/ws-NAME-STEP-{ref,ours,diff}.png. Exits 0 when
 # every capture and every distinct fade frame matches, 1 otherwise, 2 on
@@ -74,6 +76,9 @@ WD=$ROOT/deps/wmaker-prefix/bin/wdwrite
 	echo 'mkdir -p "$HOME/GNUstep/Defaults"'
 	echo "cp '$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker' \"\$HOME/GNUstep/Defaults/\""
 	[ -z "${POSITION:-}" ] || echo "'$WD' WindowMaker WorkspaceNameDisplayPosition $(quote "$POSITION")"
+	printf '%s\n' "${EXTRA:-}" | while read -r key value; do
+		[ -z "$key" ] || echo "'$WD' WindowMaker $(quote "$key") $(quote "$value")"
+	done
 } >"$TMP/seed"
 chmod +x "$TMP/seed"
 
