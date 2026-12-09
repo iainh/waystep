@@ -1521,7 +1521,10 @@ pub const Server = struct {
         s.interact.renderOverlay(state.buffer, o.scene_output.x, o.scene_output.y);
         var layout: c.struct_wlr_box = .{};
         c.wlr_output_layout_get_box(s.output_layout, null, &layout);
-        const scale = o.wlr_output.scale;
+        // The capture is at the highest output scale; outputs at a lower
+        // scale are enlarged into it.
+        const scale = s.chromeScale();
+        const f = scale / o.wlr_output.scale;
         if (s.capture_pixels.len == 0) {
             s.capture_w = @intFromFloat(@ceil(@as(f32, @floatFromInt(layout.width)) * scale));
             s.capture_h = @intFromFloat(@ceil(@as(f32, @floatFromInt(layout.height)) * scale));
@@ -1537,16 +1540,21 @@ pub const Server = struct {
                 const oy: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(o.scene_output.y - layout.y)) * scale));
                 const src: [*]const u8 = @ptrCast(ptr);
                 const bw = state.buffer.*.width;
+                const bh = state.buffer.*.height;
+                const dw: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(bw)) * f));
+                const dh: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(bh)) * f));
                 var y: i32 = 0;
-                while (y < state.buffer.*.height) : (y += 1) {
+                while (y < dh) : (y += 1) {
                     const dy = oy + y;
                     if (dy < 0 or dy >= s.capture_h) continue;
-                    const row: [*]const u32 = @ptrCast(@alignCast(src + @as(usize, @intCast(y)) * stride));
+                    const sy = @min(bh - 1, @as(i32, @intFromFloat(@as(f32, @floatFromInt(y)) / f)));
+                    const row: [*]const u32 = @ptrCast(@alignCast(src + @as(usize, @intCast(sy)) * stride));
                     var x: i32 = 0;
-                    while (x < bw) : (x += 1) {
+                    while (x < dw) : (x += 1) {
                         const dx = ox + x;
                         if (dx < 0 or dx >= s.capture_w) continue;
-                        s.capture_pixels[@intCast(dy * s.capture_w + dx)] = row[@intCast(x)];
+                        const sx = @min(bw - 1, @as(i32, @intFromFloat(@as(f32, @floatFromInt(x)) / f)));
+                        s.capture_pixels[@intCast(dy * s.capture_w + dx)] = row[@intCast(sx)];
                     }
                 }
             }
