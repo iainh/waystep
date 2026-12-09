@@ -891,8 +891,9 @@ pub const Server = struct {
             forward = false;
             s.saveClick(time, xb, icon_window);
         } else {
-            // The root window (executeButtonAction).
-            if (s.menus.rootPress(xb, mods) or pointer_mod.rootButton(s, xb)) {
+            // The root window (executeButtonAction), unless
+            // DisableWSMouseActions.
+            if (s.settings.defaults.boolean("DisableWSMouseActions")) {} else if (s.menus.rootPress(xb, mods) or pointer_mod.rootButton(s, xb)) {
                 forward = false;
             } else if (xb == 1 and s.settings.defaults.enumeration("MouseLeftButtonAction", config.MouseAction) == .select_windows)
                 s.interact.beginSelect(button);
