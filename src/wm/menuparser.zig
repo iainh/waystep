@@ -297,8 +297,7 @@ pub const Parser = struct {
                         break;
                     }
                     p.rd += 1;
-                    buf[n] = p.cur();
-                    n += 1;
+                    push(&buf, &n, p.cur());
                     p.rd += 1;
                 } else if (c0 == '"') {
                     p.rd += 1;
@@ -308,28 +307,24 @@ pub const Parser = struct {
                         p.rd += 1;
                         if (c == '\\') {
                             if (p.cur() == 0 or p.cur() == '\n') break;
-                            buf[n] = p.cur();
-                            n += 1;
+                            push(&buf, &n, p.cur());
                             p.rd += 1;
                         } else if (c == '"') {
                             closed = true;
                             break;
                         } else {
-                            buf[n] = c;
-                            n += 1;
+                            push(&buf, &n, c);
                         }
                     }
                     if (!closed) p.err("missing closing double-quote before end-of-line", .{});
                 } else if (c0 == '\'') {
-                    buf[n] = c0;
-                    n += 1;
+                    push(&buf, &n, c0);
                     p.rd += 1;
                     var closed = false;
                     while (p.cur() != 0 and p.cur() != '\n') {
                         const c = p.cur();
                         p.rd += 1;
-                        buf[n] = c;
-                        n += 1;
+                        push(&buf, &n, c);
                         if (c == '\'') {
                             closed = true;
                             break;
@@ -352,20 +347,26 @@ pub const Parser = struct {
                         break;
                     } else {
                         while (isNameChr(p.cur())) {
-                            buf[n] = p.cur();
-                            n += 1;
+                            push(&buf, &n, p.cur());
                             p.rd += 1;
                         }
                     }
                 } else {
-                    buf[n] = c0;
-                    n += 1;
+                    push(&buf, &n, c0);
                     p.rd += 1;
                 }
             }
             break;
         }
         return p.gpa.dupe(u8, buf[0..n]);
+    }
+
+    /// Appends to a token, dropping what does not fit: a macro expanded
+    /// in the middle of a token can make it longer than a line.
+    fn push(buf: *[MAXLINE + 1]u8, n: *usize, c: u8) void {
+        if (n.* == buf.len) return;
+        buf[n.*] = c;
+        n.* += 1;
     }
 
     /// The text from `start` up to the NUL, as C sees it.
@@ -1043,6 +1044,17 @@ test "a macro that names itself does not expand forever" {
     defer next.deinit(testing.allocator);
     try testing.expectEqualStrings("y", next.parameter.?);
     try testing.expectEqual(@as(?Line, null), try p.getLine());
+}
+
+test "a macro expanded inside a long token is truncated, not overrun" {
+    const value: [900]u8 = @splat('x');
+    const dashes: [600]u8 = @splat('-');
+    const p = try Parser.create(testing.allocator, "/nonexistent/menu", "#define M " ++ value ++ "\nT EXEC " ++ dashes ++ "M\n", "", "/nonexistent", noWarn);
+    defer p.destroy();
+    const l = (try p.getLine()).?;
+    defer l.deinit(testing.allocator);
+    try testing.expect(std.mem.startsWith(u8, l.parameter.?, &dashes ++ "xxx"));
+    try testing.expect(l.parameter.?.len <= MAXLINE + 1);
 }
 
 test "macros and conditionals" {
