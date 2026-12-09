@@ -12,6 +12,7 @@ const font = @import("../render/font.zig");
 const config = @import("../config/defaults.zig");
 const PropList = @import("../config/proplist.zig").PropList;
 const gnustep_paths = @import("../config/gnustep_paths.zig");
+const xdg_paths = @import("../config/xdg_paths.zig");
 const dock = @import("../dock.zig");
 const keybind = @import("../keybind.zig");
 const session = @import("../session.zig");
@@ -70,7 +71,7 @@ fn fontConfig(s: *Server, arena: std.mem.Allocator) wings.FontConfig {
     var cfg: wings.FontConfig = .{};
     const home = gnustep_paths.homeDir(s.opts.env);
     var global: ?*PropList = null;
-    if (gnustep_paths.defaultsPathForDomain(arena, s.opts.env, home, "WMGLOBAL")) |path| {
+    if (xdg_paths.userDefaultsPath(arena, s.opts.env, home, "WMGLOBAL")) |path| {
         global = config.readDomainFile(gpa, s.opts.io, path, ignoreWarning) catch null;
     } else |_| {}
     defer if (global) |g| g.release();

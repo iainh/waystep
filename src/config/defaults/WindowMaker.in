@@ -22,18 +22,12 @@
 	MouseWheelAction = None;
 	MouseWheelTiltAction = None;
 	PixmapPath = (
-		"~/GNUstep/Library/WindowMaker/Pixmaps",
-		"~/GNUstep/Library/WindowMaker/Backgrounds",
-		"~/GNUstep/Library/WindowMaker/CachedPixmaps",
 		"~/pixmaps",
 		"#pkgdatadir#/Pixmaps",
 		"#pkgdatadir#/Backgrounds",
 		"#pixmapdir#"
 	);
 	IconPath =  (
-		"~/GNUstep/Library/Icons",
-		"~/GNUstep/Library/WindowMaker/Pixmaps",
-		"~/GNUstep/Library/WindowMaker/CachedPixmaps",
 		"~/pixmaps",
 		"#pkgdatadir#/Icons",
 		"#pkgdatadir#/Pixmaps",

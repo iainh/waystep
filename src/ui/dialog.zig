@@ -12,6 +12,7 @@ const font = @import("../render/font.zig");
 const PropList = @import("../config/proplist.zig").PropList;
 const proplist = @import("../config/proplist.zig");
 const gnustep_paths = @import("../config/gnustep_paths.zig");
+const xdg_paths = @import("../config/xdg_paths.zig");
 const wings = @import("wings.zig");
 const panel = @import("panel.zig");
 const Ui = @import("ui.zig").Ui;
@@ -792,20 +793,12 @@ pub const History = struct {
     variants: ?std.ArrayList([]u8) = null,
     varpos: usize = 0,
 
-    /// HistoryFileName.
+    /// HistoryFileName: $XDG_STATE_HOME/waystep/History[.name].
     pub fn fileName(ui: *Ui, name: []const u8) ![:0]u8 {
         const env = ui.server.opts.env;
-        const home = gnustep_paths.homeDir(env);
-        var base: []u8 = undefined;
-        if (env.get("XDG_STATE_HOME")) |x| {
-            const e = (try gnustep_paths.expandPath(gpa, env, home, x)) orelse try gpa.dupe(u8, x);
-            defer gpa.free(e);
-            base = try std.mem.concat(gpa, u8, &.{ e, "/WindowMaker/History" });
-        } else {
-            const root = try gnustep_paths.userGnustepPath(gpa, env, home);
-            defer gpa.free(root);
-            base = try std.mem.concat(gpa, u8, &.{ root, "/.AppInfo/WindowMaker/History" });
-        }
+        const state = try xdg_paths.userDir(gpa, env, gnustep_paths.homeDir(env), .state);
+        defer gpa.free(state);
+        const base = try std.mem.concat(gpa, u8, &.{ state, "/History" });
         defer gpa.free(base);
         if (name.len > 0) return std.mem.concatWithSentinel(gpa, u8, &.{ base, ".", name }, 0);
         return gpa.dupeSentinel(u8, base, 0);
@@ -865,6 +858,7 @@ pub const History = struct {
             };
             ps.release();
         }
+        if (std.fs.path.dirname(h.file)) |dir| std.Io.Dir.cwd().createDirPath(ui.server.opts.io, dir) catch {};
         arr.writeToFile(ui.server.opts.io, std.Io.Dir.cwd(), h.file) catch
             std.log.warn("could not save the input history to {s}", .{h.file});
     }

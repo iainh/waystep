@@ -13,6 +13,7 @@ const menucmd = @import("menucmd.zig");
 const menuparser = @import("menuparser.zig");
 const proplist = @import("../config/proplist.zig");
 const gnustep_paths = @import("../config/gnustep_paths.zig");
+const xdg_paths = @import("../config/xdg_paths.zig");
 const defaults = @import("../config/defaults.zig");
 const xdgmenu = @import("xdgmenu.zig");
 const Allocator = std.mem.Allocator;
@@ -78,14 +79,20 @@ pub const Shortcut = struct {
     menu: *Menu,
 };
 
+/// What an OPEN_MENU path starts with to name the user data directory,
+/// $XDG_DATA_HOME/waystep (Window Maker's #usergnusteppath#).
+pub const user_data_placeholder = "#userdatadir#";
+
 pub const Loader = struct {
     gpa: Allocator,
     io: Io,
     env: *const Environ.Map,
     home: []const u8,
-    /// DEF_CONFIG_PATHS: "~/GNUstep/Library/WindowMaker:" PKGDATADIR.
+    /// DEF_CONFIG_PATHS: the user configuration directory, then
+    /// PKGDATADIR.
     config_paths: []u8,
-    /// PKGCONFDIR, for the global WMRootMenu and GlobalMenu.pre/post.
+    /// PKGCONFDIR, for the global WMRootMenu and GlobalMenu.pre/post when
+    /// no $XDG_CONFIG_DIRS directory has them.
     pkgconfdir: []const u8,
     /// w_global.locale without its encoding, or null for C and POSIX.
     locale: ?[]const u8,
@@ -124,9 +131,11 @@ pub const Loader = struct {
     /// Reads the WMRootMenu domain as wDefaultsInitDomain does, and makes
     /// the loader reachable from the menus' callbacks.
     pub fn init(l: *Loader, o: Options) anyerror!void {
-        const paths = try std.mem.concat(o.gpa, u8, &.{ "~/GNUstep/Library/WindowMaker:", o.pkgdatadir });
+        const config_dir = try xdg_paths.userDir(o.gpa, o.env, o.home, .config);
+        defer o.gpa.free(config_dir);
+        const paths = try std.mem.concat(o.gpa, u8, &.{ config_dir, ":", o.pkgdatadir });
         errdefer o.gpa.free(paths);
-        const dpath = try gnustep_paths.defaultsPathForDomain(o.gpa, o.env, o.home, "WMRootMenu");
+        const dpath = try xdg_paths.userDefaultsPath(o.gpa, o.env, o.home, "WMRootMenu");
         l.* = .{
             .gpa = o.gpa,
             .io = o.io,
@@ -179,7 +188,7 @@ pub const Loader = struct {
             } else l.warn("could not load domain WMRootMenu from user defaults database", .{});
         }
         if (l.domain == null) {
-            const global = std.mem.concat(l.gpa, u8, &.{ l.pkgconfdir, "/WMRootMenu" }) catch return;
+            const global = xdg_paths.globalDefaultsPath(l.gpa, l.env, l.pkgconfdir, "WMRootMenu") catch return;
             defer l.gpa.free(global);
             l.domain = defaults.readGlobalDomain(l.gpa, l.io, global, false, l.actions.warn) catch null;
         }
@@ -208,7 +217,7 @@ pub const Loader = struct {
         const menu = l.domain orelse return;
         if (!menu.isArray()) return;
         inline for (.{ "GlobalMenu.pre", "GlobalMenu.post" }, 0..) |name, n| {
-            const path = std.mem.concat(l.gpa, u8, &.{ l.pkgconfdir, "/", name }) catch return;
+            const path = xdg_paths.globalDefaultsPath(l.gpa, l.env, l.pkgconfdir, name) catch return;
             defer l.gpa.free(path);
             if (l.readPropList(path)) |sub| {
                 defer sub.release();
@@ -650,10 +659,10 @@ pub const Loader = struct {
                 for (path, 0..) |*p, i| {
                     if (std.mem.eql(u8, p.*, "-noext")) continue;
                     var tmp = l.expand(p.*) orelse try l.gpa.dupe(u8, "");
-                    if (std.mem.startsWith(u8, tmp, "#usergnusteppath#")) {
-                        const root = try gnustep_paths.userGnustepPath(l.gpa, l.env, l.home);
+                    if (std.mem.startsWith(u8, tmp, user_data_placeholder)) {
+                        const root = try xdg_paths.userDir(l.gpa, l.env, l.home, .data);
                         defer l.gpa.free(root);
-                        const joined = try std.mem.concat(l.gpa, u8, &.{ root, tmp[17..] });
+                        const joined = try std.mem.concat(l.gpa, u8, &.{ root, tmp[user_data_placeholder.len..] });
                         l.gpa.free(tmp);
                         tmp = joined;
                     }
@@ -1135,8 +1144,7 @@ test "WMRootMenu with shortcuts, submenus, menu files and directories" {
     var home_buf: [std.fs.max_path_bytes]u8 = undefined;
     const home = home_buf[0..try tmp.dir.realPath(io, &home_buf)];
 
-    try tmp.dir.createDirPath(io, "GNUstep/Defaults");
-    try tmp.dir.createDirPath(io, "GNUstep/Library/WindowMaker");
+    try tmp.dir.createDirPath(io, ".config/waystep");
     try tmp.dir.createDirPath(io, "styles/sub");
     var root_buf: [4096]u8 = undefined;
     const root_def = try std.fmt.bufPrint(&root_buf,
@@ -1147,8 +1155,8 @@ test "WMRootMenu with shortcuts, submenus, menu files and directories" {
         \\ ("Styles", OPEN_MENU, "-noext {s}/styles WITH setstyle"),
         \\ ("Exit", EXIT, QUICK))
     , .{home});
-    try tmp.dir.writeFile(io, .{ .sub_path = "GNUstep/Defaults/WMRootMenu", .data = root_def });
-    try tmp.dir.writeFile(io, .{ .sub_path = "GNUstep/Library/WindowMaker/text.menu", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = ".config/waystep/WMRootMenu", .data = root_def });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".config/waystep/text.menu", .data =
         \\"T" MENU
         \\  "One" SHEXEC echo hi
         \\  "Width" SHEXEC echo SCR_WIDTH
@@ -1162,6 +1170,7 @@ test "WMRootMenu with shortcuts, submenus, menu files and directories" {
     var env_map: Environ.Map = .init(gpa);
     defer env_map.deinit();
     try env_map.put("HOME", home);
+    try env_map.put("XDG_CONFIG_DIRS", "/nonexistent");
 
     var tenv: menu_mod.TestEnv = undefined;
     try tenv.init();
@@ -1235,8 +1244,8 @@ test "XDG_MENU groups desktop entries and rebuilds when they change" {
     var home_buf: [std.fs.max_path_bytes]u8 = undefined;
     const home = home_buf[0..try tmp.dir.realPath(io, &home_buf)];
 
-    try tmp.dir.createDirPath(io, "GNUstep/Defaults");
-    try tmp.dir.writeFile(io, .{ .sub_path = "GNUstep/Defaults/WMRootMenu", .data =
+    try tmp.dir.createDirPath(io, ".config/waystep");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".config/waystep/WMRootMenu", .data =
         \\("Root", ("Programs", XDG_MENU), ("Exit", EXIT))
     });
     try tmp.dir.createDirPath(io, "sys/applications");
@@ -1246,6 +1255,7 @@ test "XDG_MENU groups desktop entries and rebuilds when they change" {
     var env_map: Environ.Map = .init(gpa);
     defer env_map.deinit();
     try env_map.put("HOME", home);
+    try env_map.put("XDG_CONFIG_DIRS", "/nonexistent");
     const sys = try std.mem.concat(gpa, u8, &.{ home, "/sys" });
     defer gpa.free(sys);
     try env_map.put("XDG_DATA_DIRS", sys);

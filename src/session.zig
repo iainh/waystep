@@ -13,6 +13,7 @@ const PropList = @import("config/proplist.zig").PropList;
 const proplist = @import("config/proplist.zig");
 const config = @import("config/defaults.zig");
 const gnustep_paths = @import("config/gnustep_paths.zig");
+const xdg_paths = @import("config/xdg_paths.zig");
 const dock = @import("dock.zig");
 const settings_mod = @import("settings.zig");
 
@@ -77,7 +78,7 @@ pub fn state() ?*PropList {
 }
 
 fn statePath(s: *Server) ![]u8 {
-    return gnustep_paths.defaultsPathForDomain(gpa, s.opts.env, gnustep_paths.homeDir(s.opts.env), "WMState");
+    return xdg_paths.userDefaultsPath(gpa, s.opts.env, gnustep_paths.homeDir(s.opts.env), "WMState");
 }
 
 // ---- startup ----
@@ -398,16 +399,16 @@ fn restoreLastWorkspace(s: *Server) void {
 }
 
 /// execInitScript and ExecExitScript: `name` on
-/// "<user data>/WindowMaker:~/GNUstep/Library/WindowMaker:<pkgdatadir>",
+/// "<user config>:<pkgdatadir>",
 /// run with /bin/sh. The exit script runs to completion; the autostart
 /// script runs alongside, since the compositor must answer the clients
 /// it starts.
 fn execScript(s: *Server, name: []const u8, wait: bool) void {
     const env = s.opts.env;
     const home = gnustep_paths.homeDir(env);
-    const data = gnustep_paths.userDataPath(gpa, env, home) catch return;
-    defer gpa.free(data);
-    const paths = std.fmt.allocPrint(gpa, "{s}/WindowMaker:~/GNUstep/Library/WindowMaker:{s}", .{ data, pkgdatadir(env) }) catch return;
+    const config_dir = xdg_paths.userDir(gpa, env, home, .config) catch return;
+    defer gpa.free(config_dir);
+    const paths = std.fmt.allocPrint(gpa, "{s}:{s}", .{ config_dir, pkgdatadir(env) }) catch return;
     defer gpa.free(paths);
     const file = dock.findFile(.{ .attributes = null, .icon_path = paths, .env = env, .home = home }, name) orelse return;
     defer gpa.free(file);

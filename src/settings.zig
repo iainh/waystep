@@ -4,15 +4,16 @@
 //! WMWindowAttributes back (UpdateDomainFile), the PixmapPath and IconPath
 //! lookups (FindImage), and retheming open windows when the look changes.
 //!
-//! Each domain is the user file (`$GNUSTEP_USER_ROOT/Defaults/<domain>`,
-//! normally ~/GNUstep/Defaults) merged over the global one
-//! (`<prefix>/etc/waystep/<domain>`, Window Maker's PKGCONFDIR).
+//! Each domain is the user file (`$XDG_CONFIG_HOME/waystep/<domain>`,
+//! normally ~/.config/waystep) merged over the global one (the first
+//! `$XDG_CONFIG_DIRS/waystep/<domain>`, else `<prefix>/etc/waystep/<domain>`,
+//! Window Maker's PKGCONFDIR). See config/xdg_paths.zig.
 //!
 //! Window Maker compares whole-second mtimes; this compares nanoseconds, so
 //! two saves within one second both reload. It reloads on IN_MODIFY only;
 //! this also reloads on IN_CLOSE_WRITE, IN_MOVED_TO and IN_CREATE so that
 //! editors that save by renaming a new file into place are seen. When the
-//! Defaults directory cannot be watched, the files are polled every two
+//! configuration directory cannot be watched, the files are polled every two
 //! seconds, as Window Maker does without inotify.
 
 const std = @import("std");
@@ -23,6 +24,7 @@ const config = @import("config/defaults.zig");
 const wattr = config.window_attributes;
 const client = @import("wm/client.zig");
 const gnustep_paths = @import("config/gnustep_paths.zig");
+const xdg_paths = @import("config/xdg_paths.zig");
 const proplist = @import("config/proplist.zig");
 const PropList = proplist.PropList;
 const raster = @import("render/raster.zig");
@@ -72,6 +74,10 @@ pub const Settings = struct {
     attributes: ?*PropList = null,
     window_maker: Domain,
     window_attr: Domain,
+    /// IconPath and PixmapPath with the XDG data directories around them
+    /// (xdg_paths.searchPath), made again when WindowMaker reloads.
+    icon_path: []u8 = &.{},
+    pixmap_path: []u8 = &.{},
 
     inotify_fd: i32 = -1,
     source: ?*c.struct_wl_event_source = null,
@@ -106,20 +112,39 @@ pub const Settings = struct {
             .flags = session.commandLineFlags(),
         }, s.window_maker.global_path, s.window_maker.user_path);
         errdefer s.defaults.deinit();
+        try s.makeSearchPaths();
+        errdefer s.freeSearchPaths();
         s.attributes = try config.readDomain(gpa, io, s.window_attr.global_path, s.window_attr.user_path, true, config.logWarning);
         return s;
     }
 
     fn domain(env: *const std.process.Environ.Map, home_dir: []const u8, name: []const u8) !Domain {
-        const global = try gnustep_paths.globalDefaultsPathForDomain(gpa, session.pkgconfdir(env), name);
+        const global = try xdg_paths.globalDefaultsPath(gpa, env, session.pkgconfdir(env), name);
         errdefer gpa.free(global);
-        return .{ .name = name, .global_path = global, .user_path = try gnustep_paths.defaultsPathForDomain(gpa, env, home_dir, name) };
+        return .{ .name = name, .global_path = global, .user_path = try xdg_paths.userDefaultsPath(gpa, env, home_dir, name) };
+    }
+
+    fn makeSearchPaths(s: *Settings) !void {
+        const icons = try xdg_paths.searchPath(gpa, s.env, s.homeDir(), &xdg_paths.icon_dirs, s.defaults.pathList("IconPath"));
+        errdefer gpa.free(icons);
+        const pixmaps = try xdg_paths.searchPath(gpa, s.env, s.homeDir(), &xdg_paths.pixmap_dirs, s.defaults.pathList("PixmapPath"));
+        s.freeSearchPaths();
+        s.icon_path = icons;
+        s.pixmap_path = pixmaps;
+    }
+
+    fn freeSearchPaths(s: *Settings) void {
+        gpa.free(s.icon_path);
+        gpa.free(s.pixmap_path);
+        s.icon_path = &.{};
+        s.pixmap_path = &.{};
     }
 
     pub fn destroy(s: *Settings) void {
         s.unwatch();
         if (s.timer) |t| _ = c.wl_event_source_remove(t);
         if (s.attributes) |p| p.release();
+        s.freeSearchPaths();
         s.defaults.deinit();
         s.window_maker.deinit();
         s.window_attr.deinit();
@@ -139,13 +164,13 @@ pub const Settings = struct {
 
     /// IconPath, for icon lookups (dock.loadIcon and dock.findFile).
     pub fn iconSource(s: *const Settings) dock.IconSource {
-        return .{ .attributes = s.attributes, .icon_path = s.defaults.pathList("IconPath"), .env = s.env, .home = s.homeDir() };
+        return .{ .attributes = s.attributes, .icon_path = s.icon_path, .env = s.env, .home = s.homeDir() };
     }
 
     /// FindImage: `file` on PixmapPath (a "file:..." suffix is tried
     /// without it first). The caller owns the result.
     pub fn findPixmap(s: *const Settings, file: []const u8) ?[:0]u8 {
-        return findImage(s.defaults.pathList("PixmapPath"), s.env, s.homeDir(), file);
+        return findImage(s.pixmap_path, s.env, s.homeDir(), file);
     }
 
     /// The loader textures use: FindImage on PixmapPath, then RLoadImage.
@@ -170,7 +195,9 @@ pub const Settings = struct {
     /// must exist. `pixmap_path` is the PixmapPath being converted.
     fn imageFound(ctx: ?*anyopaque, use: config.ImageUse, pixmap_path: []const u8, file: []const u8) bool {
         const s: *Settings = @ptrCast(@alignCast(ctx));
-        const path = findImage(pixmap_path, s.env, s.homeDir(), file) orelse return false;
+        const paths = xdg_paths.searchPath(gpa, s.env, s.homeDir(), &xdg_paths.pixmap_dirs, pixmap_path) catch return false;
+        defer gpa.free(paths);
+        const path = findImage(paths, s.env, s.homeDir(), file) orelse return false;
         defer gpa.free(path);
         if (use == .cursor_bitmap) return true;
         const img = raster.loadImage(gpa, path, .{}) catch return false;
@@ -256,12 +283,12 @@ pub const Settings = struct {
         if (!session.flags.no_updates) try s.writeUserWindowAttributes();
     }
 
-    /// get_icon_cache_path: ~/GNUstep/Library/WindowMaker/CachedPixmaps/,
+    /// get_icon_cache_path: $XDG_CACHE_HOME/waystep/CachedPixmaps/,
     /// created when missing.
     pub fn iconCachePath(s: *const Settings) ?[]u8 {
-        const data = gnustep_paths.userDataPath(gpa, s.env, s.homeDir()) catch return null;
-        defer gpa.free(data);
-        const path = std.fmt.allocPrint(gpa, "{s}/WindowMaker/CachedPixmaps/", .{data}) catch return null;
+        const cache = xdg_paths.userDir(gpa, s.env, s.homeDir(), .cache) catch return null;
+        defer gpa.free(cache);
+        const path = std.fmt.allocPrint(gpa, "{s}/CachedPixmaps/", .{cache}) catch return null;
         std.Io.Dir.cwd().createDirPath(s.io, path) catch {
             gpa.free(path);
             return null;
@@ -291,6 +318,7 @@ pub const Settings = struct {
                 log.err("reloading {s} failed: {t}", .{ s.window_maker.user_path, e });
                 break :blk null;
             };
+            if (ch.window_maker != null) s.makeSearchPaths() catch |e| log.err("cannot set the image search paths: {t}", .{e});
         };
         if (s.mtime(s.window_attr.user_path)) |t| if (t > s.window_attr.stamp) {
             s.window_attr.stamp = t;
@@ -326,7 +354,7 @@ pub const Settings = struct {
         return true;
     }
 
-    /// Starts watching the user Defaults directory; changes are applied to
+    /// Starts watching the user configuration directory; changes are applied to
     /// `server` (see `apply`).
     pub fn watch(s: *Settings, server: *Server) void {
         s.server = server;

@@ -33,6 +33,7 @@ const raster = @import("render/raster.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const config = @import("config/defaults.zig");
 const gnustep_paths = @import("config/gnustep_paths.zig");
+const xdg_paths = @import("config/xdg_paths.zig");
 const PropList = @import("config/proplist.zig").PropList;
 
 const gpa = @import("alloc.zig").gpa;
@@ -274,13 +275,13 @@ pub const Workspaces = struct {
         emit(&self.events.renamed, index);
     }
 
-    /// wWorkspaceRestoreState for ~/GNUstep/Defaults/WMState (the screen's
+    /// wWorkspaceRestoreState for $XDG_STATE_HOME/waystep/WMState (the screen's
     /// session_state). Only the names: each workspace's Clip is the Dock
     /// area's.
     fn restoreStateFromFile(self: *Workspaces) void {
         const srv = self.server;
         const home = gnustep_paths.homeDir(srv.opts.env);
-        const path = gnustep_paths.defaultsPathForDomain(gpa, srv.opts.env, home, "WMState") catch return;
+        const path = xdg_paths.userDefaultsPath(gpa, srv.opts.env, home, "WMState") catch return;
         defer gpa.free(path);
         const state = (config.readDomainFile(gpa, srv.opts.io, path, config.logWarning) catch return) orelse return;
         defer state.release();
