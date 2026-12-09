@@ -189,7 +189,7 @@
 	"Sessie" MENU
 		"Sessie opslaan" SAVE_SESSION
 		"Sessie wissen" CLEAR_SESSION
-		"Window Maker herstarten" RESTART
+		"WayStep herstarten" RESTART
 		"BlackBox starten" RESTART blackbox
 		"IceWM starten" RESTART icewm
 		"Afsluiten"  EXIT

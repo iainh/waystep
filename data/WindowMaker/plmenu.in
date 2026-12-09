@@ -1,6 +1,6 @@
 ("Applications",
  ("Info",
-  ("Info Panel", INFO_PANEL),
+  ("About WayStep", INFO_PANEL),
   ("Legal", LEGAL_PANEL),
   ("System Console", EXEC, "xconsole"),
   ("System Load", SHEXEC, "xosview || xload"),
@@ -68,7 +68,7 @@
    ("Session",
     ("Save Session", SAVE_SESSION),
     ("Clear Session", CLEAR_SESSION),
-	("Restart Window Maker", RESTART),
+	("Restart WayStep", RESTART),
 	("Start BlackBox", RESTART, blackbox),
 	("Start IceWM", RESTART, icewm),
 	("Exit", EXIT)

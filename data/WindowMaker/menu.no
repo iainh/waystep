@@ -188,7 +188,7 @@
 	"Avslutt"	MENU
 		"Restart" RESTART
 		"Start Afterstep" RESTART afterstep
-		"Avslutt WindowMaker..."  EXIT
+		"Avslutt WayStep..."  EXIT
 		"Avslutt X11..." SHUTDOWN
 	"Avslutt" END
 "Applikasjoner" END
