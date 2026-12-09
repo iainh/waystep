@@ -269,7 +269,7 @@ const Counts = struct { files: usize = 0, skipped: usize = 0 };
 /// Copies `src` (a file, symbolic link or directory) to `dst`, rewriting
 /// the paths in text files and link targets. Nothing at `dst` is
 /// replaced.
-fn copyTree(rw: *Rewriter, src: []const u8, dst: []const u8, depth: u8, n: *Counts) !void {
+fn copyTree(rw: *Rewriter, src: []const u8, dst: []const u8, depth: u8, n: *Counts) anyerror!void {
     const st = statOf(src, false) orelse return;
     const kind = st.st_mode & c.S_IFMT;
     if (kind != c.S_IFDIR and exists(dst)) {
@@ -283,8 +283,14 @@ fn copyTree(rw: *Rewriter, src: []const u8, dst: []const u8, depth: u8, n: *Coun
             var arena = std.heap.ArenaAllocator.init(gpa);
             defer arena.deinit();
             const a = arena.allocator();
-            for (try list(a, src)) |name|
-                try copyTree(rw, try join(a, &.{ src, name }), try join(a, &.{ dst, name }), depth - 1, n);
+            // One file that cannot be copied does not stop the rest.
+            for (try list(a, src)) |name| {
+                const from = try join(a, &.{ src, name });
+                copyTree(rw, from, try join(a, &.{ dst, name }), depth - 1, n) catch |e| switch (e) {
+                    error.OutOfMemory => return e,
+                    else => log.warn("could not import {s}: {t}", .{ from, e }),
+                };
+            }
         },
         c.S_IFLNK => {
             var buf: [std.posix.PATH_MAX]u8 = undefined;
@@ -613,6 +619,25 @@ test "the first start imports ~/GNUstep into the XDG directories and leaves it u
     checkDefaults(&f.env);
     try testing.expect(std.mem.indexOf(u8, try f.read("cfg/waystep/WMRootMenu"), "Changed") == null);
     try testing.expect(!exists(f.path("cfg/waystep/WMGLOBAL")));
+}
+
+test "a file the import cannot read does not stop the rest of its directory" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const a = f.arena.allocator();
+    try f.put("home/GNUstep/Defaults/WindowMaker", "{}\n");
+    for ([_][]const u8{ "a.xpm", "b.xpm", "c.xpm" }) |name|
+        try f.put(try join(a, &.{ "home/GNUstep/Library/WindowMaker/Pixmaps", name }), name);
+    const locked = try z(a, f.path("home/GNUstep/Library/WindowMaker/Pixmaps/b.xpm"));
+    _ = c.chmod(locked.ptr, 0);
+    defer _ = c.chmod(locked.ptr, 0o644);
+    // Root reads it anyway.
+    if (readable(locked)) return error.SkipZigTest;
+    checkDefaults(&f.env);
+    try testing.expectEqualStrings("a.xpm", try f.read("home/.local/share/waystep/Pixmaps/a.xpm"));
+    try testing.expectEqualStrings("c.xpm", try f.read("home/.local/share/waystep/Pixmaps/c.xpm"));
+    try testing.expect(!exists(f.path("home/.local/share/waystep/Pixmaps/b.xpm")));
 }
 
 test "the import finds the GNUstep directory through GNUSTEP_USER_ROOT and installs what it lacks" {
