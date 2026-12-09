@@ -120,33 +120,33 @@ pub const Action = enum {
 
     /// The WindowMaker option that binds it.
     pub fn option(a: Action) []const u8 {
-        return option_names[@intFromEnum(a)];
+        return option_names[@backingInt(a)];
     }
 };
 
 const option_names = [_][]const u8{
-    "RootMenuKey",           "WindowMenuKey",          "WindowListKey",          "MiniaturizeKey",
-    "MinimizeAllKey",        "HideKey",                "HideOthersKey",          "MaximizeKey",
-    "VMaximizeKey",          "HMaximizeKey",           "LHMaximizeKey",          "RHMaximizeKey",
-    "THMaximizeKey",         "BHMaximizeKey",          "TLCMaximizeKey",         "TRCMaximizeKey",
-    "BLCMaximizeKey",        "BRCMaximizeKey",         "MaximusKey",             "SelectKey",
-    "KeepOnTopKey",          "KeepAtBottomKey",        "OmnipresentKey",         "RaiseKey",
-    "LowerKey",              "RaiseLowerKey",          "MoveResizeKey",          "ShadeKey",
-    "WorkspaceMapKey",       "FocusNextKey",           "FocusPrevKey",           "GroupNextKey",
-    "GroupPrevKey",          "CenterKey",              "CloseKey",               "DockRaiseLowerKey",
-    "ClipRaiseLowerKey",     "Workspace1Key",          "Workspace2Key",          "Workspace3Key",
-    "Workspace4Key",         "Workspace5Key",          "Workspace6Key",          "Workspace7Key",
-    "Workspace8Key",         "Workspace9Key",          "Workspace10Key",         "NextWorkspaceKey",
-    "PrevWorkspaceKey",      "LastWorkspaceKey",       "NextWorkspaceLayerKey",  "PrevWorkspaceLayerKey",
-    "MoveToWorkspace1Key",   "MoveToWorkspace2Key",    "MoveToWorkspace3Key",    "MoveToWorkspace4Key",
-    "MoveToWorkspace5Key",   "MoveToWorkspace6Key",    "MoveToWorkspace7Key",    "MoveToWorkspace8Key",
-    "MoveToWorkspace9Key",   "MoveToWorkspace10Key",   "MoveToNextWorkspaceKey", "MoveToPrevWorkspaceKey",
+    "RootMenuKey",            "WindowMenuKey",               "WindowListKey",               "MiniaturizeKey",
+    "MinimizeAllKey",         "HideKey",                     "HideOthersKey",               "MaximizeKey",
+    "VMaximizeKey",           "HMaximizeKey",                "LHMaximizeKey",               "RHMaximizeKey",
+    "THMaximizeKey",          "BHMaximizeKey",               "TLCMaximizeKey",              "TRCMaximizeKey",
+    "BLCMaximizeKey",         "BRCMaximizeKey",              "MaximusKey",                  "SelectKey",
+    "KeepOnTopKey",           "KeepAtBottomKey",             "OmnipresentKey",              "RaiseKey",
+    "LowerKey",               "RaiseLowerKey",               "MoveResizeKey",               "ShadeKey",
+    "WorkspaceMapKey",        "FocusNextKey",                "FocusPrevKey",                "GroupNextKey",
+    "GroupPrevKey",           "CenterKey",                   "CloseKey",                    "DockRaiseLowerKey",
+    "ClipRaiseLowerKey",      "Workspace1Key",               "Workspace2Key",               "Workspace3Key",
+    "Workspace4Key",          "Workspace5Key",               "Workspace6Key",               "Workspace7Key",
+    "Workspace8Key",          "Workspace9Key",               "Workspace10Key",              "NextWorkspaceKey",
+    "PrevWorkspaceKey",       "LastWorkspaceKey",            "NextWorkspaceLayerKey",       "PrevWorkspaceLayerKey",
+    "MoveToWorkspace1Key",    "MoveToWorkspace2Key",         "MoveToWorkspace3Key",         "MoveToWorkspace4Key",
+    "MoveToWorkspace5Key",    "MoveToWorkspace6Key",         "MoveToWorkspace7Key",         "MoveToWorkspace8Key",
+    "MoveToWorkspace9Key",    "MoveToWorkspace10Key",        "MoveToNextWorkspaceKey",      "MoveToPrevWorkspaceKey",
     "MoveToLastWorkspaceKey", "MoveToNextWorkspaceLayerKey", "MoveToPrevWorkspaceLayerKey", "WindowShortcut1Key",
-    "WindowShortcut2Key",    "WindowShortcut3Key",     "WindowShortcut4Key",     "WindowShortcut5Key",
-    "WindowShortcut6Key",    "WindowShortcut7Key",     "WindowShortcut8Key",     "WindowShortcut9Key",
-    "WindowShortcut10Key",   "MoveTo12to6Head",        "MoveTo6to12Head",        "WindowRelaunchKey",
-    "ScreenSwitchKey",       "RunKey",                 "ExitKey",                "ScreenCaptureKey",
-    "WindowCaptureKey",      "PartialCaptureKey",
+    "WindowShortcut2Key",     "WindowShortcut3Key",          "WindowShortcut4Key",          "WindowShortcut5Key",
+    "WindowShortcut6Key",     "WindowShortcut7Key",          "WindowShortcut8Key",          "WindowShortcut9Key",
+    "WindowShortcut10Key",    "MoveTo12to6Head",             "MoveTo6to12Head",             "WindowRelaunchKey",
+    "ScreenSwitchKey",        "RunKey",                      "ExitKey",                     "ScreenCaptureKey",
+    "WindowCaptureKey",       "PartialCaptureKey",
 };
 
 comptime {
@@ -306,7 +306,7 @@ pub fn dispatch(s: *Server, action: Action) void {
         .group_next => s.ui.startWindozeCycle(wwin, true, true),
         .group_prev => s.ui.startWindozeCycle(wwin, false, true),
         .workspace1, .workspace2, .workspace3, .workspace4, .workspace5, .workspace6, .workspace7, .workspace8, .workspace9, .workspace10 => {
-            const i = layerBase(s) + (@intFromEnum(action) - @intFromEnum(Action.workspace1));
+            const i = layerBase(s) + (@backingInt(action) - @backingInt(Action.workspace1));
             if (d.boolean("AdvanceToNewWorkspace") or i < s.workspaces.count()) s.workspaces.switchTo(i);
         },
         .next_workspace => s.workspaces.relativeChange(1),
@@ -314,14 +314,14 @@ pub fn dispatch(s: *Server, action: Action) void {
         .last_workspace => s.workspaces.switchTo(s.workspaces.last),
         .next_ws_layer, .prev_ws_layer => if (layerTarget(s, action == .next_ws_layer)) |i| s.workspaces.switchTo(i),
         .move_workspace1, .move_workspace2, .move_workspace3, .move_workspace4, .move_workspace5, .move_workspace6, .move_workspace7, .move_workspace8, .move_workspace9, .move_workspace10 => {
-            const i = layerBase(s) + (@intFromEnum(action) - @intFromEnum(Action.move_workspace1));
+            const i = layerBase(s) + (@backingInt(action) - @backingInt(Action.move_workspace1));
             if (wwin) |v| if (d.boolean("AdvanceToNewWorkspace") or i < s.workspaces.count()) s.workspaces.moveViewTo(v, i);
         },
         .move_next_workspace => if (wwin) |v| s.workspaces.moveViewRelative(v, 1),
         .move_prev_workspace => if (wwin) |v| s.workspaces.moveViewRelative(v, -1),
         .move_last_workspace => if (wwin) |v| s.workspaces.moveViewTo(v, s.workspaces.last),
         .move_next_ws_layer, .move_prev_ws_layer => if (wwin) |v| if (layerTarget(s, action == .move_next_ws_layer)) |i| s.workspaces.moveViewTo(v, i),
-        .window1, .window2, .window3, .window4, .window5, .window6, .window7, .window8, .window9, .window10 => shortcuts.run(s, @intFromEnum(action) - @intFromEnum(Action.window1)),
+        .window1, .window2, .window3, .window4, .window5, .window6, .window7, .window8, .window9, .window10 => shortcuts.run(s, @backingInt(action) - @backingInt(Action.window1)),
         .move_12_to_6_head => if (wwin) |v| v.moveBetweenHeads(0),
         .move_6_to_12_head => if (wwin) |v| v.moveBetweenHeads(1),
         .relaunch => if (fw) |v| s.icons.relaunchWindow(v),
@@ -379,7 +379,7 @@ fn stackPos(v: *const View) struct { u8, usize } {
         if (link == &v.tree.node.link) break;
         i += 1;
     }
-    return .{ @intFromEnum(v.level), i };
+    return .{ @backingInt(v.level), i };
 }
 
 fn above(a: *const View, b: *const View) bool {

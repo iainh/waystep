@@ -389,7 +389,7 @@ pub const Server = struct {
         const scene_layout = c.wlr_scene_attach_output_layout(scene, output_layout) orelse return error.WlrootsFailed;
         var levels: [level_count]*c.struct_wlr_scene_tree = undefined;
         for (&levels) |*l| l.* = try nonNull(c.wlr_scene_tree_create(&scene.*.tree));
-        const background = try nonNull(c.wlr_scene_rect_create(levels[@intFromEnum(Level.desktop)], 0, 0, &background_colour));
+        const background = try nonNull(c.wlr_scene_rect_create(levels[@backingInt(Level.desktop)], 0, 0, &background_colour));
 
         const ssd = try nonNull(c.wlr_server_decoration_manager_create(display));
         c.wlr_server_decoration_manager_set_default_mode(ssd, c.WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
@@ -539,7 +539,7 @@ pub const Server = struct {
     }
 
     pub fn level(s: *Server, l: Level) *c.struct_wlr_scene_tree {
-        return s.levels[@intFromEnum(l)];
+        return s.levels[@backingInt(l)];
     }
 
     pub fn run(s: *Server) void {

@@ -235,7 +235,7 @@ pub fn animateResize(s: *Server, style: iconyard.Style, from: iconyard.Rect, to:
     s.anim.finishNow();
     var st = style;
     // WIS_RANDOM: rand() % 3.
-    if (st == .random) st = @enumFromInt(@as(u8, @intCast(@mod(c.rand(), 3))));
+    if (st == .random) st = @fromBackingInt(@intCast(@as(u8, @intCast(@mod(c.rand(), 3)))));
     const res = iconyard.animate(gpa, st, from, to) catch return done(ctx);
     if (res.frames.len == 0) {
         gpa.free(res.frames);
@@ -407,7 +407,7 @@ pub fn shade(v: *View, shading: bool, done: *const fn (*View) void) void {
     const s = v.server;
     if (v.skip_next_animation or disabled(s) or !v.mapped or !v.isVisible() or !s.icons.ready) return done(v);
     const config = @import("config/defaults.zig");
-    const speed = @intFromEnum(s.settings.defaults.enumeration("ShadeSpeed", config.Speed));
+    const speed = @backingInt(s.settings.defaults.enumeration("ShadeSpeed", config.Speed));
     const pars = shade_pars[if (speed < shade_pars.len) speed else 1];
     const f = &v.frame;
     const sh = gpa.create(Shade) catch return done(v);

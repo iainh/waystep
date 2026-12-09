@@ -63,8 +63,8 @@ test "doAppBounce offsets" {
     // Five bounces of 8, 6, 5, 4 and 3 ticks, each damped by 0.6.
     try std.testing.expectEqualSlices(i32, &.{
         0, 11, 18, 23, 23, 21, 15, 5,
-        0, 8,  13, 14, 12, 6,  0, 5,
-        8, 7,  3,  0,  4,  5,  2, 0,
+        0, 8,  13, 14, 12, 6,  0,  5,
+        8, 7,  3,  0,  4,  5,  2,  0,
         2, 2,
     }, offs[0..n]);
 }

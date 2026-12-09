@@ -52,7 +52,7 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8) !Bitmap {
 }
 
 test parse {
-    const b = try parse(std.testing.allocator, 
+    const b = try parse(std.testing.allocator,
         \\#define t_width 9
         \\#define t_height 2
         \\#define t_x_hot 3

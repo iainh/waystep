@@ -109,7 +109,7 @@ pub const XWayland = struct {
     }
 
     fn atom(self: *const XWayland, a: Atom) c.xcb_atom_t {
-        return self.atoms[@intFromEnum(a)];
+        return self.atoms[@backingInt(a)];
     }
 
     fn onReady(self: *XWayland, _: ?*anyopaque) void {
@@ -764,8 +764,7 @@ pub const XView = struct {
                 x = pt.x;
                 y = pt.y;
             }
-        }
-        else if (self.hints.flags & client.PPosition != 0) {
+        } else if (self.hints.flags & client.PPosition != 0) {
             // A program position across heads is pulled onto the head
             // that holds most of it; one in dead space is scaled onto the
             // pointer's head.

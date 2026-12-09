@@ -297,7 +297,7 @@ pub const Frame = struct {
     }
 
     fn titleTexture(f: *const Frame) *const texture.Texture {
-        return &f.style.theme.title_textures[@intFromEnum(f.state)];
+        return &f.style.theme.title_textures[@backingInt(f.state)];
     }
 
     /// Puts `pb`, painted for the part at `r` in logical pixels, into
@@ -440,7 +440,7 @@ pub const Frame = struct {
         const bcv: font.Canvas = .{ .width = bw, .height = bh, .pixels = buf, .log = cv.log, .log_x = x - 1, .log_y = y };
         fill(bcv, 0, 0, @intCast(bw), @intCast(bh), tex.normal);
         if (back) |img| raster.toCanvas(img, buf, bw, bh, -(x - 1), -y);
-        const col = theme.title_colors[@intFromEnum(f.state)];
+        const col = theme.title_colors[@backingInt(f.state)];
         try fnt.drawString(bcv, .{ .red = col.red, .green = col.green, .blue = col.blue }, 1, 0, title);
         blit(cv, x - 1, y, bcv);
     }
@@ -497,7 +497,7 @@ pub const Frame = struct {
         // when pushed).
         const x = @divTrunc(r.w - width, 2) + d;
         const y = @divTrunc(r.h - ih, 2) + d;
-        const col = theme.title_colors[@intFromEnum(f.state)];
+        const col = theme.title_colors[@backingInt(f.state)];
         const ink = if (pushed) black else raster.Color.rgb(@intCast(col.red >> 8), @intCast(col.green >> 8), @intCast(col.blue >> 8));
         var py: i32 = 0;
         while (py < r.h) : (py += 1) {

@@ -372,10 +372,10 @@ pub const Loader = struct {
             e = try l.addCmd(menu, title, runCommand, .restart, params);
         } else {
             const simple = [_]struct { []const u8, Command }{
-                .{ "REFRESH", .refresh },             .{ "ARRANGE_ICONS", .arrange_icons },
-                .{ "HIDE_OTHERS", .hide_others },     .{ "SHOW_ALL", .show_all },
-                .{ "SAVE_SESSION", .save_session },   .{ "CLEAR_SESSION", .clear_session },
-                .{ "INFO_PANEL", .info_panel },       .{ "LEGAL_PANEL", .legal_panel },
+                .{ "REFRESH", .refresh },           .{ "ARRANGE_ICONS", .arrange_icons },
+                .{ "HIDE_OTHERS", .hide_others },   .{ "SHOW_ALL", .show_all },
+                .{ "SAVE_SESSION", .save_session }, .{ "CLEAR_SESSION", .clear_session },
+                .{ "INFO_PANEL", .info_panel },     .{ "LEGAL_PANEL", .legal_panel },
             };
             for (simple) |s| {
                 if (eql(u8, command, s[0])) {
@@ -1148,12 +1148,12 @@ test "WMRootMenu with shortcuts, submenus, menu files and directories" {
         \\ ("Exit", EXIT, QUICK))
     , .{home});
     try tmp.dir.writeFile(io, .{ .sub_path = "GNUstep/Defaults/WMRootMenu", .data = root_def });
-    try tmp.dir.writeFile(io, .{ .sub_path = "GNUstep/Library/WindowMaker/text.menu", .data = 
-    \\"T" MENU
-    \\  "One" SHEXEC echo hi
-    \\  "Width" SHEXEC echo SCR_WIDTH
-    \\"T" END
-    \\
+    try tmp.dir.writeFile(io, .{ .sub_path = "GNUstep/Library/WindowMaker/text.menu", .data =
+        \\"T" MENU
+        \\  "One" SHEXEC echo hi
+        \\  "Width" SHEXEC echo SCR_WIDTH
+        \\"T" END
+        \\
     });
     try tmp.dir.writeFile(io, .{ .sub_path = "styles/b.style", .data = "{}" });
     try tmp.dir.writeFile(io, .{ .sub_path = "styles/a.style", .data = "{}" });
@@ -1236,8 +1236,8 @@ test "XDG_MENU groups desktop entries and rebuilds when they change" {
     const home = home_buf[0..try tmp.dir.realPath(io, &home_buf)];
 
     try tmp.dir.createDirPath(io, "GNUstep/Defaults");
-    try tmp.dir.writeFile(io, .{ .sub_path = "GNUstep/Defaults/WMRootMenu", .data = 
-    \\("Root", ("Programs", XDG_MENU), ("Exit", EXIT))
+    try tmp.dir.writeFile(io, .{ .sub_path = "GNUstep/Defaults/WMRootMenu", .data =
+        \\("Root", ("Programs", XDG_MENU), ("Exit", EXIT))
     });
     try tmp.dir.createDirPath(io, "sys/applications");
     try tmp.dir.writeFile(io, .{ .sub_path = "sys/applications/b.desktop", .data = "[Desktop Entry]\nType=Application\nName=Beta\nExec=beta %u\nCategories=Network;Utility;\n" });

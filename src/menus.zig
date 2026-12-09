@@ -77,7 +77,7 @@ const maximize_entries = [_]MaxEntry{
 };
 
 const window_shortcut_keys = [_][]const u8{
-    "WindowShortcut1Key", "WindowShortcut2Key", "WindowShortcut3Key", "WindowShortcut4Key",  "WindowShortcut5Key",
+    "WindowShortcut1Key", "WindowShortcut2Key", "WindowShortcut3Key", "WindowShortcut4Key", "WindowShortcut5Key",
     "WindowShortcut6Key", "WindowShortcut7Key", "WindowShortcut8Key", "WindowShortcut9Key", "WindowShortcut10Key",
 };
 const workspace_keys = [_][]const u8{
@@ -407,7 +407,7 @@ pub const Menus = struct {
 
     fn armTimer(ctx: *anyopaque, t: menu.Timer, ms: u32) void {
         const m = self(ctx);
-        const i = @intFromEnum(t);
+        const i = @backingInt(t);
         if (m.timers[i] == null) {
             const cb = switch (t) {
                 inline else => |tt| timerCallback(tt),
@@ -419,7 +419,7 @@ pub const Menus = struct {
 
     fn cancelTimer(ctx: *anyopaque, t: menu.Timer) void {
         const m = self(ctx);
-        if (m.timers[@intFromEnum(t)]) |src| _ = c.wl_event_source_timer_update(src, 0);
+        if (m.timers[@backingInt(t)]) |src| _ = c.wl_event_source_timer_update(src, 0);
     }
 
     fn destroyedHook(ctx: *anyopaque, mm: *Menu) void {
@@ -1021,7 +1021,7 @@ pub const Menus = struct {
         const wm = try Menu.create(&m.ctx, null, false);
         errdefer wm.destroy(true);
         for (window_menu_labels, 0..) |label, i| {
-            const sub: ?*Menu = switch (@as(MC, @enumFromInt(i))) {
+            const sub: ?*Menu = switch (@as(MC, @fromBackingInt(@intCast(i)))) {
                 .othermax => try m.makeMaximizeMenu(),
                 .changewkspc => try m.makeWorkspaceSubmenu(),
                 .options => try m.makeOptionsMenu(),
@@ -1163,7 +1163,7 @@ pub const Menus = struct {
         const omni = v.omnipresent;
         const e = struct {
             fn at(mm: *Menu, i: MC) *Entry {
-                return mm.entry(@intFromEnum(i));
+                return mm.entry(@backingInt(i));
             }
         }.at;
 
@@ -1203,11 +1203,11 @@ pub const Menus = struct {
         }
 
         // Wayland clients have no application (wApplicationOf is NULL).
-        wm.setEnabled(@intFromEnum(MC.hide), false);
+        wm.setEnabled(@backingInt(MC.hide), false);
         // DELETE_WINDOW and not NoClosable; Kill stays for the rest.
-        wm.setEnabled(@intFromEnum(MC.close), !v.flags.kill_close and !v.flags.no_closable);
+        wm.setEnabled(@backingInt(MC.close), !v.flags.kill_close and !v.flags.no_closable);
         e(wm, .miniaturize).setText(gpa, if (mini) "Deminiaturize" else "Miniaturize") catch {};
-        wm.setEnabled(@intFromEnum(MC.miniaturize), !v.flags.no_miniaturizable);
+        wm.setEnabled(@backingInt(MC.miniaturize), !v.flags.no_miniaturizable);
         if (v.max.maximized != 0) {
             e(wm, .maximize).setText(gpa, "Unmaximize") catch {};
             e(wm, .maximize).setRtext(gpa, m.unmaximizeLabel(v.max.maximized));
@@ -1215,13 +1215,13 @@ pub const Menus = struct {
             e(wm, .maximize).setText(gpa, "Maximize") catch {};
             e(wm, .maximize).setRtext(gpa, m.keyLabel("MaximizeKey"));
         }
-        wm.setEnabled(@intFromEnum(MC.maximize), v.isResizable());
-        wm.setEnabled(@intFromEnum(MC.moveresize), v.isResizable() and !mini);
+        wm.setEnabled(@backingInt(MC.maximize), v.isResizable());
+        wm.setEnabled(@backingInt(MC.moveresize), v.isResizable() and !mini);
         e(wm, .shade).setText(gpa, if (v.shaded) "Unshade" else "Shade") catch {};
-        wm.setEnabled(@intFromEnum(MC.shade), !v.flags.no_shadeable and !mini);
+        wm.setEnabled(@backingInt(MC.shade), !v.flags.no_shadeable and !mini);
         e(wm, .select).setText(gpa, if (v.selected) "Deselect" else "Select") catch {};
-        wm.setEnabled(@intFromEnum(MC.changewkspc), !omni);
-        wm.setEnabled(@intFromEnum(MC.properties), !@import("inspector.zig").isOpen(v));
+        wm.setEnabled(@backingInt(MC.changewkspc), !omni);
+        wm.setEnabled(@backingInt(MC.properties), !@import("inspector.zig").isOpen(v));
 
         e(wm, .miniaturize).setRtext(gpa, m.keyLabel("MiniaturizeKey"));
         e(wm, .shade).setRtext(gpa, m.keyLabel("ShadeKey"));
@@ -1274,7 +1274,7 @@ pub const Menus = struct {
         const v = viewOf(e) orelse return;
         const s = m.server;
         m.closeWindowMenu();
-        switch (@as(MC, @enumFromInt(e.order))) {
+        switch (@as(MC, @fromBackingInt(@intCast(e.order)))) {
             .close => v.close(),
             .kill => s.ui.killWindow(v),
             .miniaturize => if (v.hidden) s.icons.deiconify(v) else v.iconify(),
@@ -1292,7 +1292,7 @@ pub const Menus = struct {
     /// execWindowOptionCommand and makeShortcutCommand.
     fn execWindowOptionCommand(_: *Menu, e: *Entry) void {
         const v = viewOf(e) orelse return;
-        switch (@as(WO, @enumFromInt(e.order))) {
+        switch (@as(WO, @fromBackingInt(@intCast(e.order)))) {
             .keep_on_top => v.changeLevel(if (v.level != .floating) .floating else .normal),
             .keep_at_bottom => v.changeLevel(if (v.level != .sunken) .sunken else .normal),
             .omnipresent => v.omnipresent = !v.omnipresent,

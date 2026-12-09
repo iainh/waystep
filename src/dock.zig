@@ -194,7 +194,6 @@ pub const Tiles = struct {
         return t;
     }
 
-
     /// wClipIconPaint: the Clip's tile, then the workspace's name and
     /// number and the arrows as `state` says.
     pub fn paintClip(t: *Tiles, state: ClipState) void {

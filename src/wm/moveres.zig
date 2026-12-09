@@ -1136,14 +1136,14 @@ pub fn geomViewPosition(display: Display, head: Rect, view_w: i32, view_h: i32, 
 
 /// cyclePositionDisplay's next move display (it skips the line display).
 pub fn nextMoveDisplay(d: Display) Display {
-    var n = (@intFromEnum(d) + 1) % 5;
-    if (n == @intFromEnum(Display.line)) n = (n + 1) % 5;
-    return @enumFromInt(n);
+    var n = (@backingInt(d) + 1) % 5;
+    if (n == @backingInt(Display.line)) n = (n + 1) % 5;
+    return @fromBackingInt(@intCast(n));
 }
 
 /// cycleGeometryDisplay's next size display.
 pub fn nextSizeDisplay(d: Display) Display {
-    return @enumFromInt((@intFromEnum(d) + 1) % 5);
+    return @fromBackingInt(@intCast((@backingInt(d) + 1) % 5));
 }
 
 /// showGeometry's size in resize increments for a frame from (x1, y1) to

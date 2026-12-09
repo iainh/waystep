@@ -671,10 +671,9 @@ fn copyrightText(d: *Dialog) []const u8 {
         var tm: c.struct_tm = undefined;
         if (c.localtime_r(&now, &tm) != null and tm.tm_year > year - 1900) year = tm.tm_year + 1900;
     }
-    return std.fmt.allocPrint(d.arena.allocator(),
-        "Copyright \xc2\xa9 1997-2006 Alfredo K. Kojima\n" ++
-            "Copyright \xc2\xa9 1998-2006 Dan Pascu\n" ++
-            "Copyright \xc2\xa9 2013-{d} Window Maker Developers Team", .{year}) catch "";
+    return std.fmt.allocPrint(d.arena.allocator(), "Copyright \xc2\xa9 1997-2006 Alfredo K. Kojima\n" ++
+        "Copyright \xc2\xa9 1998-2006 Dan Pascu\n" ++
+        "Copyright \xc2\xa9 2013-{d} Window Maker Developers Team", .{year}) catch "";
 }
 
 /// wShowInfoPanel.
@@ -902,4 +901,3 @@ pub const History = struct {
         return used;
     }
 };
-

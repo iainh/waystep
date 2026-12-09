@@ -109,7 +109,7 @@ pub const Slide = struct {
     delay_ms: u32,
 
     pub fn init(speed: Speed, from_x: i32, from_y: i32, to_x: i32, to_y: i32) Slide {
-        const p = slide_params[@intFromEnum(speed)];
+        const p = slide_params[@backingInt(speed)];
         const dx_int = to_x - from_x;
         const dy_int = to_y - from_y;
         var s: Slide = .{

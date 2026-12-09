@@ -444,7 +444,7 @@ pub const Pager = struct {
                 self.speed = null;
             } else for (names, 0..) |nm, i| {
                 if (eql(u8, nm, val)) {
-                    self.speed = @enumFromInt(i);
+                    self.speed = @fromBackingInt(@intCast(i));
                     break;
                 }
             } else return "error: bad speed";

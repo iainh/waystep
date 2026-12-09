@@ -141,4 +141,3 @@ fn loadXbm(s: *Server, file: []const u8) !xbm.Bitmap {
     }
     return xbm.parse(gpa, text.items);
 }
-

@@ -246,7 +246,7 @@ pub fn tokenSplit(gpa: Allocator, command: []const u8) ![][]u8 {
                 ' ', '\t' => .blank,
                 else => .alpha,
             };
-            const e = mtable[state][@intFromEnum(ctype)];
+            const e = mtable[state][@backingInt(ctype)];
             if (e.output != 0) try tok.append(gpa, ch);
             state = @intCast(e.nstate);
             pos += 1;

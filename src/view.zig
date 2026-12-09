@@ -414,7 +414,7 @@ pub const View = struct {
             v.flags.no_miniaturizable = true;
             v.flags.no_miniaturize_button = true;
             v.frame.setDecorations(v.decorations());
-            if (@intFromEnum(o.level) > @intFromEnum(v.level)) v.changeLevel(o.level);
+            if (@backingInt(o.level) > @backingInt(v.level)) v.changeLevel(o.level);
         }
     }
 

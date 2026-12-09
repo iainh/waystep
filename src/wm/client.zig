@@ -73,7 +73,7 @@ pub const NormalHints = struct {
 /// ones. `screen_w` and `screen_h` are the screen size.
 pub fn fixNormalHints(h_: NormalHints, screen_w: i32, screen_h: i32) NormalHints {
     var h = h_;
-    if (h.flags & PWinGravity == 0) h.win_gravity = @intFromEnum(Gravity.north_west);
+    if (h.flags & PWinGravity == 0) h.win_gravity = @backingInt(Gravity.north_west);
     if (h.flags & PMinSize == 0) {
         h.min_width = MIN_WINDOW_SIZE;
         h.min_height = MIN_WINDOW_SIZE;
@@ -110,7 +110,7 @@ pub fn fixNormalHints(h_: NormalHints, screen_w: i32, screen_h: i32) NormalHints
 
 /// wClientGetGravityOffsets: -1, 0 or 1 for each axis.
 pub fn gravityOffsets(gravity: u32) struct { x: i32, y: i32 } {
-    return switch (@as(Gravity, @enumFromInt(gravity))) {
+    return switch (@as(Gravity, @fromBackingInt(@intCast(gravity)))) {
         .north_west => .{ .x = -1, .y = -1 },
         .north => .{ .x = 0, .y = -1 },
         .north_east => .{ .x = 1, .y = -1 },

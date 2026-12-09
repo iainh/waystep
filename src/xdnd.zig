@@ -87,7 +87,7 @@ pub const Xdnd = struct {
     }
 
     fn atom(x: *const Xdnd, a: Atom) c.xcb_atom_t {
-        return x.atoms[@intFromEnum(a)];
+        return x.atoms[@backingInt(a)];
     }
 
     /// wXDNDMakeAwareness, appending to XdndAware as Window Maker does.
