@@ -111,7 +111,7 @@ pub const Settings = struct {
     }
 
     fn domain(env: *const std.process.Environ.Map, home_dir: []const u8, name: []const u8) !Domain {
-        const global = try gnustep_paths.globalDefaultsPathForDomain(gpa, build_options.pkgconfdir, name);
+        const global = try gnustep_paths.globalDefaultsPathForDomain(gpa, session.pkgconfdir(env), name);
         errdefer gpa.free(global);
         return .{ .name = name, .global_path = global, .user_path = try gnustep_paths.defaultsPathForDomain(gpa, env, home_dir, name) };
     }
