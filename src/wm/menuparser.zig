@@ -281,7 +281,14 @@ pub const Parser = struct {
                 if (isSpace(c0)) break;
                 if (c0 == '/' and (p.ch(p.rd + 1) == '*' or p.ch(p.rd + 1) == '/')) break;
                 if (c0 == '\\') {
-                    if (p.ch(p.rd + 1) == '\n' or p.ch(p.rd + 1) == 0) break;
+                    if (p.ch(p.rd + 1) == '\n') break;
+                    // A backslash that fills the line buffer: drop it, or
+                    // the next token would start on it again and never
+                    // advance.
+                    if (p.ch(p.rd + 1) == 0) {
+                        p.rd += 1;
+                        break;
+                    }
                     p.rd += 1;
                     buf[n] = p.cur();
                     n += 1;
@@ -999,6 +1006,17 @@ test "menu lines, quoting and comments" {
         .{ "X Term", "EXEC", "xterm -e 'a  b' q r", "Mod1+x" },
         .{ "Run it", "SHEXEC", "a b", null },
         .{ "My Menu", "END", null, null },
+    });
+}
+
+test "a backslash at the end of a full line buffer ends the token" {
+    // fgets splits the line after MAXLINE - 1 bytes, leaving the
+    // backslash last in the buffer with nothing after it.
+    const head = "T EXEC ";
+    const ys: [MAXLINE - 2 - head.len]u8 = @splat('y');
+    try expectLines(head ++ ys ++ "\\z\n", &.{
+        .{ "T", "EXEC", &ys, null },
+        .{ "z", null, null, null },
     });
 }
 
