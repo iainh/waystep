@@ -1,0 +1,12 @@
+# Two heads with CycleActiveHeadOnly: the switch panel, held open on the
+# second head, lists only the windows on the head under the pointer.
+defaults CycleActiveHeadOnly YES
+motion 400 300
+client -g 200x150 -t One -c 4080c0
+client -g 180x120 -t Two -c c08040
+motion 1400 300
+client -g 160x100 -t Three -c 40c080
+client -g 150x90 -t Four -c c04080
+keydown Alt_L
+key Tab
+sleep 500

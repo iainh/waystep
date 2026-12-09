@@ -150,7 +150,9 @@ pub fn windowClass(v: *const View) ?[]const u8 {
 /// canReceiveFocus: 1, 0, or -1 for a window that is miniaturized,
 /// hidden or shaded but not mapped.
 pub fn canReceiveFocus(v: *const View) i32 {
-    if (!v.omnipresent and v.workspace != v.server.workspaces.current) return 0;
+    const s = v.server;
+    if (!v.omnipresent and v.workspace != s.workspaces.current) return 0;
+    if (s.settings.defaults.boolean("CycleActiveHeadOnly") and s.viewHead(v) != s.heads().forPointer()) return 0;
     if (!v.mapped) return 0;
     if (v.hidden) return -1;
     return 1;
