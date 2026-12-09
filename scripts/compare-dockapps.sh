@@ -20,6 +20,9 @@
 #   dockmenu    docked, then Button3 on the docked tile's edge, held
 #   exited      docked, then the dockapp exits
 #   relaunch    exited, then double-click the docked tile
+#   clipauto    a seeded WMState whose workspace 2 Clip auto-launches the
+#               dockapp, seen from workspace 1; clipauto-ws2 switches to
+#               workspace 2 with the Clip's right arrow
 #
 # Writes .amp/in/artifacts/cmp-dockapp-NAME-{ref,ours,diff}.png and
 # prints the differing pixels and whether WMState is byte-identical.
@@ -81,6 +84,42 @@ cat >"\$HOME/GNUstep/Defaults/WMState" <<'STATE'
 STATE
 EOF
 chmod +x "$SEED_DOCK"
+
+# The stock domain and two workspaces whose second Clip auto-launches the
+# dockapp.
+SEED_CLIP=$TMP/seed-clip.sh
+cat >"$SEED_CLIP" <<EOF
+#!/bin/sh
+set -eu
+'$SEED_BASE'
+cat >"\$HOME/GNUstep/Defaults/WMState" <<'STATE'
+{
+  Workspaces = (
+    {
+      Clip = { Applications = (); Lowered = Yes; };
+      Name = "Workspace 1";
+    },
+    {
+      Clip = {
+        Applications = (
+          {
+            Command = "$APP";
+            Name = probe.DockApp;
+            AutoLaunch = Yes;
+            Forced = No;
+            Position = "0,1";
+            Lock = No;
+          }
+        );
+        Lowered = Yes;
+      };
+      Name = "Workspace 2";
+    }
+  );
+}
+STATE
+EOF
+chmod +x "$SEED_CLIP"
 
 # scenario NAME: sets CLIENT, SETUP and XCLIENT and writes the steps to
 # $TMP/NAME.
@@ -145,6 +184,15 @@ scenario() {
 		XCLIENT=none
 		printf 'sleep 1500\nshell pkill -x xdockapp || true\nsleep 1000\nmotion 963 67\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\nmotion 500 400\n' >"$s"
 		;;
+	clipauto | clipauto-ws2)
+		SETUP=$SEED_CLIP
+		XCLIENT=none
+		{
+			printf 'sleep 1500\n'
+			[ "$1" = clipauto ] || printf 'motion 60 3\ndown 1\nup 1\nsleep 2500\n'
+			printf 'motion 500 400\n'
+		} >"$s"
+		;;
 	*)
 		echo "unknown scenario: $1" >&2
 		exit 2
@@ -153,7 +201,7 @@ scenario() {
 }
 
 [ $# -gt 0 ] || set -- undocked noiconwin bigicon click edgeclick altclick menu quit drag clipdrag \
-	docked dockmenu exited relaunch
+	docked dockmenu exited relaunch clipauto clipauto-ws2
 result=0
 for name in "$@"; do
 	scenario "$name"

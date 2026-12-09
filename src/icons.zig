@@ -2086,24 +2086,27 @@ pub const Icons = struct {
         if (ic.autolaunch_pending) ic.autoLaunchAll();
     }
 
-    /// wDockDoAutoLaunch for the Dock, the current Clip and the drawers,
-    /// which session startup runs; waits for the screen when it comes
-    /// first.
+    /// wDockDoAutoLaunch for the Dock, every workspace's Clip and the
+    /// drawers, which session startup runs; waits for the screen when it
+    /// comes first. A Clip's applications get its workspace.
     pub fn autoLaunchAll(ic: *Icons) void {
         if (!ic.ready) {
             ic.autolaunch_pending = true;
             return;
         }
         ic.autolaunch_pending = false;
-        if (ic.dock) |d| ic.autoLaunch(d);
-        if (ic.currentClip()) |d| ic.autoLaunch(d);
-        for (ic.drawers.items) |d| ic.autoLaunch(d);
+        if (ic.dock) |d| ic.autoLaunch(d, 0);
+        if (!ic.prefs.no_clip) for (ic.clips.items, 0..) |d, i| ic.autoLaunch(d, @intCast(i));
+        for (ic.drawers.items) |d| ic.autoLaunch(d, 0);
     }
 
-    fn autoLaunch(ic: *Icons, d: *Dock) void {
+    fn autoLaunch(ic: *Icons, d: *Dock, workspace: i32) void {
+        ic.last_dock = d;
         for (d.icon_array) |slot| {
             const btn = slot orelse continue;
-            if (btn.auto_launch) _ = ic.launchWithState(btn);
+            if (!btn.auto_launch) continue;
+            if (ic.launchWithState(btn) > 0)
+                session.addLaunchState(btn.wm_instance, btn.wm_class, btn.command.?, workspace);
         }
     }
 

@@ -265,6 +265,11 @@ pub const View = struct {
             v.server.workspaces.adoptView(v);
             // A window of a restored session goes where it was saved.
             if (session.placeSaved(v)) |st| {
+                if (st.w <= 0 or st.h <= 0) {
+                    const pt = v.server.placeWindow(v, v.client_w, v.client_h);
+                    v.frame_x = pt.x;
+                    v.frame_y = pt.y;
+                }
                 v.show();
                 return session.applySaved(v, st);
             }
