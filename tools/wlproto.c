@@ -14,8 +14,9 @@
  *   wlproto toplevels [activate|close|minimize|unminimize|maximize TITLE]
  *       lists the windows ("title|app_id|states"), acts on the one titled
  *       TITLE, then lists them again
- *   wlproto outputs [X Y]
- *       lists the heads; with X Y moves the first one there
+ *   wlproto outputs [X Y [SCALE]]
+ *       lists the heads; with X Y moves the first one there, and with
+ *       SCALE also sets its scale
  *   wlproto pointer DX DY
  *       moves a virtual pointer by DX DY
  *
@@ -579,6 +580,8 @@ static void cmd_outputs(int argc, char **argv)
 	zwlr_output_configuration_v1_add_listener(cfg, &cfg_listener, NULL);
 	struct zwlr_output_configuration_head_v1 *ch = zwlr_output_configuration_v1_enable_head(cfg, heads[0].h);
 	zwlr_output_configuration_head_v1_set_position(ch, atoi(argv[0]), atoi(argv[1]));
+	if (argc > 2)
+		zwlr_output_configuration_head_v1_set_scale(ch, wl_fixed_from_double(atof(argv[2])));
 	for (int i = 1; i < n_heads; i++)
 		zwlr_output_configuration_v1_enable_head(cfg, heads[i].h);
 	zwlr_output_configuration_v1_apply(cfg);

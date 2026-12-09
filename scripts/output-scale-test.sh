@@ -1,0 +1,117 @@
+#!/bin/sh
+# Checks the OutputScales default, scales set through output management,
+# and the cursor theme and size clients see, headless.
+#
+# Usage: scripts/output-scale-test.sh
+#
+# Runs waystep three times, each with a fresh HOME and this script as the
+# startup command. Prints one line per check and exits 1 if any failed.
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+. "$ROOT/scripts/homes.sh"
+T=$ROOT/tools
+CTL=$ROOT/zig-out/bin/waystepctl
+
+if [ "${1:-}" = --inner ]; then
+	TMP=${SCALE_TMP:?}
+	# Writes go to the session's temporary HOME, never the real one.
+	wd() { HOME="$TMP" "$WM_WDWRITE" WindowMaker "$1" "$2"; }
+	OUT=$TMP/out
+	: >"$OUT"
+	trap '"$CTL" quit >/dev/null 2>&1 || true; mv "$OUT" "$TMP/result"' EXIT
+	check() { # check NAME EXPECTED ACTUAL
+		if [ "$2" = "$3" ]; then
+			echo "ok   $SCALE_CASE: $1" >>"$OUT"
+		else
+			printf 'FAIL %s: %s\n  expected: %s\n  actual:   %s\n' "$SCALE_CASE" "$1" "$2" "$3" >>"$OUT"
+		fi
+	}
+	# Each output's name and scale, as "HEADLESS-1=1 HEADLESS-2=1.5".
+	scales() { "$CTL" output | tr ';' '\n' | awk '{ printf "%s%s=%s", sep, $1, $4; sep = " " }'; }
+	# wait_scales EXPECTED: up to 5 s for the defaults to be reloaded.
+	wait_scales() {
+		i=0
+		while [ "$(scales)" != "$1" ] && [ $i -lt 50 ]; do
+			sleep 0.1
+			i=$((i + 1))
+		done
+	}
+	check "XCURSOR_THEME" "$EXPECT_THEME" "${XCURSOR_THEME:-unset}"
+	check "XCURSOR_SIZE" "$EXPECT_SIZE" "${XCURSOR_SIZE:-unset}"
+	if [ "$SCALE_CASE" = scales ]; then
+		# OutputScales at startup beats the command line's scale.
+		check "startup" "HEADLESS-1=1 HEADLESS-2=1.5" "$(scales)"
+		# Changing it rescales; an output that lost its entry goes back.
+		wd OutputScales '{ "HEADLESS-1" = 2; }'
+		wait_scales "HEADLESS-1=2 HEADLESS-2=1"
+		check "reload" "HEADLESS-1=2 HEADLESS-2=1" "$(scales)"
+		# Output management (wlr-randr, kanshi) still applies; wlproto
+		# changes the first head it is told about, HEADLESS-2.
+		check "output management" "succeeded" "$("$T/wlproto" outputs 0 0 1.25 | sed -n '/succeeded\|failed\|cancelled/p')"
+		check "managed scale" "HEADLESS-1=2 HEADLESS-2=1.25" "$(scales)"
+		# A reload that leaves OutputScales alone keeps that scale.
+		wd OpaqueResize YES
+		sleep 1
+		check "unrelated reload" "HEADLESS-1=2 HEADLESS-2=1.25" "$(scales)"
+		# "Auto" for a headless output is its command line scale; the
+		# scale output management set on the other one stays.
+		wd OutputScales '{ "HEADLESS-1" = Auto; }'
+		wait_scales "HEADLESS-1=1 HEADLESS-2=1.25"
+		check "auto" "HEADLESS-1=1 HEADLESS-2=1.25" "$(scales)"
+	fi
+	exit 0
+fi
+
+[ -x "$ROOT/zig-out/bin/waystep" ] || { echo "missing zig-out/bin/waystep; run zig build" >&2; exit 2; }
+[ -x "$T/wlproto" ] || { echo "missing tools/wlproto; run make -C tools" >&2; exit 2; }
+TMP=$(mktemp -d "$ROOT/.amp/in/scale.XXXXXX")
+trap 'rm -rf "${TMP:?}"' EXIT
+
+failed=0
+H=
+# home CASE: a fresh HOME for CASE in $H.
+home() {
+	H=$TMP/$1
+	mkdir -p "$H"
+	ours_home "$H"
+}
+# wd KEY VALUE: writes a default into $H, never the real HOME.
+wd() { HOME="${H:?}" "$WM_WDWRITE" WindowMaker "$1" "$2"; }
+# run CASE EXPECT_THEME EXPECT_SIZE [ENV...]: one session in $H.
+run() {
+	c=$1 theme=$2 size=$3
+	shift 3
+	env -u DISPLAY -u XCURSOR_THEME -u XCURSOR_SIZE HOME="${H:?}" SCALE_TMP="$H" SCALE_CASE="$c" \
+		EXPECT_THEME="$theme" EXPECT_SIZE="$size" "$@" timeout 60 "$ROOT/zig-out/bin/waystep" \
+		--headless 640x480,800x600 --system-fontconfig --no-xwayland -s "exec sh '$0' --inner" >"$H/waystep.log" 2>&1 || true
+	if [ ! -f "$H/result" ]; then
+		tail -n 20 "$H/waystep.log" >&2
+		echo "FAIL $c: waystep stopped before the checks finished"
+		failed=1
+		return 0
+	fi
+	cat "$H/result"
+	if grep -q '^FAIL' "$H/result"; then failed=1; fi
+	return 0
+}
+
+# 1. Scales; the cursor comes from the environment.
+home scales
+wd OutputScales '{ "HEADLESS-2" = 1.5; }'
+run scales FromEnv 32 XCURSOR_THEME=FromEnv XCURSOR_SIZE=32
+
+# 2. The CursorTheme and CursorSize defaults beat the environment.
+home defaults
+wd CursorTheme FromDefaults
+wd CursorSize 48
+run defaults FromDefaults 48 XCURSOR_THEME=FromEnv XCURSOR_SIZE=32
+
+# 3. With neither, the theme the default theme inherits, at 24 pixels.
+home index
+mkdir -p "$H/.icons/default"
+printf '[Icon Theme]\nInherits=FromIndex\n' >"$H/.icons/default/index.theme"
+run index FromIndex 24
+
+exit $failed
