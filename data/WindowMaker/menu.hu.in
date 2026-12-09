@@ -100,7 +100,7 @@
  *              // egyeb X11 alkalmazasok
  *      "X11 apps" OPEN_MENU /usr/X11/bin $HOME/bin/X11
  *              // egyeb hatter kep
- *      "Background" OPEN_MENU $HOME/images /usr/share/images WITH wmsetbg -u -t *              // megnyitja a style.menu-t az adott bejegyzesben
+ *      "Background" OPEN_MENU $HOME/images /usr/share/images WITH waystep-setbg -u -t *              // megnyitja a style.menu-t az adott bejegyzesben
  *      "Style" OPEN_MENU style.menu
  * "Teszt" END
  */
@@ -178,9 +178,9 @@
 	"Munkafelület" END
 
 	"Megjelenés" MENU
-		"Témák" OPEN_MENU -noext THEMES_DIR $HOME/GNUstep/Library/WindowMaker/Themes WITH setstyle
-		"Stílusok" OPEN_MENU -noext STYLES_DIR $HOME/GNUstep/Library/WindowMaker/Styles WITH setstyle
-		"Ikonok" OPEN_MENU -noext ICON_SETS_DIR $HOME/GNUstep/Library/WindowMaker/IconSets WITH seticons
+		"Témák" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
+		"Stílusok" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
+		"Ikonok" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
 		"Háttér" MENU
 			"Szolíd" MENU
                         	"Fekete" WS_BACK '(solid, black)'
@@ -200,10 +200,10 @@
     				"Lilás" WS_BACK '(vgradient, "#636380", "#131318")'
     				"Vöröses" WS_BACK '(vgradient, "#600040", "#180010")'
 			"Gradiens" END
-			"Képek" OPEN_MENU -noext BACKGROUNDS_DIR $HOME/GNUstep/Library/WindowMaker/Backgrounds WITH wmsetbg -u -t
+			"Képek" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
 		"Háttér" END
-		"Téma mentése" SHEXEC getstyle -t $HOME/GNUstep/Library/WindowMaker/Themes/"%a(Téma neve,Add meg a téma fájl nevét:)"
-		"Ikonbeállítások mentése" SHEXEC geticonset $HOME/GNUstep/Library/WindowMaker/IconSets/"%a(Ikonbeállítások mentése,Add meg a fájl nevét:)"
+		"Téma mentése" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Téma neve,Add meg a téma fájl nevét:)"
+		"Ikonbeállítások mentése" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(Ikonbeállítások mentése,Add meg a fájl nevét:)"
 		"Konfiguráló program" EXEC #wprefs#
 	"Megjelenés" END
 

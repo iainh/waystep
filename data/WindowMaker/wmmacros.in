@@ -11,7 +11,7 @@
 /*
  * WS_BACK - sets the root background texture to VAL
  */
-#define WS_BACK EXEC wdwrite WindowMaker WorkspaceBack
+#define WS_BACK EXEC waystep-wdwrite WindowMaker WorkspaceBack
 
 /*
  * CLEARROOT - set the root background to nothing

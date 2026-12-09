@@ -66,32 +66,32 @@
    ("Effacer la session", CLEAR_SESSION)
   ),
  ("Apparence",
-   ("Thèmes", OPEN_MENU, "-noext /opt/share/WindowMaker/Themes $HOME/GNUstep/Library/WindowMaker/Themes WITH setstyle"),
-   ("Styles", OPEN_MENU, "-noext /opt/share/WindowMaker/Styles $HOME/GNUstep/Library/WindowMaker/Styles WITH setstyle"),
-   ("Jeu d'icônes", OPEN_MENU, "-noext /opt/share/WindowMaker/IconSets $HOME/GNUstep/Library/WindowMaker/IconSets WITH seticons"),
+   ("Thèmes", OPEN_MENU, "-noext /opt/share/WindowMaker/Themes #userdatadir#/Themes WITH waystep-setstyle"),
+   ("Styles", OPEN_MENU, "-noext /opt/share/WindowMaker/Styles #userdatadir#/Styles WITH waystep-setstyle"),
+   ("Jeu d'icônes", OPEN_MENU, "-noext /opt/share/WindowMaker/IconSets #userdatadir#/IconSets WITH waystep-seticons"),
    ("Fond d'écran",
      ("Unifié",
-       ("Noir", EXEC, "wdwrite WindowMaker WorkspaceBack '(solid, black)'"),
-       ("Bleu", EXEC, "wdwrite WindowMaker WorkspaceBack '(solid, \"#505075\")'"),
-       ("Violet", EXEC, "wdwrite WindowMaker WorkspaceBack '(solid, \"#554466\")'"),
-       ("Blanc crème", EXEC, "wdwrite WindowMaker WorkspaceBack '(solid, wheat4)'"),
-       ("Gris foncé", EXEC, "wdwrite WindowMaker WorkspaceBack '(solid, \"#333340\")'"),
-       ("Bordeaux", EXEC, "wdwrite WindowMaker WorkspaceBack '(solid, \"#400020\")'")
+       ("Noir", EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(solid, black)'"),
+       ("Bleu", EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(solid, \"#505075\")'"),
+       ("Violet", EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(solid, \"#554466\")'"),
+       ("Blanc crème", EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(solid, wheat4)'"),
+       ("Gris foncé", EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(solid, \"#333340\")'"),
+       ("Bordeaux", EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(solid, \"#400020\")'")
       ),
      ("Degradé",
-       ("Coucher de Soleil", EXEC, "wdwrite WindowMaker WorkspaceBack '(mvgradient, deepskyblyblue4, black, deepskyblue4, tomato4)'"),
-       ("Ciel", EXEC, "wdwrite WindowMaker WorkspaceBack '(vgradient, blue4, white)'"),
-       ("Dégradés de Bleu",    EXEC, "wdwrite WindowMaker WorkspaceBack '(vgradient, \"#7080a5\", \"#101020\")'"),
-       ("Dégradés d'Indigo",   EXEC, "wdwrite WindowMaker WorkspaceBack '(vgradient, \"#746ebc\", \"#242e4c\")'"),
-       ("Dégradés de Violet",  EXEC, "wdwrite WindowMaker WorkspaceBack '(vgradient, \"#654c66\", \"#151426\")'"),
-       ("Dégradés de Beige",   EXEC, "wdwrite WindowMaker WorkspaceBack '(vgradient, \"#a09060\", \"#302010\")'"),
-       ("Dégradés de Gris",    EXEC, "wdwrite WindowMaker WorkspaceBack '(vgradient, \"#636380\", \"#131318\")'"),
-       ("Dégradés de Bordeau", EXEC, "wdwrite WindowMaker WorkspaceBack '(vgradient, \"#600040\", \"#180010\")'")
+       ("Coucher de Soleil", EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(mvgradient, deepskyblyblue4, black, deepskyblue4, tomato4)'"),
+       ("Ciel", EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(vgradient, blue4, white)'"),
+       ("Dégradés de Bleu",    EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(vgradient, \"#7080a5\", \"#101020\")'"),
+       ("Dégradés d'Indigo",   EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(vgradient, \"#746ebc\", \"#242e4c\")'"),
+       ("Dégradés de Violet",  EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(vgradient, \"#654c66\", \"#151426\")'"),
+       ("Dégradés de Beige",   EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(vgradient, \"#a09060\", \"#302010\")'"),
+       ("Dégradés de Gris",    EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(vgradient, \"#636380\", \"#131318\")'"),
+       ("Dégradés de Bordeau", EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(vgradient, \"#600040\", \"#180010\")'")
       ),
-     ("Images", OPEN_MENU, "-noext /opt/share/WindowMaker/Backgrounds $HOME/GNUstep/Library/WindowMaker/Backgrounds WITH wmsetbg -u -t")
+     ("Images", OPEN_MENU, "-noext /opt/share/WindowMaker/Backgrounds #userdatadir#/Backgrounds WITH waystep-setbg -u -t")
       ),
-   ("Sauver le thème", SHEXEC, "getstyle -t $HOME/GNUstep/Library/WindowMaker/Themes /\"%a(Nom du thème,Entrez un nom de fichier:)\""),
-   ("Sauver le jeu d'icônes", SHEXEC, "geticonset $HOME/GNUstep/Library/WindowMaker/IconSets /\"%a(Nom du jeu d'icônes,Entrez un nom de fichier:)\"")
+   ("Sauver le thème", SHEXEC, "waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/\"%a(Nom du thème,Entrez un nom de fichier:)\""),
+   ("Sauver le jeu d'icônes", SHEXEC, "waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/\"%a(Nom du jeu d'icônes,Entrez un nom de fichier:)\"")
   ),
  ("Quitter",
    ("Redémarrer", RESTART),

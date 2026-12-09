@@ -23,10 +23,10 @@
 		"Wijnroodtinten" WS_BACK '(vgradient, "#600040", "#180010")'
         "Kleurverloop" END
         "Afbeeldingen" MENU
-            "Getegeld" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH wmsetbg -u -t
-            "Geschaald" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH wmsetbg -u -s
-            "Gecentreerd" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH wmsetbg -u -e
-            "Gemaximaliseerd" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH wmsetbg -u -a
-            "Opgevuld" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH wmsetbg -u -f
+            "Getegeld" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH waystep-setbg -u -t
+            "Geschaald" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH waystep-setbg -u -s
+            "Gecentreerd" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH waystep-setbg -u -e
+            "Gemaximaliseerd" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH waystep-setbg -u -a
+            "Opgevuld" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH waystep-setbg -u -f
         "Afbeeldingen" END
 "Achtergrond" END

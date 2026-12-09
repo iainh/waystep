@@ -238,17 +238,17 @@
 		(
 		"Teemat",
 		OPEN_MENU,
-		"-noext /usr/local/share/WindowMaker/Themes  $HOME/GNUstep/Library/WindowMaker/Themes WITH setstyle"
+		"-noext /usr/local/share/WindowMaker/Themes  #userdatadir#/Themes WITH waystep-setstyle"
 		),
 		(
 		"Tyylit",
 		OPEN_MENU,
-		"-noext /usr/local/share/WindowMaker/Styles  $HOME/GNUstep/Library/WindowMaker/Styles WITH setstyle"
+		"-noext /usr/local/share/WindowMaker/Styles  #userdatadir#/Styles WITH waystep-setstyle"
 		),
 		(
 		"Kuvakkeet",
 		OPEN_MENU,
-		"-noext /usr/local/share/WindowMaker/IconSets  $HOME/GNUstep/Library/WindowMaker/IconSets WITH seticons"
+		"-noext /usr/local/share/WindowMaker/IconSets  #userdatadir#/IconSets WITH waystep-seticons"
 		),
 		(
 		"Taustat",
@@ -257,42 +257,42 @@
                         	(
                         	"Musta",
                         	EXEC,
-                        	"wdwrite WindowMaker WorkspaceBack  '(solid, black)'"
+                        	"waystep-wdwrite WindowMaker WorkspaceBack  '(solid, black)'"
                         	),
                         	(
                         	"Sininen",
                         	EXEC,
-                        	"wdwrite WindowMaker WorkspaceBack  '(solid, \"#505075\")'"
+                        	"waystep-wdwrite WindowMaker WorkspaceBack  '(solid, \"#505075\")'"
                         	),
 				(
 				"Indigo",
 				EXEC,
-				"wdwrite WindowMaker WorkspaceBack  '(solid, \"#243e6c\")'"
+				"waystep-wdwrite WindowMaker WorkspaceBack  '(solid, \"#243e6c\")'"
 				),
 				(
 				"Tummansininen",
 				EXEC,
-				"wdwrite WindowMaker WorkspaceBack  '(solid, \"#224477\")'"
+				"waystep-wdwrite WindowMaker WorkspaceBack  '(solid, \"#224477\")'"
 				),
                         	(
                         	"Violetti",
                         	EXEC,
-                        	"wdwrite WindowMaker WorkspaceBack  '(solid, \"#554466\")'"
+                        	"waystep-wdwrite WindowMaker WorkspaceBack  '(solid, \"#554466\")'"
                         	),
                         	(
                         	"Kellertävä",
                         	EXEC,
-                        	"wdwrite WindowMaker WorkspaceBack  '(solid, \"wheat4\")'"
+                        	"waystep-wdwrite WindowMaker WorkspaceBack  '(solid, \"wheat4\")'"
                         	),
                         	(
                         	"Tummanharmaa",
                         	EXEC,
-                        	"wdwrite WindowMaker WorkspaceBack  '(solid, \"#333340\")'"
+                        	"waystep-wdwrite WindowMaker WorkspaceBack  '(solid, \"#333340\")'"
                         	),
                         	(
                         	"Viininpunainen",
                         	EXEC,
-                        	"wdwrite WindowMaker WorkspaceBack  '(solid, \"#400020\")'"
+                        	"waystep-wdwrite WindowMaker WorkspaceBack  '(solid, \"#400020\")'"
                         	)
 			),
 			(
@@ -300,59 +300,59 @@
 				(
 				"Auringonlasku",
 				EXEC,
-				"wdwrite WindowMaker WorkspaceBack  '(mvgradient, deepskyblue4, black, deepskyblue4, tomato4)'"
+				"waystep-wdwrite WindowMaker WorkspaceBack  '(mvgradient, deepskyblue4, black, deepskyblue4, tomato4)'"
 				),
 				(
 				"Taivas",
 				EXEC,
-				"wdwrite WindowMaker WorkspaceBack  '(vgradient, blue4, white)'"
+				"waystep-wdwrite WindowMaker WorkspaceBack  '(vgradient, blue4, white)'"
 				),
     				(
     				"Sinisen sävyjä",
     				EXEC,
-    				"wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#7080a5\", \"#101020\")'"
+    				"waystep-wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#7080a5\", \"#101020\")'"
     				),
 				(
 				"Indigon sävyjä",
 				EXEC,
-				"wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#746ebc\", \"#242e4c\")'"
+				"waystep-wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#746ebc\", \"#242e4c\")'"
 				),
 			    	(
 			    	"Violetin sävujä",
 			    	EXEC,
-			    	"wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#654c66\", \"#151426\")'"
+			    	"waystep-wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#654c66\", \"#151426\")'"
 			    	),
     				(
     				"Kellertävän sävyjä",
     				EXEC,
-    				"wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#a09060\", \"#302010\")'"
+    				"waystep-wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#a09060\", \"#302010\")'"
     				),
     				(
     				"Harmaan sävyjä",
     				EXEC,
-    				"wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#636380\", \"#131318\")'"
+    				"waystep-wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#636380\", \"#131318\")'"
     				),
     				(
     				"Viininpunaisen sävyjä",
     				EXEC,
-    				"wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#600040\", \"#180010\")'"
+    				"waystep-wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#600040\", \"#180010\")'"
     				)
 			),
 			(
 			"Kuvat",
 			OPEN_MENU,
-			"-noext /usr/local/share/WindowMaker/Backgrounds  $HOME/GNUstep/Library/WindowMaker/Backgrounds WITH wmsetbg -u -t"
+			"-noext /usr/local/share/WindowMaker/Backgrounds  #userdatadir#/Backgrounds WITH waystep-setbg -u -t"
 			)
 		),
 		(
 		"Tallenna teema",
 		EXEC,
-		"getstyle -t $HOME/GNUstep/Library/WindowMaker/Themes/\"%a(Teeman nimi,Kirjoita teematiedoston nimi:)\""
+		"waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/\"%a(Teeman nimi,Kirjoita teematiedoston nimi:)\""
 		),
 		(
 		"Tallenna kuvakkeet",
 		EXEC,
-		"geticonset $HOME/GNUstep/Library/WindowMaker/IconSets/\"%a(Kuvakesetin nimi,Kirjoita tiedostonnimi:)\""
+		"waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/\"%a(Kuvakesetin nimi,Kirjoita tiedostonnimi:)\""
 		),
 		(
 		"Asetukset",

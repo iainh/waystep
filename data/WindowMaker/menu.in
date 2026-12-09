@@ -108,7 +108,7 @@
  *		// some X11 apps in different directories
  *	"X11 apps" OPEN_MENU /usr/X11/bin $HOME/bin/X11
  *		// set some background images
- *	"Background" OPEN_MENU -noext $HOME/images /usr/share/images WITH wmsetbg -u -t
+ *	"Background" OPEN_MENU -noext $HOME/images /usr/share/images WITH waystep-setbg -u -t
  *		// inserts the style.menu in this entry
  *	"Style" OPEN_MENU style.menu
  * "Test" END

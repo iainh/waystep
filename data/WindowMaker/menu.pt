@@ -94,7 +94,7 @@
  *		// alguns programas do X11 em vários diretórios
  *	"X11 apps" OPEN_MENU /usr/X11/bin $HOME/bin/X11
  *		// faz um submenu de papéis de parede
- *	"Papel de Parede" OPEN_MENU $HOME/imagens /usr/share/imagens WITH wmsetbg -u -t
+ *	"Papel de Parede" OPEN_MENU $HOME/imagens /usr/share/imagens WITH waystep-setbg -u -t
  *		// insere o menu meu.menu
  *	"Style" OPEN_MENU meu.menu
  * "Test" END
@@ -172,9 +172,9 @@
 	"Área de Trabalho" END
 
 	"Aparência" MENU
-		"Temas" OPEN_MENU -noext THEMES_DIR $HOME/GNUstep/Library/WindowMaker/Themes WITH setstyle
-		"Estilos" OPEN_MENU -noext STYLES_DIR $HOME/GNUstep/Library/WindowMaker/Styles WITH setstyle
-		"Conjunto de Ícones" OPEN_MENU -noext ICON_SETS_DIR $HOME/GNUstep/Library/WindowMaker/IconSets WITH seticons
+		"Temas" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
+		"Estilos" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
+		"Conjunto de Ícones" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
 		"Papéis de Parede" MENU
 			"Sólido" MENU
                         	"Preto" WS_BACK '(solid, black)'
@@ -190,10 +190,10 @@
 				"Bandeira" WS_BACK '(mdgradient, green, green, yellow)'
 				"Céu" WS_BACK '(vgradient, blue4, white)'
 			"Degradé" END
-			"Imagens" OPEN_MENU -noext BACKGROUNDS_DIR $HOME/GNUstep/Library/WindowMaker/Backgrounds WITH wmsetbg -u -t
+			"Imagens" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
 		"Papéis de Parede" END
-		"Salvar Tema" SHEXEC getstyle -t $HOME/GNUstep/Library/WindowMaker/Themes/"%a(Nome do Tema)"
-		"Salvar Configuração de Ícones" SHEXEC geticonset $HOME/GNUstep/Library/WindowMaker/IconSets/"%a(Nome do Conjunto de Ícones)"
+		"Salvar Tema" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Nome do Tema)"
+		"Salvar Configuração de Ícones" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(Nome do Conjunto de Ícones)"
 	"Appearance" END
 
 	"Sair"	MENU

@@ -106,7 +106,7 @@
  *		// some X11 apps in different directories
  *	"X11 apps" OPEN_MENU /usr/X11/bin $HOME/bin/X11
  *		// set some background images
- *	"Παρασκήνιο" OPEN_MENU $HOME/images /usr/share/images WITH wmsetbg -u -t
+ *	"Παρασκήνιο" OPEN_MENU $HOME/images /usr/share/images WITH waystep-setbg -u -t
  *		// inserts the style.menu in this entry
  *	"Στυλ" OPEN_MENU style.menu
  * "Δοκιμαστικό" END
@@ -185,9 +185,9 @@
 	"Επιφάνεια" END
 
 	"Εμφάνιση" MENU
-		"Θέματα" OPEN_MENU -noext  THEMES_DIR $HOME/GNUstep/Library/WindowMaker/Themes WITH setstyle
-		"Στυλ" OPEN_MENU -noext  STYLES_DIR $HOME/GNUstep/Library/WindowMaker/Styles WITH setstyle
-		"Ομάδα Εικονιδίων" OPEN_MENU -noext  ICON_SETS_DIR $HOME/GNUstep/Library/WindowMaker/IconSets WITH seticons
+		"Θέματα" OPEN_MENU -noext  THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
+		"Στυλ" OPEN_MENU -noext  STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
+		"Ομάδα Εικονιδίων" OPEN_MENU -noext  ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
 		"Παρασκήνιο" MENU
 			"Μονόχρωμο" MENU
                         	"Μαύρο" WS_BACK '(solid, black)'
@@ -209,10 +209,10 @@
     				"Γκρίζες Αποχρώσεις" WS_BACK '(vgradient, "#636380", "#131318")'
     				"Κοκκινωπές Αποχρώσεις" WS_BACK '(vgradient, "#600040", "#180010")'
 			"Διαβαθμισμένο" END
-			"Εικόνες" OPEN_MENU -noext  BACKGROUNDS_DIR $HOME/GNUstep/Library/WindowMaker/Backgrounds WITH wmsetbg -u -t
+			"Εικόνες" OPEN_MENU -noext  BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
 		"Παρασκήνιο" END
-		"Αποθήκευση Θέματος" SHEXEC getstyle -t $HOME/GNUstep/Library/WindowMaker/Themes/"%a(Όνομα Θέματος,Γράψε το όνομα του αρχείου:)"
-		"Αποθήκευση Ομάδας Εικονιδίων" SHEXEC geticonset $HOME/GNUstep/Library/WindowMaker/IconSets/"%a(Όνομα Ομάδας,Γράψε το όνομα του αρχείου:)"
+		"Αποθήκευση Θέματος" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Όνομα Θέματος,Γράψε το όνομα του αρχείου:)"
+		"Αποθήκευση Ομάδας Εικονιδίων" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(Όνομα Ομάδας,Γράψε το όνομα του αρχείου:)"
 	"Εμφάνιση" END
 
 	"Έξοδος" MENU

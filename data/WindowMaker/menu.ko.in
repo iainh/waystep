@@ -90,7 +90,7 @@
  *		// 다른 디렉토리에 있는 몇개의 X11 프로그램들
  *	"X11 apps" OPEN_MENU /usr/X11/bin ~/bin/X11
  *		// 바탕화면으로 사용할 그림을 지정한다.
- *	"Background" OPEN_MENU ~/images /usr/share/images WITH wmsetbg -u -t
+ *	"Background" OPEN_MENU ~/images /usr/share/images WITH waystep-setbg -u -t
  *		// 현재 항목에 style.menu를 삽입한다.
  *	"Style" OPEN_MENU style.menu
  * "Test" END
@@ -164,12 +164,12 @@
 	"창 관 리" END
 	"작업환경" MENU
 		"설    정" SHEXEC #wprefs# || wmakerconf
-		"테    마" OPEN_MENU -noext THEMES_DIR ~/GNUstep/Library/WindowMaker/Themes WITH setstyle
-		"테마저장" EXEC getstyle -t $HOME/GNUstep/Library/WindowMaker/Themes/"%a(테마 이름,파일 이름을 입력하세요:)"
-		"아이콘셋" OPEN_MENU -noext ICON_SETS_DIR ~/GNUstep/Library/WindowMaker/IconSets WITH seticons
-		"아이콘셋저장" EXEC geticonset $HOME/GNUstep/Library/WindowMaker/IconSets/"%a(아이콘셋 이름,파일 이름을 입력하세요:)"
+		"테    마" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
+		"테마저장" EXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(테마 이름,파일 이름을 입력하세요:)"
+		"아이콘셋" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
+		"아이콘셋저장" EXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(아이콘셋 이름,파일 이름을 입력하세요:)"
 #if (DEPTH>8)
-		"스 타 일" OPEN_MENU -noext STYLES_DIR ~/GNUstep/Library/WindowMaker/Styles WITH setstyle
+		"스 타 일" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
 #endif
 		"배경화면" MENU
 			"단    색" MENU
@@ -184,9 +184,9 @@
 				"색 지정" WS_BACK '(solid, "%a(배경색:)")'
 			"단    색" END
 			"그    림" MENU
-				"전체화면" OPEN_MENU -noext BACKGROUNDS_DIR $HOME/GNUstep/Library/WindowMaker/Backgrounds WITH wmsetbg -u -s
-				"타일형식" OPEN_MENU -noext BACKGROUNDS_DIR $HOME/GNUstep/Library/WindowMaker/Backgrounds WITH wmsetbg -u -t
-				"가 운 데" OPEN_MENU -noext BACKGROUNDS_DIR $HOME/GNUstep/Library/WindowMaker/Backgrounds WITH wmsetbg -u -e
+				"전체화면" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -s
+				"타일형식" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
+				"가 운 데" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -e
 			"그    림" END
 #if (DEPTH>8)
 			"그래디언트" MENU

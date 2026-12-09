@@ -365,5 +365,49 @@ pngsame "live setstyle matches a fresh start" style cold-style
 pngdiffer "live setbg changes the screen" style background
 pngsame "live setbg matches a fresh start" background cold-both
 
+# ---- the installed menus run the tools ----
+
+# The default root menu, by keyboard: Appearance is its tenth entry, and
+# in it Background, Styles, Themes, Icon Sets, Save IconSet and Save
+# Theme. The themes are Blau, Default, OpenStep, Pastel, SteelBlueSilk.
+h=$TMP/menu
+mkdir -p "$h"
+cat >"$TMP/menu.sh" <<EOF
+#!/bin/sh
+set -eu
+PATH='$BIN':\$PATH
+k() { for key in "\$@"; do waystepctl key "\$key" >/dev/null; sleep 0.1; done; }
+appearance() { k F12 Down Down Down Down Down Down Down Down Down Down Right; }
+sleep 1
+appearance; k Down Down Right Down Down Down Return
+sleep 1
+appearance; k Down Down Down Down Down Return
+sleep 0.5; k m i n e Return
+sleep 1
+appearance; k Down Down Down Down Return
+sleep 0.5; k s e t Return
+sleep 1
+appearance; k Right Right Return
+sleep 1
+waystepctl quit >/dev/null
+EOF
+chmod +x "$TMP/menu.sh"
+s=0
+env HOME="$h" XDG_CONFIG_DIRS=/nonexistent PATH="$BIN:$PATH" timeout 60 "$BIN/waystep" --headless 800x600 \
+	--system-fontconfig --no-xwayland -s "exec '$TMP/menu.sh' >'$TMP/menu.log' 2>&1" >"$ART/wtools-menu.log" 2>&1 || s=$?
+[ $s -eq 0 ] || { echo "menu: waystep failed ($s)"; cat "$TMP/menu.log"; fail=1; }
+# check NAME COMMAND...: the command must succeed.
+check() {
+	n=$1
+	shift
+	if "$@" >/dev/null 2>&1; then echo "$n: ok"; else echo "$n: FAILED"; fail=1; fi
+}
+read_key() { HOME=$h "$BIN/waystep-wdread" WindowMaker "$1"; }
+PASTEL='(mhgradient, "#182c70", "#182c70", "#4969c7", "#79a2d0", "#a4dad0")'
+check "menu Themes > Pastel" test "$(read_key FTitleBack)" = "$PASTEL"
+check "menu Background > Solid > Black" test "$(read_key WorkspaceBack)" = "(solid, black)"
+check "menu Save Theme" grep -q '"#a4dad0"' "$h/.local/share/waystep/Themes/mine.themed/style"
+check "menu Save IconSet" grep -q 'Icon = ' "$h/.local/share/waystep/IconSets/set"
+
 [ $fail -eq 0 ] && echo "wtools: all ok"
 exit $fail

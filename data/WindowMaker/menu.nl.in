@@ -104,7 +104,7 @@
  *		// enige X11-programma's in verschillende mappen
  *	"X11-progr" OPEN_MENU /usr/X11/bin $HOME/bin/X11
  *		// enige achtergrondafbeeldingen instellen
- *	"Achtergrond" OPEN_MENU -noext $HOME/afbeeldingen /usr/share/images WITH wmsetbg -u -t
+ *	"Achtergrond" OPEN_MENU -noext $HOME/afbeeldingen /usr/share/images WITH waystep-setbg -u -t
  *		// voegt het style.menu in met dit onderdeel
  *	"Stijl" OPEN_MENU style.menu
  * "Test" END

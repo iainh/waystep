@@ -91,7 +91,7 @@
  *              // nogle X11-programmer i forskellige kataloger
  *      "X11 apps" OPEN_MENU /usr/X11/bin $HOME/bin/X11
  *              // sæt et baggrundsbillede
- *      "Baggrund" OPEN_MENU $HOME/images /usr/share/images WITH wmsetbg -u -t
+ *      "Baggrund" OPEN_MENU $HOME/images /usr/share/images WITH waystep-setbg -u -t
  *              // indføjer style.menu her
  *      "Stil" OPEN_MENU style.menu
  * "Test" END
@@ -170,9 +170,9 @@
         "Arbejdsbord" END
 
         "Udseende" MENU
-                "Temaer" OPEN_MENU -noext THEMES_DIR $HOME/GNUstep/Library/WindowMaker/Themes WITH setstyle
-                "Stil" OPEN_MENU -noext STYLES_DIR $HOME/GNUstep/Library/WindowMaker/Styles WITH setstyle
-                "Ikonsæt" OPEN_MENU -noext ICON_SETS_DIR $HOME/GNUstep/Library/WindowMaker/IconSets WITH seticons
+                "Temaer" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
+                "Stil" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
+                "Ikonsæt" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
                 "Baggrund" MENU
                         "Ensfarvet" MENU
                                 "Sort" WS_BACK '(solid, black)'
@@ -195,10 +195,10 @@
     				"Bordeaux Skygger" WS_BACK '(vgradient, "#600040", "#180010")'
                                 "Flag" WS_BACK '(mdgradient, green, red, white, green)'
                         "Nuancer" END
-                        "Billeder" OPEN_MENU -noext BACKGROUNDS_DIR $HOME/GNUstep/Library/WindowMaker/Backgrounds WITH wmsetbg -u -t
+                        "Billeder" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
                 "Baggrund" END
-                "Gem Tema" SHEXEC getstyle -t $HOME/GNUstep/Library/WindowMaker/Themes/"%a(Tema navn,Indtast navn:)"
-                "Gem Ikonsæt" SHEXEC geticonset $HOME/GNUstep/Library/WindowMaker/IconSets/"%a(Ikonsæt navn,Indtast navn:)"
+                "Gem Tema" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Tema navn,Indtast navn:)"
+                "Gem Ikonsæt" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(Ikonsæt navn,Indtast navn:)"
         "Udseende" END
 
         "Afslut" MENU

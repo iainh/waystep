@@ -142,7 +142,7 @@
  *		/ Quelques applications X11 dans différents répertoires
  *	"Applications X11" OPEN_MENU /usr/X11/bin $HOME/bin/X11
  *		/ Définir quelques images de fond
- *	"Fond d'écran" OPEN_MENU $HOME/images /usr/share/images WITH wmsetbg -u -t
+ *	"Fond d'écran" OPEN_MENU $HOME/images /usr/share/images WITH waystep-setbg -u -t
  *		/ Insère le fichier "style.menu" dans cette entrée
  *	"Style" OPEN_MENU style.menu
  * "Test" END
@@ -220,9 +220,9 @@
 	"Bureaux" END
 
 	"Apparence" MENU
-		"Thèmes" OPEN_MENU -noext THEMES_DIR $HOME/GNUstep/Library/WindowMaker/Themes WITH setstyle
-		"Styles" OPEN_MENU -noext STYLES_DIR $HOME/GNUstep/Library/WindowMaker/Styles WITH setstyle
-		"Jeu d'icônes" OPEN_MENU -noext ICON_SETS_DIR $HOME/GNUstep/Library/WindowMaker/IconSets WITH seticons
+		"Thèmes" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
+		"Styles" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
+		"Jeu d'icônes" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
 		"Fond d'écran" MENU
 			"Unifié" MENU
 				"Noir" WS_BACK '(solid, black)'
@@ -244,10 +244,10 @@
 				"Dégradés de Gris" WS_BACK '(vgradient, "#636380", "#131318")'
 				"Dégradés de Bordeau" WS_BACK '(vgradient, "#600040", "#180010")'
 			"Degradé" END
-			"Images" OPEN_MENU -noext BACKGROUNDS_DIR $HOME/GNUstep/Library/WindowMaker/Backgrounds WITH wmsetbg -u -t
+			"Images" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
 		"Fond d'écran" END
-		"Sauver le thème" SHEXEC getstyle -t $HOME/GNUstep/Library/WindowMaker/Themes/"%a(Nom du thème,Entrez un nom de fichier:)"
-		"Sauver le jeu d'icônes" SHEXEC geticonset $HOME/GNUstep/Library/WindowMaker/IconSets/"%a(Nom du jeu d'icônes,Entrez un nom de fichier:)"
+		"Sauver le thème" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Nom du thème,Entrez un nom de fichier:)"
+		"Sauver le jeu d'icônes" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(Nom du jeu d'icônes,Entrez un nom de fichier:)"
 	"Apparence" END
 
 	"Quitter" MENU

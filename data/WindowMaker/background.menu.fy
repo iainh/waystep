@@ -23,10 +23,10 @@
 		"Wynreadtinten" WS_BACK '(vgradient, "#600040", "#180010")'
         "Kleurferrin" END
         "Ofbyldingen" MENU
-            "Tegele" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH wmsetbg -u -t
-            "Skaald" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH wmsetbg -u -s
-            "Sintrearre" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH wmsetbg -u -e
-            "Maksimalisearre" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH wmsetbg -u -a
-            "Opfolle" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH wmsetbg -u -f
+            "Tegele" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH waystep-setbg -u -t
+            "Skaald" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH waystep-setbg -u -s
+            "Sintrearre" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH waystep-setbg -u -e
+            "Maksimalisearre" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH waystep-setbg -u -a
+            "Opfolle" OPEN_MENU  BACKGROUNDS_DIR USER_BACKGROUNDS_DIR WITH waystep-setbg -u -f
         "Ofbyldingen" END
 "Eftergrûn" END

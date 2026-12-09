@@ -211,17 +211,17 @@
                 (
                 "Temaer",
                 OPEN_MENU,
-                "-noext /usr/local/share/WindowMaker/Themes  $HOME/GNUstep/Library/WindowMaker/Themes WITH setstyle"
+                "-noext /usr/local/share/WindowMaker/Themes  #userdatadir#/Themes WITH waystep-setstyle"
                 ),
                 (
                 "Stil",
                 OPEN_MENU,
-                "-noext /usr/local/share/WindowMaker/Styles  $HOME/GNUstep/Library/WindowMaker/Styles WITH setstyle"
+                "-noext /usr/local/share/WindowMaker/Styles  #userdatadir#/Styles WITH waystep-setstyle"
                 ),
                 (
                 "Ikonsæt",
                 OPEN_MENU,
-                "-noext /usr/local/share/WindowMaker/IconSets  $HOME/GNUstep/Library/WindowMaker/IconSets WITH seticons"
+                "-noext /usr/local/share/WindowMaker/IconSets  #userdatadir#/IconSets WITH waystep-seticons"
                 ),
                 (
                 "Baggrund",
@@ -230,42 +230,42 @@
                                 (
                                 "Sort",
                                 EXEC,
-                                "wdwrite WindowMaker WorkspaceBack  '(solid, black)'"
+                                "waystep-wdwrite WindowMaker WorkspaceBack  '(solid, black)'"
                                 ),
                                 (
                                 "Blå",
                                 EXEC,
-                                "wdwrite WindowMaker WorkspaceBack  '(solid, \"#505075\")'"
+                                "waystep-wdwrite WindowMaker WorkspaceBack  '(solid, \"#505075\")'"
                                 ),
                                 (
                                 "Indigo",
                                 EXEC,
-                                "wdwrite WindowMaker WorkspaceBack  '(solid, \"#243e6c\")'"
+                                "waystep-wdwrite WindowMaker WorkspaceBack  '(solid, \"#243e6c\")'"
                                 ),
                                 (
                                 "Mørkeblå",
                                 EXEC,
-                                "wdwrite WindowMaker WorkspaceBack  '(solid, \"#224477\")'"
+                                "waystep-wdwrite WindowMaker WorkspaceBack  '(solid, \"#224477\")'"
                                 ),
                                 (
                                 "Lilla",
                                 EXEC,
-                                "wdwrite WindowMaker WorkspaceBack  '(solid, \"#554466\")'"
+                                "waystep-wdwrite WindowMaker WorkspaceBack  '(solid, \"#554466\")'"
                                 ),
                                 (
                                 "Hvede",
                                 EXEC,
-                                "wdwrite WindowMaker WorkspaceBack  '(solid, \"wheat4\")'"
+                                "waystep-wdwrite WindowMaker WorkspaceBack  '(solid, \"wheat4\")'"
                                 ),
                                 (
                                 "Mørkegrå",
                                 EXEC,
-                                "wdwrite WindowMaker WorkspaceBack  '(solid, \"#333340\")'"
+                                "waystep-wdwrite WindowMaker WorkspaceBack  '(solid, \"#333340\")'"
                                 ),
                                 (
                                 "Bordeaux",
                                 EXEC,
-                                "wdwrite WindowMaker WorkspaceBack  '(solid, \"#400020\")'"
+                                "waystep-wdwrite WindowMaker WorkspaceBack  '(solid, \"#400020\")'"
                                 )
                         ),
                         (
@@ -273,57 +273,57 @@
 				(
 				"Solopgang",
 				EXEC,
-				"wdwrite WindowMaker WorkspaceBack  '(mvgradient, deepskyblue4, black, deepskyblue4, tomato4)'"
+				"waystep-wdwrite WindowMaker WorkspaceBack  '(mvgradient, deepskyblue4, black, deepskyblue4, tomato4)'"
 				),
 				(
 				"Himmel",
 				EXEC,
-				"wdwrite WindowMaker WorkspaceBack  '(vgradient, blue4, white)'"
+				"waystep-wdwrite WindowMaker WorkspaceBack  '(vgradient, blue4, white)'"
 				),
     				(
     				"Blå Skygger",
     				EXEC,
-    				"wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#7080a5\", \"#101020\")'"
+    				"waystep-wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#7080a5\", \"#101020\")'"
     				),
 				(
 				"Indigo Skygger",
 				EXEC,
-				"wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#746ebc\", \"#242e4c\")'"
+				"waystep-wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#746ebc\", \"#242e4c\")'"
 				),
 			    	(
 			    	"Lilla Skygger",
 			    	EXEC,
-			    	"wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#654c66\", \"#151426\")'"
+			    	"waystep-wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#654c66\", \"#151426\")'"
 			    	),
     				(
     				"Hvede Skygger",
     				EXEC,
-    				"wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#a09060\", \"#302010\")'"
+    				"waystep-wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#a09060\", \"#302010\")'"
     				),
     				(
     				"Grå Skygger",
     				EXEC,
-    				"wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#636380\", \"#131318\")'"
+    				"waystep-wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#636380\", \"#131318\")'"
     				),
     				(
     				"Bordeaux Skygger",
     				EXEC,
-    				"wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#600040\", \"#180010\")'"
+    				"waystep-wdwrite WindowMaker WorkspaceBack  '(vgradient, \"#600040\", \"#180010\")'"
     				),
                                 (
                                 "Flag",
                                 EXEC,
-                                "wdwrite WindowMaker WorkspaceBack  '(mdgradient, green, red, white, green)'"
+                                "waystep-wdwrite WindowMaker WorkspaceBack  '(mdgradient, green, red, white, green)'"
                                 )
                         ),
                         (
                         "Billeder",
                         OPEN_MENU,
-                        "-noext /usr/local/share/WindowMaker/Backgrounds  $HOME/GNUstep/Library/WindowMaker/Backgrounds WITH wmsetbg -u -t"
+                        "-noext /usr/local/share/WindowMaker/Backgrounds  #userdatadir#/Backgrounds WITH waystep-setbg -u -t"
                         )
                 ),
-                ("Gem Tema", SHEXEC, "getstyle -t $HOME/GNUstep/Library/WindowMaker/Themes/\"%a(Tema navn,Indtast navn:)"),
-                ("Gem Ikonsæt", SHEXEC, "geticonset $HOME/GNUstep/Library/WindowMaker/IconSets/\"%a(Ikonsæt navn,Indtast navn:)")
+                ("Gem Tema", SHEXEC, "waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/\"%a(Tema navn,Indtast navn:)"),
+                ("Gem Ikonsæt", SHEXEC, "waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/\"%a(Ikonsæt navn,Indtast navn:)")
         ),
         (
         "Afslut",

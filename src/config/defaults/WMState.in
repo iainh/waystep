@@ -28,7 +28,7 @@
     StartMiniaturized = No;
     Forced = No;
     Position = "0,0";
-    DropCommand = "wmsetbg -u -t %d";
+    DropCommand = "waystep-setbg -u -t %d";
   };
   Workspaces = (
     {

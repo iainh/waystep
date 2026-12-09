@@ -110,7 +110,7 @@
  *		// aplikácie X11 v rôznych adresároch
  *	"X11 apps" OPEN_MENU /usr/X11/bin $HOME/bin/X11
  *		// nastaví obrázky pozadia
- *	"Pozadie" OPEN_MENU -noext $HOME/images /usr/share/images WITH wmsetbg -u -t
+ *	"Pozadie" OPEN_MENU -noext $HOME/images /usr/share/images WITH waystep-setbg -u -t
  *		// vloží menu definované v súbore style.menu
  *	"Štýl" OPEN_MENU style.menu
  * "Test" END
@@ -188,9 +188,9 @@
 	"Pracovná plocha" END
 
 	"Vzhľad" MENU
-		"Témy" OPEN_MENU -noext THEMES_DIR $HOME/GNUstep/Library/WindowMaker/Themes WITH setstyle
-		"Štýly" OPEN_MENU -noext STYLES_DIR $HOME/GNUstep/Library/WindowMaker/Styles WITH setstyle
-		"Sady ikon" OPEN_MENU -noext ICON_SETS_DIR $HOME/GNUstep/Library/WindowMaker/IconSets WITH seticons
+		"Témy" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
+		"Štýly" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
+		"Sady ikon" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
 		"Pozadie" MENU
 			"Jedna farba" MENU
                         	"Čierna" WS_BACK '(solid, black)'
@@ -212,10 +212,10 @@
     				"Odtiene sivej" WS_BACK '(vgradient, "#636380", "#131318")'
     				"Odtiene vínovej" WS_BACK '(vgradient, "#600040", "#180010")'
 			"Prechod farieb" END
-			"Obrázky" OPEN_MENU -noext BACKGROUNDS_DIR $HOME/GNUstep/Library/WindowMaker/Backgrounds WITH wmsetbg -u -t
+			"Obrázky" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
 		"Pozadie" END
-		"Uložiť tému" SHEXEC getstyle -t $HOME/GNUstep/Library/WindowMaker/Themes/"%a(Meno témy,Zadajte názov súboru:)"
-		"Uložiť sadu ikon" SHEXEC geticonset $HOME/GNUstep/Library/WindowMaker/IconSets/"%a(Meno sady ikon,Zadajte názov súboru:)"
+		"Uložiť tému" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Meno témy,Zadajte názov súboru:)"
+		"Uložiť sadu ikon" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(Meno sady ikon,Zadajte názov súboru:)"
 		"Konfiguračný nástroj" EXEC #wprefs#
 	"Vzhľad" END
 

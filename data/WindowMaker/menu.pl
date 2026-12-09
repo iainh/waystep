@@ -73,7 +73,7 @@
  *      // umieszcza w jednym podmenu pliki z róznych podkatalogów
  *  "X11 apps" OPEN_MENU /usr/X11/bin $HOME/bin/X11
  *      // ustawienie tła
- *  "Background" OPEN_MENU -noext $HOME/images /usr/share/images WITH wmsetbg -u *      // wstawienie menu z pliku style.menu
+ *  "Background" OPEN_MENU -noext $HOME/images /usr/share/images WITH waystep-setbg -u *      // wstawienie menu z pliku style.menu
  *      // wstawienie menu z pliku style.menu
  *  "Style" OPEN_MENU style.menu
  * "Test" END
@@ -234,9 +234,9 @@
 	"Ekran" END
 
 	"Wygląd" MENU
-		"Tematy"          OPEN_MENU -noext THEMES_DIR $HOME/GNUstep/Library/WindowMaker/Themes WITH setstyle
-		"Style"           OPEN_MENU -noext STYLES_DIR $HOME/GNUstep/Library/WindowMaker/Styles WITH setstyle
-		"Ustawienia ikon" OPEN_MENU -noext ICON_SETS_DIR $HOME/GNUstep/Library/WindowMaker/IconSets WITH seticons
+		"Tematy"          OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
+		"Style"           OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
+		"Ustawienia ikon" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
 		"Tło" MENU
 			"Jednolite" MENU
                	"Czarny"            WS_BACK '(solid, black)'
@@ -258,10 +258,10 @@
     			"Cieniowany Szary"      WS_BACK '(vgradient, "#636380", "#131318")'
     			"Cieniowany Winnny"     WS_BACK '(vgradient, "#600040", "#180010")'
 			"Cieniowane" END
-			"Obrazki" OPEN_MENU -noext BACKGROUNDS_DIR $HOME/GNUstep/Library/WindowMaker/Backgrounds WITH wmsetbg -u -t
+			"Obrazki" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
 		"Tło" END
-		"Zaoamiętanie Tematu"        EXEC getstyle -t $HOME/GNUstep/Library/WindowMaker/Themes/"%a(Nazwa tematu,Wpisz nazwe pliku:)"
-		"Zapamiętanie Ustawień Ikon" EXEC geticonset $HOME/GNUstep/Library/WindowMaker/IconSets/"%a(Ustawienia ikon,wpisz nazwe pliku:)"
+		"Zaoamiętanie Tematu"        EXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Nazwa tematu,Wpisz nazwe pliku:)"
+		"Zapamiętanie Ustawień Ikon" EXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(Ustawienia ikon,wpisz nazwe pliku:)"
 	"Wygląd" END
 
 	"Wyjście" MENU
