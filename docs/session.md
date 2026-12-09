@@ -248,6 +248,37 @@ WayStep does not write them to `OutputScales`, so a tool such as kanshi
 stays in charge of its own profiles. Changing `OutputScales` replaces a
 scale set that way for the monitors whose entry changed.
 
+### Output layout
+
+The `OutputLayout` option keeps what each monitor is set to when it is
+plugged in: its mode, its position on the desktop, its scale, and whether
+it is used. The WayStep Control Centre writes it when you keep a change on
+its Displays page; you can also write it by hand:
+
+```sh
+waystep-wdwrite WindowMaker OutputLayout '{
+  "Dell Inc.|DELL U2720Q|5KC0J33" = { Mode = "3840x2160@60"; Position = "0,0"; Scale = 1.5; };
+  "eDP-1" = { Enabled = NO; };
+}'
+```
+
+Each entry is named `make|model|serial`, as the monitor's EDID reports
+them, so it follows the monitor to another port or dock; a monitor
+without a serial number goes by its output name, and an entry under the
+output name also applies to whatever monitor is plugged in there. Every
+setting is optional:
+
+| Setting | Value | Without it |
+| --- | --- | --- |
+| `Mode` | `WxH` or `WxH@HZ`; the closest rate of that size is used | The preferred mode, also when the monitor has no mode of that size |
+| `Position` | `X,Y` in logical pixels | Right of the monitors already placed |
+| `Scale` | A number from 0.25 to 8, or `Auto` | `OutputScales`, then the automatic scale |
+| `Enabled` | `YES` or `NO` | `YES`; the last monitor in use is never turned off |
+
+A running WayStep applies a change at once. Output management tools
+change the layout for the session without writing `OutputLayout`, as they
+do for scales.
+
 ### The cursor
 
 The pointer uses the xcursor theme and size from the first of these that

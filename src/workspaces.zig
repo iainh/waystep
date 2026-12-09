@@ -738,7 +738,12 @@ pub const Workspaces = struct {
     /// A new output joins the workspace group.
     pub fn outputAdded(self: *Workspaces, output: *c.struct_wlr_output) void {
         if (self.ext_group) |g| c.wlr_ext_workspace_group_handle_v1_output_enter(g, output);
-        // The screen changed size: draw the background again.
+        self.redrawBack();
+    }
+
+    /// The screen changed size or its heads moved: draws the background
+    /// again.
+    pub fn redrawBack(self: *Workspaces) void {
         self.back.clearCache();
         if (self.back.shown) |spec| {
             self.back.shown = null;

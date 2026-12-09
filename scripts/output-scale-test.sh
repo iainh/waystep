@@ -1,6 +1,6 @@
 #!/bin/sh
-# Checks the OutputScales default, scales set through output management,
-# and the cursor theme and size clients see, headless.
+# Checks the OutputScales and OutputLayout defaults, scales set through
+# output management, and the cursor theme and size clients see, headless.
 #
 # Usage: scripts/output-scale-test.sh
 #
@@ -61,6 +61,28 @@ if [ "${1:-}" = --inner ]; then
 		wait_scales "HEADLESS-1=1 HEADLESS-2=1.25"
 		check "auto" "HEADLESS-1=1 HEADLESS-2=1.25" "$(scales)"
 	fi
+	if [ "$SCALE_CASE" = layout ]; then
+		# Each output's name, position and logical size.
+		layout() { "$CTL" output | tr ';' '\n' | awk '{ printf "%s%s %s %s", sep, $1, $2, $3; sep = "; " }'; }
+		wait_layout() {
+			i=0
+			while [ "$(layout)" != "$1" ] && [ $i -lt 50 ]; do
+				sleep 0.1
+				i=$((i + 1))
+			done
+		}
+		# OutputLayout at startup places and scales both outputs.
+		check "startup scales" "HEADLESS-1=2 HEADLESS-2=1" "$(scales)"
+		check "startup layout" "HEADLESS-1 0,0 320x240; HEADLESS-2 0,240 800x600" "$(layout)"
+		# A reload turns one off...
+		wd OutputLayout '{ "HEADLESS-1" = { Enabled = NO; }; "HEADLESS-2" = { Position = "0,240"; }; }'
+		wait_layout "HEADLESS-1 0,0 0x0; HEADLESS-2 0,240 800x600"
+		check "turned off" "HEADLESS-1 0,0 0x0; HEADLESS-2 0,240 800x600" "$(layout)"
+		# ...and back on somewhere else, at its OutputScales scale.
+		wd OutputLayout '{ "HEADLESS-1" = { Position = "800,240"; }; "HEADLESS-2" = { Position = "0,240"; }; }'
+		wait_layout "HEADLESS-1 800,240 640x480; HEADLESS-2 0,240 800x600"
+		check "turned on" "HEADLESS-1 800,240 640x480; HEADLESS-2 0,240 800x600" "$(layout)"
+	fi
 	exit 0
 fi
 
@@ -113,5 +135,10 @@ home index
 mkdir -p "$H/.icons/default"
 printf '[Icon Theme]\nInherits=FromIndex\n' >"$H/.icons/default/index.theme"
 run index FromIndex 24
+
+# 4. OutputLayout: positions, scales and turning outputs off and on.
+home layout
+wd OutputLayout '{ "HEADLESS-1" = { Position = "0,0"; Scale = 2; }; "HEADLESS-2" = { Position = "0,240"; }; }'
+run layout default 24
 
 exit $failed

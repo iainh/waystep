@@ -41,6 +41,9 @@ Window Maker and now changes where Wayland calls for it.
   cursor theme and size from the new CursorTheme and CursorSize options,
   `XCURSOR_THEME` and `XCURSOR_SIZE`, or the desktop settings, sharp on
   scaled monitors and passed on to programs and Xwayland.
+- The new OutputLayout option keeps each monitor's mode, position, scale
+  and whether it is used, by make, model and serial number, so the
+  setting follows the monitor to another connector.
 - Text in menus, title bars, dialogs, the pager and the workspace name,
   and the menu arrows, check marks and diamonds, the close and miniaturize
   buttons, the Clip's arrows and the default button's return arrow, drawn

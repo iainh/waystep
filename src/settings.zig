@@ -455,6 +455,7 @@ pub fn apply(srv: *Server, ch: Changed) void {
         // updateDock: wDockSwap puts the Dock back on its side's edge.
         if (config.changed(ch_wm, "KeepDockOnPrimaryHead")) if (srv.icons.dock) |d| @import("docks.zig").swap(&srv.icons, d);
         if (config.changed(ch_wm, "OutputScales")) srv.applyOutputScales();
+        if (config.changed(ch_wm, "OutputLayout")) srv.applyOutputLayout();
         // Clients started from now on get the new XCURSOR_THEME and size.
         if (config.changed(ch_wm, "CursorTheme") or config.changed(ch_wm, "CursorSize")) srv.loadCursorTheme();
         // updateUsableArea: wScreenUpdateUsableArea rearranges the icons.

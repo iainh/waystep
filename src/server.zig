@@ -38,6 +38,7 @@ const wm_session = @import("session.zig");
 const Menus = @import("menus.zig").Menus;
 const anim_mod = @import("anim.zig");
 const outputscale = @import("wm/outputscale.zig");
+const outputlayout = @import("wm/outputlayout.zig");
 const cursortheme = @import("cursortheme.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 
@@ -661,7 +662,10 @@ pub const Server = struct {
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
         c.wlr_output_state_set_enabled(&state, true);
-        const mode = c.wlr_output_preferred_mode(wlr_output);
+        // OutputLayout's mode for the display, else its preferred one.
+        const entry = s.layoutEntry(wlr_output);
+        const mode = (if (entry) |e| if (e.mode) |m| layoutMode(wlr_output, m) else null else null) orelse
+            c.wlr_output_preferred_mode(wlr_output);
         if (mode != null) c.wlr_output_state_set_mode(&state, mode);
         const headless_scale: ?f32 = if (s.outputs.items.len < s.opts.headless.len)
             s.opts.headless[s.outputs.items.len].scale
@@ -676,7 +680,11 @@ pub const Server = struct {
 
         s.outputs.ensureUnusedCapacity(gpa, 1) catch |e| return log.err("cannot add an output: {t}", .{e});
         const o = gpa.create(Output) catch |e| return log.err("cannot add an output: {t}", .{e});
-        const l_output = c.wlr_output_layout_add_auto(s.output_layout, wlr_output);
+        const position = if (entry) |e| e.position else null;
+        const l_output = if (position) |p|
+            c.wlr_output_layout_add(s.output_layout, wlr_output, p[0], p[1])
+        else
+            c.wlr_output_layout_add_auto(s.output_layout, wlr_output);
         const scene_output = c.wlr_scene_output_create(s.scene, wlr_output);
         if (l_output == null or scene_output == null) {
             gpa.destroy(o);
@@ -689,6 +697,10 @@ pub const Server = struct {
         wl.connect(&wlr_output.events.destroy, Output, "destroy", o, Output.onDestroy);
         s.outputs.appendAssumeCapacity(o);
         s.workspaces.outputAdded(wlr_output);
+        // OutputLayout turns the display off, unless it would be the only
+        // one: it is then taken out of the layout as output management
+        // does.
+        if (entry) |e| if (!e.enabled and c.wl_list_length(&s.output_layout.outputs) > 1) s.disableOutput(wlr_output);
 
         var box: c.struct_wlr_box = undefined;
         c.wlr_output_layout_get_box(s.output_layout, null, &box);
@@ -1772,9 +1784,92 @@ pub const Server = struct {
         return scale;
     }
 
-    /// The output's OutputScales entry, if it has one other than Auto.
+    /// The output's scale from OutputLayout, else its OutputScales entry,
+    /// if either has one other than Auto.
     fn configuredScale(s: *Server, o: *c.struct_wlr_output) ?f32 {
+        if (s.layoutEntry(o)) |e| if (e.scale) |scale| return scale;
         return outputscale.lookup(s.settings.defaults.get("OutputScales").proplist, std.mem.span(o.name), config.logWarning);
+    }
+
+    // ---- output layout ----
+
+    /// The output's OutputLayout entry: under make|model|serial, else
+    /// under its connector's name.
+    fn layoutEntry(s: *Server, o: *c.struct_wlr_output) ?outputlayout.Entry {
+        var buf: [256]u8 = undefined;
+        return outputlayout.lookup(s.settings.defaults.get("OutputLayout").proplist, outputId(o, &buf), std.mem.span(o.name), config.logWarning);
+    }
+
+    /// The output's mode closest to `want`; null when it has none of that
+    /// size.
+    fn layoutMode(o: *c.struct_wlr_output, want: outputlayout.Mode) ?*c.struct_wlr_output_mode {
+        var modes: [256]outputlayout.Mode = undefined;
+        var ptrs: [256]*c.struct_wlr_output_mode = undefined;
+        var n: usize = 0;
+        var it = wl.ListIter(c.struct_wlr_output_mode, "link").init(&o.modes);
+        while (it.next()) |m| {
+            if (n == modes.len) break;
+            modes[n] = .{ .width = m.width, .height = m.height, .refresh = m.refresh };
+            ptrs[n] = m;
+            n += 1;
+        }
+        // Headless and nested outputs list no modes: they have one size.
+        if (n == 0) return null;
+        const i = outputlayout.pickMode(modes[0..n], want) orelse {
+            log.warn("OutputLayout: {s} has no {d}x{d} mode; using its preferred mode", .{ std.mem.span(o.name), want.width, want.height });
+            return null;
+        };
+        return ptrs[i];
+    }
+
+    /// Puts the output in the layout at (x, y), or to the right of the
+    /// others when null, and keeps its scene output following it: taking
+    /// an output out of the layout unlinks the two, so one put back must be
+    /// linked again.
+    pub fn layoutAdd(s: *Server, out: *c.struct_wlr_output, pos: ?[2]i32) void {
+        const lo = if (pos) |p| c.wlr_output_layout_add(s.output_layout, out, p[0], p[1]) else c.wlr_output_layout_add_auto(s.output_layout, out);
+        if (lo == null) return log.err("cannot add {s} to the layout", .{std.mem.span(out.name)});
+        for (s.outputs.items) |o| if (o.wlr_output == out) c.wlr_scene_output_layout_add_output(s.scene_layout, lo, o.scene_output);
+    }
+
+    fn disableOutput(s: *Server, o: *c.struct_wlr_output) void {
+        var state: c.struct_wlr_output_state = undefined;
+        c.wlr_output_state_init(&state);
+        defer c.wlr_output_state_finish(&state);
+        c.wlr_output_state_set_enabled(&state, false);
+        if (!c.wlr_output_commit_state(o, &state)) return log.err("{s} could not be turned off", .{std.mem.span(o.name)});
+        c.wlr_output_layout_remove(s.output_layout, o);
+    }
+
+    /// OutputLayout changed: each output with an entry takes its mode,
+    /// position and on or off state, then OutputScales and the layout's
+    /// scales apply. The last output in use stays on.
+    pub fn applyOutputLayout(s: *Server) void {
+        for (s.outputs.items) |o| {
+            const out = o.wlr_output;
+            const e = s.layoutEntry(out) orelse continue;
+            const in_layout = c.wlr_output_layout_get(s.output_layout, out) != null;
+            if (!e.enabled) {
+                if (in_layout and c.wl_list_length(&s.output_layout.outputs) > 1) s.disableOutput(out);
+                continue;
+            }
+            var state: c.struct_wlr_output_state = undefined;
+            c.wlr_output_state_init(&state);
+            defer c.wlr_output_state_finish(&state);
+            var commit = !out.enabled;
+            c.wlr_output_state_set_enabled(&state, true);
+            const mode = if (e.mode) |m| layoutMode(out, m) else if (!out.enabled) c.wlr_output_preferred_mode(out) else null;
+            if (mode) |m| if (m != out.current_mode) {
+                c.wlr_output_state_set_mode(&state, m);
+                commit = true;
+            };
+            if (commit and !c.wlr_output_commit_state(out, &state)) {
+                log.err("{s} refused its OutputLayout mode", .{std.mem.span(out.name)});
+                continue;
+            }
+            if (e.position != null or !in_layout) s.layoutAdd(out, e.position);
+        }
+        s.applyOutputScales();
     }
 
     /// Who the output is, for remembering its scale: make, model and
@@ -1956,6 +2051,7 @@ pub const Server = struct {
         c.wlr_output_layout_get_box(s.output_layout, null, &box);
         c.wlr_scene_node_set_position(&s.background.node, box.x, box.y);
         c.wlr_scene_rect_set_size(s.background, box.width, box.height);
+        s.workspaces.redrawBack();
         if (box.width == s.icons.scr_width and box.height == s.icons.scr_height) return;
         s.icons.scr_width = box.width;
         s.icons.scr_height = box.height;

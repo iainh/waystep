@@ -9,6 +9,7 @@ test {
     _ = @import("wm/maximize.zig");
     _ = @import("wm/xinerama.zig");
     _ = @import("wm/outputscale.zig");
+    _ = @import("wm/outputlayout.zig");
     _ = @import("cursortheme.zig");
     _ = @import("wm/client.zig");
     _ = @import("config/proplist.zig");

@@ -511,7 +511,7 @@ pub const Protocols = struct {
             // unplugging; it is not written to OutputScales.
             if (out.*.scale != old_scale) s.rememberScale(out);
             if (head.state.enabled) {
-                _ = c.wlr_output_layout_add(s.output_layout, out, head.state.x, head.state.y);
+                s.layoutAdd(out, .{ head.state.x, head.state.y });
             } else c.wlr_output_layout_remove(s.output_layout, out);
         }
         if (ok) c.wlr_output_configuration_v1_send_succeeded(config) else c.wlr_output_configuration_v1_send_failed(config);
