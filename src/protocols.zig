@@ -6,6 +6,7 @@
 //! VT switching on a DRM session.
 
 const std = @import("std");
+const xinerama = @import("wm/xinerama.zig");
 const c = @import("c");
 const wl = @import("wl.zig");
 const server_mod = @import("server.zig");
@@ -67,6 +68,8 @@ pub const Protocols = struct {
     output_apply: c.struct_wl_listener = .{},
     output_test: c.struct_wl_listener = .{},
     layout_change: c.struct_wl_listener = .{},
+    ws_created: c.struct_wl_listener = .{},
+    ws_destroyed: c.struct_wl_listener = .{},
     cursor_button: c.struct_wl_listener = .{},
     cursor_axis: c.struct_wl_listener = .{},
     cursor_motion_absolute: c.struct_wl_listener = .{},
@@ -99,6 +102,9 @@ pub const Protocols = struct {
         wl.connect(&p.output_mgr.events.apply, Protocols, "output_apply", p, onOutputApply);
         wl.connect(&p.output_mgr.events.@"test", Protocols, "output_test", p, onOutputTest);
         wl.connect(&s.output_layout.events.change, Protocols, "layout_change", p, onLayoutChange);
+        // _NET_WORKAREA repeats the area for each workspace.
+        wl.connect(&s.workspaces.events.created, Protocols, "ws_created", p, onWorkspaceCount);
+        wl.connect(&s.workspaces.events.destroyed, Protocols, "ws_destroyed", p, onWorkspaceCount);
         // Idle activity; relative motion comes through pointerMotion.
         wl.connect(&s.cursor.events.button, Protocols, "cursor_button", p, onActivity);
         wl.connect(&s.cursor.events.axis, Protocols, "cursor_axis", p, onActivity);
@@ -106,7 +112,7 @@ pub const Protocols = struct {
     }
 
     pub fn deinit(p: *Protocols) void {
-        inline for (.{ "new_layer", "new_inhibitor", "new_lock", "lock_new_surface", "lock_unlock", "lock_destroy", "request_activate", "request_shape", "new_constraint", "new_vkbd", "new_vptr", "output_apply", "output_test", "layout_change", "cursor_button", "cursor_axis", "cursor_motion_absolute" }) |f|
+        inline for (.{ "new_layer", "new_inhibitor", "new_lock", "lock_new_surface", "lock_unlock", "lock_destroy", "request_activate", "request_shape", "new_constraint", "new_vkbd", "new_vptr", "output_apply", "output_test", "layout_change", "ws_created", "ws_destroyed", "cursor_button", "cursor_axis", "cursor_motion_absolute" }) |f|
             wl.disconnect(&@field(p, f));
         p.layers.deinit(gpa);
         p.usable.deinit(gpa);
@@ -161,16 +167,26 @@ pub const Protocols = struct {
         return null;
     }
 
-    /// _NET_WORKAREA for X clients: the first output's usable area.
-    fn publishWorkarea(p: *Protocols) void {
-        const xw = p.server.xwayland orelse return;
+    fn onWorkspaceCount(p: *Protocols, _: ?*anyopaque) void {
+        p.publishWorkarea();
+    }
+
+    /// _NET_WORKAREA for X clients (wNETWMUpdateWorkarea): the box
+    /// around every head's usable area, in root window coordinates, once
+    /// for each workspace.
+    pub fn publishWorkarea(p: *Protocols) void {
+        const s = p.server;
+        const xw = s.xwayland orelse return;
         if (p.usable.items.len == 0 or c.wlr_xwayland_get_xwm_connection(xw.wlr) == null) return;
         var layout: c.struct_wlr_box = .{};
-        c.wlr_output_layout_get_box(p.server.output_layout, null, &layout);
-        var area = p.usable.items[0].box;
-        area.x -= layout.x;
-        area.y -= layout.y;
-        c.wlr_xwayland_set_workareas(xw.wlr, &area, 1);
+        c.wlr_output_layout_get_box(s.output_layout, null, &layout);
+        var buf: [xinerama.max_heads]xinerama.Usable = undefined;
+        const t = xinerama.workarea(s.allUsable(&buf), layout.width, layout.height);
+        const area: c.struct_wlr_box = .{ .x = t.x1 - layout.x, .y = t.y1 - layout.y, .width = t.x2 - t.x1, .height = t.y2 - t.y1 };
+        var areas: [64]c.struct_wlr_box = undefined;
+        const n = @min(@max(s.workspaces.count(), 1), areas.len);
+        for (areas[0..n]) |*a| a.* = area;
+        c.wlr_xwayland_set_workareas(xw.wlr, &areas, n);
     }
 
     /// A click on a surface without a frame: layer surfaces that take the

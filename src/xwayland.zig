@@ -121,6 +121,7 @@ pub const XWayland = struct {
         var buf: [64]u8 = undefined;
         const msg = std.fmt.bufPrintSentinel(&buf, "XWayland ready on DISPLAY={s}", .{std.mem.span(self.wlr.display_name)}, 0) catch "XWayland ready";
         c.ws_log(c.WLR_INFO, msg.ptr);
+        self.server.protocols.publishWorkarea();
         self.start();
     }
 
