@@ -14,7 +14,8 @@
 #   REF_HOME_SETUP  executable run with HOME set to the fresh home before
 #                   wmaker starts (to seed ~/GNUstep files)
 #   REF_KEEP_HOME   directory to copy the session's home into afterwards
-#   REF_PRELOAD     shared object preloaded into wmaker only
+#   REF_PRELOAD     shared objects preloaded into wmaker only, separated by
+#                   colons
 #   SLOWSLEEP_FILE  passed to wmaker, for tools/slowsleep.so
 #   REF_ENV         more NAME=VALUE words for wmaker's environment
 #   ANIMCAP_DIR     passed to wmaker, for tools/animcap.so
@@ -106,7 +107,13 @@ mkdir "$TMP/home"
 [ -z "${REF_HOME_SETUP:-}" ] || HOME="$TMP/home" "$REF_HOME_SETUP"
 SESSION_ENV="HOME=$TMP/home DISPLAY=$DPY PATH=$PREFIX/bin:/usr/bin:/bin LANG=C XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
 WM_ENV=
-[ -z "${REF_PRELOAD:-}" ] || WM_ENV="LD_PRELOAD=$(realpath "$REF_PRELOAD")"
+if [ -n "${REF_PRELOAD:-}" ]; then
+	PRE=
+	IFS=:
+	for so in $REF_PRELOAD; do PRE="$PRE${PRE:+:}$(realpath "$so")"; done
+	unset IFS
+	WM_ENV="LD_PRELOAD=$PRE"
+fi
 [ -z "${SLOWSLEEP_FILE:-}" ] || WM_ENV="$WM_ENV SLOWSLEEP_FILE=$SLOWSLEEP_FILE"
 [ -z "${REF_ENV:-}" ] || WM_ENV="$WM_ENV $REF_ENV"
 [ -z "${ANIMCAP_DIR:-}" ] || WM_ENV="$WM_ENV ANIMCAP_DIR=$ANIMCAP_DIR"

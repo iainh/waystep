@@ -1,7 +1,13 @@
 /*
  * pngdiff: compares two PNG images pixel by pixel (RGB; alpha is ignored).
  *
- * Usage: pngdiff a.png b.png [diff.png] [--region X,Y,W,H]
+ * Usage: pngdiff a.png b.png [diff.png] [--region X,Y,W,H] [--mask X,Y,W,H]...
+ *               [--downscale N [--tolerance T]]
+ *
+ * --mask leaves a rectangle out, such as dead space between heads.
+ * --downscale N compares a with b reduced N times by averaging each NxN
+ * block, for a capture at scale N against one at scale 1; channels may
+ * then differ by up to T (default 0).
  *
  * Prints "region X,Y WxH: N differing pixels" (with the bounding box of the
  * differences when N > 0) and the first 20 differing pixels. diff.png shows
@@ -38,6 +44,9 @@ int main(int argc, char **argv)
 {
 	const char *a_path = NULL, *b_path = NULL, *diff_path = NULL;
 	long rx = 0, ry = 0, rw = -1, rh = -1;
+	long masks[16][4];
+	int nmasks = 0;
+	long down = 1, tol = 0;
 
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--region") && i + 1 < argc) {
@@ -45,6 +54,20 @@ int main(int argc, char **argv)
 				fprintf(stderr, "pngdiff: bad region %s\n", argv[i]);
 				return 2;
 			}
+		} else if (!strcmp(argv[i], "--mask") && i + 1 < argc && nmasks < 16) {
+			long *m = masks[nmasks++];
+			if (sscanf(argv[++i], "%ld,%ld,%ld,%ld", &m[0], &m[1], &m[2], &m[3]) != 4) {
+				fprintf(stderr, "pngdiff: bad mask %s\n", argv[i]);
+				return 2;
+			}
+		} else if (!strcmp(argv[i], "--downscale") && i + 1 < argc) {
+			down = atol(argv[++i]);
+			if (down < 1) {
+				fprintf(stderr, "pngdiff: bad downscale %s\n", argv[i]);
+				return 2;
+			}
+		} else if (!strcmp(argv[i], "--tolerance") && i + 1 < argc) {
+			tol = atol(argv[++i]);
 		} else if (!a_path)
 			a_path = argv[i];
 		else if (!b_path)
@@ -68,6 +91,29 @@ int main(int argc, char **argv)
 	unsigned char *b = load(b_path, &bw, &bh);
 	if (!b)
 		return 2;
+	if (down > 1) {
+		/* Average each down x down block of b. */
+		if (bw != aw * down || bh != ah * down) {
+			printf("size differs: %ux%u vs %ux%u / %ld\n", aw, ah, bw, bh, down);
+			return 1;
+		}
+		unsigned char *r = malloc((size_t)aw * ah * 3);
+		if (!r)
+			return 2;
+		for (unsigned y = 0; y < ah; y++)
+			for (unsigned x = 0; x < aw; x++)
+				for (int k = 0; k < 3; k++) {
+					long sum = 0;
+					for (long j = 0; j < down; j++)
+						for (long i = 0; i < down; i++)
+							sum += b[(((size_t)(y * down + j)) * bw + x * down + i) * 3 + k];
+					r[((size_t)y * aw + x) * 3 + k] = (unsigned char)((sum + down * down / 2) / (down * down));
+				}
+		free(b);
+		b = r;
+		bw = aw;
+		bh = ah;
+	}
 	if (aw != bw || ah != bh) {
 		printf("size differs: %ux%u vs %ux%u\n", aw, ah, bw, bh);
 		return 1;
@@ -90,7 +136,14 @@ int main(int argc, char **argv)
 		for (unsigned x = 0; x < aw; x++) {
 			size_t o = ((size_t)y * aw + x) * 3;
 			int inside = (long)x >= rx && (long)x < rx + rw && (long)y >= ry && (long)y < ry + rh;
-			int differs = inside && memcmp(a + o, b + o, 3) != 0;
+			for (int m = 0; m < nmasks && inside; m++)
+				if ((long)x >= masks[m][0] && (long)x < masks[m][0] + masks[m][2] &&
+				    (long)y >= masks[m][1] && (long)y < masks[m][1] + masks[m][3])
+					inside = 0;
+			int differs = 0;
+			for (int k = 0; k < 3 && inside; k++)
+				if (abs(a[o + k] - b[o + k]) > tol)
+					differs = 1;
 			if (d) {
 				if (differs) {
 					d[o] = 255;

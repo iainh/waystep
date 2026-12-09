@@ -1,0 +1,5 @@
+# Two heads: a new window is placed on the head under the pointer
+# (PlaceWindow's usable area is the pointer's head).
+motion 1400 300
+client -g 200x150 -t Second -c 4080c0
+sleep 300

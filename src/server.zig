@@ -55,8 +55,12 @@ pub const Level = enum(u8) {
 };
 const level_count = std.enums.values(Level).len;
 
+/// One headless output: its mode and scale.
+pub const HeadlessOutput = struct { w: u32, h: u32, scale: f32 = 1 };
+
 pub const Options = struct {
-    headless: ?struct { w: u32, h: u32 } = null,
+    /// Headless outputs, left to right; empty for a real backend.
+    headless: []const HeadlessOutput = &.{},
     capture_file: ?[:0]const u8 = null,
     capture_delay_ms: u32 = 500,
     startup_cmds: []const [:0]const u8 = &.{},
@@ -286,6 +290,8 @@ pub const Server = struct {
     views: std.ArrayList(*View) = .empty,
     focused: ?*View = null,
     cascade_index: i32 = 0,
+    /// Headless outputs are being created: the screen is not ready.
+    adding_outputs: bool = false,
     /// The rectangles `heads` returns.
     head_rects: [xinerama.max_heads]xinerama.Rect = undefined,
 
@@ -319,6 +325,12 @@ pub const Server = struct {
     reply_buf: [4000]u8 = undefined,
     capture_path: ?[:0]u8 = null,
     capture_waiters: std.ArrayList(*ipc_mod.Client) = .empty,
+    /// The outputs (bit per index in `outputs`) still to capture, and the
+    /// image they go into.
+    capture_pending: u32 = 0,
+    capture_pixels: []u32 = &.{},
+    capture_w: i32 = 0,
+    capture_h: i32 = 0,
     exit_after_capture: bool = false,
     capture_timer: ?*c.struct_wl_event_source = null,
 
@@ -343,7 +355,7 @@ pub const Server = struct {
         const display = c.wl_display_create() orelse return error.DisplayFailed;
         const loop = c.wl_display_get_event_loop(display) orelse return error.DisplayFailed;
         var session: ?*c.struct_wlr_session = null;
-        const backend = if (opts.headless != null) blk: {
+        const backend = if (opts.headless.len > 0) blk: {
             _ = c.setenv("WLR_RENDERER", "pixman", 1);
             break :blk try nonNull(c.wlr_headless_backend_create(loop));
         } else try nonNull(c.wlr_backend_autocreate(loop, @ptrCast(&session)));
@@ -392,7 +404,7 @@ pub const Server = struct {
             .xdg_deco = try nonNull(c.wlr_xdg_decoration_manager_v1_create(display)),
             .cursor = cursor,
             // Headless captures must match XGetImage, which has no cursor.
-            .cursor_mgr = if (opts.headless == null) c.wlr_xcursor_manager_create(null, 24) else null,
+            .cursor_mgr = if (opts.headless.len == 0) c.wlr_xcursor_manager_create(null, 24) else null,
             .seat = try nonNull(c.wlr_seat_create(display, "seat0")),
             .session = session,
         };
@@ -435,7 +447,12 @@ pub const Server = struct {
         if (socket == null) return error.SocketFailed;
         s.socket_name = std.mem.span(socket);
         if (!c.wlr_backend_start(backend)) return error.BackendFailed;
-        if (opts.headless) |h| _ = try nonNull(c.wlr_headless_add_output(backend, h.w, h.h));
+        // Every headless output exists before the Dock and Clip are placed,
+        // as every Xinerama head does when Window Maker starts.
+        s.adding_outputs = true;
+        for (opts.headless) |h| _ = try nonNull(c.wlr_headless_add_output(backend, h.w, h.h));
+        s.adding_outputs = false;
+        s.screenReady();
         _ = c.setenv("WAYLAND_DISPLAY", socket, 1);
 
         const runtime = c.getenv("XDG_RUNTIME_DIR");
@@ -573,6 +590,8 @@ pub const Server = struct {
         c.wlr_output_state_set_enabled(&state, true);
         const mode = c.wlr_output_preferred_mode(wlr_output);
         if (mode != null) c.wlr_output_state_set_mode(&state, mode);
+        if (s.outputs.items.len < s.opts.headless.len)
+            c.wlr_output_state_set_scale(&state, s.opts.headless[s.outputs.items.len].scale);
         _ = c.wlr_output_commit_state(wlr_output, &state);
 
         const o = gpa.create(Output) catch return;
@@ -595,7 +614,17 @@ pub const Server = struct {
         c.wlr_scene_node_set_position(&s.background.node, box.x, box.y);
         c.wlr_scene_rect_set_size(s.background, box.width, box.height);
 
-        // The Dock and Clip come with the first screen.
+        if (!s.adding_outputs) s.screenReady();
+    }
+
+    /// The screen's size follows the layout; the Dock and Clip come with
+    /// the first screen.
+    fn screenReady(s: *Server) void {
+        if (s.outputs.items.len == 0) return;
+        var box: c.struct_wlr_box = undefined;
+        c.wlr_output_layout_get_box(s.output_layout, null, &box);
+        s.icons.scr_width = box.width;
+        s.icons.scr_height = box.height;
         if (s.tiles == null) {
             s.redrawDock();
             s.icons.screenReady(box.width, box.height);
@@ -1377,24 +1406,37 @@ pub const Server = struct {
         return 0;
     }
 
-    /// Writes the next frame of the first output to `path`, then replies
-    /// to `waiter` if there is one.
+    /// Writes the next frame of every output to `path`, each at its place
+    /// in the layout in device pixels, then replies to `waiter` if there
+    /// is one.
     pub fn requestCapture(s: *Server, path: []const u8, waiter: ?*ipc_mod.Client) !void {
         if (s.outputs.items.len == 0) return error.NoOutput;
         if (waiter) |w| try s.capture_waiters.append(gpa, w);
         if (s.capture_path) |old| gpa.free(old);
         s.capture_path = try gpa.dupeSentinel(u8, path, 0);
+        s.capture_pending = 0;
+        for (s.outputs.items, 0..) |o, i| {
+            if (c.wlr_output_layout_get(s.output_layout, o.wlr_output) != null) s.capture_pending |= @as(u32, 1) << @intCast(i);
+        }
         // Damage the whole screen so the next frame renders everything.
         c.wlr_scene_node_set_enabled(&s.background.node, false);
         c.wlr_scene_node_set_enabled(&s.background.node, true);
-        c.wlr_output_schedule_frame(s.outputs.items[0].wlr_output);
+        for (s.outputs.items) |o| c.wlr_output_schedule_frame(o.wlr_output);
     }
 
-    /// Renders the first output now, outlines included, commits the frame
-    /// and writes it to `path`. Null when nothing could be rendered yet.
+    /// Renders every output now, outlines included, commits the frames
+    /// and writes them to `path`. Null when nothing could be rendered yet.
     pub fn captureNow(s: *Server, path: [:0]const u8) ?bool {
         if (s.outputs.items.len == 0) return null;
-        return s.renderPng(s.outputs.items[0], path);
+        for (s.outputs.items) |o| {
+            if (c.wlr_output_layout_get(s.output_layout, o.wlr_output) == null) continue;
+            s.renderInto(o) orelse {
+                gpa.free(s.capture_pixels);
+                s.capture_pixels = &.{};
+                return null;
+            };
+        }
+        return s.writeCapture(path);
     }
 
     /// What the first output shows now in the w x h area at (x, y), as a
@@ -1437,7 +1479,10 @@ pub const Server = struct {
         return pb;
     }
 
-    fn renderPng(s: *Server, o: *Output, path: [:0]const u8) ?bool {
+    /// Renders output `o`, outlines included, into the capture at its
+    /// place in the layout, and commits the frame. Null when nothing could
+    /// be rendered yet.
+    fn renderInto(s: *Server, o: *Output) ?void {
         var state: c.struct_wlr_output_state = undefined;
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
@@ -1445,26 +1490,68 @@ pub const Server = struct {
         c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
         if (!c.wlr_scene_output_build_state(o.scene_output, &state, null) or state.buffer == null) return null;
         s.interact.renderOverlay(state.buffer, o.scene_output.x, o.scene_output.y);
-        var ok = false;
+        var layout: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(s.output_layout, null, &layout);
+        const scale = o.wlr_output.scale;
+        if (s.capture_pixels.len == 0) {
+            s.capture_w = @intFromFloat(@ceil(@as(f32, @floatFromInt(layout.width)) * scale));
+            s.capture_h = @intFromFloat(@ceil(@as(f32, @floatFromInt(layout.height)) * scale));
+            s.capture_pixels = gpa.alloc(u32, @intCast(s.capture_w * s.capture_h)) catch &.{};
+            @memset(s.capture_pixels, 0);
+        }
         var ptr: ?*anyopaque = null;
         var format: u32 = 0;
         var stride: usize = 0;
-        if (c.wlr_buffer_begin_data_ptr_access(state.buffer, c.WLR_BUFFER_DATA_PTR_ACCESS_READ, &ptr, &format, &stride)) {
-            if (format == c.DRM_FORMAT_XRGB8888 or format == c.DRM_FORMAT_ARGB8888)
-                ok = c.ws_write_png_xrgb(path.ptr, @ptrCast(@alignCast(ptr)), state.buffer.*.width, state.buffer.*.height, @intCast(stride)) == 0;
+        if (s.capture_pixels.len > 0 and c.wlr_buffer_begin_data_ptr_access(state.buffer, c.WLR_BUFFER_DATA_PTR_ACCESS_READ, &ptr, &format, &stride)) {
+            if (format == c.DRM_FORMAT_XRGB8888 or format == c.DRM_FORMAT_ARGB8888) {
+                const ox: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(o.scene_output.x - layout.x)) * scale));
+                const oy: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(o.scene_output.y - layout.y)) * scale));
+                const src: [*]const u8 = @ptrCast(ptr);
+                const bw = state.buffer.*.width;
+                var y: i32 = 0;
+                while (y < state.buffer.*.height) : (y += 1) {
+                    const dy = oy + y;
+                    if (dy < 0 or dy >= s.capture_h) continue;
+                    const row: [*]const u32 = @ptrCast(@alignCast(src + @as(usize, @intCast(y)) * stride));
+                    var x: i32 = 0;
+                    while (x < bw) : (x += 1) {
+                        const dx = ox + x;
+                        if (dx < 0 or dx >= s.capture_w) continue;
+                        s.capture_pixels[@intCast(dy * s.capture_w + dx)] = row[@intCast(x)];
+                    }
+                }
+            }
             c.wlr_buffer_end_data_ptr_access(state.buffer);
         }
         _ = c.wlr_output_commit_state(o.wlr_output, &state);
+    }
+
+    /// Writes the capture to `path` and frees it.
+    fn writeCapture(s: *Server, path: [:0]const u8) bool {
+        const ok = s.capture_pixels.len > 0 and
+            c.ws_write_png_xrgb(path.ptr, s.capture_pixels.ptr, s.capture_w, s.capture_h, s.capture_w * 4) == 0;
+        gpa.free(s.capture_pixels);
+        s.capture_pixels = &.{};
         return ok;
     }
 
     fn captureFrame(s: *Server, o: *Output) void {
-        const path = s.capture_path.?;
+        const index = std.mem.indexOfScalar(*Output, s.outputs.items, o) orelse return;
+        const bit = @as(u32, 1) << @intCast(index);
+        if (s.capture_pending & bit == 0) {
+            _ = c.wlr_scene_output_commit(o.scene_output, null);
+            return;
+        }
         // Nothing rendered yet: try the next frame.
-        const ok = s.renderPng(o, path) orelse {
+        s.renderInto(o) orelse {
             c.wlr_output_schedule_frame(o.wlr_output);
             return;
         };
+        s.capture_pending &= ~bit;
+        if (s.capture_pending != 0) return;
+
+        const path = s.capture_path.?;
+        const ok = s.writeCapture(path);
         gpa.free(path);
         s.capture_path = null;
         for (s.capture_waiters.items) |w| w.reply(if (ok) "ok" else "error: capture failed");

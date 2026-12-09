@@ -5,6 +5,7 @@ const c = @import("c");
 const build_options = @import("build_options");
 const Server = @import("server.zig").Server;
 const Options = @import("server.zig").Options;
+const HeadlessOutput = @import("server.zig").HeadlessOutput;
 const session = @import("session.zig");
 const wmaker_inst = @import("wmaker_inst.zig");
 
@@ -23,7 +24,7 @@ const help = "The Window Maker window manager for the X window system\n\n" ++
     " --version\t\tprint version and exit\n" ++
     " --help\t\t\tshow this message\n\n" ++
     "waystep options:\n" ++
-    " --headless WxH\t\trun without a display, with one WxH output\n" ++
+    " --headless WxH[@S],...\trun without a display, with WxH outputs\n\t\t\tleft to right at scale S (1)\n" ++
     " --capture FILE\t\twrite the screen to FILE (PNG) and exit\n" ++
     " --capture-delay MS\twait MS milliseconds before capturing (500)\n" ++
     " -s, --startup CMD\trun CMD with /bin/sh once started (repeatable)\n" ++
@@ -50,6 +51,20 @@ fn fail(comptime msg: []const u8, args: anytype) u8 {
     return 2;
 }
 
+/// WxH or WxH@SCALE, such as 1024x768@1.5.
+fn parseOutput(v: []const u8) ?HeadlessOutput {
+    const at = std.mem.indexOfScalar(u8, v, '@');
+    const size = v[0 .. at orelse v.len];
+    const x = std.mem.indexOfScalar(u8, size, 'x') orelse return null;
+    const w = std.fmt.parseInt(u32, size[0..x], 10) catch return null;
+    const h = std.fmt.parseInt(u32, size[x + 1 ..], 10) catch return null;
+    if (w == 0 or h == 0) return null;
+    var scale: f32 = 1;
+    if (at) |i| scale = std.fmt.parseFloat(f32, v[i + 1 ..]) catch return null;
+    if (!(scale >= 0.25 and scale <= 8)) return null;
+    return .{ .w = w, .h = h, .scale = scale };
+}
+
 fn is(arg: []const u8, names: []const []const u8) bool {
     for (names) |n| if (std.mem.eql(u8, arg, n)) return true;
     return false;
@@ -69,11 +84,13 @@ pub fn main(init: std.process.Init) u8 {
         if (is(arg, &.{"--headless"})) {
             const v = it.next() orelse return fail("--headless needs WxH", .{});
             all.append(gpa, v) catch return 1;
-            const x = std.mem.indexOfScalar(u8, v, 'x') orelse return fail("bad size {s}", .{v});
-            const w = std.fmt.parseInt(u32, v[0..x], 10) catch return fail("bad size {s}", .{v});
-            const h = std.fmt.parseInt(u32, v[x + 1 ..], 10) catch return fail("bad size {s}", .{v});
-            if (w == 0 or h == 0) return fail("bad size {s}", .{v});
-            opts.headless = .{ .w = w, .h = h };
+            var outs: std.ArrayList(HeadlessOutput) = .empty;
+            var parts = std.mem.splitScalar(u8, v, ',');
+            while (parts.next()) |part| {
+                const o = parseOutput(part) orelse return fail("bad size {s}", .{part});
+                outs.append(gpa, o) catch return 1;
+            }
+            opts.headless = outs.items;
         } else if (is(arg, &.{"--capture"})) {
             opts.capture_file = it.next() orelse return fail("--capture needs a file", .{});
             all.append(gpa, opts.capture_file.?) catch return 1;

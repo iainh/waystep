@@ -41,6 +41,11 @@
 #             before the window manager starts (to write ~/GNUstep files)
 #   KEEP_HOMES  directory to copy the homes into once both sessions ended,
 #             as KEEP_HOMES/ref and KEEP_HOMES/ours
+#   HEADS     outputs left to right as WxH,WxH (waystep's --headless);
+#             the reference gets them as Xinerama heads on one screen
+#             through tools/fakexinerama.so, and the dead space beside
+#             shorter heads is left out of the comparison. WxH must then
+#             be the heads' bounding size.
 #   XCLIENT   the X client both sides start with -x (and the reference
 #             without it) instead of xsolid, such as xdockapp; "none"
 #             starts no client
@@ -166,7 +171,9 @@ while IFS= read -r line || [ -n "$line" ]; do
 	client)
 		echo "'$T/xsolid' $* >/dev/null 2>&1 &" >>"$REF"
 		echo 'sleep 1' >>"$REF"
-		echo "'$T/$OURCLIENT' $* >/dev/null 2>&1 &" >>"$OURS"
+		c=$OURCLIENT
+		[ "$c" != none ] || c=xsolid
+		echo "'$T/$c' $* >/dev/null 2>&1 &" >>"$OURS"
 		echo "sleep $SETTLE" >>"$OURS"
 		;;
 	ref)
@@ -237,7 +244,26 @@ REF_KEEP=
 [ -z "${KEEP_HOMES:-}" ] || REF_KEEP=$KEEP_HOMES/ref
 REF_ENV=
 [ "$NCURSOR" -eq 0 ] || REF_ENV=XCURSOR_THEME=Adwaita
-REF_ENV=$REF_ENV REF_HOME_SETUP=$TMP/setup-ref.sh REF_KEEP_HOME=$REF_KEEP REF_PRELOAD=$T/nograb.so \
+PRELOAD=$T/nograb.so
+MASKS=
+HEADLESS=${W}x${H}
+if [ -n "${HEADS:-}" ]; then
+	[ -e "$T/fakexinerama.so" ] || { echo "missing tools/fakexinerama.so; run make -C tools" >&2; exit 2; }
+	PRELOAD=$PRELOAD:$T/fakexinerama.so
+	HEADLESS=$HEADS
+	FAKE=
+	hx=0
+	for hd in $(echo "$HEADS" | tr ',' ' '); do
+		hw=${hd%x*}
+		hh=${hd#*x}
+		FAKE="$FAKE${FAKE:+ }$hx,0,$hw,$hh"
+		[ "$hh" -ge "$H" ] || MASKS="$MASKS --mask $hx,$hh,$hw,$((H - hh))"
+		hx=$((hx + hw))
+	done
+	[ "$hx" -eq "$W" ] || { echo "HEADS $HEADS do not add up to $W wide" >&2; exit 2; }
+	REF_ENV="$REF_ENV FAKE_XINERAMA=$(echo "$FAKE" | tr ' ' ';')"
+fi
+REF_ENV=$REF_ENV REF_HOME_SETUP=$TMP/setup-ref.sh REF_KEEP_HOME=$REF_KEEP REF_PRELOAD=$PRELOAD \
 	"$ROOT/scripts/ref-capture.sh" "$ART/cmp-$NAME-ref.png" "$W" "$H" "$REF"
 
 # 2. waystep, headless, with a fresh HOME.
@@ -245,7 +271,7 @@ mkdir "$TMP/home"
 HOME="$TMP/home" "$TMP/setup-ours.sh"
 rm -f "$ART/cmp-$NAME-ours.png"
 status=0
-env -u DISPLAY HOME="$TMP/home" timeout 60 "$ROOT/zig-out/bin/waystep" --headless "${W}x${H}" --system-fontconfig \
+env -u DISPLAY HOME="$TMP/home" timeout 60 "$ROOT/zig-out/bin/waystep" --headless "$HEADLESS" --system-fontconfig \
 	$XOPT -s "exec '$OURS' >'$TMP/steps.log' 2>&1" >"$TMP/waystep.log" 2>&1 || status=$?
 [ -z "${KEEP_LOG:-}" ] || cp "$TMP/waystep.log" "$ART/cmp-$NAME-ours.log"
 if [ -n "${KEEP_HOMES:-}" ]; then
@@ -263,7 +289,7 @@ fi
 set -- "$ART/cmp-$NAME-ref.png" "$ART/cmp-$NAME-ours.png" "$ART/cmp-$NAME-diff.png"
 [ -z "${REGION:-}" ] || set -- "$@" --region "$REGION"
 status=0
-"$T/pngdiff" "$@" || status=$?
+"$T/pngdiff" "$@" $MASKS || status=$?
 if [ "$NCURSOR" -gt 0 ]; then
 	if cmp -s "$TMP/ref-cursors" "$TMP/ours-cursors"; then
 		echo "cursors: $NCURSOR same: $(tr '\n' ' ' <"$TMP/ours-cursors")"
