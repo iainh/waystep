@@ -34,6 +34,16 @@
 #               saved geometry and is shaded. Window Maker leaves the
 #               restored window out of the WMState it then saves and
 #               waystep does not, so only the pixels are compared.
+#   clip-merged  the seeded Dock with ClipMergedInDock: Control-click the
+#               Dock tile's right arrow for workspace 2
+#   clip-notitle  ShowClipTitle = NO, then Control-click the Clip's right
+#               arrow for workspace 2
+#   no-clip, no-dock  DisableClip, DisableDock with the seeded Dock
+#   no-drawers  DisableDrawers: the Dock tile's menu, button held
+#   wrap        the seeded Dock dragged to the bottom: WrapAppiconsInDock
+#               moves the docked xsolid round to the top
+#   ws-mouse-off  DisableWSMouseActions: Button3 held on the root window
+#               opens no menu
 #
 # Writes .amp/in/artifacts/cmp-icons-NAME-{ref,ours,diff}.png and prints
 # the differing pixels and whether WMState is byte-identical (apart from
@@ -154,6 +164,7 @@ chmod +x "$SEED_SAVED"
 # scenario NAME: sets CLIENT, SEEDED and writes the steps to $TMP/NAME.
 scenario() {
 	SEEDED=
+	DEFAULTS=
 	XMODE=
 	STATE_CHECK=1
 	CLIENT="-g 300x200 -t Untitled -c ffffff"
@@ -284,6 +295,40 @@ EOF
 		CLIENT="-t First -c ffffff -a appa"
 		printf "client -g 200x150 -t Second -c 80c0ff -a appb\nmotion 32 736\nkeydown Alt_L\ndown 1\nup 1\ndown 1\nup 1\nkeyup Alt_L\nmotion 500 400\nsleep 500\n" >"$s"
 		;;
+	clip-merged)
+		SEEDED=1
+		DEFAULTS="ClipMergedInDock YES"
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		printf 'motion 1020 3\nkeydown Control_L\ndown 1\nup 1\nkeyup Control_L\nsleep 2500\nmotion 500 400\n' >"$s"
+		;;
+	clip-notitle)
+		DEFAULTS="ShowClipTitle NO"
+		printf 'motion 60 3\nkeydown Control_L\ndown 1\nup 1\nkeyup Control_L\nsleep 2500\nmotion 500 400\n' >"$s"
+		;;
+	no-clip | no-dock)
+		SEEDED=1
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		case "$1" in
+		no-clip) DEFAULTS="DisableClip YES" ;;
+		no-dock) DEFAULTS="DisableDock YES" ;;
+		esac
+		printf 'motion 500 400\n' >"$s"
+		;;
+	no-drawers)
+		SEEDED=1
+		DEFAULTS="DisableDrawers YES"
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		printf 'motion 990 30\ndown 3\nsleep 500\n' >"$s"
+		;;
+	wrap)
+		SEEDED=1
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		printf 'motion 990 30\ndown 1\nmotion 990 200\nmotion 990 400\nmotion 990 600\nmotion 990 760\nmotion 990 765\nup 1\nsleep 500\nmotion 500 400\n' >"$s"
+		;;
+	ws-mouse-off)
+		DEFAULTS="DisableWSMouseActions YES"
+		printf 'motion 500 500\ndown 3\nsleep 500\n' >"$s"
+		;;
 	*)
 		echo "unknown scenario: $1" >&2
 		exit 2
@@ -293,7 +338,8 @@ EOF
 
 [ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit ws-mini ws-back ws-rename \
 	session session-mini session-hide save-session clear-session restore restore-x \
-	menu-dock menu-dockicon menu-clip menu-appicon menu-mini
+	menu-dock menu-dockicon menu-clip menu-appicon menu-mini \
+	clip-merged clip-notitle no-clip no-dock no-drawers wrap ws-mouse-off
 result=0
 for name in "$@"; do
 	scenario "$name"
@@ -307,6 +353,18 @@ for name in "$@"; do
 	restore) setup=$SEED_RESTORE ;;
 	restore-x) setup=$SEED_RESTORE_X ;;
 	esac
+	if [ -n "$DEFAULTS" ]; then
+		{
+			echo '#!/bin/sh'
+			echo 'set -eu'
+			echo "'$setup'"
+			printf '%s\n' "$DEFAULTS" | while read -r key value; do
+				echo "'$PREFIX/bin/wdwrite' WindowMaker '$key' '$value'"
+			done
+		} >"$TMP/seed-$name.sh"
+		chmod +x "$TMP/seed-$name.sh"
+		setup=$TMP/seed-$name.sh
+	fi
 	st=0
 	HOME_SETUP=$setup KEEP_HOMES=$homes "$ROOT/scripts/compare-input.sh" $XMODE "icons-$name" 1024x768 \
 		"$CLIENT" "$TMP/$name" >"$TMP/$name.log" 2>&1 || st=$?

@@ -267,7 +267,7 @@ pub const ClipState = struct {
 
 /// wClipIconPaint after wIconPaint: the workspace name and number, then
 /// paintClipButtons.
-fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *font.WMFont, state: ClipState) void {
+pub fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *font.WMFont, state: ClipState) void {
     const icon_size = 64; // ICON_SIZE
     const col16 = if (state.collapsed) theme.cclip_title_color else theme.clip_title_color;
     const color: font.Color = .{ .red = col16.red, .green = col16.green, .blue = col16.blue };

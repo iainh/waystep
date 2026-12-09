@@ -452,8 +452,17 @@ pub const Workspaces = struct {
     // ---- the Clip (dock.c) ----
 
     pub fn paintClip(self: *Workspaces) void {
+        if (self.server.icons.mergedClipTile()) |ai| self.server.icons.paintAppIcon(ai);
         const t = if (self.server.tiles) |*t| t else return;
         t.paintClip(self.clipState());
+    }
+
+    /// The Clip's main icon: the Clip tile, or the Dock's with
+    /// ClipMergedInDock.
+    fn clipNode(self: *Workspaces) ?*c.struct_wlr_scene_buffer {
+        if (self.server.icons.mergedClipTile()) |ai| return ai.icon.buf;
+        const t = self.server.tiles orelse return null;
+        return t.clip;
     }
 
     pub fn clipState(self: *Workspaces) dock.ClipState {
@@ -471,8 +480,7 @@ pub const Workspaces = struct {
     /// what is under it.
     fn clipPoint(self: *Workspaces) ?[2]i32 {
         const srv = self.server;
-        const t = srv.tiles orelse return null;
-        const clip = t.clip orelse return null;
+        const clip = self.clipNode() orelse return null;
         var sx: f64 = 0;
         var sy: f64 = 0;
         const node = c.wlr_scene_node_at(&srv.scene.tree.node, srv.cursor.x, srv.cursor.y, &sx, &sy);
@@ -482,7 +490,7 @@ pub const Workspaces = struct {
 
     fn clipRelative(self: *Workspaces) ?[2]i32 {
         const srv = self.server;
-        const clip = (srv.tiles orelse return null).clip orelse return null;
+        const clip = self.clipNode() orelse return null;
         var lx: c_int = 0;
         var ly: c_int = 0;
         _ = c.wlr_scene_node_coords(&clip.node, &lx, &ly);

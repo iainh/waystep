@@ -472,7 +472,8 @@ pub const Icons = struct {
     pub fn paintAppIcon(ic: *Icons, ai: *AppIcon) void {
         if (ai.icon.borrowed) return;
         const p = &ai.icon.p;
-        p.tile = switch (ai.kind) {
+        const merged = ai.kind == .dock_main and ic.server.settings.defaults.flags.clip_merged_in_dock;
+        p.tile = if (merged) .clip else switch (ai.kind) {
             .clip_main => .clip,
             .drawer_main => .drawer,
             else => .normal,
@@ -481,7 +482,33 @@ pub const Icons = struct {
         p.hidden_dot = if (ai.owner) |o| if (o.iconic.app) |a| a.hidden else false else if (ai.hasOwner()) ai.app.?.hidden else false;
         p.omnipresent = ai.omnipresent;
         p.launching = ai.launching;
-        if (ai.kind == .drawer_main) drawers.paint(ic, ai) else ic.repaint(&ai.icon);
+        if (ai.kind == .drawer_main) {
+            drawers.paint(ic, ai);
+        } else if (merged) {
+            ic.repaintMergedClip(ai);
+        } else ic.repaint(&ai.icon);
+    }
+
+    /// ClipMergedInDock: the Dock's tile is the Clip (clipIconExpose),
+    /// with the workspace and the arrows over its own icon.
+    fn repaintMergedClip(ic: *Icons, ai: *AppIcon) void {
+        const size: u32 = @intCast(ic.iconSize());
+        const pb = PixelBuffer.create(size, size) catch return;
+        defer pb.drop();
+        var p = ai.icon.p;
+        p.image = ai.icon.image;
+        p.title = ai.icon.title;
+        icon_paint.render(&ic.look, p, pb.canvas()) catch {};
+        const s = ic.server;
+        dock_tiles.paintClipText(pb.canvas(), &s.theme, s.clip_font, s.workspaces.clipState());
+        c.wlr_scene_buffer_set_buffer(ai.icon.buf, &pb.base);
+    }
+
+    /// The Dock's tile when ClipMergedInDock makes it the Clip.
+    pub fn mergedClipTile(ic: *Icons) ?*AppIcon {
+        if (!ic.server.settings.defaults.flags.clip_merged_in_dock) return null;
+        const d = ic.dock orelse return null;
+        return d.main();
     }
 
     // ---- images (wdefaults.c, icon.c) ----
