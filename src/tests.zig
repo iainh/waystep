@@ -48,4 +48,5 @@ test {
     _ = @import("tools/iconsets.zig");
     _ = @import("tools/wdefaults.zig");
     _ = @import("tools/setbg.zig");
+    _ = @import("tools/default.zig");
 }
