@@ -11,6 +11,9 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 pub const MAXLINE = 1024;
+/// The largest menu file or menu command output read; more is refused,
+/// so a runaway file or command cannot take all memory.
+pub const max_file_size = 16 << 20;
 const MAX_NESTED_INCLUDES = 16;
 const MAX_NESTED_MACROS = 24;
 const MAX_MACRO_ARG_COUNT = 32;
@@ -422,6 +425,10 @@ pub const Parser = struct {
         while (true) {
             const n = std.c.fread(&chunk, 1, chunk.len, f);
             if (n == 0) break;
+            if (out.items.len + n > max_file_size) {
+                out.deinit(gpa);
+                return null;
+            }
             out.appendSlice(gpa, chunk[0..n]) catch {
                 out.deinit(gpa);
                 return null;

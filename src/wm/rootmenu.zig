@@ -1005,12 +1005,17 @@ fn readPipe(gpa: Allocator, cmd: []const u8) ?[]u8 {
     return readStream(gpa, f);
 }
 
+/// The whole stream, or null past menuparser.max_file_size.
 fn readStream(gpa: Allocator, f: *c.FILE) ?[]u8 {
     var out: std.ArrayList(u8) = .empty;
     var chunk: [4096]u8 = undefined;
     while (true) {
         const n = c.fread(&chunk, 1, chunk.len, f);
         if (n == 0) break;
+        if (out.items.len + n > menuparser.max_file_size) {
+            out.deinit(gpa);
+            return null;
+        }
         out.appendSlice(gpa, chunk[0..n]) catch {
             out.deinit(gpa);
             return null;
@@ -1109,6 +1114,10 @@ pub fn entryCommand(e: *const Entry) ?struct { Command, ?[]const u8 } {
 // ---- tests ----
 
 const testing = std.testing;
+
+test "a pipe menu command that never stops is cut off" {
+    try testing.expectEqual(@as(?[]u8, null), readPipe(testing.allocator, "yes"));
+}
 
 test "next_token and separateCommand" {
     var next: ?[]const u8 = null;
