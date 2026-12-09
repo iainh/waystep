@@ -165,8 +165,9 @@ fn installData(b: *std.Build, pkgdatadir: []const u8, pkgconfdir: []const u8, pi
         // waystep has no WPrefs; Window Maker's runs under Xwayland when it
         // is on PATH.
         .{ "#wprefs#", .{ .text = "WPrefs" } },
-        // The raster port reads XPM, not TIFF (configure's ICONEXT).
-        .{ "#extension#", .{ .text = "xpm" } },
+        // configure's ICONEXT: WayStep's own icons are PNG (the raster
+        // port does not read Window Maker's TIFF icons).
+        .{ "#extension#", .{ .text = "png" } },
     };
     const install = b.getInstallStep();
 

@@ -618,7 +618,7 @@ pub fn restart(s: *Server, manager: ?[]const u8) void {
     args.append(a, "--for-real=") catch return;
     var words = SliceIter{ .items = args.items };
     execv(a, &words) catch {};
-    log.err("failed to restart Window Maker.", .{});
+    log.err("failed to restart WayStep.", .{});
     std.process.exit(7);
 }
 

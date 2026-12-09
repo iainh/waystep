@@ -111,7 +111,7 @@ pub const Settings = struct {
     }
 
     fn domain(env: *const std.process.Environ.Map, home_dir: []const u8, name: []const u8) !Domain {
-        const global = try gnustep_paths.globalDefaultsPathForDomain(gpa, build_options.pkgconfdir, name);
+        const global = try gnustep_paths.globalDefaultsPathForDomain(gpa, session.pkgconfdir(env), name);
         errdefer gpa.free(global);
         return .{ .name = name, .global_path = global, .user_path = try gnustep_paths.defaultsPathForDomain(gpa, env, home_dir, name) };
     }
@@ -379,7 +379,7 @@ pub const Settings = struct {
             while (i < rc) {
                 const ev: *const linux.inotify_event = @ptrCast(@alignCast(&buf[i]));
                 if (ev.mask & linux.IN.DELETE_SELF != 0) {
-                    log.warn("the defaults database has been deleted! Restart Window Maker to create the database with the default settings", .{});
+                    log.warn("the defaults database has been deleted! Restart WayStep to create the database with the default settings", .{});
                     gone = true;
                 }
                 if (ev.mask & linux.IN.UNMOUNT != 0) {

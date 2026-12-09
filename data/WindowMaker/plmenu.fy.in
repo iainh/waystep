@@ -68,7 +68,7 @@
    ("Sesje",
     ("Sesje bewarje", SAVE_SESSION),
     ("Sesje wiskje", CLEAR_SESSION),
-	("Window Maker werstarte", RESTART),
+	("WayStep werstarte", RESTART),
 	("BlackBox starte", RESTART, blackbox),
 	("IceWM starte", RESTART, icewm),
 	("Ofslute", EXIT)

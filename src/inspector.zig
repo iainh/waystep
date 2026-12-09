@@ -46,7 +46,7 @@ const window_attribute = [_]Spec{
 };
 
 const advanced_option = [_]Spec{
-    .{ .a = .no_bind_keys, .caption = "Do not bind keyboard shortcuts", .description = "Do not bind keyboard shortcuts from Window Maker\nwhen this window is focused. This will allow the\nwindow to receive all key combinations regardless\nof your shortcut configuration." },
+    .{ .a = .no_bind_keys, .caption = "Do not bind keyboard shortcuts", .description = "Do not bind keyboard shortcuts from WayStep\nwhen this window is focused. This will allow the\nwindow to receive all key combinations regardless\nof your shortcut configuration." },
     .{ .a = .no_bind_mouse, .caption = "Do not bind mouse clicks", .description = "Do not bind mouse actions, such as `Alt'+drag\nin the window (when Alt is the modifier you have\nconfigured)." },
     .{ .a = .skip_window_list, .caption = "Do not show in the window list", .description = "Do not list the window in the window list menu." },
     .{ .a = .skip_switchpanel, .caption = "Do not show in the switch panel", .description = "Do not include in switch panel while cycling windows." },
@@ -54,8 +54,8 @@ const advanced_option = [_]Spec{
     .{ .a = .dont_move_off, .caption = "Keep inside screen", .description = "Do not allow the window to move itself completely\noutside the screen. For bug compatibility.\n" },
     .{ .a = .no_hide_others, .caption = "Ignore 'Hide Others'", .description = "Do not hide the window when issuing the\n`HideOthers' command." },
     .{ .a = .dont_save_session, .caption = "Ignore 'Save Session'", .description = "Do not save the associated application in the\nsession's state, so that it won't be restarted\ntogether with other applications when Window Maker\nstarts." },
-    .{ .a = .emulate_appicon, .caption = "Emulate application icon", .description = "Make this window act as an application that provides\nenough information to Window Maker for a dockable\napplication icon to be created." },
-    .{ .a = .focus_across_wksp, .caption = "Focus across workspaces", .description = "Allow Window Maker to switch workspace to satisfy\na focus request (annoying)." },
+    .{ .a = .emulate_appicon, .caption = "Emulate application icon", .description = "Make this window act as an application that provides\nenough information to WayStep for a dockable\napplication icon to be created." },
+    .{ .a = .focus_across_wksp, .caption = "Focus across workspaces", .description = "Allow WayStep to switch workspace to satisfy\na focus request (annoying)." },
     .{ .a = .no_miniaturizable, .caption = "Do not let it be minimized", .description = "Do not let the window of this application be\nminimized.\n" },
     .{ .a = .ignore_decoration_changes, .caption = "Ignore decoration changes", .description = "Ignore any request from the application to change\nwindow decorations (like hiding the titlebar).\n" },
 };

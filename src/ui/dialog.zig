@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const build_options = @import("build_options");
 const font = @import("../render/font.zig");
 const PropList = @import("../config/proplist.zig").PropList;
 const proplist = @import("../config/proplist.zig");
@@ -658,15 +659,16 @@ fn infoText(d: *Dialog, ui: *Ui) ![]const u8 {
         const name = prettyOsName(&buf) orelse std.mem.sliceTo(&uts.sysname, 0);
         try s.print(a, "Running on: {s} ({s})\n", .{ name, machine });
     }
-    // A Wayland compositor has no X visual; its buffers are 24-bit TrueColor.
-    try s.appendSlice(a, "Using visual 0x0: TrueColor 24bpp (16 million colors)\n");
+    try s.print(a, "Wayland display: {s} (wlroots {s})\n", .{ ui.server.socket_name, c.WLR_VERSION_STR });
+    if (ui.server.xwayland) |x|
+        try s.print(a, "Xwayland: DISPLAY={s}\n", .{std.mem.span(x.wlr.display_name)})
+    else
+        try s.appendSlice(a, "Xwayland: not running\n");
+    try s.print(a, "Outputs: {d}\n", .{ui.server.outputs.items.len});
     const ma = c.mallinfo2();
     try s.print(a, "Total memory allocated: {d} kB (in use: {d} kB)\n", .{ (ma.arena + ma.hblkhd) / 1024, (ma.uordblks + ma.hblkhd) / 1024 });
     // RSupportedFileFormats of this build's raster port.
     try s.appendSlice(a, "Image formats: XPM, PNM, PPM, PNG, JPEG");
-    try s.appendSlice(a, "\nAdditional support for: WMSPEC");
-    try s.print(a, "\nXinerama: {d} head(s) found", .{@max(ui.server.outputs.items.len, 1)});
-    try s.appendSlice(a, "\nRandR: supported");
     return s.items;
 }
 
@@ -702,11 +704,11 @@ pub fn showInfoPanel(ui: *Ui) !*Dialog {
     var width: i32 = 50;
     if (name1_font) |f| {
         _ = try d.keepFont(f);
-        width = wings.textWidth(f, "Window Maker");
+        width = wings.textWidth(f, "WayStep");
     }
     try d.labels.append(gpa, .{
         .rect = .{ .x = scr.scaleX(100), .y = scr.scaleY(30) - scr.scaleY(2) - sep, .w = scr.scaleX(240), .h = scr.scaleY(30) + scr.scaleY(2) },
-        .text = "Window Maker",
+        .text = "WayStep",
         .font = name1_font,
         .alignment = .center,
     });
@@ -720,13 +722,13 @@ pub fn showInfoPanel(ui: *Ui) !*Dialog {
     if (name2_font) |f| _ = try d.keepFont(f);
     try d.labels.append(gpa, .{
         .rect = .{ .x = scr.scaleX(100), .y = scr.scaleY(60), .w = scr.scaleX(240), .h = scr.scaleY(24) },
-        .text = "Window Manager for X",
+        .text = "Compositor for Wayland",
         .font = name2_font,
         .alignment = .center,
     });
     try d.labels.append(gpa, .{
         .rect = .{ .x = scr.scaleX(30), .y = scr.scaleY(95), .w = scr.scaleX(310), .h = scr.scaleY(16) },
-        .text = "Version 0.96.0",
+        .text = "Version " ++ build_options.version ++ ", based on Window Maker 0.96.0",
         .alignment = .right,
     });
     const small = try d.keepFont(try scr.systemFontOfSize(scr.scaleY(11)));
@@ -745,24 +747,26 @@ pub fn showInfoPanel(ui: *Ui) !*Dialog {
 }
 
 const license_text =
-    "    Window Maker is free software; you can redistribute it and/or " ++
+    "    WayStep is free software; you can redistribute it and/or " ++
     "modify it under the terms of the GNU General Public License as " ++
     "published by the Free Software Foundation; either version 2 of the " ++
     "License, or (at your option) any later version.\n\n" ++
-    "    Window Maker is distributed in the hope that it will be useful, " ++
+    "    WayStep is based on Window Maker: Copyright \xc2\xa9 1997-2006 " ++
+    "Alfredo K. Kojima, \xc2\xa9 1998-2006 Dan Pascu and \xc2\xa9 2013-2023 " ++
+    "the Window Maker Developers Team.\n\n" ++
+    "    WayStep is distributed in the hope that it will be useful, " ++
     "but WITHOUT ANY WARRANTY; without even the implied warranty " ++
     "of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. " ++
     "See the GNU General Public License for more details.\n\n" ++
     "    You should have received a copy of the GNU General Public " ++
-    "License along with this program; if not, write to the Free Software " ++
-    "Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA" ++
-    "02110-1301 USA.";
+    "License along with this program; if not, see " ++
+    "https://www.gnu.org/licenses/.";
 
 /// wShowLegalPanel.
 pub fn showLegalPanel(ui: *Ui) !*Dialog {
     const scr = &ui.scr;
     const pw = scr.scaleX(440);
-    const ph = scr.scaleY(270);
+    const ph = scr.scaleY(330);
     const d = try Dialog.create(ui, .legal, "Legal", true, pw, ph);
     errdefer d.destroy();
     const fr: wings.Rect = .{ .x = scr.scaleX(10), .y = scr.scaleY(10), .w = pw - 2 * scr.scaleX(10), .h = ph - 2 * scr.scaleY(10) };

@@ -100,7 +100,7 @@
 #define ULUB_TERM xterm
 /* A tutaj ustaw swój ulubiony terminal */
 
-"WindowMaker" MENU
+"WayStep" MENU
 	"Informacja" MENU
 		"Informacja o WMaker..." INFO_PANEL
 		"Legalność..."           LEGAL_PANEL
@@ -272,4 +272,4 @@
 		"Wyjście..."       EXIT
 		"Zabicie sesji..." SHUTDOWN
 	"Wyjście" END
-"WindowMaker" END
+"WayStep" END

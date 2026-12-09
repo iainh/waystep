@@ -36,6 +36,9 @@
 #
 # Environment:
 #   REGION    X,Y,W,H to compare only part of the screen
+#   MASK      space-separated X,Y,W,H rectangles left out of the
+#             comparison, such as text that names WayStep where Window
+#             Maker names itself
 #   KEEP_LOG  copy waystep's log to .amp/in/artifacts/cmp-NAME-ours.log
 #   HOME_SETUP  executable run with HOME set to each side's fresh home
 #             before the window manager starts (to write ~/GNUstep files)
@@ -88,6 +91,9 @@ done
 mkdir -p "$ART"
 TMP=$(mktemp -d "$ROOT/.amp/in/cmpinput.XXXXXX")
 trap 'rm -rf "${TMP:?}"' EXIT
+# WayStep shows Window Maker's icons here, as the reference does.
+"$ROOT/scripts/windowmaker-icons.sh" "$TMP/etc"
+export WAYSTEP_PKGCONFDIR="$TMP/etc"
 
 if [ "$STEPS" = - ]; then
 	cat >"$TMP/steps"
@@ -251,6 +257,7 @@ REF_ENV=
 [ "$NCURSOR" -eq 0 ] || REF_ENV=XCURSOR_THEME=Adwaita
 PRELOAD=$T/nograb.so
 MASKS=
+for m in ${MASK:-}; do MASKS="$MASKS --mask $m"; done
 HEADLESS=${W}x${H}
 if [ -n "${HEADS:-}" ]; then
 	[ -e "$T/fakexinerama.so" ] || { echo "missing tools/fakexinerama.so; run make -C tools" >&2; exit 2; }
