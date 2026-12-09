@@ -20,9 +20,19 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const wlr_prefix = b.option([]const u8, "wlroots-prefix", "Install prefix of wlroots 0.20") orelse
         (b.root.joinString(b.allocator, "deps/prefix") catch @panic("OOM"));
-
     const wlr_include = b.pathJoin(&.{ wlr_prefix, "include", "wlroots-0.20" });
     const wlr_lib = b.pathJoin(&.{ wlr_prefix, "lib" });
+
+    // Window Maker's data (Icons, Pixmaps, Styles, Themes, menus) and
+    // global defaults install under the prefix, as PKGDATADIR and
+    // PKGCONFDIR do for wmaker, in "waystep" directories so they do not
+    // clash with an installed Window Maker.
+    const datadir = b.option([]const u8, "datadir", "Data directory, relative to the prefix (default: share)") orelse "share";
+    const sysconfdir = b.option([]const u8, "sysconfdir", "Configuration directory, relative to the prefix (default: etc)") orelse "etc";
+    const pkgdatadir = b.pathJoin(&.{ datadir, "waystep" });
+    const pkgconfdir = b.pathJoin(&.{ sysconfdir, "waystep" });
+    const pixmapdir = b.pathJoin(&.{ datadir, "pixmaps" });
+    installData(b, pkgdatadir, pkgconfdir, pixmapdir, datadir);
 
     // Server-side protocol headers that wlroots' public headers include.
     const proto_dir = b.addWriteFiles();
@@ -50,32 +60,6 @@ pub fn build(b: *std.Build) void {
     for (system_libs) |lib| tc.linkSystemLibrary(lib, .{});
     const c_mod = tc.createModule();
 
-    const exe_mod = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "c", .module = c_mod }},
-    });
-    exe_mod.addIncludePath(.{ .cwd_relative = wlr_include });
-    exe_mod.addIncludePath(proto_dir.getDirectory());
-    exe_mod.addLibraryPath(.{ .cwd_relative = wlr_lib });
-    exe_mod.addRPath(.{ .cwd_relative = wlr_lib });
-    exe_mod.linkSystemLibrary("wlroots-0.20", .{ .use_pkg_config = .no });
-    for (system_libs) |lib| exe_mod.linkSystemLibrary(lib, .{});
-    exe_mod.addCSourceFile(.{ .file = b.path("src/shim.c"), .flags = &.{"-DWLR_USE_UNSTABLE"} });
-    exe_mod.addCSourceFile(.{ .file = b.path("src/render/raster/codec.c") });
-
-    // Window Maker's data (Icons, Pixmaps, Styles, Themes, menus) and
-    // global defaults install under the prefix, as PKGDATADIR and
-    // PKGCONFDIR do for wmaker, in "waystep" directories so they do not
-    // clash with an installed Window Maker.
-    const datadir = b.option([]const u8, "datadir", "Data directory, relative to the prefix (default: share)") orelse "share";
-    const sysconfdir = b.option([]const u8, "sysconfdir", "Configuration directory, relative to the prefix (default: etc)") orelse "etc";
-    const pkgdatadir = b.pathJoin(&.{ datadir, "waystep" });
-    const pkgconfdir = b.pathJoin(&.{ sysconfdir, "waystep" });
-    const pixmapdir = b.pathJoin(&.{ datadir, "pixmaps" });
-
     // The compiled-in paths are where the files are deployed (the prefix
     // without DESTDIR), made absolute, and known only when the build runs.
     const build_options = subst(b, b.path("src/build_options.zig.in"), "build_options.zig", &.{
@@ -85,10 +69,14 @@ pub fn build(b: *std.Build) void {
         .{ "@pkgconfdir@", deployed(b, pkgconfdir) },
     });
     const build_options_mod = b.createModule(.{ .root_source_file = build_options });
-    exe_mod.addImport("build_options", build_options_mod);
 
-    installData(b, pkgdatadir, pkgconfdir, pixmapdir, datadir);
-
+    const exe_mod = appModule(b, "src/main.zig", target, optimize, c_mod, build_options_mod);
+    exe_mod.addIncludePath(.{ .cwd_relative = wlr_include });
+    exe_mod.addIncludePath(proto_dir.getDirectory());
+    exe_mod.addLibraryPath(.{ .cwd_relative = wlr_lib });
+    exe_mod.addRPath(.{ .cwd_relative = wlr_lib });
+    exe_mod.linkSystemLibrary("wlroots-0.20", .{ .use_pkg_config = .no });
+    exe_mod.addCSourceFile(.{ .file = b.path("src/shim.c"), .flags = &.{"-DWLR_USE_UNSTABLE"} });
     const exe = b.addExecutable(.{ .name = "waystep", .root_module = exe_mod });
     b.installArtifact(exe);
 
@@ -106,21 +94,27 @@ pub fn build(b: *std.Build) void {
     run_cmd.addPassthruArgs();
     b.step("run", "Run the compositor").dependOn(&run_cmd.step);
 
-    // Unit tests have their own root (src/tests.zig) and do not link
+    // The unit tests have their own root (src/tests.zig) and do not link
     // wlroots, so they paint into plain canvases.
-    const test_mod = b.createModule(.{
-        .root_source_file = b.path("src/tests.zig"),
+    const tests = b.addTest(.{ .root_module = appModule(b, "src/tests.zig", target, optimize, c_mod, build_options_mod) });
+    b.step("test", "Run unit tests").dependOn(&b.addRunArtifact(tests).step);
+}
+
+/// A module of the compositor or of its unit tests, with what both link.
+fn appModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, c_mod: *std.Build.Module, build_options: *std.Build.Module) *std.Build.Module {
+    const mod = b.createModule(.{
+        .root_source_file = b.path(root),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "c", .module = c_mod }},
+        .imports = &.{
+            .{ .name = "c", .module = c_mod },
+            .{ .name = "build_options", .module = build_options },
+        },
     });
-    for (system_libs) |lib| test_mod.linkSystemLibrary(lib, .{});
-    test_mod.addImport("build_options", build_options_mod);
-    test_mod.addCSourceFile(.{ .file = b.path("src/render/raster/codec.c") });
-    const tests = b.addTest(.{ .root_module = test_mod });
-    const run_tests = b.addRunArtifact(tests);
-    b.step("test", "Run unit tests").dependOn(&run_tests.step);
+    for (system_libs) |lib| mod.linkSystemLibrary(lib, .{});
+    mod.addCSourceFile(.{ .file = b.path("src/render/raster/codec.c") });
+    return mod;
 }
 
 const zon = @import("build.zig.zon");
