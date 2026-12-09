@@ -1,7 +1,11 @@
 # waystep
 
-A Zig 0.17.1 Wayland compositor on wlroots 0.20 that reimplements Window Maker
-0.96.0 with pixel-for-pixel parity. Licence: GPL-2.0-or-later, like Window Maker.
+A Zig 0.17.1 Wayland compositor on wlroots 0.20, derived from Window Maker
+0.96.0. Licence: GPL-2.0-or-later, like Window Maker.
+
+Pixel parity with Window Maker is no longer a goal. The comparison scripts
+(scripts/compare-*.sh) are regression checks: when a change is intended,
+mark the scenario as an intended difference instead of matching Window Maker.
 
 ## File safety (mandatory)
 

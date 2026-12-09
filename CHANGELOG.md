@@ -33,6 +33,9 @@ Window Maker and now changes where Wayland calls for it.
   `waystep-geticonset`, `waystep-wdwrite`, `waystep-wdread` and
   `waystep-setbg`, Window Maker's configuration tools writing the XDG
   directories, and `waystepctl` to control a running session.
+- An Info panel that shows the Wayland session: versions, renderer,
+  Xwayland, outputs and memory, with WayStep's and Window Maker's
+  copyrights.
 - `zig build install` with `--prefix`, `DESTDIR`, `-Ddatadir` and
   `-Dsysconfdir`, and a `wayland-sessions` entry for display managers.
 
