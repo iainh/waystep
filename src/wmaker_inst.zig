@@ -153,23 +153,6 @@ fn isMenuFile(name: []const u8) bool {
     return std.mem.startsWith(u8, name, "plmenu.") and name.len == "plmenu.".len + 2;
 }
 
-/// GenerateMenu: wmgenmenu's output becomes WMRootMenu, when wmgenmenu is
-/// on PATH.
-fn generateMenu(a: std.mem.Allocator, env: *const Env, target: []const u8) void {
-    const path = env.get("PATH") orelse return;
-    var it = std.mem.tokenizeScalar(u8, path, ':');
-    while (it.next()) |dir| {
-        const prog = join(a, &.{ dir, "wmgenmenu" }) catch return;
-        const z = a.dupeSentinel(u8, prog, 0) catch return;
-        if (c.access(z.ptr, c.X_OK) != 0) continue;
-        const cmd = std.fmt.allocPrintSentinel(a, "'{s}' > '{s}'", .{ prog, target }, 0) catch return;
-        // check_defaults runs before SIGCHLD is ignored, so system()
-        // can wait.
-        if (c.system(cmd.ptr) != 0) log.warn("wmgenmenu failed", .{});
-        return;
-    }
-}
-
 /// wmaker.inst --batch.
 pub fn install(env: *const Env) !void {
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -214,7 +197,6 @@ pub fn install(env: *const Env) !void {
         if (isDir(src)) continue;
         try copy(a, src, try join(a, &.{ defaults, name }), gsdir, user_root != null);
     }
-    generateMenu(a, env, try join(a, &.{ defaults, "WMRootMenu" }));
 
     const lib = try join(a, &.{ gsdir, "Library" });
     try ensureDir(lib);

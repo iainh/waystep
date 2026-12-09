@@ -1,8 +1,10 @@
 //! The applications (root) menu: rootmenu.c from Window Maker 0.96.0.
 //! Reads WMRootMenu (a property list, or a string naming a menu file),
 //! old-style menu files through the WINGs menu parser, menu directories
-//! and pipes, and builds the menus. Commands go to the compositor through
-//! `Actions`; OPEN_MENU cascades are built when they are first opened.
+//! and pipes, the applications from XDG desktop entries (XDG_MENU, see
+//! xdgmenu.zig), and builds the menus. Commands go to the compositor
+//! through `Actions`; OPEN_MENU and XDG_MENU cascades are built when they
+//! are first opened.
 
 const std = @import("std");
 const c = @import("c");
@@ -12,6 +14,7 @@ const menuparser = @import("menuparser.zig");
 const proplist = @import("../config/proplist.zig");
 const gnustep_paths = @import("../config/gnustep_paths.zig");
 const defaults = @import("../config/defaults.zig");
+const xdgmenu = @import("xdgmenu.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const Environ = std.process.Environ;
@@ -46,6 +49,8 @@ pub const Command = enum {
     legal_panel,
     open_menu,
     open_plmenu,
+    /// The applications from XDG desktop entries.
+    xdg_menu,
 };
 
 /// What the menus ask of the compositor.
@@ -100,6 +105,10 @@ pub const Loader = struct {
     shortcuts: std.ArrayList(Shortcut) = .empty,
     added_workspace_menu: bool = false,
     added_windows_menu: bool = false,
+    /// What XDG_MENU cascades watch, and the scan they must be from: it
+    /// goes up whenever the application directories change.
+    xdg_watch: xdgmenu.Watcher = .{},
+    xdg_generation: i64 = 0,
 
     pub const Options = struct {
         gpa: Allocator,
@@ -139,6 +148,7 @@ pub const Loader = struct {
         l.root_menu = null;
         if (l.domain) |d| d.release();
         l.shortcuts.deinit(l.gpa);
+        l.xdg_watch.deinit();
         l.gpa.free(l.domain_path);
         l.gpa.free(l.config_paths);
         if (l.menus.owner == @as(?*anyopaque, l)) l.menus.owner = null;
@@ -332,6 +342,12 @@ pub const Loader = struct {
                 e = try l.addCmd(menu, title, cb, which, path orelse p);
                 try menu.setCascade(e.?, dummy);
             } else l.warn("{s}:missing parameter for menu command \"{s}\"", .{ file_name, command });
+        } else if (eql(u8, command, "XDG_MENU")) {
+            shortcut_ok = false;
+            const dummy = try l.newMenu(title, false);
+            errdefer dummy.destroy(true);
+            e = try l.addCmd(menu, title, constructXdgMenu, .xdg_menu, null);
+            try menu.setCascade(e.?, dummy);
         } else if (eql(u8, command, "EXEC")) {
             if (params) |p| {
                 const full = try std.mem.concat(l.gpa, u8, &.{ "exec ", p });
@@ -694,6 +710,40 @@ pub const Loader = struct {
         try menu.setCascade(e, submenu);
     }
 
+    /// The XDG_MENU callback: the applications grouped by category, built
+    /// again when the application directories changed since the last
+    /// build.
+    fn constructXdg(l: *Loader, menu: *Menu, e: *Entry) anyerror!void {
+        var arena: std.heap.ArenaAllocator = .init(l.gpa);
+        defer arena.deinit();
+        const dirs = try xdgmenu.applicationDirs(arena.allocator(), l.env, l.home);
+        if (l.xdg_watch.changed()) {
+            l.xdg_generation += 1;
+            l.xdg_watch.arm(l.gpa, l.io, dirs);
+        }
+        if (menu.cascadeOf(e)) |current| if (current.timestamp == l.xdg_generation) return;
+        var apps = try xdgmenu.scan(l.gpa, l.io, dirs, .fromEnv(l.env), .fromEnv(l.env));
+        defer apps.deinit();
+        const submenu = try l.newMenu(e.text, false);
+        errdefer submenu.destroy(true);
+        for (std.enums.values(xdgmenu.Category)) |cat| {
+            var group: ?*Menu = null;
+            for (apps.list) |app| {
+                if (!app.categories.contains(cat)) continue;
+                if (group == null) {
+                    const g = try l.newMenu(cat.title(), false);
+                    errdefer g.destroy(true);
+                    try submenu.setCascade(try submenu.addCallback(cat.title(), null, 0), g);
+                    group = g;
+                }
+                _ = try l.addCmd(group.?, app.name, runCommand, .exec, app.command);
+            }
+        }
+        submenu.timestamp = l.xdg_generation;
+        menu.removeCascade(e);
+        try menu.setCascade(e, submenu);
+    }
+
     /// makeDefaultMenu.
     fn makeDefaultMenu(l: *Loader) anyerror!*Menu {
         const m = try Menu.create(l.menus, "Commands", true);
@@ -1034,10 +1084,15 @@ fn constructPLMenuFromPipe(m: *Menu, e: *Entry) void {
     l.constructPL(m, e) catch |err| l.warn("OPEN_PLMENU: {s}", .{@errorName(err)});
 }
 
+fn constructXdgMenu(m: *Menu, e: *Entry) void {
+    const l = loaderOf(m) orelse return;
+    l.constructXdg(m, e) catch |err| l.warn("XDG_MENU: {s}", .{@errorName(err)});
+}
+
 /// The command an entry runs and its argument, for callers that inspect
 /// root menu entries (tests and the IPC).
 pub fn entryCommand(e: *const Entry) ?struct { Command, ?[]const u8 } {
-    if (e.callback != runCommand and e.callback != constructMenu and e.callback != constructPLMenuFromPipe) return null;
+    if (e.callback != runCommand and e.callback != constructMenu and e.callback != constructPLMenuFromPipe and e.callback != constructXdgMenu) return null;
     const cmd = cmdOf(e);
     return .{ cmd.command, cmd.arg };
 }
@@ -1170,6 +1225,85 @@ test "WMRootMenu with shortcuts, submenus, menu files and directories" {
     try testing.expect(!root.mapped);
     l.open(400, 200, false);
     try testing.expectEqual(root, l.root_menu.?);
+}
+
+test "XDG_MENU groups desktop entries and rebuilds when they change" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var home_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const home = home_buf[0..try tmp.dir.realPath(io, &home_buf)];
+
+    try tmp.dir.createDirPath(io, "GNUstep/Defaults");
+    try tmp.dir.writeFile(io, .{ .sub_path = "GNUstep/Defaults/WMRootMenu", .data = 
+    \\("Root", ("Programs", XDG_MENU), ("Exit", EXIT))
+    });
+    try tmp.dir.createDirPath(io, "sys/applications");
+    try tmp.dir.writeFile(io, .{ .sub_path = "sys/applications/b.desktop", .data = "[Desktop Entry]\nType=Application\nName=Beta\nExec=beta %u\nCategories=Network;Utility;\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "sys/applications/a.desktop", .data = "[Desktop Entry]\nType=Application\nName=Alpha\nExec=alpha --pct=50%% %F\nCategories=Utility;\n" });
+
+    var env_map: Environ.Map = .init(gpa);
+    defer env_map.deinit();
+    try env_map.put("HOME", home);
+    const sys = try std.mem.concat(gpa, u8, &.{ home, "/sys" });
+    defer gpa.free(sys);
+    try env_map.put("XDG_DATA_DIRS", sys);
+
+    var tenv: menu_mod.TestEnv = undefined;
+    try tenv.init();
+    defer tenv.deinit();
+    var dummy: u8 = 0;
+    var l: Loader = undefined;
+    try l.init(.{
+        .gpa = gpa,
+        .io = io,
+        .env = &env_map,
+        .home = home,
+        .pkgdatadir = "/nonexistent",
+        .pkgconfdir = "/nonexistent",
+        .menus = &tenv.ctx,
+        .actions = .{ .ctx = &dummy, .run = TestActions.run, .workspace_menu = TestActions.none, .windows_menu = TestActions.none, .warn = TestActions.warn },
+    });
+    defer l.deinit();
+
+    l.open(400, 200, false);
+    const root = l.root_menu.?;
+    try testing.expectEqual(Command.xdg_menu, entryCommand(root.entry(0)).?[0]);
+    root.selectEntry(0);
+    const apps = root.cascadeOf(root.entry(0)).?;
+    try testing.expect(apps.mapped);
+    try testing.expectEqualStrings("Programs", apps.title.?);
+    // Groups in category order; Beta is in both of its main categories.
+    try testing.expectEqual(@as(i32, 2), apps.count());
+    try testing.expectEqualStrings("Accessories", apps.entry(0).text);
+    try testing.expectEqualStrings("Internet", apps.entry(1).text);
+    const acc = apps.cascadeOf(apps.entry(0)).?;
+    try testing.expectEqual(@as(i32, 2), acc.count());
+    try testing.expectEqualStrings("Alpha", acc.entry(0).text);
+    try testing.expectEqualStrings("Beta", acc.entry(1).text);
+    // The command runs the program without its field codes, with the
+    // menu's own % expansion escaped.
+    try testing.expectEqualStrings("exec alpha --pct=50\\%", entryCommand(acc.entry(0)).?[1].?);
+    apps.selectEntry(0);
+    acc.selectEntry(0);
+    acc.entry(0).callback.?(acc, acc.entry(0));
+    try testing.expectEqual(Command.exec, TestActions.last.?);
+
+    // Opening it again keeps the menu while nothing changed...
+    root.selectEntry(1);
+    root.selectEntry(0);
+    try testing.expectEqual(apps, root.cascadeOf(root.entry(0)).?);
+    // ...and rebuilds it once an entry is added or removed.
+    try tmp.dir.writeFile(io, .{ .sub_path = "sys/applications/c.desktop", .data = "[Desktop Entry]\nType=Application\nName=Gamma\nExec=gamma\n" });
+    try tmp.dir.deleteFile(io, "sys/applications/b.desktop");
+    root.selectEntry(1);
+    root.selectEntry(0);
+    const again = root.cascadeOf(root.entry(0)).?;
+    try testing.expectEqual(@as(i32, 2), again.count());
+    try testing.expectEqualStrings("Accessories", again.entry(0).text);
+    try testing.expectEqualStrings("Other", again.entry(1).text);
+    try testing.expectEqualStrings("Gamma", again.cascadeOf(again.entry(1)).?.entry(0).text);
 }
 
 test "flatten and pipe command" {

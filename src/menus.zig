@@ -640,7 +640,7 @@ pub const Menus = struct {
             .clear_session => hooks.clearSession(s),
             .info_panel => hooks.showInfoPanel(s),
             .legal_panel => hooks.showLegalPanel(s),
-            .open_menu, .open_plmenu => {},
+            .open_menu, .open_plmenu, .xdg_menu => {},
         }
     }
 

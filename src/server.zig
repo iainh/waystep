@@ -465,6 +465,9 @@ pub const Server = struct {
         s.adding_outputs = false;
         s.screenReady();
         _ = c.setenv("WAYLAND_DISPLAY", socket, 1);
+        // The desktop name clients and the root menu's XDG_MENU match
+        // desktop entries' OnlyShowIn and NotShowIn against.
+        _ = c.setenv("XDG_CURRENT_DESKTOP", "waystep", 0);
 
         const runtime = c.getenv("XDG_RUNTIME_DIR");
         if (runtime == null) return error.NoRuntimeDir;
