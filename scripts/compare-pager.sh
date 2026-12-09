@@ -75,14 +75,13 @@ BY=$((TOP + 5 + 12 + FH + MH / 2))
 
 # Installing Defaults/WindowMaker also keeps wmaker from running
 # wmaker.inst, which would replace a seeded WMState.
-WD=$ROOT/deps/wmaker-prefix/bin/wdwrite
 cat >"$TMP/seed" <<EOF
 #!/bin/sh
 set -eu
 mkdir -p "\$WM_CONFIG" "\$WM_STATE"
 cp '$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker' "\$WM_CONFIG/"
-'$WD' WindowMaker EnableWorkspacePager YES
-'$WD' WindowMaker WorkspaceMapKey F9
+"\$WM_WDWRITE" WindowMaker EnableWorkspacePager YES
+"\$WM_WDWRITE" WindowMaker WorkspaceMapKey F9
 EOF
 # wmstate N: a WMState with N workspaces.
 wmstate() {
@@ -106,11 +105,11 @@ BASE=$NAME
 case $NAME in
 mapback)
 	BASE=two
-	echo "'$WD' WindowMaker WorkspaceMapBack '(spixmap, \"$PX/swback.png\", black)'" >>"$TMP/seed"
+	echo "\"\$WM_WDWRITE\" WindowMaker WorkspaceMapBack '(spixmap, \"$PX/swback.png\", black)'" >>"$TMP/seed"
 	;;
 mapgrad)
 	BASE=two
-	echo "'$WD' WindowMaker WorkspaceMapBack '(hgradient, red, blue)'" >>"$TMP/seed"
+	echo "\"\$WM_WDWRITE\" WindowMaker WorkspaceMapBack '(hgradient, red, blue)'" >>"$TMP/seed"
 	;;
 seven) BASE=four ;;
 twelve)

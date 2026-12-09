@@ -15,7 +15,7 @@ cat >"$TMP/seed" <<EOF
 set -eu
 mkdir -p "\$WM_CONFIG" "\$WM_STATE"
 cp '$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker' "\$WM_CONFIG/"
-'$ROOT/deps/wmaker-prefix/bin/wdwrite' WindowMaker DontLinkWorkspaces NO
+"\$WM_WDWRITE" WindowMaker DontLinkWorkspaces NO
 EOF
 chmod +x "$TMP/seed"
 status=0

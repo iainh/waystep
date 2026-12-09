@@ -74,15 +74,14 @@ fi
 
 # The seed for both HOMEs. Installing Defaults/WindowMaker also keeps
 # wmaker from running wmaker.inst.
-WD=$ROOT/deps/wmaker-prefix/bin/wdwrite
 {
 	echo '#!/bin/sh'
 	echo 'set -eu'
 	echo 'mkdir -p "$WM_CONFIG" "$WM_STATE"'
 	echo "cp '$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker' \"\$WM_CONFIG/\""
-	[ -z "${POSITION:-}" ] || echo "'$WD' WindowMaker WorkspaceNameDisplayPosition $(quote "$POSITION")"
+	[ -z "${POSITION:-}" ] || echo "\"\$WM_WDWRITE\" WindowMaker WorkspaceNameDisplayPosition $(quote "$POSITION")"
 	printf '%s\n' "${EXTRA:-}" | while read -r key value; do
-		[ -z "$key" ] || echo "'$WD' WindowMaker $(quote "$key") $(quote "$value")"
+		[ -z "$key" ] || echo "\"\$WM_WDWRITE\" WindowMaker $(quote "$key") $(quote "$value")"
 	done
 } >"$TMP/seed"
 chmod +x "$TMP/seed"

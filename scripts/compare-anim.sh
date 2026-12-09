@@ -63,7 +63,7 @@ seed() {
 		echo 'mkdir -p "$WM_CONFIG" "$WM_STATE"'
 		echo "cp '$PREFIX/etc/WindowMaker/WindowMaker' \"\$WM_CONFIG/\""
 		while [ $# -ge 2 ]; do
-			echo "'$PREFIX/bin/wdwrite' WindowMaker $1 '$2'"
+			echo "\"\$WM_WDWRITE\" WindowMaker $1 '$2'"
 			shift 2
 		done
 	} >"$f"

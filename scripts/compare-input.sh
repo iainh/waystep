@@ -243,7 +243,7 @@ setup() {
 			while IFS= read -r kv; do
 				key=${kv%% *}
 				val=$(printf '%s' "${kv#* }" | sed "s|@SOLID@|$2|g; s|@DATA@|$ROOT/scripts/testdata|g; s/'/'\\\\''/g")
-				echo "'$ROOT/deps/wmaker-prefix/bin/wdwrite' WindowMaker '$key' '$val'"
+				echo "\"\$WM_WDWRITE\" WindowMaker '$key' '$val'"
 			done <"$TMP/defaults"
 		fi
 	} >"$f"

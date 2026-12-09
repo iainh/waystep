@@ -607,7 +607,7 @@ for name in "$@"; do
 			echo "'$setup'"
 			set -- $PREFS
 			while [ $# -ge 2 ]; do
-				echo "'$PREFIX/bin/wdwrite' WindowMaker $1 '$2'"
+				echo "\"\$WM_WDWRITE\" WindowMaker $1 '$2'"
 				shift 2
 			done
 		} >"$TMP/setup-$name"
