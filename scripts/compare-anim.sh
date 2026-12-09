@@ -45,6 +45,9 @@ done
 mkdir -p "$ART"
 TMP=$(mktemp -d "$ROOT/.amp/in/cmpanim.XXXXXX")
 trap '[ -n "${KEEP:-}" ] || rm -rf "${TMP:?}"' EXIT
+# WayStep shows Window Maker's icons here, as the reference does.
+"$ROOT/scripts/windowmaker-icons.sh" "$TMP/etc"
+export WAYSTEP_PKGCONFDIR="$TMP/etc"
 [ -z "${KEEP:-}" ] || echo "keeping $TMP" >&2
 
 # seed NAME DEFAULTS...: a setup script that installs the global defaults

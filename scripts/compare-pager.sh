@@ -57,6 +57,9 @@ done
 mkdir -p "$ART"
 TMP=$(mktemp -d "$ROOT/.amp/in/pagercmp.XXXXXX")
 trap '[ -n "${KEEP:-}" ] || rm -rf "${TMP:?}"' EXIT
+# WayStep shows Window Maker's icons here, as the reference does.
+"$ROOT/scripts/windowmaker-icons.sh" "$TMP/etc"
+export WAYSTEP_PKGCONFDIR="$TMP/etc"
 mkdir "$TMP/ref" "$TMP/ours" "$TMP/home"
 SLOW=$TMP/slowsleep
 

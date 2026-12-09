@@ -6,9 +6,10 @@
 # Scenarios (default: all):
 #   switch   two windows, Alt+Tab held: the switch panel
 #   run      the root menu's Run... dialog
-#   exit     the root menu's Exit confirmation
-#   info     the Info Panel
-#   legal    the Legal Panel (a seeded root menu opens it in the reference)
+#   exit     the root menu's Exit confirmation, its message masked
+#   info     the Info Panel, its WayStep name, version and facts masked
+#   legal    the Legal Panel (a seeded root menu opens it in the reference);
+#            it differs on purpose and does not fail the run
 #   kill     the Kill confirmation for a window
 #   balloon  the balloon of a window's truncated title
 #
@@ -39,6 +40,9 @@ if [ -n "${KEEP:-}" ]; then
 else
 	trap 'rm -rf "${TMP:?}"' EXIT
 fi
+# WayStep shows Window Maker's icons here, as the reference does.
+"$ROOT/scripts/windowmaker-icons.sh" "$TMP/etc"
+export WAYSTEP_PKGCONFDIR="$TMP/etc"
 
 # Both sides run the clients under the same name, so that anything showing
 # a command line shows the same text.
@@ -164,10 +168,32 @@ run_scenario() {
 		return 2
 	}
 	s=0
-	out=$("$T/pngdiff" "$ART/panel-$name-ref.png" "$ART/panel-$name-ours.png" "$ART/panel-$name-diff.png" 2>&1) || s=$?
-	echo "$name: $(echo "$out" | head -n 1)"
+	# shellcheck disable=SC2046
+	out=$("$T/pngdiff" "$ART/panel-$name-ref.png" "$ART/panel-$name-ours.png" "$ART/panel-$name-diff.png" $(masks "$name") 2>&1) || s=$?
+	note=
+	case " $INTENDED " in
+	*" $name "*) [ $s -ne 1 ] || { s=0; note=" (intended: WayStep's Legal text)"; } ;;
+	esac
+	echo "$name: $(echo "$out" | head -n 1)$note"
 	return $s
 }
+
+# masks NAME: the pngdiff masks over text that names WayStep where Window
+# Maker names itself, so the rest of the panel is still compared.
+masks() {
+	case $1 in
+	# The message line, "Are you sure you want to quit WayStep?".
+	exit) echo "--mask 340,412,346,26" ;;
+	# The name, version and session facts; the logo, title and Window
+	# Maker's copyright lines stay compared.
+	info) echo "--mask 357,290,300,212" ;;
+	esac
+}
+
+# Scenarios whose whole panel differs from Window Maker on purpose: the
+# Legal panel states WayStep's licence and credits Window Maker, and is
+# taller to fit. They report their differing pixels but do not fail.
+INTENDED="legal"
 
 [ $# -gt 0 ] || set -- switch run exit info legal kill balloon
 status=0

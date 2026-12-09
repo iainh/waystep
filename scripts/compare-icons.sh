@@ -263,6 +263,7 @@ scenario() {
 	PREFS=
 	ATTRS=
 	XMODE=
+	MASK=
 	STATE_CHECK=1
 	CLIENT="-g 300x200 -t Untitled -c ffffff"
 	s=$TMP/$1
@@ -339,6 +340,9 @@ scenario() {
 		# The docked xsolid's "Settings..." (the Dock icon menu's sixth
 		# entry), opened with the button held over it and released.
 		SEEDED=1
+		# "Start when WayStep is started" names WayStep where Window
+		# Maker names itself.
+		MASK=545,180,215,17
 		CLIENT="-g 300x200 -t Other -c 80c0ff"
 		printf 'motion 990 96\ndown 3\nsleep 200\nmotion 960 225\nsleep 200\nup 3\nsleep 800\n' >"$s"
 		;;
@@ -349,6 +353,7 @@ scenario() {
 		# its contents start 26 px lower; the points are the centres of the
 		# middle-click field, the two switches and OK in its layout.
 		SEEDED=1
+		[ "$1" = settings-edit ] || MASK=545,180,215,17
 		CLIENT="-g 300x200 -t Other -c 80c0ff"
 		{
 			printf 'motion 990 96\ndown 3\nsleep 200\nmotion 960 225\nsleep 200\nup 3\nsleep 800\n'
@@ -610,7 +615,7 @@ for name in "$@"; do
 		setup=$TMP/setup-$name
 	fi
 	st=0
-	HOME_SETUP=$setup KEEP_HOMES=$homes "$ROOT/scripts/compare-input.sh" $XMODE "icons-$name" 1024x768 \
+	MASK=$MASK HOME_SETUP=$setup KEEP_HOMES=$homes "$ROOT/scripts/compare-input.sh" $XMODE "icons-$name" 1024x768 \
 		"$CLIENT" "$TMP/$name" >"$TMP/$name.log" 2>&1 || st=$?
 	pixels=$(grep -o '[0-9]* differing pixels' "$TMP/$name.log" || true)
 	if [ $st -eq 2 ] || [ -z "$pixels" ]; then

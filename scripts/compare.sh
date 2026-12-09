@@ -44,6 +44,9 @@ done
 mkdir -p "$ART"
 TMP=$(mktemp -d "$ROOT/.amp/in/compare.XXXXXX")
 trap 'rm -rf "${TMP:?}"' EXIT
+# WayStep shows Window Maker's icons here, as the reference does.
+"$ROOT/scripts/windowmaker-icons.sh" "$TMP/etc"
+export WAYSTEP_PKGCONFDIR="$TMP/etc"
 
 # quote ARG: ARG as one single-quoted shell word.
 quote() {
