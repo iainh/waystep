@@ -1,0 +1,6 @@
+# The page pop-up's menu held open over Advanced Options (item 2, centred at y=377).
+motion 600 356
+down 1
+sleep 100
+motion 600 377
+sleep 300

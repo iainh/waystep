@@ -1,0 +1,8 @@
+# The page pop-up: Window Specification, item 0.
+motion 600 356
+down 1
+sleep 100
+motion 600 336
+sleep 100
+up 1
+sleep 300

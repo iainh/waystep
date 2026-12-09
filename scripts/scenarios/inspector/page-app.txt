@@ -1,0 +1,8 @@
+# The page pop-up: Application Specific, item 4.
+motion 600 356
+down 1
+sleep 100
+motion 600 416
+sleep 100
+up 1
+sleep 300

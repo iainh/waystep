@@ -1,0 +1,5 @@
+# HelpBalloons: the pointer rests on Omnipresent (the eighth switch) and
+# its balloon shows after 500 ms.
+defaults HelpBalloons YES
+motion 600 546
+sleep 900

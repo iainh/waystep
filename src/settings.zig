@@ -389,7 +389,10 @@ pub fn apply(srv: *Server, ch: Changed) void {
         // The root window's cursor, which the frames and menus inherit.
         if (!srv.pointerGrabbed() and srv.seat.pointer_state.focused_surface == null) @import("cursors.zig").set(srv, .root);
     }
-    if (ch.window_attributes) srv.redrawDock();
+    // wDefaultUpdateIcons changes no icon image (wIconChangeImageFile
+    // with no file does nothing); create_logo_image reloads the panels'
+    // logo.
+    if (ch.window_attributes and ch.window_maker == null) srv.ui.reload();
 }
 
 /// Rebuilds the theme and the title fonts from the defaults, then

@@ -1,0 +1,27 @@
+# Window Specification > Defaults for all windows (y=485; Apply is
+# disabled), then Advanced Options (page menu item 2, from page 0) > Do
+# not show in the window list (y=443), and Save for "*".
+motion 600 356
+down 1
+sleep 100
+motion 600 337
+up 1
+sleep 300
+motion 600 485
+down 1
+up 1
+sleep 100
+motion 600 356
+down 1
+sleep 100
+motion 600 397
+up 1
+sleep 300
+motion 600 443
+down 1
+up 1
+sleep 100
+motion 736 666
+down 1
+up 1
+sleep 500

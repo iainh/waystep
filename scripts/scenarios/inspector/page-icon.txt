@@ -1,0 +1,8 @@
+# The page pop-up: Icon and Initial Workspace, item 3.
+motion 600 356
+down 1
+sleep 100
+motion 600 396
+sleep 100
+up 1
+sleep 300

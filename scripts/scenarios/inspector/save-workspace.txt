@@ -1,0 +1,32 @@
+# Icon and Initial Workspace (page menu item 3): the workspace pop-up (at
+# 546,587) set to Workspace 1 (its menu's item 1, y=617), clip.xpm typed
+# into the icon file name (at 546,487) and confirmed with Return, then Save.
+motion 600 356
+down 1
+sleep 100
+motion 600 397
+up 1
+sleep 300
+motion 600 597
+down 1
+sleep 100
+motion 600 617
+up 1
+sleep 200
+motion 600 497
+down 1
+up 1
+key c
+key l
+key i
+key p
+key period
+key x
+key p
+key m
+key Return
+sleep 300
+motion 736 666
+down 1
+up 1
+sleep 500

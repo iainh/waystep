@@ -1,0 +1,13 @@
+# Window Specification (page menu item 0), then Select window (at 546,508,
+# 220x24): the label asks for a click, and the pointer shows SelectCursor.
+motion 600 356
+down 1
+sleep 100
+motion 600 337
+up 1
+sleep 300
+motion 655 520
+down 1
+up 1
+sleep 300
+cursor

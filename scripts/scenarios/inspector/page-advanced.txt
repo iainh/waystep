@@ -1,0 +1,8 @@
+# The page pop-up: Advanced Options, item 2.
+motion 600 356
+down 1
+sleep 100
+motion 600 376
+sleep 100
+up 1
+sleep 300

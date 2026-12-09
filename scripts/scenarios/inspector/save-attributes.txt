@@ -1,0 +1,18 @@
+# Disable titlebar and Keep on top switched on, Apply, then Save for
+# Demo.Demo: the window loses its titlebar and floats, and the attributes
+# are saved.
+motion 600 406
+down 1
+up 1
+motion 600 506
+down 1
+up 1
+sleep 100
+motion 650 666
+down 1
+up 1
+sleep 300
+motion 736 666
+down 1
+up 1
+sleep 500
