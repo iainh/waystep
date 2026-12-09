@@ -33,6 +33,10 @@ pub const Prefs = struct {
     panel_only_open: bool = false,
     strict_windoze_cycle: bool = true,
     window_balloon: bool = true,
+    appicon_balloon: bool = false,
+    miniwin_title_balloon: bool = false,
+    miniwin_preview_balloon: bool = false,
+    minipreview_size: i32 = 128,
     history_lines: i32 = 500,
     save_session_on_exit: bool = false,
     dont_confirm_kill: bool = false,
@@ -45,6 +49,10 @@ pub const Prefs = struct {
             .panel_only_open = d.boolean("SwitchPanelOnlyOpen"),
             .strict_windoze_cycle = d.boolean("StrictWindozeCycle"),
             .window_balloon = d.boolean("WindowTitleBalloons"),
+            .appicon_balloon = d.boolean("AppIconBalloons"),
+            .miniwin_title_balloon = d.boolean("MiniwindowTitleBalloons"),
+            .miniwin_preview_balloon = d.boolean("MiniwindowPreviewBalloons"),
+            .minipreview_size = d.int("MiniPreviewSize"),
             .history_lines = d.int("DialogHistoryLines"),
             .save_session_on_exit = d.boolean("SaveSessionOnExit"),
             .dont_confirm_kill = d.boolean("DontConfirmKill"),
@@ -392,7 +400,8 @@ pub const Ui = struct {
             ui.balloon.entered(null);
             return false;
         }
-        ui.balloon.entered(s.hitTest(lx, ly).tag);
+        const tag = s.hitTest(lx, ly).tag;
+        if (tag != null or !s.icons.balloonEntered(&ui.balloon, lx, ly)) ui.balloon.entered(tag);
         return false;
     }
 

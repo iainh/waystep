@@ -23,6 +23,12 @@
 #   ws-rename   the Clip menu's Rename Workspace: "xy" typed, then Return
 #   save-session  the root menu's Save Session without SaveSessionOnExit
 #   clear-session  the root menu's Clear Session on a saved session
+#   balloon-dock, balloon-clip  AppIconBalloons over the docked xsolid
+#               and over the Clip
+#   balloon-appicon, balloon-mini, balloon-preview, balloon-next
+#               an application icon's balloon, a miniwindow's title and
+#               its preview balloon, and the miniwindow's balloon shown
+#               at once after the icon's
 #   dock-x      an X client's icon dropped on the Dock: without
 #               WM_COMMAND it is docked with its process's command line
 #   menu-dock, menu-dockicon, menu-clip, menu-appicon, menu-mini
@@ -153,9 +159,11 @@ printf '%s\n' '{Applications = ({Name = gone.gone; Command = true; Workspace = "
 EOF
 chmod +x "$SEED_SAVED"
 
-# scenario NAME: sets CLIENT, SEEDED and writes the steps to $TMP/NAME.
+# scenario NAME: sets CLIENT, SEEDED, PREFS (KEY VALUE pairs written with
+# wdwrite after the seed) and writes the steps to $TMP/NAME.
 scenario() {
 	SEEDED=
+	PREFS=
 	XMODE=
 	STATE_CHECK=1
 	CLIENT="-g 300x200 -t Untitled -c ffffff"
@@ -287,6 +295,37 @@ EOF
 		CLIENT="-g 300x200 -t Other -c 80c0ff -a other"
 		printf 'motion 32 736\ndown 1\nmotion 60 700\nmotion 400 400\nmotion 980 150\nmotion 990 160\nsleep 300\nup 1\nsleep 1500\nmotion 500 400\n' >"$s"
 		;;
+	balloon-dock | balloon-clip)
+		# AppIconBalloons: the docked xsolid's command, the Clip's
+		# workspace name (longer than five characters).
+		SEEDED=1
+		PREFS="AppIconBalloons YES"
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		at="990 96"
+		[ "$1" = balloon-dock ] || at="20 40"
+		printf 'motion %s\nsleep 1500\n' "$at" >"$s"
+		;;
+	balloon-appicon | balloon-mini | balloon-preview | balloon-next)
+		# An X application's icon and a miniwindow (both sides run xsolid,
+		# so the commands match): their balloons after the delay, and for
+		# balloon-next the miniwindow's at once after the icon's.
+		XMODE=-x
+		CLIENT="-g 300x200 -t Untitled -c ffffff -a xsolid"
+		case "$1" in
+		balloon-appicon) PREFS="AppIconBalloons YES" ;;
+		balloon-mini) PREFS="MiniwindowTitleBalloons YES" ;;
+		balloon-preview) PREFS="MiniwindowPreviewBalloons YES MiniwindowTitleBalloons YES MiniPreviewSize 100" ;;
+		balloon-next) PREFS="AppIconBalloons YES MiniwindowTitleBalloons YES" ;;
+		esac
+		{
+			[ "$1" = balloon-appicon ] || printf 'client -g 200x150 -t Mini -c 80c0ff\nkeydown Alt_L\nkey m\nkeyup Alt_L\nsleep 1000\n'
+			case "$1" in
+			balloon-appicon) printf 'motion 32 736\nsleep 1500\n' ;;
+			balloon-next) printf 'motion 32 736\nsleep 1500\nmotion 96 736\nsleep 200\n' ;;
+			*) printf 'motion 96 736\nsleep 1500\n' ;;
+			esac
+		} >"$s"
+		;;
 	twoapps)
 		CLIENT="-t First -c ffffff -a appa"
 		printf "client -g 200x150 -t Second -c 80c0ff -a appb\nmotion 500 400\n" >"$s"
@@ -304,7 +343,8 @@ EOF
 
 [ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit ws-mini ws-back ws-rename \
 	session session-mini session-hide save-session clear-session restore restore-x \
-	menu-dock menu-dockicon menu-clip menu-appicon menu-mini dock-x
+	menu-dock menu-dockicon menu-clip menu-appicon menu-mini dock-x \
+	balloon-dock balloon-clip balloon-appicon balloon-mini balloon-preview balloon-next
 result=0
 for name in "$@"; do
 	scenario "$name"
@@ -318,6 +358,20 @@ for name in "$@"; do
 	restore) setup=$SEED_RESTORE ;;
 	restore-x) setup=$SEED_RESTORE_X ;;
 	esac
+	if [ -n "$PREFS" ]; then
+		{
+			echo '#!/bin/sh'
+			echo 'set -eu'
+			echo "'$setup'"
+			set -- $PREFS
+			while [ $# -ge 2 ]; do
+				echo "'$PREFIX/bin/wdwrite' WindowMaker $1 '$2'"
+				shift 2
+			done
+		} >"$TMP/setup-$name"
+		chmod +x "$TMP/setup-$name"
+		setup=$TMP/setup-$name
+	fi
 	st=0
 	HOME_SETUP=$setup KEEP_HOMES=$homes "$ROOT/scripts/compare-input.sh" $XMODE "icons-$name" 1024x768 \
 		"$CLIENT" "$TMP/$name" >"$TMP/$name.log" 2>&1 || st=$?

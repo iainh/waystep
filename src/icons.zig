@@ -29,6 +29,7 @@ const session = @import("session.zig");
 const iconmenus = @import("iconmenus.zig");
 const proplist = @import("config/proplist.zig");
 const bounce = @import("bounce.zig");
+const balloon = @import("ui/balloon.zig");
 const PropList = proplist.PropList;
 const dock_tiles = @import("dock.zig");
 const wl = @import("wl.zig");
@@ -72,6 +73,9 @@ pub const Icon = struct {
     borrowed: bool = false,
     /// The dockapp whose icon window this tile shows (icon->icon_win).
     dockapp: ?*DockApp = null,
+    /// icon->mini_preview: the window scaled to MiniPreviewSize less the
+    /// border, taken when it was miniaturized.
+    preview: ?*raster.Image = null,
 
     pub fn node(ic: *Icon) *c.struct_wlr_scene_node {
         return &ic.buf.node;
@@ -653,6 +657,7 @@ pub const Icons = struct {
         if (ic.server.last_click_window == @as(?*const anyopaque, ai)) ic.server.last_click_window = null;
         if (ai.icon.dockapp) |d| d.releaseIcon();
         if (!ai.icon.borrowed) c.wlr_scene_node_destroy(ai.icon.node());
+        ic.server.ui.balloon.forget(ai);
         freeAppIcon(ai);
     }
 
@@ -894,6 +899,9 @@ pub const Icons = struct {
         a.app_icon = ai;
         ai.app = a;
         ai.owner = a.leader;
+        // The WM_COMMAND PropertyNotify fixLeaderProperties causes
+        // (client.c) gives an undocked icon its main window's command.
+        if (a.leader) |l| ai.command = ic.commandForView(l);
         if (a.dockapp != null and a.dockapp.?.icon_window != 0) {
             a.dockapp.?.setIcon(ai);
         } else setImage(&ai.icon, ic.iconImage(a.instance, a.class));
@@ -1212,7 +1220,9 @@ pub const Icons = struct {
         if (ic.grab == .mini and ic.grab.mini.v == v) ic.grab = .none;
         if (ic.server.last_click_window == @as(?*const anyopaque, m)) ic.server.last_click_window = null;
         c.wlr_scene_node_destroy(m.node());
+        ic.server.ui.balloon.forget(m);
         if (m.image) |i| i.release();
+        if (m.preview) |p| p.release();
         if (m.title) |t| gpa.free(t);
         gpa.destroy(m);
         v.iconic.mini = null;
@@ -1266,6 +1276,9 @@ pub const Icons = struct {
             st.mini = m;
             ic.repaint(m);
             ic.moveMini(v);
+            // Taken every time, as the option can be turned on at any time.
+            v.raise();
+            m.preview = ic.miniPreview(v);
         }
         st.miniaturized = true;
         setShown(v, false);
@@ -1273,6 +1286,84 @@ pub const Icons = struct {
         if (present) if (ic.animationGeometry(v)) |to|
             return anim.animateResize(ic.server, ic.prefs.iconification_style, frameRect(v), to, iconifyDone, v);
         iconifyDone(v);
+    }
+
+    /// The window's contents as wIconifyWindow reads them with XGetImage,
+    /// for set_icon_minipreview; null when they are not all on the screen.
+    fn miniPreview(ic: *Icons, v: *View) ?*raster.Image {
+        const x = v.clientX();
+        const y = v.clientY();
+        // attribs.x and attribs.y: the client's place in its frame.
+        const ax = x - v.frame_x;
+        const ay = y - v.frame_y;
+        var w = v.client_w;
+        var h = v.client_h;
+        if (x - ax + w > ic.scr_width) w = ic.scr_width - x + ax;
+        if (y - ay + h > ic.scr_height) h = ic.scr_height - y + ay;
+        if (w <= 0 or h <= 0) return null;
+        const px = ic.server.workspaces.snapshot(x, y, w, h, false) orelse return null;
+        defer gpa.free(px);
+        const img = raster.Image.create(gpa, @intCast(w), @intCast(h), false) catch return null;
+        defer img.release();
+        for (px, 0..) |p, i| img.data[i * 3 ..][0..3].* = .{ @truncate(p >> 16), @truncate(p >> 8), @truncate(p) };
+        const n = ic.server.ui.prefs.minipreview_size - 2 * balloon.minipreview_border;
+        if (n <= 0) return null;
+        return raster.smoothScaleImage(img, @intCast(n), @intCast(n), .mitchell) catch null;
+    }
+
+    /// wBalloonEnteredObject for the icon at the pointer; false when there
+    /// is none.
+    pub fn balloonEntered(ic: *Icons, b: *balloon.Balloon, lx: f64, ly: f64) bool {
+        if (!ic.ready) return false;
+        var sx: f64 = 0;
+        var sy: f64 = 0;
+        const n = c.wlr_scene_node_at(&ic.server.scene.tree.node, lx, ly, &sx, &sy) orelse return false;
+        const size = ic.iconSize();
+        for (ic.appicons.items) |ai| {
+            // A dockapp's own window has no balloon.
+            if (ai.icon.dockapp) |d| if (d.owns(n)) return false;
+            if (ai.icon.node() != n) continue;
+            const kind: balloon.Kind = if (ai.dock != null or ai == ic.clip_icon) .dock_icon else .appicon;
+            const node = ai.icon.node();
+            b.enterObject(ai, kind, node.x, node.y, size, size - 2, ic.appIconBalloon(ai));
+            return true;
+        }
+        for (ic.server.views.items) |v| if (v.iconic.mini) |m| if (m.node() == n) {
+            const prefs = &ic.server.ui.prefs;
+            const content: balloon.Content = if (!prefs.miniwin_title_balloon and !prefs.miniwin_preview_balloon)
+                .off
+            else if (m.title) |t| .{ .show = .{ .text = t, .preview = m.preview } } else .hide;
+            b.enterObject(m, .miniwindow, m.node().x, m.node().y, size, size, content);
+            return true;
+        };
+        return false;
+    }
+
+    /// appiconBalloon's text: the Clip's long workspace name, or the
+    /// icon's command and name.
+    fn appIconBalloon(ic: *Icons, ai: *AppIcon) balloon.Content {
+        if (!ic.server.ui.prefs.appicon_balloon) return .off;
+        const static = struct {
+            var buf: [4096]u8 = undefined;
+        };
+        if (ai == ic.clip_icon) {
+            const ws = &ic.server.workspaces;
+            const name = ws.list.items[ws.current].name;
+            return if (name.len > 5) .{ .show = .{ .text = name } } else .hide;
+        }
+        if (ai.command) |cmd| {
+            // A docked icon's window count is that of a fake group.
+            if (ai.wm_class != null) {
+                const t = std.fmt.bufPrint(&static.buf, "{s}\n({s})", .{ ai.wm_instance orelse "(null)", cmd }) catch return .hide;
+                return .{ .show = .{ .text = t } };
+            }
+            return .{ .show = .{ .text = cmd } };
+        }
+        if (ai.wm_class) |class| {
+            const name = if (std.mem.eql(u8, class, "GNUstep")) ai.wm_instance orelse return .hide else class;
+            return .{ .show = .{ .text = name } };
+        }
+        return .hide;
     }
 
     /// The rest of wIconifyWindow, after the animation.
