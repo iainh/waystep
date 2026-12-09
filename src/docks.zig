@@ -9,7 +9,6 @@ const icons_mod = @import("icons.zig");
 const Icons = icons_mod.Icons;
 const AppIcon = icons_mod.AppIcon;
 const PropList = @import("config/proplist.zig").PropList;
-const proplist = @import("config/proplist.zig");
 const iconyard = @import("wm/iconyard.zig");
 const dialog = @import("ui/dialog.zig");
 
@@ -992,12 +991,4 @@ test "expandDrop" {
     defer gpa.free(t);
     try std.testing.expectEqualStrings("cat  \"/a b\" \\%d", t);
     try std.testing.expect(expandDrop("cat %d", null) == null);
-}
-
-test {
-    std.testing.refAllDecls(@This());
-}
-
-comptime {
-    _ = proplist;
 }
