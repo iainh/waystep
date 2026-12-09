@@ -191,7 +191,7 @@ pub const View = struct {
     }
 
     /// The view of an xdg toplevel, through its surface tree's tag.
-    fn fromToplevel(toplevel: ?*c.struct_wlr_xdg_toplevel) ?*View {
+    pub fn fromToplevel(toplevel: ?*c.struct_wlr_xdg_toplevel) ?*View {
         const t = toplevel orelse return null;
         const tree_ptr = t.base.*.data orelse return null;
         const tree: *c.struct_wlr_scene_tree = @ptrCast(@alignCast(tree_ptr));
@@ -207,7 +207,7 @@ pub const View = struct {
         return s.workspaces.current;
     }
 
-    // ---- xdg-decoration: always server side ----
+    // ---- decorations: server side unless the client draws its own ----
 
     pub fn setDecoration(v: *View, deco: *c.struct_wlr_xdg_toplevel_decoration_v1) void {
         v.decoration = deco;
@@ -230,6 +230,32 @@ pub const View = struct {
         wl.disconnect(&v.deco_request_mode);
         wl.disconnect(&v.deco_destroy);
         v.decoration = null;
+        // The client draws its own decorations from now on.
+        v.decorationModeChanged();
+    }
+
+    /// The client draws its own decorations: an xdg toplevel without an
+    /// xdg-decoration object (which is always set to server side) and
+    /// without a KDE server decoration in server mode, such as Firefox and
+    /// other GTK windows with a header bar.
+    pub fn clientDecorated(v: *const View) bool {
+        const t = switch (v.shell) {
+            .xdg => |t| t,
+            .xwayland => return false,
+        };
+        if (v.decoration != null) return false;
+        return v.server.kdeDecorationMode(t.base.*.surface) != c.WLR_SERVER_DECORATION_MANAGER_MODE_SERVER;
+    }
+
+    /// The window gets no frame because its client decorates it, unless
+    /// IgnoreDecorationChanges keeps the frame.
+    fn ownDecorations(v: *const View) bool {
+        return v.clientDecorated() and !v.attributes.contains(.ignore_decoration_changes);
+    }
+
+    /// A client switched between its own and server-side decorations.
+    pub fn decorationModeChanged(v: *View) void {
+        if (v.mapped) v.configureBorders();
     }
 
     // ---- surface lifecycle ----
@@ -423,11 +449,13 @@ pub const View = struct {
     /// HAS_BORDER and the hidden buttons): what its attributes and an X
     /// client's hints allow, none when fullscreen, and no resizebar when
     /// it cannot be resized. X windows' flags already have the user's
-    /// attributes merged in (WFLAGP).
+    /// attributes merged in (WFLAGP). A client that draws its own
+    /// decorations gets none, like an X client whose Motif hints ask for
+    /// none.
     pub fn decorations(v: *const View) frame_mod.Decorations {
         const a = v.attributes;
         const f = v.flags;
-        const deco = !v.fullscreen;
+        const deco = !v.fullscreen and !v.ownDecorations();
         return .{
             .titlebar = deco and !a.contains(.no_titlebar) and !f.no_titlebar,
             .resizebar = deco and !a.contains(.no_resizebar) and !f.no_resizebar and v.isResizable(),
@@ -458,9 +486,30 @@ pub const View = struct {
         v.positionSurface();
     }
 
+    /// Puts the window geometry's corner inside the border, below the
+    /// titlebar: the xdg surface tree already offsets the surface by the
+    /// geometry's origin. A framed window shows, and takes input, only
+    /// inside its geometry; a client that decorates itself keeps the
+    /// shadows and resize margins it draws around it.
     fn positionSurface(v: *View) void {
+        c.wlr_scene_node_set_position(&v.surface_tree.node, v.bw(), v.bw() + v.frame.top_width);
+        if (v.shell != .xdg) return;
         const geo = v.geometry();
-        c.wlr_scene_node_set_position(&v.surface_tree.node, v.bw() - geo.x, v.bw() + v.frame.top_width - geo.y);
+        const n = v.clientTreeNode() orelse return;
+        c.wlr_scene_subsurface_tree_set_clip(n, if (v.ownDecorations() or geo.width <= 0 or geo.height <= 0) null else &geo);
+    }
+
+    /// The client's own surfaces, without its popups: the first child of
+    /// an xdg surface tree (popups come after it), or an X window's tree.
+    fn clientTreeNode(v: *const View) ?*c.struct_wlr_scene_node {
+        return switch (v.shell) {
+            .xdg => blk: {
+                const first = v.surface_tree.children.next;
+                if (first == &v.surface_tree.children) break :blk null;
+                break :blk @fieldParentPtr("link", @as(*c.struct_wl_list, @ptrCast(first)));
+            },
+            .xwayland => |xv| if (xv.client_tree) |t| &t.node else null,
+        };
     }
 
     pub fn moveTo(v: *View, x: i32, y: i32) void {
@@ -618,28 +667,23 @@ pub const View = struct {
             c.wlr_scene_node_place_above(&b.node, &f.border.node);
         }
         const geo = v.geometry();
-        c.wlr_scene_node_set_position(&v.surface_tree.node, v.bw() - geo.x, v.bw() + cy - geo.y);
+        c.wlr_scene_node_set_position(&v.surface_tree.node, v.bw(), v.bw() + cy);
         const top = @max(f.top_width, cy);
         const bottom = @min(h, cy + v.client_h);
-        const shown = bottom > top and v.hasClientTree();
+        const node = v.clientTreeNode();
+        const shown = bottom > top and node != null;
         c.wlr_scene_node_set_enabled(&v.surface_tree.node, shown);
         if (shown) {
             const clip: c.struct_wlr_box = .{ .x = geo.x, .y = geo.y + top - cy, .width = f.width, .height = bottom - top };
-            c.wlr_scene_subsurface_tree_set_clip(&v.surface_tree.node, &clip);
+            c.wlr_scene_subsurface_tree_set_clip(node.?, &clip);
         }
     }
 
-    /// Ends the steps: the frame is laid out again by the caller.
+    /// Ends the steps: the frame is laid out again by the caller, which
+    /// clips an xdg window to its geometry again.
     pub fn shadeStepsEnd(v: *View) void {
         v.frame.animEnd();
-        if (v.hasClientTree()) c.wlr_scene_subsurface_tree_set_clip(&v.surface_tree.node, null);
-    }
-
-    fn hasClientTree(v: *const View) bool {
-        return switch (v.shell) {
-            .xdg => true,
-            .xwayland => |xv| xv.client_tree != null,
-        };
+        if (v.clientTreeNode()) |n| c.wlr_scene_subsurface_tree_set_clip(n, null);
     }
 
     // ---- size hints and capabilities ----

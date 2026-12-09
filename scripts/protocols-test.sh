@@ -18,7 +18,7 @@ CTL=$ROOT/zig-out/bin/waystepctl
 
 if [ "${1:-}" != --inner ]; then
 	[ -x "$ROOT/zig-out/bin/waystep" ] || { echo "missing zig-out/bin/waystep; run zig build" >&2; exit 2; }
-	for t in wlproto wlsolid wlworkspaces; do
+	for t in wlproto wlsolid wlworkspaces pngdiff; do
 		[ -x "$T/$t" ] || { echo "missing tools/$t; run make -C tools" >&2; exit 2; }
 	done
 	mkdir -p "$ART"
@@ -178,3 +178,51 @@ capture ws-in-use
 check "ws remove" "0 Workspace 1 [active]|" "$("$W" list | tr '\n' '|')"
 
 kill "$PANEL" "$A" 2>/dev/null || true
+sleep 0.3
+
+# 11. A client that draws a margin around its window geometry, as GTK and
+#     Firefox do for their shadows, looks and is placed like one without:
+#     the frame wraps the geometry, and the margin is neither shown nor
+#     clicked. A client that decorates itself gets no frame.
+same() { # same A B [REGION]: whether two captures match
+	if "$T/pngdiff" "$ART/proto-$1.png" "$ART/proto-$2.png" ${3:+--region "$3"} >/dev/null; then echo same; else echo differs; fi
+}
+click() {
+	"$CTL" motion "$1" "$2" >/dev/null
+	"$CTL" button 1 click >/dev/null
+	sleep 0.3
+}
+"$T/wlsolid" -g 200x120 -t geometry -c ffffff >/dev/null 2>&1 &
+P=$!
+sleep 0.5
+G=$("$CTL" wm geometry)
+capture geometry-plain
+kill "$P"
+sleep 0.3
+"$T/wlsolid" -g 200x120 -M 20 -t geometry -c ffffff -k >/dev/null 2>&1 &
+P=$!
+sleep 0.5
+check "margin: placed by its geometry" "$G" "$("$CTL" wm geometry)"
+capture geometry-margin
+check "margin: frame wraps the geometry" same "$(same geometry-plain geometry-margin)"
+set -- $G
+# Just right of the frame, in the margin.
+click $(($1 + 215)) $(($2 + 60))
+capture geometry-margin-click
+check "margin: not clicked" same "$(same geometry-plain geometry-margin-click)"
+click $(($1 + 100)) $(($2 + 60))
+capture geometry-inside-click
+check "margin: inside clicked" differs "$(same geometry-plain geometry-inside-click)"
+kill "$P"
+sleep 0.3
+"$T/wlsolid" -g 200x120 -M 20 -C -t csd -c ffffff -k >/dev/null 2>&1 &
+P=$!
+sleep 0.5
+set -- $("$CTL" wm geometry)
+check "csd: size" "200 120" "$3 $4"
+capture csd
+# Where a titlebar would be.
+click $(($1 + 100)) $(($2 + 3))
+capture csd-click
+check "csd: no titlebar" differs "$(same csd csd-click "$1,$2,200,120")"
+kill "$P"

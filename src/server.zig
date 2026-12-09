@@ -251,6 +251,25 @@ const Popup = struct {
     }
 };
 
+/// A KDE server decoration (GTK 3 uses it instead of xdg-decoration): the
+/// window's frame follows the mode its client asks for.
+const KdeDecoration = struct {
+    deco: *c.struct_wlr_server_decoration,
+    mode: c.struct_wl_listener = .{},
+    destroy: c.struct_wl_listener = .{},
+
+    fn onMode(d: *KdeDecoration, _: ?*anyopaque) void {
+        const t = c.wlr_xdg_toplevel_try_from_wlr_surface(d.deco.surface) orelse return;
+        if (View.fromToplevel(t)) |v| v.decorationModeChanged();
+    }
+
+    fn onDestroy(d: *KdeDecoration, _: ?*anyopaque) void {
+        wl.disconnect(&d.mode);
+        wl.disconnect(&d.destroy);
+        gpa.destroy(d);
+    }
+};
+
 /// What a point on the screen is.
 const Hit = struct {
     tag: ?*frame_mod.NodeTag = null,
@@ -273,6 +292,7 @@ pub const Server = struct {
     background: *c.struct_wlr_scene_rect,
     xdg_shell: *c.struct_wlr_xdg_shell,
     xdg_deco: *c.struct_wlr_xdg_decoration_manager_v1,
+    kde_deco: *c.struct_wlr_server_decoration_manager,
     cursor: *c.struct_wlr_cursor,
     /// Null in a headless session, whose captures have no cursor.
     cursor_mgr: ?*c.struct_wlr_xcursor_manager = null,
@@ -376,6 +396,7 @@ pub const Server = struct {
     new_xdg_toplevel: c.struct_wl_listener = .{},
     new_xdg_popup: c.struct_wl_listener = .{},
     new_decoration: c.struct_wl_listener = .{},
+    new_kde_decoration: c.struct_wl_listener = .{},
     cursor_motion: c.struct_wl_listener = .{},
     cursor_motion_absolute: c.struct_wl_listener = .{},
     cursor_button: c.struct_wl_listener = .{},
@@ -439,6 +460,7 @@ pub const Server = struct {
             .background = background,
             .xdg_shell = try nonNull(c.wlr_xdg_shell_create(display, 6)),
             .xdg_deco = try nonNull(c.wlr_xdg_decoration_manager_v1_create(display)),
+            .kde_deco = ssd,
             .cursor = cursor,
             .seat = try nonNull(c.wlr_seat_create(display, "seat0")),
             .session = session,
@@ -463,6 +485,7 @@ pub const Server = struct {
         wl.connect(&s.xdg_shell.events.new_toplevel, Server, "new_xdg_toplevel", s, onNewToplevel);
         wl.connect(&s.xdg_shell.events.new_popup, Server, "new_xdg_popup", s, onNewPopup);
         wl.connect(&s.xdg_deco.events.new_toplevel_decoration, Server, "new_decoration", s, onNewDecoration);
+        wl.connect(&ssd.*.events.new_decoration, Server, "new_kde_decoration", s, onNewKdeDecoration);
         wl.connect(&cursor.*.events.motion, Server, "cursor_motion", s, onCursorMotion);
         wl.connect(&cursor.*.events.motion_absolute, Server, "cursor_motion_absolute", s, onCursorMotionAbsolute);
         wl.connect(&cursor.*.events.button, Server, "cursor_button", s, onCursorButton);
@@ -601,7 +624,7 @@ pub const Server = struct {
         s.pointer.deinit();
         s.shortcuts.deinit();
         if (s.capture_timer) |t| _ = c.wl_event_source_remove(t);
-        inline for (.{ "new_output", "new_input", "new_xdg_toplevel", "new_xdg_popup", "new_decoration", "cursor_motion", "cursor_motion_absolute", "cursor_button", "cursor_axis", "cursor_frame", "request_cursor", "request_set_selection", "request_set_primary_selection" }) |f|
+        inline for (.{ "new_output", "new_input", "new_xdg_toplevel", "new_xdg_popup", "new_decoration", "new_kde_decoration", "cursor_motion", "cursor_motion_absolute", "cursor_button", "cursor_axis", "cursor_frame", "request_cursor", "request_set_selection", "request_set_primary_selection" }) |f|
             wl.disconnect(&@field(s, f));
         s.vkbd_handler.deinit();
         c.wlr_keyboard_finish(&s.vkbd);
@@ -1267,11 +1290,26 @@ pub const Server = struct {
     fn onNewDecoration(s: *Server, data: ?*anyopaque) void {
         _ = s;
         const deco: *c.struct_wlr_xdg_toplevel_decoration_v1 = @ptrCast(@alignCast(data));
-        // The toplevel's surface tree carries its view's client tag.
-        const tree_ptr = deco.toplevel.*.base.*.data orelse return;
-        const tree: *c.struct_wlr_scene_tree = @ptrCast(@alignCast(tree_ptr));
-        const tag: *frame_mod.NodeTag = @ptrCast(@alignCast(tree.node.data orelse return));
-        View.fromFrame(tag.frame).setDecoration(deco);
+        if (View.fromToplevel(deco.toplevel)) |v| v.setDecoration(deco);
+    }
+
+    fn onNewKdeDecoration(_: *Server, data: ?*anyopaque) void {
+        const deco: *c.struct_wlr_server_decoration = @ptrCast(@alignCast(data));
+        const d = gpa.create(KdeDecoration) catch return;
+        d.* = .{ .deco = deco };
+        wl.connect(&deco.events.mode, KdeDecoration, "mode", d, KdeDecoration.onMode);
+        wl.connect(&deco.events.destroy, KdeDecoration, "destroy", d, KdeDecoration.onDestroy);
+    }
+
+    /// The mode `surface`'s KDE server decoration asks for, or null when
+    /// it has none.
+    pub fn kdeDecorationMode(s: *const Server, surface: *c.struct_wlr_surface) ?u32 {
+        var link = s.kde_deco.decorations.next;
+        while (link != &s.kde_deco.decorations) : (link = link.*.next) {
+            const d: *c.struct_wlr_server_decoration = @fieldParentPtr("link", @as(*c.struct_wl_list, @ptrCast(link)));
+            if (d.surface == surface) return d.mode;
+        }
+        return null;
     }
 
     /// wManageWindow's place for a transient of the mapped `owner`: offset

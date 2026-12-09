@@ -14,6 +14,10 @@
  * xdg-toplevel-icon-v1 icon with a buffer for each
  * comma-separated size N (or NxN), each xsolid -I's test pattern; with
  * -A it does not, leaving the icon to the app_id's desktop entry.
+ * -M N draws a red margin N pixels wide around each window and sets the
+ * window geometry to the inside, as clients that draw their own shadows
+ * do; sizes stay window geometry sizes. -C does not ask for server-side
+ * decorations (the client leaves the choice to the compositor).
  * Runs until the compositor closes every window.
  */
 #define _GNU_SOURCE
@@ -50,11 +54,13 @@ static struct win *wins;
 static int win_count;
 static uint32_t colour = 0xffffffff;
 static int open_count;
+/* -M: the margin around the window geometry. */
+static int margin;
 
 static void usage(void)
 {
 	fprintf(stderr, "usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a APP_ID] [-k]\n"
-			"               [-T WxH] [-I SIZES] [-A]\n");
+			"               [-T WxH] [-I SIZES] [-A] [-M MARGIN] [-C]\n");
 	exit(2);
 }
 
@@ -71,9 +77,20 @@ static uint32_t icon_pixel(int x, int y, int w, int h)
 
 static struct wl_buffer *make_buffer_with(int w, int h, uint32_t colour, int icon);
 
+/* A window's buffer: its size plus the -M margin, which the window
+ * geometry leaves out. */
 static struct wl_buffer *make_buffer(int w, int h, uint32_t colour)
 {
-	return make_buffer_with(w, h, colour, 0);
+	return make_buffer_with(w + 2 * margin, h + 2 * margin, colour, 0);
+}
+
+static void attach(struct win *win)
+{
+	wl_surface_attach(win->surface, win->buffer, 0, 0);
+	wl_surface_damage_buffer(win->surface, 0, 0, win->width + 2 * margin, win->height + 2 * margin);
+	if (margin)
+		xdg_surface_set_window_geometry(win->xdg, margin, margin, win->width, win->height);
+	wl_surface_commit(win->surface);
 }
 
 /* -I: the icon, with a buffer per size. */
@@ -109,8 +126,11 @@ static struct wl_buffer *make_buffer_with(int w, int h, uint32_t colour, int ico
 		perror("wlsolid: mmap");
 		exit(1);
 	}
-	for (int i = 0; i < w * h; i++)
-		px[i] = icon ? icon_pixel(i % w, i / w, w, h) : colour;
+	for (int i = 0; i < w * h; i++) {
+		int x = i % w, y = i / w;
+		int in = icon || (x >= margin && y >= margin && x < w - margin && y < h - margin);
+		px[i] = icon ? icon_pixel(x, y, w, h) : in ? colour : 0xffff0000u;
+	}
 	munmap(px, size);
 	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
 	struct wl_buffer *buf =
@@ -134,9 +154,7 @@ static void xdg_surface_configure(void *data, struct xdg_surface *xdg, uint32_t 
 	}
 	if (!win->buffer)
 		win->buffer = make_buffer(win->width, win->height, win->colour);
-	wl_surface_attach(win->surface, win->buffer, 0, 0);
-	wl_surface_damage_buffer(win->surface, 0, 0, win->width, win->height);
-	wl_surface_commit(win->surface);
+	attach(win);
 }
 
 static const struct xdg_surface_listener xdg_surface_listener = { .configure = xdg_surface_configure };
@@ -224,9 +242,7 @@ static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, ui
 	if (win->buffer)
 		wl_buffer_destroy(win->buffer);
 	win->buffer = make_buffer(win->width, win->height, win->colour);
-	wl_surface_attach(win->surface, win->buffer, 0, 0);
-	wl_surface_damage_buffer(win->surface, 0, 0, win->width, win->height);
-	wl_surface_commit(win->surface);
+	attach(win);
 }
 
 static void pointer_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value)
@@ -271,12 +287,16 @@ int main(int argc, char **argv)
 {
 	int w = 300, h = 200, count = 1;
 	const char *title = "xsolid", *app_id = NULL;
-	int clicks = 0, tw = 0, th = 0, desktop_icon = 0;
+	int clicks = 0, tw = 0, th = 0, desktop_icon = 0, ssd = 1;
 	const char *icon_spec = NULL;
 
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-k")) {
 			clicks = 1;
+			continue;
+		}
+		if (!strcmp(argv[i], "-C")) {
+			ssd = 0;
 			continue;
 		}
 		if (!strcmp(argv[i], "-A")) {
@@ -311,7 +331,11 @@ int main(int argc, char **argv)
 				usage();
 		} else if (!strcmp(argv[i], "-I"))
 			icon_spec = argv[++i];
-		else
+		else if (!strcmp(argv[i], "-M")) {
+			margin = atoi(argv[++i]);
+			if (margin < 0)
+				usage();
+		} else
 			usage();
 	}
 
@@ -360,7 +384,7 @@ int main(int argc, char **argv)
 			xdg_toplevel_icon_manager_v1_set_icon(icon_mgr, win->toplevel, icon);
 			xdg_toplevel_icon_v1_destroy(icon);
 		}
-		if (deco_mgr) {
+		if (deco_mgr && ssd) {
 			struct zxdg_toplevel_decoration_v1 *d =
 				zxdg_decoration_manager_v1_get_toplevel_decoration(deco_mgr, win->toplevel);
 			zxdg_toplevel_decoration_v1_set_mode(d, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
