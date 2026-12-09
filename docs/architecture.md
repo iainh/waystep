@@ -64,6 +64,12 @@ libc's allocator in the compositor and `std.testing.allocator` in unit
 tests, so a test that leaks through a runtime module fails. Libraries never
 use it: they take an allocator as a parameter or a field.
 
+`zig build -Dleak-check` makes `alloc.gpa` a `std.heap.SafeAllocator`
+that lists, with a stack trace, every allocation still live when the
+compositor exits, and makes the configuration tools allocate through the
+checked allocator instead of the process arena. `Server.destroy` frees
+everything, so a clean run lists nothing.
+
 ## Errors and logging
 
 Functions that can fail return an error union. The wlroots callback at the
@@ -81,4 +87,6 @@ waystep and wlroots alike.
 that has tests. The runtime modules it imports must not pull wlroots calls
 into the test binary, so their tests exercise pure functions only. The
 scripts in `scripts/` compare waystep's screen with Window Maker's under
-Xwayland, pixel for pixel; see the comment at the top of each script.
+Xwayland; see the comment at the top of each script. Pixel parity is no
+longer a goal, so they are regression checks: a difference means the
+drawing changed, which may be intended.

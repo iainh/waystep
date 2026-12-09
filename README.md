@@ -27,8 +27,9 @@ You need:
   xcb-util-wm (`xcb-icccm`), found with pkg-config
 - `sed` and `sh`, which the build uses to fill in installed paths
 
-At run time, Xwayland is optional (for X programs), and a seat manager is
-needed to run on a console (see below).
+At run time, Xwayland is optional (for X programs), a seat manager is
+needed to run on a console (see below), and fontconfig must find at least
+one font: without any, WayStep stops at startup and says so.
 
 On Arch Linux, for example, with Zig 0.17.1 from
 [ziglang.org](https://ziglang.org/download/):
@@ -53,6 +54,8 @@ zig build -Doptimize=ReleaseSafe --prefix /usr/local install
 - `-Ddatadir` and `-Dsysconfdir` change `share` and `etc`, relative to the
   prefix. `-Dsysconfdir=../etc` with `--prefix /usr` installs the global
   defaults in `/etc/waystep`, and waystep looks for them there.
+- `-Dleak-check` is for testing: the programs report any memory still
+  allocated when they exit.
 
 `zig build install` puts these under the prefix:
 
@@ -90,7 +93,9 @@ wlroots was built with its X11 backend.
 `waystep --headless 1024x768` runs with no display at all, for scripts
 and tests; `--capture FILE` saves the screen as a PNG and exits.
 `--headless 1024x768,800x600@2` makes two outputs side by side, the second
-at scale 2; `waystepctl output N scale S` changes a scale later.
+at scale 2; `waystepctl output N scale S` changes a scale later, and
+`waystepctl output add WxH` and `waystepctl output N remove` plug in and
+unplug headless outputs.
 
 ### As a session
 
@@ -224,3 +229,11 @@ depend on them, so your Window Maker files carry over:
   is drawn at device pixels. An icon looks for a bigger copy in a `128` or
   `256` directory next to its file, else it is smooth-scaled. Xwayland
   windows are not scaled, because wlroots 0.20 has no Xwayland scale.
+  The images in panels and the workspace name shown when you switch
+  workspaces are enlarged from their scale 1 drawing, so they look soft
+  at scale 2.
+- When an output is unplugged or made smaller, the windows on it stay
+  where they were, which can leave them off screen.
+
+[CHANGELOG.md](CHANGELOG.md) lists what each release changed and its known
+gaps.

@@ -20,8 +20,9 @@ libseat and uses the DRM and libinput backends.
 - A GPU with a DRM driver. Set `WLR_RENDERER=pixman` for software
   rendering if GL fails, and `WLR_DRM_DEVICES=/dev/dri/card1` to pick a
   card.
-- `Xwayland` on `PATH` for X11 programs. Without it WayStep logs
-  "XWayland is not available" and runs Wayland clients only. Pass
+- `Xwayland` on `PATH` for X11 programs. When it is missing or fails to
+  start, WayStep logs "XWayland did not become ready" after three seconds,
+  runs the `-s` commands and carries on with Wayland clients only. Pass
   `--no-xwayland` to skip it on purpose.
 
 WayStep writes its control socket to

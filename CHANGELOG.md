@@ -1,0 +1,80 @@
+# Changelog
+
+## 0.1.0
+
+The first release. WayStep is a Wayland compositor based on Window Maker
+0.96.0, written in Zig on wlroots 0.20. It began as a reimplementation of
+Window Maker and now changes where Wayland calls for it.
+
+### What it does
+
+- Window Maker's window management: frames and title bar buttons, move
+  and resize with the mouse and keyboard, shading, maximize variants,
+  placement, focus modes, window shortcuts, hot corners and key bindings.
+- Workspaces with the Clip, the workspace pager, the switch panel, and
+  window, workspace and root menus, including menu files with `#include`
+  and macros, pipe menus and property list menus.
+- Application icons, miniwindows, the Dock, Clips, drawers and X dockapps,
+  with their menus, balloons and animations, and the window inspector.
+- Themes, styles, icon sets and workspace backgrounds from Window Maker's
+  files; XPM, PNG, JPEG and PNM images.
+- X programs through Xwayland, with Window Maker's X hints and XDND drops
+  on Dock and Clip tiles.
+- What a Wayland session needs from its compositor: layer shell panels,
+  session locking, idle notification and inhibition, output management,
+  foreign toplevels, activation, virtual input, pointer constraints and
+  cursor shapes. See [docs/session.md](docs/session.md).
+- Several outputs as Xinerama heads, at mixed and fractional scales.
+- Configuration in the XDG directories (`~/.config/waystep` and the like),
+  imported from `~/GNUstep` on the first start, or else set up from the
+  installed defaults as `wmaker.inst` does.
+- An Applications menu built from XDG desktop entries.
+- `waystep-setstyle`, `waystep-getstyle`, `waystep-seticons`,
+  `waystep-geticonset`, `waystep-wdwrite`, `waystep-wdread` and
+  `waystep-setbg`, Window Maker's configuration tools writing the XDG
+  directories, and `waystepctl` to control a running session.
+- `zig build install` with `--prefix`, `DESTDIR`, `-Ddatadir` and
+  `-Dsysconfdir`, and a `wayland-sessions` entry for display managers.
+
+### Robustness
+
+- A missing, unreadable or malformed configuration file, a missing global
+  defaults directory, missing images, fonts that do not exist and an
+  Xwayland that fails to start are logged, and WayStep carries on with
+  its defaults.
+- Defaults files, menu files and pipe menu output longer than 16 MiB are
+  refused instead of read whole.
+- A client that dies in the middle of a move or resize, and an output
+  that goes away while in use, leave the session working.
+- `zig build -Dleak-check` builds programs that report memory still
+  allocated when they exit.
+
+### Known gaps
+
+- Xwayland windows are not scaled on scaled outputs: wlroots 0.20 has no
+  Xwayland scale.
+- On scaled outputs, images in panels and the workspace name shown when
+  switching workspaces are enlarged from their scale 1 drawing, so they
+  look soft at scale 2.
+- Windows are not moved back on screen when their output is unplugged or
+  made smaller.
+- `waystep-setbg` only saves the background setting, which WayStep then
+  draws; it does not paint anything itself.
+- WPrefs.app is not included. Window Maker's WPrefs writes `~/GNUstep`,
+  which WayStep reads only on its first start.
+- The Dock and Clip keep to the screen's top corners even when a panel
+  reserves that edge.
+- TIFF, GIF and WebP images do not load.
+- The icon window of an X client that is not a dockapp is not shown.
+- Files dropped on Dock and Clip tiles arrive only from X clients, by
+  XDND; Wayland drags are not accepted yet.
+- Drawing tablets are not supported: a pen moves the pointer only when
+  the tablet also presents itself as a mouse.
+- WayStep needs at least one font that fontconfig finds, and stops at
+  startup without one.
+- There are no man pages; `waystep --help` and the README document the
+  options.
+- The DRM session, VT switching, several monitors at mixed scales, and
+  tablet and virtual keyboard input were not tested on hardware before
+  this release; [docs/release-checklist.md](docs/release-checklist.md)
+  lists the checks to run.
