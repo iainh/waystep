@@ -1310,6 +1310,8 @@ pub const Icons = struct {
     pub fn iconify(ic: *Icons, v: *View) void {
         const st = &v.iconic;
         if (st.miniaturized or !v.mapped) return;
+        if (v.transientOwner()) |o| if (o.iconic.miniaturized) return;
+        unmapTransientsFor(v, 0);
         if (!ic.prefs.no_miniwindows) {
             if (!st.icon_moved) {
                 const p = ic.placeIcon();
@@ -1448,6 +1450,7 @@ pub const Icons = struct {
         const ic = &v.server.icons;
         const st = &v.iconic;
         st.skip_next_animation = false;
+        mapTransientsFor(v, 0);
         setShown(v, true);
         v.raise();
         if (st.mini) |m| ic.destroyMini(v, m);
@@ -1455,6 +1458,43 @@ pub const Icons = struct {
         if (ic.prefs.auto_arrange) ic.arrange(true);
         v.unshade();
         ic.server.protocols.syncView(v);
+    }
+
+    /// unmapTransientsFor: the window's shown transients, and theirs, go
+    /// with it, miniaturized without miniwindows.
+    fn unmapTransientsFor(v: *View, depth: u8) void {
+        if (depth > 8) return;
+        const s = v.server;
+        var i = s.views.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (i >= s.views.items.len) continue;
+            const t = s.views.items[i];
+            if (t == v or t.transientOwner() != v or !(t.isVisible() or t.shaded)) continue;
+            unmapTransientsFor(t, depth + 1);
+            t.iconic.miniaturized = true;
+            setShown(t, false);
+            s.viewHidden(t);
+        }
+    }
+
+    /// mapTransientsFor: the transients that went with the window, and
+    /// theirs, come back.
+    fn mapTransientsFor(v: *View, depth: u8) void {
+        if (depth > 8) return;
+        const s = v.server;
+        var i = s.views.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (i >= s.views.items.len) continue;
+            const t = s.views.items[i];
+            if (t == v or t.transientOwner() != v or !t.iconic.miniaturized or t.iconic.mini != null) continue;
+            mapTransientsFor(t, depth + 1);
+            t.iconic.miniaturized = false;
+            setShown(t, true);
+            t.semi_focused = false;
+            s.protocols.syncView(t);
+        }
     }
 
     /// wManageWindow and handleMapRequest for a window whose WM_HINTS ask

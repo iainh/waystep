@@ -1,0 +1,12 @@
+# Miniaturizing the owner takes its transient with it: only the owner's
+# miniwindow is left.
+defaults MiniaturizeKey Mod1+F6
+client -g 300x200 -t Owner -c 4080c0 -T 160x90
+motion 400 420
+down 1
+up 1
+sleep 200
+keydown Alt_L
+key F6
+keyup Alt_L
+sleep 300

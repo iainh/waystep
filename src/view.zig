@@ -177,13 +177,30 @@ pub const View = struct {
         };
     }
 
-    /// The managed window this one is a transient of.
+    /// The managed window this one is a transient of: an xdg toplevel's
+    /// parent, or an X window's WM_TRANSIENT_FOR.
     pub fn transientOwner(v: *const View) ?*View {
         return switch (v.shell) {
-            // xdg parents are not ported yet.
-            .xdg => null,
+            .xdg => |t| fromToplevel(t.parent),
             .xwayland => |x| x.ownerView(),
         };
+    }
+
+    /// The view of an xdg toplevel, through its surface tree's tag.
+    fn fromToplevel(toplevel: ?*c.struct_wlr_xdg_toplevel) ?*View {
+        const t = toplevel orelse return null;
+        const tree_ptr = t.base.*.data orelse return null;
+        const tree: *c.struct_wlr_scene_tree = @ptrCast(@alignCast(tree_ptr));
+        const tag: *frame_mod.NodeTag = @ptrCast(@alignCast(tree.node.data orelse return null));
+        return fromFrame(tag.frame);
+    }
+
+    /// The workspace wManageWindow starts the window on: its owner's with
+    /// OpenTransientOnOwnerWorkspace, else the current one.
+    pub fn startWorkspace(v: *const View) u32 {
+        const s = v.server;
+        if (s.settings.defaults.boolean("OpenTransientOnOwnerWorkspace")) if (v.transientOwner()) |o| return o.workspace;
+        return s.workspaces.current;
     }
 
     // ---- xdg-decoration: always server side ----
@@ -258,13 +275,23 @@ pub const View = struct {
         v.layoutFrame();
         if (!v.placed) {
             v.placed = true;
-            // wManageWindow puts new windows on the current workspace.
-            v.server.workspaces.adoptView(v);
+            v.workspace = v.startWorkspace();
             // A window of a restored session goes where it was saved.
             if (session.placeSaved(v)) |st| {
                 v.show();
                 return session.applySaved(v, st);
             }
+            const owner = v.transientOwner();
+            const manual = v.server.settings.defaults.enumeration("WindowPlacement", @import("config/defaults.zig").Placement) == .manual;
+            if (owner) |o| if (o.mapped) {
+                // Over its mapped owner, inside the owner's head.
+                const pt = v.server.transientPosition(o, v.client_w, v.client_h);
+                v.frame_x = pt.x;
+                v.frame_y = pt.y;
+                return v.show();
+            };
+            // Transients are not placed by hand: they stay where they are.
+            if (owner != null and manual) return v.show();
             // Manual placement shows the window once the user placed it.
             if (v.server.interact.beginPlace(v)) return;
             const pt = v.server.placeWindow(v, v.client_w, v.client_h);
@@ -368,6 +395,14 @@ pub const View = struct {
         v.frame.setDecorations(v.decorations());
         if (a.contains(.floating)) v.changeLevel(.floating) else if (a.contains(.sunken)) v.changeLevel(.sunken);
         v.omnipresent = a.contains(.omnipresent);
+        // Transients cannot be miniaturized, and stay at least at their
+        // owner's level (wWindowSetupInitialAttributes).
+        if (v.transientOwner()) |o| {
+            v.flags.no_miniaturizable = true;
+            v.flags.no_miniaturize_button = true;
+            v.frame.setDecorations(v.decorations());
+            if (@intFromEnum(o.level) > @intFromEnum(v.level)) v.changeLevel(o.level);
+        }
     }
 
     /// The frame parts the window has (HAS_TITLEBAR, HAS_RESIZEBAR,
@@ -477,9 +512,33 @@ pub const View = struct {
         }
     }
 
+    /// wRaiseFrame: on top of its level, then its transients above it,
+    /// keeping their order.
     pub fn raise(v: *View) void {
         c.wlr_scene_node_raise_to_top(&v.tree.node);
         if (v.shell == .xwayland) v.shell.xwayland.restack(true);
+        v.raiseTransients(0);
+    }
+
+    fn raiseTransients(v: *View, depth: u8) void {
+        if (depth > 8) return; // a transient_for cycle
+        const parent = v.tree.node.parent;
+        var transients: [32]*View = undefined;
+        var n: usize = 0;
+        // Bottom to top, as they are stacked now.
+        var link = parent.*.children.next;
+        while (link != &parent.*.children and n < transients.len) : (link = link.*.next) {
+            const node: *c.struct_wlr_scene_node = @fieldParentPtr("link", @as(*c.struct_wl_list, @ptrCast(link)));
+            for (v.server.views.items) |o| if (&o.tree.node == node and o != v and o.transientOwner() == v) {
+                transients[n] = o;
+                n += 1;
+            };
+        }
+        for (transients[0..n]) |t| {
+            c.wlr_scene_node_raise_to_top(&t.tree.node);
+            if (t.shell == .xwayland) t.shell.xwayland.restack(true);
+            t.raiseTransients(depth + 1);
+        }
     }
 
     pub fn lower(v: *View) void {

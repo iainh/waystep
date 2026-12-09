@@ -636,21 +636,35 @@ pub const XView = struct {
         var y = p.y;
         if (!iconic and self.hints.flags & (client.USPosition | client.PPosition) == 0) {
             if (owner != null and owner.?.mapped) {
-                const o = owner.?;
-                const head = self.headAt(@floatFromInt(o.frame_x + @divTrunc(o.frame.width, 2)), @floatFromInt(o.frame_y + @divTrunc(o.frame.height, 2)));
-                const pt = client.transientPosition(
-                    .{ .x = o.frame_x, .y = o.frame_y, .width = o.frame.width, .height = o.frame.height },
-                    o.frame.top_width,
-                    .{ .x = head.x, .y = head.y, .width = head.width, .height = head.height },
-                    size.width,
-                    size.height,
-                );
+                const pt = s.transientPosition(owner.?, size.width, size.height);
                 x = pt.x;
                 y = pt.y;
             } else {
                 const pt = s.placeWindow(v, size.width, size.height);
                 x = pt.x;
                 y = pt.y;
+            }
+        }
+        else if (self.hints.flags & client.PPosition != 0) {
+            // A program position across heads is pulled onto the head
+            // that holds most of it; one in dead space is scaled onto the
+            // pointer's head.
+            const heads = s.heads();
+            const info = heads.placementInfo(.{ .x = x, .y = y, .w = size.width, .h = size.height });
+            if (info.flags.dead) {
+                const r = heads.rectFor(heads.forPointer());
+                if (heads.scr_w > 0 and heads.scr_h > 0) {
+                    x = r.x + @divTrunc(x * r.w, heads.scr_w);
+                    y = r.y + @divTrunc(y * r.h, heads.scr_h);
+                }
+            } else if (info.flags.multiple) {
+                const r = heads.rectFor(info.head);
+                if (x < r.x) {
+                    x = r.x;
+                } else if (x + size.width > r.x + r.w) x = r.x + r.w - size.width;
+                if (y < r.y) {
+                    y = r.y;
+                } else if (y + size.height > r.y + r.h) y = r.y + r.h - size.height;
             }
         }
         // wNETWMPositionSplash: centred on the head under the pointer.
@@ -668,6 +682,7 @@ pub const XView = struct {
         v.frame_x = x;
         v.frame_y = y;
         v.placed = true;
+        v.workspace = v.startWorkspace();
         v.layoutFrame();
         if (iconic) {
             s.icons.manageIconic(v);

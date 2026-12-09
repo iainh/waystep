@@ -105,7 +105,7 @@ OURS=$TMP/ours.sh
 	echo '#!/bin/sh'
 	echo 'set -eu'
 	echo "C='$CTL'"
-	[ "$OURCLIENT" = none ] || echo "'$T/$OURCLIENT' $CLIENT >/dev/null 2>&1 &"
+	[ "$XCLIENT" = none ] || echo "'$T/$OURCLIENT' $CLIENT >/dev/null 2>&1 &"
 	echo "sleep $SETTLE"
 } >"$OURS"
 

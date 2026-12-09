@@ -1,0 +1,8 @@
+# Raising the owner raises its transient above it (wRaiseFrame), after
+# another window covered both.
+client -g 300x200 -t Owner -c 4080c0 -T 160x90
+client -g 400x300 -t Other -c c08040
+motion 590 262
+down 1
+up 1
+sleep 300

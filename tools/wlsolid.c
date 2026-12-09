@@ -3,13 +3,14 @@
  * counterpart of xsolid for waystep.
  *
  * Usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT]
- *                [-i normal|iconic] [-a APP_ID] [-k]
+ *                [-i normal|iconic] [-a APP_ID] [-k] [-T WxH]
  *
  * Asks for server-side decorations. The position and -i are accepted for
  * compatibility with xsolid and ignored (xdg-shell cannot express them).
  * The app_id is set only with -a. A 0x0 configure keeps the current size.
  * With -k, each button press a window gets inverts its colour, as xsolid
- * -k does.
+ * -k does. -T WxH also maps a toplevel "Transient" whose parent is the
+ * first window, once that one is mapped, as xsolid -T does.
  * Runs until the compositor closes every window.
  */
 #define _GNU_SOURCE
@@ -47,7 +48,7 @@ static int open_count;
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a APP_ID] [-k]\n");
+	fprintf(stderr, "usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a APP_ID] [-k] [-T WxH]\n");
 	exit(2);
 }
 
@@ -223,7 +224,7 @@ int main(int argc, char **argv)
 {
 	int w = 300, h = 200, count = 1;
 	const char *title = "xsolid", *app_id = NULL;
-	int clicks = 0;
+	int clicks = 0, tw = 0, th = 0;
 
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-k")) {
@@ -253,7 +254,10 @@ int main(int argc, char **argv)
 				usage();
 		} else if (!strcmp(argv[i], "-a"))
 			app_id = argv[++i];
-		else
+		else if (!strcmp(argv[i], "-T")) {
+			if (sscanf(argv[++i], "%dx%d", &tw, &th) != 2 || tw < 1 || th < 1)
+				usage();
+		} else
 			usage();
 	}
 
@@ -272,20 +276,29 @@ int main(int argc, char **argv)
 
 	if (clicks && seat)
 		wl_pointer_add_listener(wl_seat_get_pointer(seat), &pointer_listener, NULL);
-	wins = calloc(count, sizeof *wins);
-	win_count = count;
-	for (int n = 0; n < count; n++) {
+	int total = count + (tw ? 1 : 0);
+	wins = calloc(total, sizeof *wins);
+	win_count = total;
+	for (int n = 0; n < total; n++) {
 		struct win *win = &wins[n];
+		int tr = tw && n == count;
+		if (tr) {
+			/* The owner maps first, so the transient finds it managed. */
+			wl_display_roundtrip(dpy);
+			wl_display_roundtrip(dpy);
+		}
 		win->colour = colour;
-		win->width = w;
-		win->height = h;
+		win->width = tr ? tw : w;
+		win->height = tr ? th : h;
 		win->open = 1;
 		win->surface = wl_compositor_create_surface(compositor);
 		win->xdg = xdg_wm_base_get_xdg_surface(wm_base, win->surface);
 		xdg_surface_add_listener(win->xdg, &xdg_surface_listener, win);
 		win->toplevel = xdg_surface_get_toplevel(win->xdg);
 		xdg_toplevel_add_listener(win->toplevel, &toplevel_listener, win);
-		xdg_toplevel_set_title(win->toplevel, title);
+		xdg_toplevel_set_title(win->toplevel, tr ? "Transient" : title);
+		if (tr)
+			xdg_toplevel_set_parent(win->toplevel, wins[0].toplevel);
 		if (app_id)
 			xdg_toplevel_set_app_id(win->toplevel, app_id);
 		if (deco_mgr) {

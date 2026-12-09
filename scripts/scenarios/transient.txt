@@ -1,0 +1,4 @@
+# A transient (an xdg toplevel with a parent on waystep's side) opens over
+# its owner, without a miniaturize button, and takes the focus.
+client -g 300x200 -t Owner -c 4080c0 -T 160x90
+sleep 300

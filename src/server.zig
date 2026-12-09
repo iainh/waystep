@@ -1216,6 +1216,21 @@ pub const Server = struct {
         View.fromFrame(tag.frame).setDecoration(deco);
     }
 
+    /// wManageWindow's place for a transient of the mapped `owner`: offset
+    /// over it, inside the head that holds most of the owner.
+    pub fn transientPosition(s: *Server, owner: *const View, width: i32, height: i32) placement.Point {
+        const o = owner;
+        const head = s.heads().rectFor(s.viewHead(o));
+        const pt = @import("wm/client.zig").transientPosition(
+            .{ .x = o.frame_x, .y = o.frame_y, .width = o.frame.width, .height = o.frame.height },
+            o.frame.top_width,
+            .{ .x = head.x, .y = head.y, .width = head.w, .height = head.h },
+            width,
+            height,
+        );
+        return .{ .x = pt.x, .y = pt.y };
+    }
+
     /// PlaceWindow for a new window of the given client size.
     pub fn placeWindow(s: *Server, v: *View, width: i32, height: i32) placement.Point {
         var others: std.ArrayList(placement.Other) = .empty;
@@ -1364,8 +1379,14 @@ pub const Server = struct {
         s.removeFromFocusList(v);
         if (s.focused == v) {
             v.focused = false;
-            // With sloppy focus, the window under the pointer or none.
-            if (s.clickToFocus()) s.focusNext() else {
+            // With click to focus, a transient's owner, else the next
+            // window; with sloppy focus, the window under the pointer or
+            // none.
+            const owner = v.transientOwner();
+            if (s.clickToFocus() and owner != null and owner.?.isVisible() and !owner.?.flags.no_focusable) {
+                s.focused = null;
+                s.focusView(owner.?);
+            } else if (s.clickToFocus()) s.focusNext() else {
                 s.focused = null;
                 s.setFocus(pointer_mod.viewUnderPointer(s, v));
             }
