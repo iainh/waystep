@@ -514,6 +514,13 @@ pub const Icons = struct {
 
     fn ignoreWarning(_: []const u8) void {}
 
+    /// RLoadImage of `file` found on IconPath (FindImage), unscaled.
+    pub fn loadIconFile(ic: *Icons, file: []const u8) ?*raster.Image {
+        const path = dock_tiles.findFile(ic.iconSource(), file) orelse return null;
+        defer gpa.free(path);
+        return raster.loadImage(gpa, path, .{}) catch null;
+    }
+
     fn loadFile(ic: *Icons, file: []const u8) ?*raster.Image {
         const path = dock_tiles.findFile(ic.iconSource(), file) orelse return null;
         defer gpa.free(path);
@@ -649,6 +656,7 @@ pub const Icons = struct {
     /// wAppIconDestroy.
     pub fn destroyAppIcon(ic: *Icons, ai: *AppIcon) void {
         ic.server.anim.finishNow();
+        ic.closeSettingsPanel(ai);
         ic.removeFromList(ai);
         for (ic.appicons.items, 0..) |x, i| if (x == ai) {
             _ = ic.appicons.orderedRemove(i);
@@ -1828,8 +1836,10 @@ pub const Icons = struct {
         return d.collapsed;
     }
 
+    /// DestroyDockAppSettingsPanel, when the icon leaves its dock.
     pub fn closeSettingsPanel(ic: *Icons, ai: *AppIcon) void {
-        _ = ic;
+        const p = ai.panel orelse return;
+        ic.server.ui.closeDialog(@ptrCast(@alignCast(p)));
         ai.panel = null;
     }
 

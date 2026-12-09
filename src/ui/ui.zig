@@ -361,7 +361,8 @@ pub const Ui = struct {
             return true;
         }
         const d = ui.focused_dialog orelse return false;
-        if (!d.modal()) return false;
+        // A focused panel has the keyboard, as its internal window does.
+        if (!d.modal() and d.kind != .panel) return false;
         if (pressed) {
             var buf: [16]u8 = undefined;
             const n = c.xkb_state_key_get_utf8(state, keycode, &buf, buf.len);

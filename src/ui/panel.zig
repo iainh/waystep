@@ -63,6 +63,14 @@ pub const Window = struct {
         return w;
     }
 
+    /// Puts the frame's outer corner at (x, y), as wManageInternalWindow
+    /// does with the position it is given.
+    pub fn moveTo(w: *Window, x: i32, y: i32) void {
+        w.x = x;
+        w.y = y;
+        c.wlr_scene_node_set_position(&w.tree.node, x, y);
+    }
+
     pub fn destroy(w: *Window) void {
         w.frame.deinit();
         c.wlr_scene_node_destroy(&w.tree.node);
