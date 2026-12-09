@@ -1,12 +1,12 @@
-# Running waystep as a session
+# Running WayStep as a session
 
-waystep runs on a text console through DRM/KMS for the screens and libinput
+WayStep runs on a text console through DRM/KMS for the screens and libinput
 for the keyboard and mouse, the same way other wlroots compositors do. It
 needs a seat manager to open those devices without root, a runtime
 directory, and a few session programs for the jobs Window Maker leaves to
 others.
 
-## What waystep needs from the system
+## What WayStep needs from the system
 
 wlroots picks the backend itself (`wlr_backend_autocreate`). On a console
 with no `WAYLAND_DISPLAY` or `DISPLAY` set, it opens a session through
@@ -20,11 +20,11 @@ libseat and uses the DRM and libinput backends.
 - A GPU with a DRM driver. Set `WLR_RENDERER=pixman` for software
   rendering if GL fails, and `WLR_DRM_DEVICES=/dev/dri/card1` to pick a
   card.
-- `Xwayland` on `PATH` for X11 programs. Without it waystep logs
+- `Xwayland` on `PATH` for X11 programs. Without it WayStep logs
   "XWayland is not available" and runs Wayland clients only. Pass
   `--no-xwayland` to skip it on purpose.
 
-waystep writes its control socket to
+WayStep writes its control socket to
 `$XDG_RUNTIME_DIR/waystep-$WAYLAND_DISPLAY.sock` and exports
 `WAYLAND_DISPLAY`, `DISPLAY` (once Xwayland is up) and `WAYSTEP_SOCKET` to
 the programs it starts.
@@ -41,14 +41,14 @@ Each `-s COMMAND` runs through `sh -c` once the compositor is ready, and
 after Xwayland is up, so X programs can be among them. Children are
 reaped as they exit.
 
-A display manager such as GDM, SDDM or greetd can start waystep from its
+A display manager such as GDM, SDDM or greetd can start WayStep from its
 session file. `zig build install` puts it in
 `<prefix>/share/wayland-sessions/waystep.desktop`:
 
 ```ini
 [Desktop Entry]
-Name=waystep
-Comment=Window Maker on Wayland
+Name=WayStep
+Comment=A Wayland compositor based on Window Maker
 Exec=waystep
 TryExec=waystep
 Type=Application
@@ -58,14 +58,14 @@ DesktopNames=waystep
 Display managers look in `/usr/share/wayland-sessions` and, for most of
 them, the other `wayland-sessions` directories on `XDG_DATA_DIRS`. With a
 prefix other than `/usr`, such as `/usr/local`, link or copy the file
-into `/usr/share/wayland-sessions` if waystep does not appear on the
+into `/usr/share/wayland-sessions` if WayStep does not appear on the
 login screen.
 `Exec=waystep` is found on the display manager's `PATH`; give the full
 path there if `<prefix>/bin` is not on it.
 
-## Files waystep reads
+## Files WayStep reads
 
-waystep looks for Window Maker's files where `zig build install` puts
+WayStep looks for Window Maker's files where `zig build install` puts
 them, the way wmaker uses its PKGDATADIR and GLOBAL_DEFAULTS_SUBDIR:
 
 | Directory | Holds | Window Maker's |
@@ -77,7 +77,7 @@ them, the way wmaker uses its PKGDATADIR and GLOBAL_DEFAULTS_SUBDIR:
 `-Ddatadir` and `-Dsysconfdir` change `share` and `etc`, relative to the
 prefix. `waystep --global_defaults_path` prints the global defaults
 directory. On its first start, when `~/GNUstep/Defaults/WindowMaker` is
-missing, waystep does what `wmaker.inst --batch` does and sets up
+missing, WayStep does what `wmaker.inst --batch` does and sets up
 `~/GNUstep` from these files. An existing `~/GNUstep` from Window Maker
 works as it is; both read the same files there.
 
@@ -85,14 +85,14 @@ works as it is; both read the same files there.
 
 Ctrl+Alt+F1 to Ctrl+Alt+F12 switch virtual terminals. The default XKB
 keymap turns them into the `XF86Switch_VT_1` to `XF86Switch_VT_12`
-keysyms, and waystep asks the session to change VT when it sees one. These
+keysyms, and WayStep asks the session to change VT when it sees one. These
 keys work even while the screen is locked. Under a nested or headless
 backend there is no session and they pass to clients like other keys.
 
 ## Session programs
 
 Window Maker leaves panels, screen locking and idle handling to other
-programs. waystep supports the Wayland protocols those programs use:
+programs. WayStep supports the Wayland protocols those programs use:
 
 | Job | Protocol | Example programs |
 | --- | --- | --- |
@@ -121,7 +121,7 @@ locked; start it again (for example from another console with
 ## Checking a setup
 
 `scripts/protocols-test.sh` runs these protocols against a headless
-waystep with `tools/wlproto` (build it with `make -C tools`). It does not
+WayStep with `tools/wlproto` (build it with `make -C tools`). It does not
 cover the DRM session, VT switching, cursor-shape, pointer constraints or
 virtual keyboards, which need real hardware or a client that the tests do
 not have yet.

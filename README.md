@@ -1,10 +1,13 @@
-# waystep
+# WayStep
 
-waystep is a Wayland compositor that reimplements Window Maker 0.96.0,
-aiming to look and behave the same pixel for pixel. It reads Window Maker's
-configuration from `~/GNUstep`, so an existing Window Maker setup carries
-over: themes, styles, menus, the Dock and Clip, workspaces, key bindings
-and window attributes. X programs run through Xwayland.
+WayStep is a Wayland compositor based on Window Maker 0.96.0. It began as
+a pixel-exact reimplementation of Window Maker and now goes its own way
+where Wayland calls for it. It reads Window Maker's configuration from
+`~/GNUstep`, so an existing Window Maker setup carries over: themes,
+styles, menus, the Dock and Clip, workspaces, key bindings and window
+attributes. X programs run through Xwayland.
+
+The program is `waystep`, and `waystepctl` controls a running session.
 
 It is written in Zig on wlroots 0.20 and is free software under the GNU
 General Public License, version 2 or later, like Window Maker. See
@@ -55,7 +58,7 @@ zig build -Doptimize=ReleaseSafe -Dwlroots-prefix=/usr --prefix /usr/local insta
 | `etc/waystep/` | Window Maker's global defaults: WindowMaker, WMWindowAttributes, WMState, WMRootMenu and WMGLOBAL |
 | `share/wayland-sessions/waystep.desktop` | The login screen entry |
 
-waystep finds these through paths compiled in at build time, the way
+WayStep finds these through paths compiled in at build time, the way
 Window Maker uses PKGDATADIR and its global defaults directory, so the
 installed program does not need the source tree.
 
@@ -74,8 +77,8 @@ waystep --version
 ### Nested, inside another session
 
 Run `waystep` from a terminal in a Wayland session (sway, GNOME, KDE, or
-another waystep). wlroots opens a window on the parent session and
-waystep runs inside it. Inside an X11 session, this works when your
+another WayStep). wlroots opens a window on the parent session and
+WayStep runs inside it. Inside an X11 session, this works when your
 wlroots was built with its X11 backend.
 
 `waystep --headless 1024x768` runs with no display at all, for scripts
@@ -85,29 +88,49 @@ at scale 2; `waystepctl output N scale S` changes a scale later.
 
 ### As a session
 
-On a text console, log in and run `waystep`, or pick waystep on a display
+On a text console, log in and run `waystep`, or pick WayStep on a display
 manager's login screen. Running from a console needs a seat manager
 (systemd-logind, elogind or seatd) and `XDG_RUNTIME_DIR`.
 [docs/session.md](docs/session.md) covers the setup, starting panels and
-lockers with `-s`, switching consoles, and the Wayland protocols waystep
+lockers with `-s`, switching consoles, and the Wayland protocols WayStep
 supports for panels, lockers, idle daemons and display layout tools.
 
-On the first start, waystep sets up `~/GNUstep` from the installed
+On the first start, WayStep sets up `~/GNUstep` from the installed
 defaults, as Window Maker's `wmaker.inst` does. `waystep --help` lists the
 options.
 
+## Names kept from Window Maker
+
+WayStep keeps Window Maker's names wherever your files or other programs
+depend on them, so the same `~/GNUstep` works with both:
+
+- `~/GNUstep/Defaults` and the defaults domains WindowMaker,
+  WMWindowAttributes, WMState, WMRootMenu and WMGLOBAL. WPrefs, wdwrite,
+  setstyle and themes write these.
+- `~/GNUstep/Library/WindowMaker`, which holds your themes, styles,
+  backgrounds, icon sets, menus, cached pixmaps and the `autostart` and
+  `exitscript` scripts.
+- The `WMAKER_USER_ROOT` environment variable, which moves `~/GNUstep`.
+- The history of the Run and other input dialogs, in
+  `$XDG_STATE_HOME/WindowMaker/History` or
+  `~/GNUstep/.AppInfo/WindowMaker/History`.
+- The first-start setup, which does what `wmaker.inst --batch` does.
+- The `_WINDOWMAKER_XDNDEXCHANGE` X atom that dockapps use for drag and
+  drop.
+
 ## Known differences from Window Maker
 
-- Window Maker's helper programs are not part of waystep: WPrefs.app,
-  wmsetbg, setstyle, wmagnify and the rest. waystep reads the defaults
+- Window Maker's helper programs are not part of WayStep: WPrefs.app,
+  wmsetbg, setstyle, wmagnify and the rest. WayStep reads the defaults
   WPrefs writes, and the menu entries that run these programs work when
   Window Maker's versions are installed (WPrefs and wmsetbg run under
-  Xwayland). waystep draws WorkspaceBack and WorkspaceSpecificBack itself,
+  Xwayland). WayStep draws WorkspaceBack and WorkspaceSpecificBack itself,
   as wmsetbg would.
 - X-only options (ColormapMode, ColormapSize, UseSaveUnders,
   DisableDithering) are accepted and ignored.
-- The Info panel shows facts about the Wayland session in place of Window
-  Maker's X server lines.
+- The Info panel shows WayStep's version and facts about the Wayland
+  session in place of Window Maker's X server lines; it and the Legal
+  panel credit Window Maker and keep its copyright notice.
 - Images: XPM, PNG, JPEG and PNM load; TIFF, GIF and WebP do not yet.
   The installed defaults name the XPM icons.
 - Builtin cursors show the xcursor theme's cursor of the same X cursor
@@ -123,7 +146,7 @@ options.
 - Files dropped on a Dock or Clip tile (DropCommand) arrive by XDND from
   X clients only, and Xwayland follows the pointer only over X windows;
   Wayland drags are not accepted yet.
-- waystep adds what a Wayland session needs from its compositor: panels
+- WayStep adds what a Wayland session needs from its compositor: panels
   and wallpapers (layer shell), screen locking, idle notification, output
   configuration and the other protocols listed in
   [docs/session.md](docs/session.md).

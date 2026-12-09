@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=waystep
-Comment=Window Maker on Wayland
+Name=WayStep
+Comment=A Wayland compositor based on Window Maker
 Exec=waystep
 TryExec=waystep
 Type=Application
