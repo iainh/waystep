@@ -20,6 +20,10 @@ Window Maker and now changes where Wayland calls for it.
   files; XPM, PNG, JPEG and PNM images.
 - X programs through Xwayland, with Window Maker's X hints and XDND drops
   on Dock and Clip tiles.
+- Wayland windows that draw shadows around themselves sit inside their
+  frames, and windows that draw their own title bar, such as Firefox and
+  GTK windows with a header bar, get no frame unless their
+  IgnoreDecorationChanges attribute is set.
 - What a Wayland session needs from its compositor: layer shell panels,
   session locking, idle notification and inhibition, output management,
   foreign toplevels, activation, virtual input, pointer constraints and
