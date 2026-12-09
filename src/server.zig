@@ -1642,12 +1642,25 @@ pub const Server = struct {
             const out = w.buffered();
             return if (out.len > 0) out[0 .. out.len - 2] else "error: no output";
         };
+        if (std.mem.eql(u8, which, "add")) {
+            // Hotplug for tests: another headless output.
+            if (!c.wlr_backend_is_headless(s.backend)) return "error: only a headless session can add outputs";
+            const size = parseSize(it.next() orelse return "error: usage: output add WxH") orelse return "error: bad size";
+            if (c.wlr_headless_add_output(s.backend, size[0], size[1]) == null) return "error: cannot add an output";
+            return "ok";
+        }
         const o = for (s.outputs.items, 0..) |o, i| {
             if (std.mem.eql(u8, which, std.mem.span(o.wlr_output.name))) break o;
             if (std.fmt.parseInt(usize, which, 10) catch null) |n| if (n == i) break o;
         } else return "error: no such output";
-        const what = it.next() orelse return "error: usage: output N scale S";
-        if (!std.mem.eql(u8, what, "scale")) return "error: usage: output N scale S";
+        const what = it.next() orelse return "error: usage: output N scale S|remove";
+        if (std.mem.eql(u8, what, "remove")) {
+            // Unplugging, for tests.
+            if (!c.wlr_output_is_headless(o.wlr_output)) return "error: only headless outputs can be removed";
+            c.wlr_output_destroy(o.wlr_output);
+            return "ok";
+        }
+        if (!std.mem.eql(u8, what, "scale")) return "error: usage: output N scale S|remove";
         const v = it.next() orelse return "error: usage: output N scale S";
         const scale = std.fmt.parseFloat(f32, v) catch return "error: bad scale";
         if (!(scale >= 0.25 and scale <= 8)) return "error: bad scale";
@@ -1657,6 +1670,14 @@ pub const Server = struct {
         c.wlr_output_state_set_scale(&state, scale);
         if (!c.wlr_output_commit_state(o.wlr_output, &state)) return "error: the output refused the scale";
         return "ok";
+    }
+
+    fn parseSize(v: []const u8) ?[2]c_uint {
+        const x = std.mem.indexOfScalar(u8, v, 'x') orelse return null;
+        const w = std.fmt.parseInt(c_uint, v[0..x], 10) catch return null;
+        const h = std.fmt.parseInt(c_uint, v[x + 1 ..], 10) catch return null;
+        if (w == 0 or h == 0 or w > 16384 or h > 16384) return null;
+        return .{ w, h };
     }
 
     /// The scale waystep draws its own chrome at: the highest output

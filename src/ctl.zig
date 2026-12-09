@@ -8,6 +8,8 @@
 //!   capture FILE                      write the next frame as a PNG
 //!   output [N scale S]                list the outputs, or set output N's
 //!                                     scale (fractional scales work)
+//!   output add WxH | output N remove  plug in or unplug an output
+//!                                     (headless sessions only)
 //!   quit                              stop the compositor
 //!
 //! The socket is $WAYSTEP_SOCKET, else
