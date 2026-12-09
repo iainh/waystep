@@ -115,6 +115,8 @@ pub const Menus = struct {
     workspace_submenu: ?*Menu = null,
     /// scr->workspace_menu: the root menu's WORKSPACE_MENU.
     workspace_menu: ?*Menu = null,
+    /// scr->clip_ws_menu: the Clip's untitled workspace menu.
+    clip_ws_menu: ?*Menu = null,
 
     // IsDoubleClick for menu windows.
     last_click_time: u32 = 0,
@@ -426,7 +428,7 @@ pub const Menus = struct {
             mm.node = null;
         }
         if (m.last_click_menu == mm) m.last_click_menu = null;
-        inline for (.{ "switch_menu", "window_menu", "workspace_submenu", "workspace_menu" }) |f| {
+        inline for (.{ "switch_menu", "window_menu", "workspace_submenu", "workspace_menu", "clip_ws_menu" }) |f| {
             if (@field(m, f) == mm) @field(m, f) = null;
         }
         if (m.window_menu == null) m.window_menu_view = null;
@@ -1297,6 +1299,26 @@ pub const Menus = struct {
         return ws;
     }
 
+    /// iconMouseDown's Button2 on the Clip: the untitled workspace menu,
+    /// centred under the pointer and kept on the screen, gets the press.
+    pub fn openClipWorkspaceMenu(m: *Menus, xb: u32, mods: u32) void {
+        defer m.sync();
+        if (m.clip_ws_menu == null) m.clip_ws_menu = m.makeWorkspaceMenu(null) catch return;
+        const ws = m.clip_ws_menu.?;
+        m.updateWorkspaceMenu(ws);
+        var box: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(m.server.output_layout, null, &box);
+        const p = m.pointer();
+        var xpos = p.x - @divTrunc(ws.width, 2) - 1;
+        if (xpos < 0) {
+            xpos = 0;
+        } else if (xpos + ws.width > box.width - 2) {
+            xpos = box.width - ws.width - 4;
+        }
+        ws.mapAt(xpos, p.y + 2, false);
+        menu.press(&m.ctx, ws, .{ .button = xb, .state = mods, .x = p.x, .y = p.y, .synthetic = true });
+    }
+
     /// wWorkspaceMenuMake. The Clip's workspace menu is untitled.
     pub fn makeWorkspaceMenu(m: *Menus, title: ?[]const u8) !*Menu {
         const ws = try Menu.create(&m.ctx, title, false);
@@ -1342,6 +1364,7 @@ pub const Menus = struct {
     /// calls this.
     pub fn workspacesChanged(m: *Menus) void {
         if (m.workspace_menu) |ws| m.updateWorkspaceMenu(ws);
+        if (m.clip_ws_menu) |ws| m.updateWorkspaceMenu(ws);
         // sync() brings the window list's workspace names up to date.
         m.sync();
     }

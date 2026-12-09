@@ -1894,7 +1894,7 @@ pub const Icons = struct {
                 } else ic.beginDockMove(d, ai, lx, ly, button);
             } else ic.beginAppIconMove(ai, mods, button);
         } else if (xb == 2 and ai == ic.clip_icon) {
-            log("the Clip workspace menu belongs to the workspaces area", .{});
+            ic.server.menus.openClipWorkspaceMenu(xb, mods);
         } else if (xb == 2 and d.kind == .clip and mods & ShiftMask != 0 and ai != ic.clip_icon) {
             ic.makeOmnipresent(ai, !ai.omnipresent);
         } else if (xb == 3) {

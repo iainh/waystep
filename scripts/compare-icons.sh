@@ -42,6 +42,8 @@
 #   no-drawers  DisableDrawers: the Dock tile's menu, button held
 #   wrap        the seeded Dock dragged to the bottom: WrapAppiconsInDock
 #               moves the docked xsolid round to the top
+#   clip-wsmenu  Button2 held on the Clip: its workspace menu, after a
+#               Control-click made workspace 2
 #   ws-in-use   a window on a new workspace 2, back to workspace 1,
 #               then the root menu's Workspaces > Destroy Last from the
 #               keyboard: the refusal dialog
@@ -338,6 +340,9 @@ EOF
 		CLIENT="-g 300x200 -t Other -c 80c0ff"
 		printf 'motion 990 30\ndown 1\nmotion 990 200\nmotion 990 400\nmotion 990 600\nmotion 990 760\nmotion 990 765\nup 1\nsleep 500\nmotion 500 400\n' >"$s"
 		;;
+	clip-wsmenu)
+		printf 'motion 60 3\nkeydown Control_L\ndown 1\nup 1\nkeyup Control_L\nsleep 2500\nmotion 32 32\ndown 2\nsleep 500\n' >"$s"
+		;;
 	ws-in-use)
 		SEEDED=ws-menu
 		{
@@ -361,7 +366,7 @@ EOF
 [ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit ws-mini ws-back ws-rename \
 	session session-mini session-hide save-session clear-session restore restore-x \
 	menu-dock menu-dockicon menu-clip menu-appicon menu-mini \
-	clip-merged clip-notitle no-clip no-dock no-drawers wrap ws-in-use ws-mouse-off
+	clip-merged clip-notitle no-clip no-dock no-drawers wrap clip-wsmenu ws-in-use ws-mouse-off
 result=0
 for name in "$@"; do
 	scenario "$name"
