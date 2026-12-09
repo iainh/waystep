@@ -477,7 +477,7 @@ pub const Interact = struct {
         var state: c.struct_wlr_output_state = undefined;
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
-        if (!c.wlr_scene_output_build_state(so, &state, null)) return;
+        if (!Server.buildRendered(output, so, &state)) return;
         if (state.buffer != null) self.renderOverlay(state.buffer, so.x, so.y, output.scale);
         _ = c.wlr_output_commit_state(output, &state);
         if (self.rects.items.len == 0 and self.anim_rects.items.len == 0 and self.xor_cleanup > 0) self.xor_cleanup -= 1;

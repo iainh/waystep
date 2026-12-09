@@ -1482,7 +1482,7 @@ pub const Server = struct {
             c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
             c.wlr_output_schedule_frame(o.wlr_output);
         }
-        if (!c.wlr_scene_output_build_state(o.scene_output, &state, null) or state.buffer == null) return null;
+        if (!buildRendered(o.wlr_output, o.scene_output, &state)) return null;
         // At a scale the copy is in device pixels, shown at w x h.
         const sc = o.wlr_output.scale;
         const dw: i32 = if (sc == 1) w else @intFromFloat(@round(@as(f32, @floatFromInt(w)) * sc));
@@ -1525,7 +1525,7 @@ pub const Server = struct {
         defer c.wlr_output_state_finish(&state);
         // Render everything: earlier buffers may hold outlines.
         c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
-        if (!c.wlr_scene_output_build_state(o.scene_output, &state, null) or state.buffer == null) return null;
+        if (!buildRendered(o.wlr_output, o.scene_output, &state)) return null;
         s.interact.renderOverlay(state.buffer, o.scene_output.x, o.scene_output.y, o.wlr_output.scale);
         var layout: c.struct_wlr_box = .{};
         c.wlr_output_layout_get_box(s.output_layout, null, &layout);
@@ -1571,6 +1571,15 @@ pub const Server = struct {
         _ = c.wlr_output_commit_state(o.wlr_output, &state);
     }
 
+    /// wlr_scene_output_build_state with a rendered buffer: a direct
+    /// scanout buffer may be larger than the output (a source box picks
+    /// its part), so reading or drawing on it goes wrong.
+    pub fn buildRendered(output: *c.struct_wlr_output, so: *c.struct_wlr_scene_output, state: *c.struct_wlr_output_state) bool {
+        c.wlr_output_lock_attach_render(output, true);
+        defer c.wlr_output_lock_attach_render(output, false);
+        return c.wlr_scene_output_build_state(so, state, null) and state.buffer != null;
+    }
+
     /// Writes the capture to `path` and frees it.
     fn writeCapture(s: *Server, path: [:0]const u8) bool {
         const ok = s.capture_pixels.len > 0 and
@@ -1609,7 +1618,7 @@ pub const Server = struct {
 
     // ---- control socket ----
 
-    /// `output`: one line per output (name, layout box, scale), or
+    /// `output`: each output (name, layout box, scale) separated by "; ", or
     /// `output N scale S` to set output N's scale (N counts from 0, or is
     /// the output's name).
     fn outputCommand(s: *Server, it: *std.mem.TokenIterator(u8, .any)) []const u8 {
@@ -1618,10 +1627,10 @@ pub const Server = struct {
             for (s.outputs.items) |o| {
                 var box: c.struct_wlr_box = .{};
                 c.wlr_output_layout_get_box(s.output_layout, o.wlr_output, &box);
-                w.print("{s} {d},{d} {d}x{d} {d}\n", .{ std.mem.span(o.wlr_output.name), box.x, box.y, box.width, box.height, o.wlr_output.scale }) catch break;
+                w.print("{s} {d},{d} {d}x{d} {d}; ", .{ std.mem.span(o.wlr_output.name), box.x, box.y, box.width, box.height, o.wlr_output.scale }) catch break;
             }
             const out = w.buffered();
-            return if (out.len > 0) out[0 .. out.len - 1] else "error: no output";
+            return if (out.len > 0) out[0 .. out.len - 2] else "error: no output";
         };
         const o = for (s.outputs.items, 0..) |o, i| {
             if (std.mem.eql(u8, which, std.mem.span(o.wlr_output.name))) break o;
