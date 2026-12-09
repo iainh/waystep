@@ -26,8 +26,9 @@ else
     @compileError("unknown tool " ++ tool);
 
 pub fn main(init: std.process.Init) u8 {
-    const gpa = init.arena.allocator();
-    const args = init.minimal.args.toSlice(gpa) catch return 1;
+    // -Dleak-check: init.gpa reports leaks at exit in Debug builds.
+    const gpa = if (build_options.leak_check) init.gpa else init.arena.allocator();
+    const args = init.minimal.args.toSlice(init.arena.allocator()) catch return 1;
     var out_buf: [4096]u8 = undefined;
     var out = std.Io.File.stdout().writer(init.io, &out_buf);
     // Unbuffered, as C's stderr, so errors come before what stdout prints

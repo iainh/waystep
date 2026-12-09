@@ -54,6 +54,8 @@ pub const Client = struct {
     }
 
     fn free(cl: *Client) void {
+        const list = &cl.ipc.clients;
+        if (std.mem.indexOfScalar(*Client, list.items, cl)) |i| _ = list.swapRemove(i);
         if (cl.source) |s| _ = c.wl_event_source_remove(s);
         _ = c.close(cl.fd);
         gpa.destroy(cl);
@@ -101,6 +103,8 @@ pub const Ipc = struct {
     fd: c_int = -1,
     source: ?*c.struct_wl_event_source = null,
     path: [:0]u8 = undefined,
+    /// The connected clients, freed with the socket.
+    clients: std.ArrayList(*Client) = .empty,
 
     /// Listens on `path`, replacing a stale socket there.
     pub fn init(ipc: *Ipc, server: *Server, loop: ?*c.struct_wl_event_loop, path: [:0]const u8) !void {
@@ -122,6 +126,8 @@ pub const Ipc = struct {
     pub fn deinit(ipc: *Ipc) void {
         if (ipc.fd < 0) return;
         if (ipc.source) |s| _ = c.wl_event_source_remove(s);
+        while (ipc.clients.items.len > 0) ipc.clients.items[0].free();
+        ipc.clients.deinit(gpa);
         _ = c.close(ipc.fd);
         _ = c.unlink(ipc.path.ptr);
         gpa.free(ipc.path);
@@ -134,10 +140,15 @@ pub const Ipc = struct {
         if (cfd < 0) return 0;
         _ = c.fcntl(cfd, c.F_SETFL, c.O_NONBLOCK);
         _ = c.fcntl(cfd, c.F_SETFD, c.FD_CLOEXEC);
+        ipc.clients.ensureUnusedCapacity(gpa, 1) catch {
+            _ = c.close(cfd);
+            return 0;
+        };
         const cl = gpa.create(Client) catch {
             _ = c.close(cfd);
             return 0;
         };
+        ipc.clients.appendAssumeCapacity(cl);
         cl.* = .{ .ipc = ipc, .fd = cfd };
         const loop = c.wl_display_get_event_loop(ipc.server.display);
         cl.source = c.wl_event_loop_add_fd(loop, cfd, c.WL_EVENT_READABLE, Client.onReadable, cl);

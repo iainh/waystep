@@ -590,6 +590,7 @@ pub const Server = struct {
         s.outputs.deinit(gpa);
         s.keyboards.deinit(gpa);
         s.capture_waiters.deinit(gpa);
+        wm_session.deinit();
         gpa.destroy(s);
     }
 

@@ -3,6 +3,9 @@
 
 /// The version in build.zig.zon.
 pub const version = "@version@";
+/// -Dleak-check: allocate through std.heap.SafeAllocator and report
+/// leaks when the program exits.
+pub const leak_check = @leak_check@;
 /// Window Maker's PKGDATADIR: Icons, Pixmaps, Styles, Themes, menus.
 pub const pkgdatadir = "@pkgdatadir@";
 /// Window Maker's PIXMAPDIR, the last entry of the default IconPath.

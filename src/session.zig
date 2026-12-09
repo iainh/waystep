@@ -77,6 +77,12 @@ pub fn state() ?*PropList {
     return session_state;
 }
 
+/// Releases the WMState dictionary, at exit.
+pub fn deinit() void {
+    if (session_state) |st| st.release();
+    session_state = null;
+}
+
 fn statePath(s: *Server) ![]u8 {
     return xdg_paths.userDefaultsPath(gpa, s.opts.env, gnustep_paths.homeDir(s.opts.env), "WMState");
 }

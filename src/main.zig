@@ -9,7 +9,8 @@ const HeadlessOutput = @import("server.zig").HeadlessOutput;
 const session = @import("session.zig");
 const wmaker_inst = @import("wmaker_inst.zig");
 
-const gpa = @import("alloc.zig").gpa;
+const alloc = @import("alloc.zig");
+const gpa = alloc.gpa;
 
 pub const std_options: std.Options = .{
     // wlroots' verbosity (--debug) decides what is shown.
@@ -115,7 +116,8 @@ pub fn main(init: std.process.Init) u8 {
                 const o = parseOutput(part) orelse return fail("bad size {s}", .{part});
                 outs.append(gpa, o) catch return 1;
             }
-            opts.headless = outs.items;
+            gpa.free(opts.headless);
+            opts.headless = outs.toOwnedSlice(gpa) catch return 1;
         } else if (is(arg, &.{"--capture"})) {
             opts.capture_file = it.next() orelse return fail("--capture needs a file", .{});
             all.append(gpa, opts.capture_file.?) catch return 1;
@@ -196,5 +198,9 @@ pub fn main(init: std.process.Init) u8 {
     };
     server.run();
     server.destroy();
+    cmds.deinit(gpa);
+    all.deinit(gpa);
+    gpa.free(opts.headless);
+    if (!alloc.checkLeaks()) std.log.err("memory leaked; the allocations are listed above", .{});
     return 0;
 }
