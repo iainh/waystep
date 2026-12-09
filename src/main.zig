@@ -12,7 +12,7 @@ const wmaker_inst = @import("wmaker_inst.zig");
 const gpa = std.heap.c_allocator;
 
 /// print_help, with waystep's own options after Window Maker's.
-const help = "The Window Maker window manager for the X window system\n\n" ++
+const help = "WayStep, a Wayland compositor based on Window Maker\n\n" ++
     " --no-dock\t\tdo not open the application Dock\n" ++
     " --no-clip\t\tdo not open the workspace Clip\n" ++
     " --no-autolaunch\tdo not autolaunch applications\n" ++
@@ -23,7 +23,7 @@ const help = "The Window Maker window manager for the X window system\n\n" ++
     " --global_defaults_path\tprint the path for default config and exit\n" ++
     " --version\t\tprint version and exit\n" ++
     " --help\t\t\tshow this message\n\n" ++
-    "waystep options:\n" ++
+    "Compositor options:\n" ++
     " --headless WxH[@S],...\trun without a display, with WxH outputs\n\t\t\tleft to right, WxH logical pixels\n\t\t\tat scale S (1)\n" ++
     " --capture FILE\t\twrite the screen to FILE (PNG) and exit\n" ++
     " --capture-delay MS\twait MS milliseconds before capturing (500)\n" ++
@@ -128,7 +128,7 @@ pub fn main(init: std.process.Init) u8 {
         } else if (is(arg, &.{ "-nodrawer", "--no-drawer" })) {
             session.flags.no_drawer = true;
         } else if (is(arg, &.{ "-version", "--version" })) {
-            out("waystep " ++ build_options.version ++ " (Window Maker 0.96.0)\n");
+            out("WayStep " ++ build_options.version ++ " (based on Window Maker 0.96.0)\n");
             return 0;
         } else if (is(arg, &.{"--global_defaults_path"})) {
             printOut("{s}\n", .{session.pkgconfdir(init.environ_map)});
@@ -148,7 +148,7 @@ pub fn main(init: std.process.Init) u8 {
         } else if (is(arg, &.{ "-static", "--static" })) {
             session.flags.no_updates = true;
         } else if (is(arg, &.{"--no-polling"})) {
-            std.log.info("your version of Window Maker was compiled with INotify support, so \"--no-polling\" has no effect", .{});
+            std.log.info("WayStep watches the defaults with inotify, so \"--no-polling\" has no effect", .{});
         } else if (is(arg, &.{ "-h", "--help" })) {
             printOut("Usage: {s} [options]\n", .{std.fs.path.basename(prog)});
             out(help);

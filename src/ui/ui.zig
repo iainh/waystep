@@ -311,7 +311,7 @@ pub const Ui = struct {
     pub fn exitCommand(ui: *Ui, quick: bool) void {
         if (ui.exit_panel != null) return;
         if (quick) return session.shutdown(ui.server, .exit);
-        ui.exit_panel = dialog.alertPanel(ui, "Exit", "Are you sure you want to quit Window Maker?", "Exit", "Cancel", null, ui.prefs.save_session_on_exit, onExitAnswer, ui) catch null;
+        ui.exit_panel = dialog.alertPanel(ui, "Exit", "Are you sure you want to quit WayStep?", "Exit", "Cancel", null, ui.prefs.save_session_on_exit, onExitAnswer, ui) catch null;
     }
 
     fn onExitAnswer(ctx: ?*anyopaque, a: dialog.Answer) void {

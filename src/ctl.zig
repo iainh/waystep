@@ -51,7 +51,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
 
     const fd = c.socket(c.AF_UNIX, c.SOCK_STREAM | c.SOCK_CLOEXEC, 0);
     if (fd < 0) return err("waystepctl: socket failed\n");
-    if (c.connect(fd, @ptrCast(&addr), @sizeOf(c.struct_sockaddr_un)) != 0) return err("waystepctl: cannot connect to waystep\n");
+    if (c.connect(fd, @ptrCast(&addr), @sizeOf(c.struct_sockaddr_un)) != 0) return err("waystepctl: cannot connect to WayStep\n");
     var off: usize = 0;
     while (off < len) {
         const n = c.write(fd, &line[off], len - off);

@@ -379,7 +379,7 @@ pub const Settings = struct {
             while (i < rc) {
                 const ev: *const linux.inotify_event = @ptrCast(@alignCast(&buf[i]));
                 if (ev.mask & linux.IN.DELETE_SELF != 0) {
-                    log.warn("the defaults database has been deleted! Restart Window Maker to create the database with the default settings", .{});
+                    log.warn("the defaults database has been deleted! Restart WayStep to create the database with the default settings", .{});
                     gone = true;
                 }
                 if (ev.mask & linux.IN.UNMOUNT != 0) {

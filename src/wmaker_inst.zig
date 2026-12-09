@@ -26,7 +26,7 @@ pub fn checkDefaults(env: *const Env) void {
     if (install(env)) {
         log.warn("{s} directory created with default configuration.", .{path});
     } else |_| {
-        log.warn("There was an error while creating GNUstep directory, please make sure you have installed Window Maker correctly and run wmaker.inst", .{});
+        log.warn("There was an error while creating GNUstep directory, please make sure WayStep is installed correctly", .{});
     }
 }
 
@@ -177,7 +177,7 @@ pub fn install(env: *const Env) !void {
     const a = arena.allocator();
     const global_dir = session.pkgdatadir(env);
     const global_def_dir = session.pkgconfdir(env);
-    log.info("Installing WindowMaker 0.96.0 for current user...", .{});
+    log.info("Setting up ~/GNUstep for WayStep...", .{});
     if (!isDir(global_dir)) {
         log.err("Could not find global data files", .{});
         return error.NoGlobalData;

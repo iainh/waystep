@@ -126,7 +126,7 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
     }
     const f = fieldsOf(ic, ai);
 
-    var auto = wings.Button.switchButton(scr, vr[0], "Start when Window Maker is started");
+    var auto = wings.Button.switchButton(scr, vr[0], "Start when WayStep is started");
     auto.selected = f.auto_launch;
     d.addButton(auto, .default);
     var lock = wings.Button.switchButton(scr, vr[1], "Lock (prevent accidental removal)");
