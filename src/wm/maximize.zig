@@ -5,12 +5,12 @@
 //! The functions work on `Win`, the window manager's view of a window, and
 //! change it the way wWindowConfigure changes a WWindow: the caller then
 //! applies the final frame position and client size to the real window.
-//! Only one head exists, so MoveHalfMaximizedWindowsBetweenScreens never
-//! finds a head to move to, as on a single-monitor X screen.
+//! Heads come from xinerama.zig, as wGetHeadForWindow and the rest.
 
 const std = @import("std");
 const moveres = @import("moveres.zig");
 const placement = @import("placement.zig");
+const xinerama = @import("xinerama.zig");
 
 pub const Max = moveres.Max;
 pub const Rect = moveres.Rect;
@@ -86,8 +86,12 @@ pub const Win = struct {
 };
 
 pub const Env = struct {
-    /// The usable area of the head (struts removed).
-    usable: Area,
+    heads: xinerama.Heads,
+    /// Each head's area for windows (wGetUsableAreaForHead with noicons
+    /// True), in head order.
+    areas: []const Area,
+    /// wGetHeadForWindow when the action starts.
+    win_head: usize = 0,
     /// The whole screen.
     total: Area,
     /// scr->frame_border_width.
@@ -98,6 +102,11 @@ pub const Env = struct {
 
     fn screen(e: Env) moveres.ScreenSize {
         return .{ .w = e.scr_w, .h = e.scr_h, .icon_size = e.prefs.icon_size };
+    }
+
+    /// wGetUsableAreaForHead(scr, head, &totalArea, True).
+    fn usableFor(e: Env, head: usize) Area {
+        return if (head < e.areas.len) e.areas[head] else e.total;
     }
 };
 
@@ -112,12 +121,14 @@ fn saveOldGeometry(w: *Win, directions_: u32) void {
     if (directions & SAVE_HEIGHT != 0) w.st.old_geometry.height = w.client_h;
 }
 
-/// remember_geometry, with one head (the old geometry is always on it).
-fn rememberGeometry(w: *const Win) Geometry {
+/// remember_geometry: the old position counts only while the window is
+/// on the head that holds most of the old geometry.
+fn rememberGeometry(w: *const Win, env: Env) Geometry {
     const og = w.st.old_geometry;
+    const same_head = env.heads.forRect(.{ .x = og.x, .y = og.y, .w = og.width, .h = og.height }) == env.win_head;
     return .{
-        .x = if (og.x != 0 or og.width != 0) og.x else w.frame_x,
-        .y = if (og.y != 0 or og.height != 0) og.y else w.frame_y,
+        .x = if ((og.x != 0 or og.width != 0) and same_head) og.x else w.frame_x,
+        .y = if ((og.y != 0 or og.height != 0) and same_head) og.y else w.frame_y,
         .width = if (og.width != 0) og.width else w.client_w,
         .height = if (og.height != 0) og.height else w.client_h,
     };
@@ -149,9 +160,10 @@ const Coords = struct {
 /// find_Maximus_geometry. `others` are the visible windows on the current
 /// workspace that come before `w` in the focus list, as frame positions and
 /// core sizes. Returns x, y, width, height.
-pub fn maximusGeometry(w: *const Win, usable: Area, border_width: i32, others: []const Rect) [4]i32 {
+pub fn maximusGeometry(w: *const Win, env: Env, usable: Area, others: []const Rect) [4]i32 {
+    const border_width = env.border_width;
     const orig = if (w.st.maximized != 0) blk: {
-        const g = rememberGeometry(w);
+        const g = rememberGeometry(w, env);
         break :blk Coords.of(g.x, g.y, g.width, g.height);
     } else Coords.of(w.frame_x, w.frame_y, w.client_w, w.coreH());
 
@@ -179,15 +191,17 @@ pub fn maximusGeometry(w: *const Win, usable: Area, border_width: i32, others: [
     return .{ new.left, new.top, new.right - new.left, new.bottom - new.top - adjust_height - 1 };
 }
 
-/// wMaximizeWindow.
-pub fn maximize(w: *Win, env: Env, others: []const Rect, directions_: u32) void {
+/// wMaximizeWindow on `head`, or on the pointer's head unless the
+/// keyboard or Max.ignore_xinerama asked.
+pub fn maximize(w: *Win, env: Env, others: []const Rect, directions_: u32, head_: usize) void {
     if (!w.resizable) return;
     if (env.prefs.drag_maximized_window == .no_move) w.st.no_movable = true;
     const adj: i32 = if (w.has_border) env.border_width * 2 else 0;
     if (w.st.maximized == 0) saveOldGeometry(w, SAVE_ALL);
 
+    const head = if (directions_ & (Max.ignore_xinerama | Max.keyboard) == 0) env.heads.forPointer() else head_;
     const directions = directions_ & Max.directions;
-    const usable = if (w.full_maximize) env.total else env.usable;
+    const usable = if (w.full_maximize) env.total else env.usableFor(head);
     const uw = usable.x2 - usable.x1;
     const uh = usable.y2 - usable.y1;
     const half_w = @divTrunc(uw, 2);
@@ -204,7 +218,7 @@ pub fn maximize(w: *Win, env: Env, others: []const Rect, directions_: u32) void 
     var new_y: i32 = 0;
 
     if (directions & Max.maximus != 0) {
-        const g = maximusGeometry(w, usable, env.border_width, others);
+        const g = maximusGeometry(w, env, usable, others);
         new_w = g[2] - adj;
         new_h = g[3] - adj;
         new_x = g[0];
@@ -289,7 +303,7 @@ pub fn unmaximize(w: *Win, env: Env) void {
     if (w.st.maximized == 0) return;
     w.shaded = false;
     if (env.prefs.drag_maximized_window == .no_move) w.st.no_movable = false;
-    var g = rememberGeometry(w);
+    var g = rememberGeometry(w, env);
     if (w.st.maximized & Max.maximus != 0) {
         g.x += w.frame_x - w.st.maximus_x;
         g.y += w.frame_y - w.st.maximus_y;
@@ -303,7 +317,7 @@ pub fn unmaximize(w: *Win, env: Env) void {
 /// wMaximizeWindow or wUnmaximizeWindow.
 pub fn toggle(w: *Win, env: Env, others: []const Rect, dir: u32) void {
     const ndir = dir ^ w.st.maximized;
-    if (ndir != 0) maximize(w, env, others, ndir) else unmaximize(w, env);
+    if (ndir != 0) maximize(w, env, others, ndir, env.win_head) else unmaximize(w, env);
 }
 
 /// handleMaximize: the window menu's and keyboard's maximize actions.
@@ -319,17 +333,35 @@ pub fn handle(w: *Win, env: Env, others: []const Rect, directions: u32) void {
     var effective = requested ^ current;
     const flags = directions & ~requested;
     const alt = env.prefs.alt_half_maximize;
+    const head = env.win_head;
 
     if (effective == 0) {
+        var dest: ?usize = null;
         // Let wMaximizeWindow restore the Maximus size.
         if (w.st.old_maximized & Max.maximus != 0 and requested & Max.maximus == 0) {
-            maximize(w, env, others, Max.maximus | flags);
+            maximize(w, env, others, Max.maximus | flags, head);
         } else if (alt and current & H != 0 and current & V != 0 and requested & H != 0 and requested & V != 0) {
             unmaximize(w, env);
+        } else if (env.prefs.move_half_max_between_heads and current & (V | H) != 0) {
+            // The same half again moves the window to the opposite half
+            // of the next head that way.
+            if (requested & LH != 0 and current & LH != 0) {
+                dest = env.heads.relative(head, .left);
+                if (dest != null) effective = (effective | RH | V) & ~(H | LH);
+            } else if (requested & RH != 0 and current & RH != 0) {
+                dest = env.heads.relative(head, .right);
+                if (dest != null) effective = (effective | LH | V) & ~(H | RH);
+            } else if (requested & TH != 0 and current & TH != 0) {
+                dest = env.heads.relative(head, .up);
+                if (dest != null) effective = (effective | BH | H) & ~(V | TH);
+            } else if (requested & BH != 0 and current & BH != 0) {
+                dest = env.heads.relative(head, .down);
+                if (dest != null) effective = (effective | TH | H) & ~(V | BH);
+            }
         }
-        // Moving half-maximized windows to another head needs a second
-        // head, so the destination head is never found.
-        if (!alt) unmaximize(w, env);
+        if (dest) |d| {
+            maximize(w, env, others, effective | flags | Max.keyboard, d);
+        } else if (!alt) unmaximize(w, env);
         return;
     }
 
@@ -343,19 +375,19 @@ pub fn handle(w: *Win, env: Env, others: []const Rect, directions: u32) void {
     if (effective == LH or effective == RH or effective == TH or effective == BH) {
         unmaximize(w, env);
     } else if (alt and ((has(requested, LH, TH) and has(current, RH, TH)) or (has(requested, RH, TH) and has(current, LH, TH)))) {
-        maximize(w, env, others, TH | H | Max.keyboard);
+        maximize(w, env, others, TH | H | Max.keyboard, head);
     } else if (alt and ((has(requested, LH, BH) and has(current, RH, BH)) or (has(requested, RH, BH) and has(current, LH, BH)))) {
-        maximize(w, env, others, BH | H | Max.keyboard);
+        maximize(w, env, others, BH | H | Max.keyboard, head);
     } else if (alt and ((has(requested, LH, BH) and has(current, LH, TH)) or (has(requested, LH, TH) and has(current, LH, BH)))) {
-        maximize(w, env, others, LH | V | Max.keyboard);
+        maximize(w, env, others, LH | V | Max.keyboard, head);
     } else if (alt and ((has(requested, RH, BH) and has(current, RH, TH)) or (has(requested, RH, TH) and has(current, RH, BH)))) {
-        maximize(w, env, others, RH | V | Max.keyboard);
+        maximize(w, env, others, RH | V | Max.keyboard, head);
     } else if (alt and ((has(requested, LH, V) and has(current, RH, V)) or
         (has(requested, RH, V) and has(current, LH, V)) or
         (has(requested, TH, H) and has(current, BH, H)) or
         (has(requested, BH, H) and has(current, TH, H))))
     {
-        maximize(w, env, others, H | V | Max.keyboard);
+        maximize(w, env, others, H | V | Max.keyboard, head);
     } else {
         if (requested == H | V or requested == Max.maximus) {
             effective = requested;
@@ -395,7 +427,7 @@ pub fn handle(w: *Win, env: Env, others: []const Rect, directions: u32) void {
             if (requested & V != 0) effective &= ~(TH | BH);
             effective &= ~Max.maximus;
         }
-        maximize(w, env, others, effective | flags);
+        maximize(w, env, others, effective | flags, head);
     }
 }
 
@@ -404,7 +436,8 @@ pub fn handle(w: *Win, env: Env, others: []const Rect, directions: u32) void {
 const testing = std.testing;
 
 const env640: Env = .{
-    .usable = .{ .x1 = 0, .y1 = 0, .x2 = 640, .y2 = 480 },
+    .heads = .{ .rects = &.{.{ .x = 0, .y = 0, .w = 640, .h = 480 }}, .scr_w = 640, .scr_h = 480 },
+    .areas = &.{.{ .x1 = 0, .y1 = 0, .x2 = 640, .y2 = 480 }},
     .total = .{ .x1 = 0, .y1 = 0, .x2 = 640, .y2 = 480 },
     .scr_w = 640,
     .scr_h = 480,
@@ -489,4 +522,46 @@ test "saved geometry follows moves on the axis that is not maximized" {
     updateSavedGeometry(&w);
     unmaximize(&w, env640);
     try testing.expectEqual([4]i32{ 40, 112, 300, 200 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
+}
+
+/// Two 640x480 heads side by side, the pointer on the second.
+const two_heads = [_]Rect{ .{ .x = 0, .y = 0, .w = 640, .h = 480 }, .{ .x = 640, .y = 0, .w = 640, .h = 480 } };
+const two_areas = [_]Area{ .{ .x1 = 0, .y1 = 0, .x2 = 640, .y2 = 480 }, .{ .x1 = 640, .y1 = 0, .x2 = 1280, .y2 = 450 } };
+const env_two: Env = .{
+    .heads = .{ .rects = &two_heads, .scr_w = 1280, .scr_h = 480, .pointer = .{ .x = 700, .y = 10 } },
+    .areas = &two_areas,
+    .total = .{ .x1 = 0, .y1 = 0, .x2 = 1280, .y2 = 480 },
+    .scr_w = 1280,
+    .scr_h = 480,
+};
+
+test "the mouse maximizes on the pointer's head, the keyboard on the window's" {
+    var w = testWin();
+    toggle(&w, env_two, &.{}, Max.horizontal | Max.vertical);
+    // The second head's area: 640 - 2 wide, 450 - 2 - 30 high.
+    try testing.expectEqual([4]i32{ 640, 0, 638, 418 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
+    var k = testWin();
+    handle(&k, env_two, &.{}, Max.horizontal | Max.vertical | Max.keyboard);
+    try testing.expectEqual([4]i32{ 0, 0, 638, 448 }, [4]i32{ k.frame_x, k.frame_y, k.client_w, k.client_h });
+}
+
+test "the same half again moves a half-maximized window to the next head" {
+    var e = env_two;
+    e.prefs.move_half_max_between_heads = true;
+    var w = testWin();
+    handle(&w, e, &.{}, Max.vertical | Max.righthalf | Max.keyboard);
+    try testing.expectEqual([4]i32{ 320, 0, 318, 448 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
+    // Right half again: the left half of the head to the right.
+    handle(&w, e, &.{}, Max.vertical | Max.righthalf | Max.keyboard);
+    try testing.expectEqual(Max.vertical | Max.lefthalf, w.st.maximized);
+    try testing.expectEqual([4]i32{ 640, 0, 318, 418 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
+    // There is no head further right: the window unmaximizes, and the old
+    // position on the first head does not count on the second.
+    e.win_head = 1;
+    handle(&w, e, &.{}, Max.vertical | Max.righthalf | Max.keyboard);
+    try testing.expectEqual([4]i32{ 960, 0, 318, 418 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
+    try testing.expectEqual(Max.vertical | Max.righthalf, w.st.maximized);
+    handle(&w, e, &.{}, Max.vertical | Max.righthalf | Max.keyboard);
+    try testing.expectEqual(@as(u32, 0), w.st.maximized);
+    try testing.expectEqual([4]i32{ 960, 0, 300, 200 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
 }

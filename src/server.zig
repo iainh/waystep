@@ -10,6 +10,7 @@ const View = view_mod.View;
 const frame_mod = @import("frame.zig");
 const placement = @import("wm/placement.zig");
 const moveres = @import("wm/moveres.zig");
+const xinerama = @import("wm/xinerama.zig");
 const ipc_mod = @import("ipc.zig");
 const xwayland_mod = @import("xwayland.zig");
 const focus = @import("focus.zig");
@@ -285,6 +286,8 @@ pub const Server = struct {
     views: std.ArrayList(*View) = .empty,
     focused: ?*View = null,
     cascade_index: i32 = 0,
+    /// The rectangles `heads` returns.
+    head_rects: [xinerama.max_heads]xinerama.Rect = undefined,
 
     cursor_mode: CursorMode = .passthrough,
     grab_view: ?*View = null,
@@ -602,33 +605,88 @@ pub const Server = struct {
     /// The usable area of the head under the pointer: what layer-shell
     /// panels left of it.
     pub fn usableArea(s: *Server) placement.Area {
-        var out = c.wlr_output_layout_output_at(s.output_layout, s.cursor.x, s.cursor.y);
-        if (out == null and s.outputs.items.len > 0) out = s.outputs.items[0].wlr_output;
-        var box: c.struct_wlr_box = .{};
-        c.wlr_output_layout_get_box(s.output_layout, out, &box);
-        if (s.protocols.usableArea(out)) |u| box = u;
-        return .{ .x1 = box.x, .y1 = box.y, .x2 = box.x + box.width, .y2 = box.y + box.height };
+        const a = s.headUsable(s.heads().forPointer()).icons;
+        return .{ .x1 = a.x1, .y1 = a.y1, .x2 = a.x2, .y2 = a.y2 };
     }
 
-    /// The area windows are placed, maximized and moved in
-    /// (totalUsableArea): the usable area less WorkspaceBorderSize on the
-    /// sides WorkspaceBorder names.
-    pub fn windowArea(s: *Server) placement.Area {
-        var a = s.usableArea();
-        const d = &s.settings.defaults;
-        const size = d.int("WorkspaceBorderSize");
-        const border = d.enumeration("WorkspaceBorder", @import("config/defaults.zig").WorkspaceBorder);
-        if (size > 0) {
-            if (border.left_right) {
-                a.x1 += size;
-                a.x2 -= size;
-            }
-            if (border.top_bottom) {
-                a.y1 += size;
-                a.y2 -= size;
-            }
+    // ---- heads (xinerama.c) ----
+
+    /// The heads: the layout's enabled outputs in layout order, with the
+    /// screen size and the pointer. The rectangles stay valid until the
+    /// next call.
+    pub fn heads(s: *Server) xinerama.Heads {
+        var n: usize = 0;
+        var it = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
+        while (it.next()) |lo| {
+            if (n == xinerama.max_heads) break;
+            var box: c.struct_wlr_box = .{};
+            c.wlr_output_layout_get_box(s.output_layout, lo.output, &box);
+            if (box.width <= 0 or box.height <= 0) continue;
+            s.head_rects[n] = .{ .x = box.x, .y = box.y, .w = box.width, .h = box.height };
+            n += 1;
         }
-        return a;
+        var all: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(s.output_layout, null, &all);
+        return .{
+            .rects = s.head_rects[0..n],
+            .scr_w = all.width,
+            .scr_h = all.height,
+            .pointer = .{ .x = @intFromFloat(@floor(s.cursor.x)), .y = @intFromFloat(@floor(s.cursor.y)) },
+        };
+    }
+
+    /// The output that shows `head`, if one does.
+    fn headOutput(s: *Server, head: usize) ?*c.struct_wlr_output {
+        const r = s.heads().rectFor(head);
+        return c.wlr_output_layout_output_at(s.output_layout, @floatFromInt(r.x), @floatFromInt(r.y));
+    }
+
+    fn usablePrefs(s: *Server) xinerama.UsablePrefs {
+        const d = &s.settings.defaults;
+        return .{
+            .no_window_over_icons = d.boolean("NoWindowOverIcons"),
+            .no_window_over_dock = d.boolean("NoWindowOverDock"),
+            .icon_yard = d.enumeration("IconPosition", config.IconPosition),
+            .icon_size = s.icons.iconSize(),
+            .border_size = d.int("WorkspaceBorderSize"),
+            .border = d.enumeration("WorkspaceBorder", config.WorkspaceBorder),
+        };
+    }
+
+    /// scr->totalUsableArea[head] and scr->usableArea[head]
+    /// (wScreenUpdateUsableArea), with layer-shell panels as the struts.
+    pub fn headUsable(s: *Server, head: usize) xinerama.Usable {
+        const r = s.heads().rectFor(head);
+        var strut: ?xinerama.Area = null;
+        if (s.headOutput(head)) |out| if (s.protocols.usableArea(out)) |u| {
+            strut = .{ .x1 = u.x, .y1 = u.y, .x2 = u.x + u.width, .y2 = u.y + u.height };
+        };
+        return xinerama.usableArea(r, strut, s.usablePrefs());
+    }
+
+    /// wGetUsableAreaForHead(scr, head, NULL, True): where windows go on
+    /// the head.
+    pub fn windowArea(s: *Server, head: usize) placement.Area {
+        const p = s.usablePrefs();
+        var dk: ?xinerama.Dock = null;
+        if (s.icons.dock) |d| {
+            const size = s.icons.iconSize();
+            dk = .{ .on_right_side = d.on_right_side, .touches_head = s.heads().touches(.{ .x = d.x_pos, .y = d.y_pos, .w = size, .h = size }, head) };
+        }
+        const a = xinerama.windowArea(s.headUsable(head), dk, p);
+        return .{ .x1 = a.x1, .y1 = a.y1, .x2 = a.x2, .y2 = a.y2 };
+    }
+
+    /// wGetHeadForWindow: the head that holds most of the window's frame.
+    pub fn viewHead(s: *Server, v: *const View) usize {
+        return s.heads().forRect(.{ .x = v.frame_x, .y = v.frame_y, .w = v.frame.width, .h = v.frame.height });
+    }
+
+    /// The usable areas of every head, for _NET_WORKAREA.
+    pub fn allUsable(s: *Server, buf: *[xinerama.max_heads]xinerama.Usable) []xinerama.Usable {
+        const n = s.heads().count();
+        for (0..n) |i| buf[i] = s.headUsable(i);
+        return buf[0..n];
     }
 
     // ---- input ----
@@ -1150,7 +1208,7 @@ pub const Server = struct {
             },
             .origin_x = origin[0],
             .origin_y = origin[1],
-            .area = s.windowArea(),
+            .area = s.windowArea(s.heads().forPointer()),
             .border_width = s.style.borderWidth(),
             .title_height = s.style.titleHeight(),
             .cascade_index = &s.cascade_index,

@@ -196,8 +196,8 @@ pub fn windowShortcutState(v: *View, index: usize) struct { set: bool, has_windo
 
 /// moveBetweenHeads: 0 moves from the 12 o'clock head to the 6 o'clock
 /// one, 1 back.
-pub fn moveBetweenHeads(_: *View, _: u1) void {
-    missing("moveBetweenHeads");
+pub fn moveBetweenHeads(v: *View, direction: u1) void {
+    v.moveBetweenHeads(direction);
 }
 
 /// StartWindozeCycle: the switch panel.

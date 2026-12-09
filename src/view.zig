@@ -654,13 +654,14 @@ pub const View = struct {
 
     fn runMaximize(v: *View, op: MaxOp, dirs: u32) void {
         var w = v.maxWin();
-        const env = v.server.interact.maxEnv();
+        var areas: [@import("wm/xinerama.zig").max_heads]moveres.Area = undefined;
+        const env = v.server.interact.maxEnv(v, &areas);
         var buf: [64]moveres.Rect = undefined;
         const others = v.maximusOthers(&buf);
         switch (op) {
             .handle => maximize_mod.handle(&w, env, others, dirs),
             .toggle => maximize_mod.toggle(&w, env, others, dirs),
-            .maximize => maximize_mod.maximize(&w, env, others, dirs),
+            .maximize => maximize_mod.maximize(&w, env, others, dirs, env.win_head),
             .unmaximize => maximize_mod.unmaximize(&w, env),
         }
         if (v.shaded and !w.shaded) {
@@ -696,6 +697,30 @@ pub const View = struct {
         v.runMaximize(.unmaximize, 0);
     }
 
+    /// moveBetweenHeads: to the next head clockwise from 12 o'clock
+    /// (direction 0: right, down, left, up) or from 6 o'clock (1: left,
+    /// up, right, down), at the same offset in its usable area, kept
+    /// inside it, and no longer maximized.
+    pub fn moveBetweenHeads(v: *View, direction: u1) void {
+        const s = v.server;
+        const heads = s.heads();
+        const head = s.viewHead(v);
+        const order: [2][4]@import("wm/xinerama.zig").Direction = .{ .{ .right, .down, .left, .up }, .{ .left, .up, .right, .down } };
+        const dest = for (order[direction]) |d| {
+            if (heads.relative(head, d)) |h| break h;
+        } else return;
+        const old = s.windowArea(head);
+        const new = s.windowArea(dest);
+        var x = new.x1 + v.frame_x - old.x1;
+        var y = new.y1 + v.frame_y - old.y1;
+        if (x > new.x2) x = new.x2 - v.client_w;
+        if (x < new.x1) x = new.x1;
+        if (y > new.y2) y = new.y2 - v.client_h;
+        if (y < new.y1) y = new.y1;
+        v.max.maximized = 0;
+        v.configure(x, y, v.client_w, v.client_h);
+    }
+
     /// update_saved_geometry, after a move.
     pub fn updateSavedGeometry(v: *View) void {
         var w = v.maxWin();
@@ -727,7 +752,7 @@ pub const View = struct {
         if (on) {
             v.changeLevel(.fullscreen);
             v.bfs = .{ .x = v.frame_x, .y = v.frame_y, .w = v.client_w, .h = v.coreHeight() };
-            const head = s.interact.headRect();
+            const head = s.heads().rectFor(s.viewHead(v));
             v.configure(head.x, head.y, head.w, head.h);
             s.interact.bfs_focused = s.focused;
             s.focusView(v);

@@ -17,6 +17,7 @@ const View = @import("view.zig").View;
 const moveres = @import("wm/moveres.zig");
 const cursors = @import("cursors.zig");
 const maximize = @import("wm/maximize.zig");
+const xinerama = @import("wm/xinerama.zig");
 const font = @import("render/font.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const defaults = @import("config/defaults.zig");
@@ -174,9 +175,16 @@ pub const Interact = struct {
         return .{ .x = box.x, .y = box.y, .w = box.width, .h = box.height };
     }
 
+    /// wGetRectForHead of the head that holds most of the window.
+    fn viewHeadRect(self: *Interact, v: *const View) moveres.Rect {
+        const s = self.server;
+        return s.heads().rectFor(s.viewHead(v));
+    }
+
+    /// scr->totalUsableArea of the head under the pointer.
     fn usable(self: *Interact) moveres.Area {
-        const a = self.server.windowArea();
-        return .{ .x1 = a.x1, .y1 = a.y1, .x2 = a.x2, .y2 = a.y2 };
+        const s = self.server;
+        return s.headUsable(s.heads().forPointer()).windows;
     }
 
     fn screenSize(self: *Interact) moveres.ScreenSize {
@@ -184,10 +192,19 @@ pub const Interact = struct {
         return .{ .w = b.width, .h = b.height, .icon_size = self.prefs.icon_size };
     }
 
-    pub fn maxEnv(self: *Interact) maximize.Env {
+    /// What maximizing `v` needs to know; `buf` holds each head's area.
+    pub fn maxEnv(self: *Interact, v: *const View, buf: *[xinerama.max_heads]moveres.Area) maximize.Env {
+        const s = self.server;
         const b = self.screenBox();
+        const heads = s.heads();
+        for (0..heads.count()) |i| {
+            const a = s.windowArea(i);
+            buf[i] = .{ .x1 = a.x1, .y1 = a.y1, .x2 = a.x2, .y2 = a.y2 };
+        }
         return .{
-            .usable = self.usable(),
+            .heads = s.heads(),
+            .areas = buf[0..heads.count()],
+            .win_head = s.viewHead(v),
             .total = .{ .x1 = 0, .y1 = 0, .x2 = b.width, .y2 = b.height },
             .border_width = self.server.style.borderWidth(),
             .scr_w = b.width,
@@ -287,10 +304,7 @@ pub const Interact = struct {
 
     fn gviewMapAt(self: *Interact, display: moveres.Display, v: *View, x: i32, y: i32, w: i32, h: i32) bool {
         const b = self.screenBox();
-        const pos = moveres.geomViewPosition(display, self.headRect(), self.gview_w, self.gview_h, b.width, b.height, x, y, w, h) orelse {
-            _ = v;
-            return false;
-        };
+        const pos = moveres.geomViewPosition(display, self.viewHeadRect(v), self.gview_w, self.gview_h, b.width, b.height, x, y, w, h) orelse return false;
         self.gview.x = pos[0];
         self.gview.y = pos[1];
         self.gview.mapped = true;
@@ -392,7 +406,7 @@ pub const Interact = struct {
             .move => |*m| {
                 if (m.started and !m.opaque_move) self.drawFrames(m.view, m.group, m.data.real_x - m.view.frame_x, m.data.real_y - m.view.frame_y);
                 if (m.data.snap != .none) {
-                    const r = moveres.snapRect(self.prefs, self.headRect(), m.data.snap);
+                    const r = moveres.snapRect(self.prefs, self.viewHeadRect(m.view), m.data.snap);
                     moveres.transparentFrame(&self.rects, gpa, self.outlineStyle(m.view), r.x, r.y, r.w, r.h) catch {};
                 }
             },
@@ -783,7 +797,7 @@ pub const Interact = struct {
                 var y = pl.y - @divTrunc(pl.h, 2);
                 // PlaceWindow clips the result to the usable area with the
                 // client size.
-                const a = self.usable();
+                const a = self.server.windowArea(self.server.heads().forPointer());
                 if (x + pl.client_w > a.x2) x = a.x2 - pl.client_w;
                 if (x < a.x1) x = a.x1;
                 if (y + pl.client_h > a.y2) y = a.y2 - pl.client_h;
