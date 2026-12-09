@@ -28,6 +28,9 @@ Window Maker and now changes where Wayland calls for it.
   with the candidate list at the text cursor, and the system bell
   (xdg-system-bell-v1), which flashes the window's title bar or, with the
   new BellMode option, plays a sound or does nothing.
+- Text fields in the panels that select with the mouse and keyboard,
+  repeat held keys, and copy and paste through the Wayland clipboard and
+  primary selection.
 - Several outputs as Xinerama heads, at mixed and fractional scales.
 - Configuration in the XDG directories (`~/.config/waystep` and the like),
   imported from `~/GNUstep` on the first start, or else set up from the
