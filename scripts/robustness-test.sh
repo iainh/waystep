@@ -1,0 +1,265 @@
+#!/bin/sh
+# Runs waystep headless under conditions it should survive: broken or
+# missing configuration, a missing install, Xwayland failing, clients
+# killed in the middle of a move or resize, and outputs unplugged while in
+# use. Prints one line per check and exits 1 if any failed.
+#
+# Usage: scripts/robustness-test.sh [PREFIX]
+#
+# PREFIX is where waystep is installed (default: zig-out). Build it with
+# -Dleak-check so that memory still allocated at exit fails the check:
+#
+#   zig build -Dleak-check --prefix .amp/in/leak
+#   scripts/robustness-test.sh .amp/in/leak
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+T=$ROOT/tools
+
+if [ "${1:-}" = --inner ]; then
+	TMP=${RT_TMP:?}
+	CTL=$RT_PREFIX/bin/waystepctl
+	exec >"$TMP/inner.log" 2>&1
+	trap '"$CTL" quit >/dev/null 2>&1 || true' EXIT
+	ctl() { "$CTL" "$@" || true; }
+	# drag X Y DX DY: press button 1 at X,Y and move by DX,DY in steps.
+	drag() {
+		ctl motion "$1" "$2"
+		ctl button 1 press
+		sleep 0.05
+		i=1
+		while [ $i -le 4 ]; do
+			ctl motion $(($1 + $3 * i / 4)) $(($2 + $4 * i / 4))
+			sleep 0.05
+			i=$((i + 1))
+		done
+	}
+	geometry() { "$CTL" wm geometry || echo "0 0 0 0"; }
+	case $RT_CASE in
+	hotplug)
+		"$T/wlsolid" -g 300x200 -t A -c ffffff >/dev/null 2>&1 &
+		sleep 1
+		set -- $(geometry)
+		drag $(($1 + 60)) $(($2 + 8)) 600 100
+		ctl button 1 release
+		ctl motion 900 300
+		ctl button 3 click
+		ctl output 1 scale 2
+		ctl output 1 remove
+		ctl key Escape
+		ctl output add 800x600
+		sleep 0.3
+		set -- $(geometry)
+		drag $(($1 + 60)) $(($2 + 8)) 400 0
+		ctl output 1 remove
+		ctl motion 100 100
+		ctl button 1 release
+		ctl output 0 remove
+		ctl button 3 click
+		ctl key Escape
+		ctl output add 640x480
+		sleep 0.3
+		ctl capture "$TMP/shot.png"
+		;;
+	busy)
+		"$T/wlproto" panel top 24 cc3333 >/dev/null 2>&1 &
+		ctl wm set OpaqueResize yes
+		for kind in wl x; do
+			for what in move resize; do
+				if [ $kind = wl ]; then
+					"$T/wlsolid" -g 300x200 -t W -c ffffff >/dev/null 2>&1 &
+				else
+					"$T/xsolid" -g 300x200 -t W -c ffffff >/dev/null 2>&1 &
+				fi
+				P=$!
+				sleep 1.2
+				set -- $(geometry)
+				if [ $what = move ]; then
+					drag $(($1 + 100)) $(($2 + 8)) 120 80
+				else
+					drag $(($1 + $3 - 4)) $(($2 + $4 + 26)) 60 40
+				fi
+				kill -9 "$P"
+				sleep 0.4
+				ctl motion 400 400
+				ctl button 1 release
+			done
+		done
+		"$T/wlsolid" -g 200x150 -t B -c 3366cc -T 100x80 >/dev/null 2>&1 &
+		sleep 1
+		ctl workspace new
+		ctl workspace switch 2
+		ctl workspace rename 2 'x$y'
+		ctl workspace switch 1
+		ctl wm action maximize
+		ctl wm action fullscreen
+		ctl wm action fullscreen
+		ctl dialog info
+		ctl dialog close
+		ctl dialog legal
+		ctl dialog close
+		ctl motion 600 460
+		ctl button 3 click
+		ctl key Escape
+		ctl output 0 scale 2
+		ctl capture "$TMP/scaled.png"
+		ctl output 0 scale 1
+		"$T/wlproto" lock 300 112233 >/dev/null 2>&1 || true
+		ctl session save
+		ctl capture "$TMP/shot.png"
+		;;
+	*)
+		"$T/wlsolid" -g 300x200 -t A -c ffffff >/dev/null 2>&1 &
+		[ -n "${RT_NO_X:-}" ] || "$T/xsolid" -g 200x100 -t X -c 33cc66 >/dev/null 2>&1 &
+		sleep 1.5
+		ctl motion 600 460
+		ctl button 3 click
+		ctl key Escape
+		ctl dialog info
+		ctl dialog close
+		ctl capture "$TMP/shot.png"
+		;;
+	esac
+	echo DONE
+	exit 0
+fi
+
+PREFIX=$(cd "${1:-$ROOT/zig-out}" && pwd)
+[ -x "$PREFIX/bin/waystep" ] || { echo "missing $PREFIX/bin/waystep; run zig build" >&2; exit 2; }
+for t in wlsolid xsolid wlproto; do
+	[ -x "$T/$t" ] || { echo "missing tools/$t; run make -C tools" >&2; exit 2; }
+done
+
+failed=0
+# check NAME [SIZES] [ENV...]: runs the session for case NAME after the
+# setup the caller did in $H, and checks it ran to the end cleanly.
+check() {
+	name=$1
+	sizes=$2
+	shift 2
+	set +e
+	env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME \
+		HOME="$H" XDG_CONFIG_DIRS=/nonexistent RT_TMP="$TMP" RT_PREFIX="$PREFIX" RT_CASE="$name" "$@" \
+		timeout 120 "$PREFIX/bin/waystep" --headless "$sizes" --system-fontconfig \
+		-s "exec sh '$0' --inner" >"$TMP/waystep.log" 2>&1
+	rc=$?
+	set -e
+	why=""
+	[ $rc -eq 0 ] || why="exit status $rc"
+	grep -q DONE "$TMP/inner.log" 2>/dev/null || why="${why:+$why, }the session did not finish"
+	[ -s "$TMP/shot.png" ] || why="${why:+$why, }no capture"
+	bad=$(grep -E 'leaked|panic|Segmentation fault|reached unreachable|integer overflow|index out of bounds' "$TMP/waystep.log" | head -5 || true)
+	[ -z "$bad" ] || why="${why:+$why, }$bad"
+	if [ -z "$why" ]; then
+		echo "ok   $name"
+	else
+		echo "FAIL $name: $why"
+		tail -n 15 "$TMP/waystep.log"
+		failed=1
+	fi
+}
+
+# Each case gets a fresh HOME; seed_config gives it the configuration an
+# earlier start would have left.
+new_home() {
+	TMP=$(mktemp -d "$ROOT/.amp/in/robust.XXXXXX")
+	H=$TMP/home
+	mkdir "$H"
+	CFG=$H/.config/waystep
+}
+done_home() {
+	chmod -R u+rwx "${TMP:?}"
+	rm -rf "${TMP:?}"
+}
+seed_config() {
+	mkdir -p "$CFG"
+	cp "$PREFIX/etc/waystep/WindowMaker" "$CFG/WindowMaker"
+}
+mkdir -p "$ROOT/.amp/in"
+trap 'if [ -n "${TMP:-}" ] && [ -d "$TMP" ]; then chmod -R u+rwx "$TMP"; rm -rf "$TMP"; fi' EXIT
+
+new_home
+check busy 640x480
+# A workspace name with '$' is saved and read back.
+set +e
+env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME \
+	HOME="$H" XDG_CONFIG_DIRS=/nonexistent timeout 30 "$PREFIX/bin/waystep" --headless 320x240 --no-xwayland \
+	-s "sleep 1; '$PREFIX/bin/waystepctl' workspace list >'$TMP/list'; '$PREFIX/bin/waystepctl' quit" >"$TMP/second.log" 2>&1
+set -e
+if grep -q 'x\$y' "$TMP/list" 2>/dev/null; then echo "ok   busy: the saved state reads back"; else
+	echo "FAIL busy: the saved state reads back: $(cat "$TMP/list" 2>/dev/null)"
+	failed=1
+fi
+done_home
+
+new_home
+check hotplug 640x480,800x600
+done_home
+
+new_home
+check fresh-home 640x480
+done_home
+
+new_home
+seed_config
+chmod 000 "$CFG/WindowMaker"
+check unreadable-config 640x480
+done_home
+
+new_home
+seed_config
+printf '{ Broken = (\n' >"$CFG/WindowMaker"
+printf '(not a dictionary)\n' >"$CFG/WMWindowAttributes"
+printf '("Menu", ("X", EXEC' >"$CFG/WMRootMenu"
+mkdir -p "$H/.local/state/waystep"
+printf '{Dock = {Applications = (1, {Command = 3;}); Position = "a,b";}; Workspaces = 7; Clip = ();}\n' \
+	>"$H/.local/state/waystep/WMState"
+check malformed-domains 640x480
+done_home
+
+new_home
+seed_config
+rm "$CFG/WindowMaker"
+mkdir "$CFG/WindowMaker"
+check config-is-a-directory 640x480
+done_home
+
+new_home
+seed_config
+for kv in 'FTitleBack=(tpixmap, /nonexistent.xpm, black)' 'WorkspaceBack=(spixmap, /nonexistent.png, black)' \
+	'IconBack=(cpixmap, nothing.png, red)' 'MenuStyle=bogus' 'WindowTitleFont="No Such Font:size=0"'; do
+	HOME=$H "$PREFIX/bin/waystep-wdwrite" WindowMaker "${kv%%=*}" "${kv#*=}"
+done
+check missing-images-and-fonts 640x480
+done_home
+
+new_home
+check no-global-defaults 640x480 WAYSTEP_PKGCONFDIR=/nonexistent
+done_home
+
+new_home
+check no-data-directory 640x480 WAYSTEP_PKGDATADIR=/nonexistent
+done_home
+
+new_home
+check xwayland-fails 640x480 WLR_XWAYLAND=/bin/false
+done_home
+
+new_home
+G=$H/GNUstep
+mkdir -p "$G/Defaults" "$G/Library/WindowMaker/Pixmaps" "$G/Library/WindowMaker/Styles"
+printf '{ broken' >"$G/Defaults/WindowMaker"
+printf '(1, 2' >"$G/Defaults/WMState"
+mkdir "$G/Defaults/WMRootMenu"
+for f in a b c; do printf '%s' "$f" >"$G/Library/WindowMaker/Pixmaps/$f.xpm"; done
+chmod 000 "$G/Library/WindowMaker/Pixmaps/b.xpm"
+mkfifo "$G/Library/WindowMaker/Pixmaps/fifo"
+ln -s loop "$G/Library/WindowMaker/Styles/loop"
+check broken-gnustep 640x480
+if [ -f "$H/.local/share/waystep/Pixmaps/c.xpm" ]; then echo "ok   broken-gnustep: the rest of Pixmaps is imported"; else
+	echo "FAIL broken-gnustep: the rest of Pixmaps is imported"
+	failed=1
+fi
+done_home
+
+exit $failed

@@ -163,3 +163,11 @@ WayStep with `tools/wlproto` (build it with `make -C tools`). It does not
 cover the DRM session, VT switching, cursor-shape, pointer constraints or
 virtual keyboards, which need real hardware or a client that the tests do
 not have yet.
+
+`scripts/robustness-test.sh PREFIX` runs a headless WayStep through broken
+and missing configuration, a missing install, Xwayland failing to start,
+clients killed in the middle of a move or resize, and outputs unplugged
+while in use. Give it a build made with `-Dleak-check`, so that memory
+left allocated at exit fails it too.
+[release-checklist.md](release-checklist.md) lists the checks that need
+real hardware.
