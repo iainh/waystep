@@ -10,7 +10,6 @@ const raster = @import("../render/raster.zig");
 const font = @import("../render/font.zig");
 const PixelBuffer = @import("../render/buffer.zig").PixelBuffer;
 const View = @import("../view.zig").View;
-const frame_mod = @import("../frame.zig");
 const dock = @import("../dock.zig");
 const PropList = @import("../config/proplist.zig").PropList;
 const wings = @import("wings.zig");
@@ -451,7 +450,7 @@ pub const Panel = struct {
         if (p.current < 0) return;
         const v = p.at(p.current);
         const title: []const u8 = if (v.frame.title) |t| t else return;
-        const ntitle = frame_mod.shrinkString(f, title, p.width - 2 * p.border_space) catch return;
+        const ntitle = font.shrinkString(gpa, f, title, p.width - 2 * p.border_space) catch return;
         defer gpa.free(ntitle);
         if (p.bg == null) {
             // The label below the icons.

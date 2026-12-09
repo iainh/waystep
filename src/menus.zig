@@ -16,7 +16,6 @@ const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const config = @import("config/defaults.zig");
 const gnustep_paths = @import("config/gnustep_paths.zig");
 const build_options = @import("build_options");
-const shrinkString = @import("frame.zig").shrinkString;
 const dialog = @import("ui/dialog.zig");
 const inspector = @import("inspector.zig");
 const session = @import("session.zig");
@@ -803,7 +802,7 @@ pub const Menus = struct {
 
     fn windowTitle(m: *Menus, v: *View) ?[]u8 {
         const title: []const u8 = if (v.frame.title) |t| t else def_window_title;
-        return shrinkString(m.entry_font.?, title, max_windowlist_width) catch null;
+        return font.shrinkString(gpa, m.entry_font.?, title, max_windowlist_width) catch null;
     }
 
     /// UpdateSwitchMenu(ACTION_ADD).

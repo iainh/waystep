@@ -15,7 +15,6 @@ const font = @import("../render/font.zig");
 const texture = @import("texture.zig");
 const pixmaps = @import("pixmaps.zig");
 const defaults = @import("../config/defaults.zig");
-const shrinkString = @import("../frame.zig").shrinkString;
 const Allocator = std.mem.Allocator;
 const Color = raster.Color;
 
@@ -953,6 +952,7 @@ fn fontColor(col: defaults.Color) font.Color {
 /// Drawing into one X window of the menu: a clip rectangle on the canvas
 /// and the window's origin.
 const Win = struct {
+    gpa: Allocator,
     cv: font.Canvas,
     ox: i32,
     oy: i32,
@@ -964,6 +964,7 @@ const Win = struct {
 
     fn sub(w: Win, x: i32, y: i32, width: i32, height: i32) Win {
         return .{
+            .gpa = w.gpa,
             .cv = w.cv,
             .ox = w.ox + x,
             .oy = w.oy + y,
@@ -1065,9 +1066,8 @@ const Win = struct {
         const cw = w.cx1 - w.cx0;
         const chh = w.cy1 - w.cy0;
         if (cw <= 0 or chh <= 0) return;
-        const gpa = std.heap.c_allocator;
-        const buf = gpa.alloc(u8, @as(usize, @intCast(cw)) * @as(usize, @intCast(chh)) * 4) catch return;
-        defer gpa.free(buf);
+        const buf = w.gpa.alloc(u8, @as(usize, @intCast(cw)) * @as(usize, @intCast(chh)) * 4) catch return;
+        defer w.gpa.free(buf);
         var row: i32 = 0;
         while (row < chh) : (row += 1) {
             const src = ((@as(usize, @intCast(w.cy0 + row)) * w.cv.width) + @as(usize, @intCast(w.cx0))) * 4;
@@ -1088,7 +1088,7 @@ const Win = struct {
 pub fn render(m: *Menu, cv: font.Canvas) void {
     const s = &m.ctx.style;
     const bw = s.border_width;
-    const all: Win = .{ .cv = cv, .ox = 0, .oy = 0, .cx0 = 0, .cy0 = 0, .cx1 = @intCast(cv.width), .cy1 = @intCast(cv.height) };
+    const all: Win = .{ .gpa = m.ctx.gpa, .cv = cv, .ox = 0, .oy = 0, .cx0 = 0, .cy0 = 0, .cx1 = @intCast(cv.width), .cy1 = @intCast(cv.height) };
     all.fill(0, 0, @intCast(cv.width), @intCast(cv.height), pixel(s.border_color));
     const core = all.sub(bw, bw, m.width, m.coreHeight());
     if (m.titled) paintTitle(m, core);
@@ -1144,7 +1144,7 @@ fn paintTitle(m: *Menu, core: Win) void {
     if (tex.isSolid()) {
         const pw: u32 = @intCast(@max(tw, 0));
         // wDrawBevel draws on the whole title bar window.
-        var tmp = scratchBevel(tex, pw, @intCast(th), s.title_style);
+        var tmp = scratchBevel(m.ctx.gpa, tex, pw, @intCast(th), s.title_style);
         defer tmp.deinit();
         tmp.blitTo(tb);
     }
@@ -1155,8 +1155,8 @@ fn paintTitle(m: *Menu, core: Win) void {
         const fnt = s.title_font;
         const lofs = 6;
         const rofs = 6;
-        const title = shrinkString(fnt, title_full, tw - lofs - rofs) catch break :blk;
-        defer std.heap.c_allocator.free(title);
+        const title = font.shrinkString(m.ctx.gpa, fnt, title_full, tw - lofs - rofs) catch break :blk;
+        defer m.ctx.gpa.free(title);
         const w = fnt.widthOfString(title) catch break :blk;
         const x: i32 = lofs;
         var y: i32 = s.title_clearance + titlebar_extend_space;
@@ -1175,12 +1175,13 @@ fn paintTitle(m: *Menu, core: Win) void {
 /// A solid texture's wDrawBevel on a width x height window, kept to copy
 /// through a clip.
 const Scratch = struct {
+    gpa: Allocator,
     buf: []u8,
     w: u32,
     h: u32,
 
     fn deinit(sc: *Scratch) void {
-        std.heap.c_allocator.free(sc.buf);
+        sc.gpa.free(sc.buf);
     }
 
     /// Copies the drawn (opaque) pixels.
@@ -1196,11 +1197,11 @@ const Scratch = struct {
     }
 };
 
-fn scratchBevel(tex: *const texture.Texture, w: u32, h: u32, style: texture.TitleStyle) Scratch {
-    const buf = std.heap.c_allocator.alloc(u8, @as(usize, w) * h * 4) catch return .{ .buf = &.{}, .w = 0, .h = 0 };
+fn scratchBevel(gpa: Allocator, tex: *const texture.Texture, w: u32, h: u32, style: texture.TitleStyle) Scratch {
+    const buf = gpa.alloc(u8, @as(usize, w) * h * 4) catch return .{ .gpa = gpa, .buf = &.{}, .w = 0, .h = 0 };
     @memset(buf, 0);
     tex.drawBevel(buf, w, h, 0, 0, w, h, .raised, style);
-    return .{ .buf = buf, .w = w, .h = h };
+    return .{ .gpa = gpa, .buf = buf, .w = w, .h = h };
 }
 
 /// paintButton for the close button (TS_NEW).
@@ -1234,7 +1235,7 @@ fn paintCloseButton(m: *Menu, win: Win, back: ?*raster.Image) void {
         win.fill(0, 0, bw, bh, tex.normal);
         if (back) |img| win.image(img, 0, 0);
         if (tex.isSolid()) {
-            var tmp = scratchBevel(tex, @intCast(bw), @intCast(bh), s.title_style);
+            var tmp = scratchBevel(m.ctx.gpa, tex, @intCast(bw), @intCast(bh), s.title_style);
             defer tmp.deinit();
             tmp.blitTo(win);
         }

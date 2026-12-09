@@ -569,7 +569,7 @@ pub const Balloon = struct {
         defer if (short) |s| gpa.free(s);
         var title_h: i32 = 0;
         if (b.ui.prefs.miniwin_title_balloon) {
-            short = frame_mod.shrinkString(f, title, width - minipreview_border * 2) catch null;
+            short = font.shrinkString(gpa, f, title, width - minipreview_border * 2) catch null;
             if (short) |s| title_h = countLines(s) * fh + 4;
             height += title_h;
         }
