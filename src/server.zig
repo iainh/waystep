@@ -600,6 +600,27 @@ pub const Server = struct {
         return .{ .x1 = box.x, .y1 = box.y, .x2 = box.x + box.width, .y2 = box.y + box.height };
     }
 
+    /// The area windows are placed, maximized and moved in
+    /// (totalUsableArea): the usable area less WorkspaceBorderSize on the
+    /// sides WorkspaceBorder names.
+    pub fn windowArea(s: *Server) placement.Area {
+        var a = s.usableArea();
+        const d = &s.settings.defaults;
+        const size = d.int("WorkspaceBorderSize");
+        const border = d.enumeration("WorkspaceBorder", @import("config/defaults.zig").WorkspaceBorder);
+        if (size > 0) {
+            if (border.left_right) {
+                a.x1 += size;
+                a.x2 -= size;
+            }
+            if (border.top_bottom) {
+                a.y1 += size;
+                a.y2 -= size;
+            }
+        }
+        return a;
+    }
+
     // ---- input ----
 
     pub fn onNewInput(s: *Server, data: ?*anyopaque) void {
@@ -1118,7 +1139,7 @@ pub const Server = struct {
             },
             .origin_x = origin[0],
             .origin_y = origin[1],
-            .area = s.usableArea(),
+            .area = s.windowArea(),
             .border_width = s.style.borderWidth(),
             .title_height = s.style.titleHeight(),
             .cascade_index = &s.cascade_index,
