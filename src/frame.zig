@@ -266,14 +266,6 @@ pub const Frame = struct {
         if (part) |p| f.paintButton(p);
     }
 
-    /// Which section of the resizebar `x` (core coordinates) is in:
-    /// -1 left corner, 0 middle, 1 right corner.
-    pub fn resizebarSection(f: *const Frame, x: i32) i32 {
-        if (x < f.resizebar_corner_width) return -1;
-        if (x >= f.width - f.resizebar_corner_width) return 1;
-        return 0;
-    }
-
     // ---- painting ----
 
     fn paint(f: *Frame) void {

@@ -93,12 +93,6 @@ pub const Pager = struct {
         self.freeWindow();
     }
 
-    /// Open, sliding or closing: it holds the keyboard and pointer, and
-    /// workspace changes leave the miniatures alone.
-    pub fn busy(self: *const Pager) bool {
-        return self.phase != .idle;
-    }
-
     fn speedPref(self: *const Pager) wsmap.Speed {
         if (self.speed) |s| return s;
         const v = self.server.settings.defaults.enumeration("IconSlideSpeed", config.Speed);

@@ -395,11 +395,6 @@ pub const Workspaces = struct {
         emit(&self.events.changed, workspace);
     }
 
-    /// wManageWindow: a new window goes on the current workspace.
-    pub fn adoptView(self: *Workspaces, v: *View) void {
-        v.workspace = self.current;
-    }
-
     /// wWindowChangeWorkspace.
     pub fn moveViewTo(self: *Workspaces, v: *View, workspace: u32) void {
         if (workspace >= self.count() or workspace == v.workspace) return;

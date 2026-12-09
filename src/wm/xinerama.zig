@@ -167,12 +167,6 @@ pub const Heads = struct {
         if (found and smallest != 0 and nearest != current) return nearest;
         return null;
     }
-
-    /// wGetPointToCenterRectInHead.
-    pub fn centerIn(h: Heads, head: usize, width: i32, height: i32) Point {
-        const r = h.rectFor(head);
-        return .{ .x = r.x + @divTrunc(r.w - width, 2), .y = r.y + @divTrunc(r.h - height, 2) };
-    }
 };
 
 fn absI(v: i32) i32 {

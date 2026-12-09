@@ -1330,12 +1330,6 @@ pub const Icons = struct {
         ic.paintAppIcon(ai);
     }
 
-    /// The other windows of an application, in focus order.
-    fn appViews(ic: *Icons, a: *Application) []const *View {
-        _ = a;
-        return ic.server.views.items;
-    }
-
     /// wApplicationDestroy and the miniwindow part of wUnmanageWindow, run
     /// when a window goes away (unmapped or destroyed).
     pub fn viewUnmanaged(ic: *Icons, v: *View) void {

@@ -463,16 +463,6 @@ pub const View = struct {
         c.wlr_scene_node_set_position(&v.surface_tree.node, v.bw() - geo.x, v.bw() + v.frame.top_width - geo.y);
     }
 
-    /// The whole frame, border included, in layout coordinates.
-    pub fn frameBox(v: *const View) c.struct_wlr_box {
-        return .{
-            .x = v.frame_x,
-            .y = v.frame_y,
-            .width = v.frame.width + 2 * v.bw(),
-            .height = v.frame.height + 2 * v.bw(),
-        };
-    }
-
     pub fn moveTo(v: *View, x: i32, y: i32) void {
         v.frame_x = x;
         v.frame_y = y;
