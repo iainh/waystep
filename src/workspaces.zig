@@ -453,13 +453,18 @@ pub const Workspaces = struct {
 
     pub fn paintClip(self: *Workspaces) void {
         const t = if (self.server.tiles) |*t| t else return;
-        t.paintClip(.{
+        t.paintClip(self.clipState());
+    }
+
+    pub fn clipState(self: *Workspaces) dock.ClipState {
+        return .{
             .workspace = self.current,
             .name = self.name(self.current),
             .collapsed = self.server.icons.clipCollapsed(),
             .left_pushed = self.left_pushed,
             .right_pushed = self.right_pushed,
-        });
+            .show_title = self.server.settings.defaults.boolean("ShowClipTitle"),
+        };
     }
 
     /// The pointer's position in the Clip's main icon, when the Clip is

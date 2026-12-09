@@ -229,6 +229,8 @@ pub const ClipState = struct {
     /// lclip_button_pushed and rclip_button_pushed.
     left_pushed: bool = false,
     right_pushed: bool = false,
+    /// ShowClipTitle: the workspace's name under the number.
+    show_title: bool = true,
 };
 
 /// wClipIconPaint after wIconPaint: the workspace name and number, then
@@ -241,9 +243,8 @@ fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *font
     const ws_number = std.fmt.bufPrint(&nbuf, "{d}", .{state.workspace + 1}) catch "?";
     const fh: i32 = @intCast(clip_font.height);
 
-    // ShowClipTitle = YES.
     const ty = icon_size - fh - 3;
-    clip_font.drawString(cv, color, clip_button_size * icon_size / 64, ty, state.name) catch {};
+    if (state.show_title) clip_font.drawString(cv, color, clip_button_size * icon_size / 64, ty, state.name) catch {};
     const nw = clip_font.widthOfString(ws_number) catch 0;
     clip_font.drawString(cv, color, @divTrunc(icon_size / 2 - nw, 2), 2, ws_number) catch {};
 

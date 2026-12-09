@@ -485,7 +485,11 @@ pub const Server = struct {
         };
         // A redraw shows the current workspace (wClipIconPaint); the first
         // draw shows workspace 1 even when WMState renamed it.
-        if (redraw) s.workspaces.paintClip();
+        if (redraw) {
+            s.workspaces.paintClip();
+        } else if (s.tiles) |*t| {
+            if (!s.settings.defaults.boolean("ShowClipTitle")) t.paintClip(.{ .show_title = false });
+        }
         // --no-dock, --no-clip and the Disable options.
         if (s.tiles) |t| {
             const f = s.settings.defaults.flags;
