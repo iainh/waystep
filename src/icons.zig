@@ -2275,7 +2275,9 @@ pub const Icons = struct {
         switch (hit) {
             .mini => |v| {
                 ic.miniMouseDown(v, time, xb, mods, button);
-                return v.iconic.mini;
+                // A double-click deiconifies and destroys the miniwindow;
+                // the press was still the miniwindow's, not the root's.
+                return v.iconic.mini orelse @as(*const anyopaque, v);
             },
             .appicon => |ai| {
                 if (ai.docked and ai.dock != null) ic.dockIconMouseDown(ai, time, xb, mods, button) else ic.appIconMouseDown(ai, time, xb, mods, button);
