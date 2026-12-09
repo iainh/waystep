@@ -118,12 +118,12 @@
 		"Juridische info" LEGAL_PANEL
 		"Systeemconsole" EXEC xconsole
 		"Systeembelasting" SHEXEC xosview || xload
-		"Proceslijst" EXEC xterm -e top
+		"Proceslijst" EXEC waystep-default terminal top
 		"Handleidingbrowser" EXEC xman
 	"Info" END
 	"Uitvoeren..." SHEXEC %a(Uitvoeren,Typ uit te voeren commando:)
-	"XTerm" EXEC xterm -sb
-	"Mozilla Firefox" EXEC firefox
+	"Terminal" EXEC waystep-default terminal
+	"Web Browser" EXEC waystep-default browser
 	"Werkruimten" WORKSPACE_MENU
 	"Programma's" MENU
 		"Gimp" SHEXEC gimp >/dev/null
@@ -143,7 +143,7 @@
 			"XEmacs" EXEC xemacs
 			"Emacs" EXEC emacs
 			"XJed" EXEC xjed
-			"VI" EXEC xterm -e vi
+			"VI" EXEC waystep-default terminal vi
 			"GVIM" EXEC gvim
 			"NEdit" EXEC nedit
 			"Xedit" EXEC xedit
@@ -171,8 +171,8 @@
 
 	"Selectie" MENU
 		"Kopiëren" SHEXEC echo '%s' | wxcopy
-		"E-mailen naar" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Navigeren" EXEC netscape %s
+		"E-mailen naar" EXEC waystep-default mail %s
+		"Navigeren" EXEC waystep-default browser %s
 		"Zoeken in handleiding" SHEXEC MANUAL_SEARCH(%s)
 	"Selectie" END
 

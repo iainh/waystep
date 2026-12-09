@@ -31,21 +31,21 @@
 
 "Hlavní menu" MENU
 	"Správce oken" MENU
-		"Editace menu" SHEXEC xterm -T 'Editace menu' -e joe $HOME/GNUstep/Library/WindowMaker/menu
+		"Editace menu" SHEXEC waystep-default terminal joe $HOME/GNUstep/Library/WindowMaker/menu
 	"Správce oken" END
 	"Info" MENU
 		"Info Panel..." INFO_PANEL
 		"Legal" LEGAL_PANEL
 //		"Xosview" EXEC xosview
-		"Top"	EXEC xterm -e top
+		"Top"	EXEC waystep-default terminal top
 		"Manuál" EXEC xman
-		"Info" EXEC xterm -T 'info' -e info
+		"Info" EXEC waystep-default terminal info
 		"Xwininfo" EXEC windebug|xless
 		"Xwinevent" EXEC xwinev
 	"Info" END
-	"XTerm" EXEC xterm -sb
+	"Terminal" EXEC waystep-default terminal
 //	"XJed"	EXEC xjed
-        "Midnight commander"  EXEC xterm -name 'mc' -e mc -cm
+        "Midnight commander"  EXEC waystep-default terminal mc -cm
 	"Pracovní plochy" WORKSPACE_MENU
 	"Aplikace" MENU
 		"Grafické" MENU
@@ -53,7 +53,7 @@
 			"XV" EXEC xv
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
-			"Gnuplot" EXEC xterm -T "GNU plot" -e gnuplot
+			"Gnuplot" EXEC waystep-default terminal gnuplot
 		"Grafické" END
 		"Vědecké" MENU
 			"Astro" EXEC xephem
@@ -82,7 +82,7 @@
 //		"X File Manager" EXEC xfm
 		"Správce souborů" EXEC files
 //		"LyX" EXEC lyx
-		"Netscape" EXEC netscape
+		"Web Browser" EXEC waystep-default browser
   		"Ghostview" EXEC ghostview
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread
 		"OpenDOS" EXEC runxdos
@@ -94,7 +94,7 @@
 //		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
 //		"VI" EXEC xterm -e vi
-		"Joe" EXEC xterm -T 'Joe' -e joe
+		"Joe" EXEC waystep-default terminal joe
 	"Editory" END
 	"Různé" MENU
 //		"Xmcd" SHEXEC xmcd 2> /dev/null

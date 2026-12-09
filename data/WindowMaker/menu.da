@@ -105,11 +105,11 @@
                 "Copyright..." LEGAL_PANEL
                 "Systemkonsol" EXEC xconsole
                 "Systembelastning" SHEXEC xosview || xload
-                "Procesliste" EXEC xterm -fg wheat -bg black -fn 6x10 -geometry 80x50 -e top
+                "Procesliste" EXEC waystep-default terminal top
                 "Manualer" EXEC xman
         "Info" END
 	"Kør..." SHEXEC "%a(Kør,Indtast kommando der skal udføres:)"
-        "XTerm" EXEC xterm -sb
+        "Terminal" EXEC waystep-default terminal
         "Rxvt" EXEC rxvt -bg black -fg white
         "Arbejdsborde" WORKSPACE_MENU
         "Applikationer" MENU
@@ -119,10 +119,10 @@
                         "XPaint" EXEC xpaint
                         "XFig" EXEC xfig
                 "Grafik" END
-                "X Filhåndtering" EXEC xfm
+                "X Filhåndtering" EXEC waystep-default files
                 "OffiX Files" EXEC files
                 "LyX" EXEC lyx
-                "Netscape" EXEC netscape
+                "Web Browser" EXEC waystep-default browser
                 "Ghostview" EXEC ghostview %a(GhostView,Indtast filnavn)
                 "Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobat,Indtast PDF-filnavn)
                 "TkDesk" EXEC tkdesk
@@ -133,7 +133,7 @@
                 "XJed" EXEC xjed
                 "NEdit" EXEC nedit
                 "Xedit" EXEC xedit
-                "VI" EXEC xterm -e vi
+                "VI" EXEC waystep-default terminal vi
         "Tekstbehandling" END
         "Diverse" MENU
                 "Xmcd" SHEXEC xmcd 2> /dev/null
@@ -154,8 +154,8 @@
 
         "Markeret" MENU
                 "Kopier" SHEXEC echo '%s' | wxcopy
-                "Send e-post til" EXEC xterm -name mail -T "Pine" -e pine %s
-                "Indtast URL" EXEC netscape %s
+                "Send e-post til" EXEC waystep-default mail %s
+                "Indtast URL" EXEC waystep-default browser %s
                 "Søg i manual" SHEXEC MANUAL_SEARCH(%s)
         "Markeret" END
 

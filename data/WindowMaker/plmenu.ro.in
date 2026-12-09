@@ -4,11 +4,11 @@
   ("Panou cu Licenţa", LEGAL_PANEL),
   ("Consola Sistem", EXEC, "xconsole"),
   ("Încărcarea Sistemului", SHEXEC, "xosview || xload"),
-  ("Lista de Procese", EXEC, "xterm -e top"),
+  ("Lista de Procese", EXEC, "waystep-default terminal top"),
   ("Navigator de Pagini Man", EXEC, "xman")
   ),
  ("Execută...", SHEXEC, "%a(Execută,Introduceţi o comandă:)"),
- ("XTerm", EXEC, "xterm -sb"),
+ ("Terminal", EXEC, "waystep-default terminal"),
  ("Rxvt", EXEC, "rxvt -fg white -bg black -fn -misc-fixed-medium-*-*--*-*-*-*-*-*-iso8859-2 -fb -misc-fixed-medium-*-*--*-*-*-*-*-*-iso8859-2"),
  ("Spaţii de Lucru", WORKSPACE_MENU),
  ("Aplicaţii",
@@ -18,10 +18,10 @@
    ("XPaint", EXEC, "xpaint"),
    ("XFig", EXEC, "xfig")
    ),
-  ("Manager de Fişiere", EXEC, "xfm"),
+  ("Manager de Fişiere", EXEC, "waystep-default files"),
   ("Fişiere OffiX", EXEC, "files"),
   ("LyX", EXEC, "lyx"),
-  ("Netscape", EXEC, "netscape"),
+  ("Web Browser", EXEC, "waystep-default browser"),
   ("Ghostview", EXEC, "ghostview %a(Enter file to view)"),
   ("Acrobat", EXEC, "/usr/local/Acrobat3/bin/acroread %a(Enter PDF to view)"),
   ("TkDesk", EXEC, "tkdesk")
@@ -32,7 +32,7 @@
   ("XJed", EXEC, "xjed"),
   ("NEdit", EXEC, "nedit"),
   ("Xedit", EXEC, "xedit"),
-  ("VI", EXEC, "xterm -e vi")
+  ("VI", EXEC, "waystep-default terminal vi")
   ),
  ("Altele",
   ("Xmcd", SHEXEC, "xmcd 2> /dev/null"),
@@ -52,8 +52,8 @@
   ),
  ("Selecţie",
   ("Copiază", SHEXEC, "echo '%s' | wxcopy"),
-  ("Poştă către", EXEC, "xterm -name mail -T Pine -e pine %s"),
-  ("Navighează", EXEC, "netscape %s"),
+  ("Poştă către", EXEC, "waystep-default mail %s"),
+  ("Navighează", EXEC, "waystep-default browser %s"),
   ("Caută în Manual", EXEC, "MANUAL_SEARCH(%s)")
   ),
  ("Spaţiu de Lucru",

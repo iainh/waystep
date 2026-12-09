@@ -10,8 +10,8 @@
         Lock = Yes;
       },
       {
-	Command = xterm;
-	Name = xterm.XTerm;
+	Command = "waystep-default terminal";
+	Name = terminal.Terminal;
 	AutoLaunch = No;
 	Forced = No;
 	Position = "0,1";

@@ -104,31 +104,31 @@
 		"저작권 정보" LEGAL_PANEL
 		"시스템 로드" SHEXEC xosview || xload
 		"매뉴얼 찾기" EXEC xman
-		"프로세스목록" EXEC xterm -e top
+		"프로세스목록" EXEC waystep-default terminal top
 	"정    보" END
-	"한    텀" SHORTCUT SHIFT+META+H EXEC hanterm
+	"한    텀" SHORTCUT SHIFT+META+H EXEC waystep-default terminal
 	"명 령 창" SHORTCUT SHIFT+META+C EXEC %a(실행할 명령:)
 	"입 력 기" SHORTCUT SHIFT+META+I SHEXEC ami || hanIM
 	"프로그램" MENU
 		"터 미 널" MENU
-			"한    텀" EXEC hanterm
+			"한    텀" EXEC waystep-default terminal
 			"하얀한텀" SHORTCUT CONTROL+META+H EXEC hanterm -fg black -bg gray75
-			"관 리 자" SHORTCUT SHIFT+META+R EXEC hanterm -T 관리자 -n 관리자 -name root -e sudo su -
-			"엑 스 텀" SHEXEC nxterm || xterm
+			"관 리 자" SHORTCUT SHIFT+META+R EXEC waystep-default terminal sudo su -
+			"엑 스 텀" EXEC waystep-default terminal
 		"터 미 널" END
 		"네트워크" MENU
-			"모 질 라" SHORTCUT SHIFT+META+N EXEC netscape
-			"유 즈 넷" EXEC hanterm -T 유즈넷 -n 유즈넷 -e slrn -C
-			"이 메 일" EXEC hanterm -T 이메일 -n 이메일 -e mutt
-			"나우누리" EXEC hanterm -T 나우누리 -n 나우누리 -e ztelnet nownuri.net
-			"하 이 텔" EXEC hanterm -T 하이텔 -n 하이텔 -e ztelnet home.hitel.net
-			"천 리 안" EXEC hanterm -T 천리안 -n 천리안 -e ztelnet chonllian.net
+			"모 질 라" SHORTCUT SHIFT+META+N EXEC waystep-default browser
+			"유 즈 넷" EXEC waystep-default terminal slrn -C
+			"이 메 일" EXEC waystep-default mail
+			"나우누리" EXEC waystep-default terminal ztelnet nownuri.net
+			"하 이 텔" EXEC waystep-default terminal ztelnet home.hitel.net
+			"천 리 안" EXEC waystep-default terminal ztelnet chonllian.net
 			"가    우" SHEXEC gau || gaui
 		"네트워크" END
 		"편 집 기" MENU
-			"VIM" EXEC hanterm -T VIM -n VIM -e vim
+			"VIM" EXEC waystep-default terminal vim
 			"이맥스" EXEC emacs
-			"피  코" EXEC hanterm -T 피코 -n 피코 -e pico
+			"피  코" EXEC waystep-default terminal pico
 		"편 집 기" END
 		"그 래 픽" MENU
 			"XV" EXEC xv
@@ -147,7 +147,7 @@
 			"클립보드" EXEC xclipboard
 		"도구모음" END
 		"멀티미디어" MENU
-			"믹    서" SHEXEC xmixer || hanterm -T AuMIX -n AuMix -e aumix
+			"믹    서" SHEXEC xmixer || waystep-default terminal aumix
 			"MPEG 보기" EXEC mtv
 			"MP3 연주기" SHEXEC xmms || x11amp
 			"CD 연주기" EXEC xplaycd

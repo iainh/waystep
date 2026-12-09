@@ -85,6 +85,10 @@
  *
  * <Parameters> is the program to execute.
  *
+ * waystep-default runs the user's default applications: "waystep-default
+ * terminal [COMMAND]", "waystep-default browser [URL]", "waystep-default
+ * files [DIRECTORY]" and "waystep-default mail [ADDRESS]".
+ *
  * ** Options for command line in EXEC:
  * %s - substitute with current selection
  * %a(title[,prompt]) - opens an input box with the specified title and the
@@ -122,12 +126,13 @@
 		"Legal" LEGAL_PANEL
 		"System Console" EXEC xconsole
 		"System Load" SHEXEC xosview || xload
-		"Process List" EXEC xterm -e top
+		"Process List" EXEC waystep-default terminal top
 		"Manual Browser" EXEC xman
 	"Info" END
 	"Run..." SHEXEC %a(Run,Type command to run:)
-	"XTerm" EXEC xterm -sb
-	"Mozilla Firefox" EXEC firefox
+	"Terminal" EXEC waystep-default terminal
+	"Web Browser" EXEC waystep-default browser
+	"File Manager" EXEC waystep-default files
 	"Workspaces" WORKSPACE_MENU
 	"Applications" MENU
 		"Gimp" SHEXEC gimp >/dev/null
@@ -147,7 +152,7 @@
 			"XEmacs" EXEC xemacs
 			"Emacs" EXEC emacs
 			"XJed" EXEC xjed
-			"VI" EXEC xterm -e vi
+			"VI" EXEC waystep-default terminal vi
 			"GVIM" EXEC gvim
 			"NEdit" EXEC nedit
 			"Xedit" EXEC xedit
@@ -175,8 +180,8 @@
 
 	"Selection" MENU
 		"Copy" SHEXEC echo '%s' | wxcopy
-		"Mail To" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Navigate" EXEC netscape %s
+		"Mail To" EXEC waystep-default mail %s
+		"Navigate" EXEC waystep-default browser %s
 		"Search in Manual" SHEXEC MANUAL_SEARCH(%s)
 	"Selection" END
 

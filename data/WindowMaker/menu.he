@@ -98,10 +98,10 @@
 		"Info Panel..." INFO_PANEL
 		"Legal" LEGAL_PANEL
 		"System Load" SHEXEC xosview || xload
-		"Process List" EXEC xterm -e top
+		"Process List" EXEC waystep-default terminal top
 		"Manual Browser" EXEC xman
 	"עדימ" END
-	"XTerm" EXEC xterm -sb
+	"Terminal" EXEC waystep-default terminal
 	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
 	"הדובע יבחרמ" WORKSPACE_MENU
 	"םימושי" MENU
@@ -111,10 +111,10 @@
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
 		"הקיפרג" END
-		"X File Manager" EXEC xfm
+		"File Manager" EXEC waystep-default files
 		"OffiX Files" EXEC files
 		"LyX" EXEC lyx
-		"פייקסטנ" EXEC netscape
+		"פייקסטנ" EXEC waystep-default browser
   		"Ghostview" EXEC ghostview %a(Enter file to view)
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Enter PDF to view)
   		"TkDesk" EXEC tkdesk
@@ -125,7 +125,7 @@
 		"XJed" EXEC xjed
 		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
-		"VI" EXEC xterm -e vi
+		"VI" EXEC waystep-default terminal vi
 	"םיכרוע" END
 	"יללכ" MENU
 		"Xmcd" SHEXEC xmcd 2> /dev/null
@@ -146,8 +146,8 @@
 
 	"הריחב" MENU
 		"קתעה" SHEXEC echo '%s' | wxcopy
-		"...ל ראודה חלש" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Navigate" EXEC netscape %s
+		"...ל ראודה חלש" EXEC waystep-default mail %s
+		"Navigate" EXEC waystep-default browser %s
 		"Search in Manual" SHEXEC MANUAL_SEARCH(%s)
 	"הריחב" END
 

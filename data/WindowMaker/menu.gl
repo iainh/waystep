@@ -59,10 +59,10 @@
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
 		"Gráficos" END
-		"X File Manager" EXEC xfm
+		"File Manager" EXEC waystep-default files
 		"OffiX Files" EXEC files
 		"LyX" EXEC lyx
-		"Netscape" EXEC netscape
+		"Web Browser" EXEC waystep-default browser
   		"Ghostview" EXEC ghostview
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread
   		"TkDesk" EXEC tkdesk
@@ -72,7 +72,7 @@
 		"XJed" EXEC xjed
 		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
-		"VI" EXEC xterm -e vi
+		"VI" EXEC waystep-default terminal vi
 	"Editores" END
 	"Variedade" MENU
 		"Xmcd" SHEXEC xmcd 2> /dev/null
@@ -90,9 +90,9 @@
 	"Utiles" END
 
 	"Selección" MENU
-		"Correo" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Navegar" EXEC netscape %s
-		"Buscar no manual" EXEC xterm -name manualBrowser -e man %s
+		"Correo" EXEC waystep-default mail %s
+		"Navegar" EXEC waystep-default browser %s
+		"Buscar no manual" EXEC waystep-default terminal man %s
 	"Selección" END
 
 	"Area Traballo" MENU

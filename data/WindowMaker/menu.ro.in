@@ -110,11 +110,11 @@
 		"Panou cu Licenţa" LEGAL_PANEL
 		"Consola Sistem" EXEC xconsole
 		"Încărcarea Sistemului" SHEXEC xosview || xload
-		"Lista Proceselor" EXEC xterm -e top
+		"Lista Proceselor" EXEC waystep-default terminal top
 		"Navigator de Pagini Man" EXEC xman
 	"Informaţii" END
 	"Execută..." SHEXEC %a(Execută,Introduceţi o comandă:)
-	"XTerm" EXEC xterm -sb
+	"Terminal" EXEC waystep-default terminal
 	"Rxvt" EXEC rxvt -bg black -fg white -fn -misc-fixed-medium-*-*--*-*-*-*-*-*-iso8859-2 -fb -misc-fixed-medium-*-*--*-*-*-*-*-*-iso8859-2
 	"Spaţii de Lucru" WORKSPACE_MENU
 	"Aplicaţii" MENU
@@ -124,10 +124,10 @@
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
 		"Grafică" END
-		"Manager de Fişiere" EXEC xfm
+		"Manager de Fişiere" EXEC waystep-default files
 		"Fisiere OffiX" EXEC files
 		"LyX" EXEC lyx
-		"Netscape" EXEC netscape
+		"Web Browser" EXEC waystep-default browser
   		"Ghostview" EXEC ghostview %a(GhostView,Enter file to view)
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobar,Enter PDF to view)
   		"TkDesk" EXEC tkdesk
@@ -138,7 +138,7 @@
 		"XJed" EXEC xjed
 		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
-		"VI" EXEC xterm -e vi
+		"VI" EXEC waystep-default terminal vi
 	"Editoare" END
 	"Altele" MENU
 		"Xmcd" SHEXEC xmcd 2> /dev/null
@@ -158,8 +158,8 @@
 
 	"Selecţie" MENU
 		"Copiază" SHEXEC echo '%s' | wxcopy
-		"Poştă către" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Navighează" EXEC netscape %s
+		"Poştă către" EXEC waystep-default mail %s
+		"Navighează" EXEC waystep-default browser %s
 		"Caută în Manual" SHEXEC MANUAL_SEARCH(%s)
 	"Selecţie" END
 

@@ -120,11 +120,11 @@
 		"Νομικά..." LEGAL_PANEL
 		"Κονσόλα Συστήματος" EXEC xconsole
 		"Εργασία Συστήματος" SHEXEC xosview || xload
-		"Λίστα Εργασιών" EXEC xterm -e top
+		"Λίστα Εργασιών" EXEC waystep-default terminal top
 		"Βοήθεια" EXEC xman
 	"Πληροφορίες" END
 	"Εκτέλεση..." SHEXEC %a(Εκτέλεση,Γράψε την εντολή προς εκτέλεση:)
-	"XTerm" EXEC xterm -sb
+	"Terminal" EXEC waystep-default terminal
 	"Rxvt" EXEC rxvt -bg black -fg white -fn grfixed
 	"Επιφάνειες" WORKSPACE_MENU
 	"Προγράμματα" MENU
@@ -134,10 +134,10 @@
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
 		"Γραφικά" END
-		"X File Manager" EXEC xfm
+		"File Manager" EXEC waystep-default files
 		"OffiX Files" EXEC files
 		"LyX" EXEC lyx
-		"Netscape" EXEC netscape
+		"Web Browser" EXEC waystep-default browser
   		"Ghostview" EXEC ghostview %a(Αρχείο προς ανάγνωση)
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobar,Γράψε το PDF προς προβολή)
   		"TkDesk" EXEC tkdesk
@@ -148,7 +148,7 @@
 		"XJed" EXEC xjed
 		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
-		"VI" EXEC xterm -e vi
+		"VI" EXEC waystep-default terminal vi
 	"Κειμενογράφοι" END
 	"Διάφορα" MENU
 		"Xmcd" SHEXEC xmcd 2> /dev/null
@@ -169,8 +169,8 @@
 
 	"Επιλογή" MENU
 		"Αντιγραφή" SHEXEC echo '%s' | wxcopy
-		"Ταχυδρόμηση Προς" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Εξερεύνηση στο διαδίκτυο" EXEC netscape %s
+		"Ταχυδρόμηση Προς" EXEC waystep-default mail %s
+		"Εξερεύνηση στο διαδίκτυο" EXEC waystep-default browser %s
 		"Αναζήτηση Βοήθειας" EXEC MANUAL_SEARCH(%s)
 	"Επιλογή" END
 

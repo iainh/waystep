@@ -4,11 +4,11 @@
     ("Panneau d'informations légales", LEGAL_PANEL),
     ("Console système", EXEC, "xconsole"),
     ("Charge système", SHEXEC, "xosview || xload"),
-    ("Liste des processus", EXEC, "xterm -e top"),
+    ("Liste des processus", EXEC, "waystep-default terminal top"),
     ("Butineur d'aide", EXEC, "xman")
    ),
   ("Démarrer...", SHEXEC, "%a(Démarrer,Tapez une commande à démarrer:)"),
-  ("Terminal X", EXEC, "xterm -sb"),
+  ("Terminal X", EXEC, "waystep-default terminal"),
   ("Rxvt", EXEC, "rxvt -bg black -fg white -fn fixed"),
   ("Bureau", WORKSPACE_MENU),
   ("Applications",
@@ -18,10 +18,10 @@
           ("XPaint", EXEC, "xpaint"),
           ("XFig", EXEC, "xfig")
          ),
-	("Xfm", EXEC, "xfm"),
+	("File Manager", EXEC, "waystep-default files"),
         ("OffiX Files", EXEC, "files"),
         ("LyX", EXEC , "lyx"),
-        ("Netscape", EXEC, "netscape"),
+        ("Web Browser", EXEC, "waystep-default browser"),
         ("Ghostview", EXEC, "ghostview %a(Entrez un fichier)"),
         ("Acrobat", EXEC, "/usr/local/Acrobat3/bin/acroread %a(Acrobat,Entrez un fichier PDF)"),
         ("TkDesk", EXEC, "tkdesk")
@@ -32,7 +32,7 @@
     ("XJed", EXEC, "xjed"),
     ("NEdit", EXEC, "nedit"),
     ("Xedit", EXEC, "xedit"),
-    ("VI", EXEC, "xterm -e vi")
+    ("VI", EXEC, "waystep-default terminal vi")
   ),
  ("Divers",
    ("Xmcd", SHEXEC, "xmcd 2> /dev/null"),
@@ -52,8 +52,8 @@
   ),
  ("Sélection",
    ("Copier", SHEXEC, "echo '%s' | wxcopy"),
-   ("Envoyer à", EXEC, "xterm -name mail -T Pine -e pine %s"),
-   ("Naviguer", EXEC, "netscape %s"),
+   ("Envoyer à", EXEC, "waystep-default mail %s"),
+   ("Naviguer", EXEC, "waystep-default browser %s"),
    ("Rechercher dans le manuel", SHEXEC, "MANUAL_SEARCH(%s)")
   ),
  ("Bureaux",

@@ -110,11 +110,11 @@
 		"Laillista" LEGAL_PANEL
 		"Järjestelmäkonsoli" EXEC xconsole
 		"Järjestelmän rasitus" SHEXEC xosview || xload
-		"Prosessiluettelo" EXEC xterm -e top
+		"Prosessiluettelo" EXEC waystep-default terminal top
 		"Ohjeselain" EXEC xman
 	"Tietoja" END
 	"Käynnistä..." SHEXEC %a(Käynnistä,Kirjoita suoritettava komento:)
-	"XTerm" EXEC xterm -sb
+	"Terminal" EXEC waystep-default terminal
 	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
 	"Työtilat" WORKSPACE_MENU
 	"Sovellukset" MENU
@@ -124,10 +124,10 @@
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
 		"Grafiikka" END
-		"X Tiedostonhallinta" EXEC xfm
+		"X Tiedostonhallinta" EXEC waystep-default files
 		"OffiX Tiedostot" EXEC files
 		"LyX" EXEC lyx
-		"Netscape" EXEC netscape
+		"Web Browser" EXEC waystep-default browser
   		"Ghostview" EXEC ghostview %a(GhostView,Kirjoita näytettävän tiedoston nimi:)
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobat,Kirjoita näytettävän PDF-tiedoston nimi)
   		"TkDesk" EXEC tkdesk
@@ -138,7 +138,7 @@
 		"XJed" EXEC xjed
 		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
-		"VI" EXEC xterm -e vi
+		"VI" EXEC waystep-default terminal vi
 	"Editorit" END
 	"Sekalaiset" MENU
 		"Xmcd" SHEXEC xmcd 2> /dev/null
@@ -158,8 +158,8 @@
 
 	"Valinta" MENU
 		"Kopioi" SHEXEC echo '%s' | wxcopy
-		"Lähetä sähköpostina" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Selaa selaimella" EXEC netscape %s
+		"Lähetä sähköpostina" EXEC waystep-default mail %s
+		"Selaa selaimella" EXEC waystep-default browser %s
 		"Etsi ohjeista" SHEXEC MANUAL_SEARCH(%s)
 	"Valinta" END
 

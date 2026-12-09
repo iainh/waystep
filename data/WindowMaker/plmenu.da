@@ -13,7 +13,7 @@
                 (
                 "Procesliste",
                 EXEC,
-                "xterm -fg wheat -bg black -fn 6x10 -geometry 80x50 -e top"
+                "waystep-default terminal top"
                 ),
                 (
                 "Manualer",
@@ -23,9 +23,9 @@
         ),
 	("Kør...", SHEXEC, "%a(Kør,Indtast kommando der skal udføres:)"),
         (
-        "XTerm",
+        "Terminal",
         EXEC,
-        "xterm -sb"
+        "waystep-default terminal"
         ),
         (
         "Rxvt",
@@ -57,7 +57,7 @@
                 (
                 "X-filhåndtering",
                 EXEC,
-                "xfm"
+                "waystep-default files"
                 ),
                 (
                 "OffiX Files",
@@ -70,9 +70,9 @@
                 "lyx"
                 ),
                 (
-                "Netscape",
+                "Web Browser",
                 EXEC,
-                "netscape"
+                "waystep-default browser"
                 ),
                 (
                 "Ghostview",
@@ -116,7 +116,7 @@
                 (
                 "VI",
                 EXEC,
-                "xterm -e vi"
+                "waystep-default terminal vi"
                 )
         ),
         (
@@ -183,12 +183,12 @@
                 (
                 "Send e-post til",
                 EXEC,
-                "xterm -name mail -T Pine -e pine %s"
+                "waystep-default mail %s"
                 ),
                 (
                 "Indtast URL",
                 EXEC,
-                "netscape %s"
+                "waystep-default browser %s"
                 ),
                 ("Søg i manual", EXEC, "MANUAL_SEARCH(%s)")
         ),

@@ -124,11 +124,11 @@
 		"Panel Legal" LEGAL_PANEL
 		"Systémová konzola" EXEC xconsole
 		"Zaťaženie systému" SHEXEC xosview || xload
-		"Zoznam procesov" EXEC xterm -e top
+		"Zoznam procesov" EXEC waystep-default terminal top
 		"Prehliadač manuálov" EXEC xman
 	"Informácie" END
 	"Spustiť..." SHEXEC %a(Spustiť,Zadajte príkaz:)
-	"XTerm" EXEC xterm -sb
+	"Terminal" EXEC waystep-default terminal
 	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
 	"Pracovné plochy" WORKSPACE_MENU
 	"Aplikácie" MENU
@@ -138,10 +138,10 @@
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
 		"Grafika" END
-		"Správca súborov Xfm" EXEC xfm
+		"Správca súborov Xfm" EXEC waystep-default files
 		"Správca súborov OffiX" EXEC files
 		"LyX" EXEC lyx
-		"Netscape" EXEC netscape
+		"Web Browser" EXEC waystep-default browser
   		"Ghostview" EXEC ghostview %a(GhostView,Zadajte meno súboru)
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobar,Zadajte meno PDF súboru)
   		"TkDesk" EXEC tkdesk
@@ -152,7 +152,7 @@
 		"XJed" EXEC xjed
 		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
-		"VIM" EXEC xterm -e vim
+		"VIM" EXEC waystep-default terminal vim
 	"Editory" END
 	"Rôzne" MENU
 		"Xmcd" SHEXEC xmcd 2> /dev/null
@@ -172,8 +172,8 @@
 
 	"Výber" MENU
 		"Kopírovať" SHEXEC echo '%s' | wxcopy
-		"Poslať poštu" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Prehliadať web" EXEC netscape %s
+		"Poslať poštu" EXEC waystep-default mail %s
+		"Prehliadať web" EXEC waystep-default browser %s
 		"Hľadať v manuáli" SHEXEC MANUAL_SEARCH(%s)
 	"Výber" END
 

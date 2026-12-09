@@ -45,7 +45,7 @@ Exec=xdgmark added %U
 Categories=Game;
 EOF
 
-# The root menu: Info, Run..., XTerm, Mozilla Firefox, Workspaces,
+# The root menu: Info, Run..., Terminal, Web Browser, File Manager, Workspaces,
 # Applications. Its groups: Accessories, Development, Games, Internet,
 # Multimedia, System, Other.
 cat >"$TMP/steps.sh" <<EOF
@@ -53,7 +53,7 @@ cat >"$TMP/steps.sh" <<EOF
 set -eu
 C='$CTL'
 k() { for key in "\$@"; do "\$C" key "\$key" >/dev/null; sleep 0.1; done; }
-apps() { k F12 Down Down Down Down Down Down Right; }
+apps() { k F12 Down Down Down Down Down Down Down Right; }
 sleep 1
 # Accessories opens first: Shell Tool, then Text Editor.
 apps

@@ -46,10 +46,10 @@
 		"Info Panel..." INFO_PANEL
 		"Legal" LEGAL_PANEL
 		"Carico del Sistema" SHEXEC xosview || xload
-		"Lista dei Processi" EXEC xterm -e top
+		"Lista dei Processi" EXEC waystep-default terminal top
 		"Ricerca Manuali" EXEC xman
 	"Informazioni" END
-	"XTerm" SHEXEC xterm -sb || color-xterm -sb || xterm -sb
+	"Terminal" EXEC waystep-default terminal
 	"XJed"	EXEC xjed
 	"Area di lavoro" WORKSPACE_MENU
 	"Applicazioni" MENU
@@ -59,10 +59,10 @@
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
 		"Grafica" END
-		"X File Manager" EXEC xfm
+		"File Manager" EXEC waystep-default files
 		"OffiX Files" EXEC files
 		"LyX" EXEC lyx
-		"Netscape" EXEC netscape
+		"Web Browser" EXEC waystep-default browser
   		"Ghostview" EXEC ghostview %a(Ghostview)
                 "XDvi" EXEC xdvi %a(XDvi)
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobat)
@@ -73,7 +73,7 @@
 		"XJed" EXEC xjed
 		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
-		"VI" EXEC xterm -e vi
+		"VI" EXEC waystep-default terminal vi
 	"Editori" END
 	"Varie" MENU
 		"Xmcd" SHEXEC xmcd 2> /dev/null
@@ -91,9 +91,8 @@
 	"Utilita'" END
 
 	"Selezione" MENU
-		"Invio posta a.." EXEC xterm -name mail -T "Pine" -e pine %s
-	        "Navigare" SHEXEC netscape -noraise -remote \
-			'openURL(%s,new-window)' || netscape %s
+		"Invio posta a.." EXEC waystep-default mail %s
+	        "Navigare" EXEC waystep-default browser %s
 		"Ricerca nei Manuali" SHEXEC MANUAL_SEARCH(%s)
 	"Selezione" END
 

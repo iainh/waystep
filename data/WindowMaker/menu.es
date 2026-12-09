@@ -49,7 +49,7 @@
 	"Informacion ..." END
 
         "Emuladores ..." MENU
-	        "Terminal X" EXEC xterm
+	        "Terminal X" EXEC waystep-default terminal
                 "Emulador de Terminal" EXEC rxvt -ls -fg white -bg black -fn vga
         "Emuladores ..." END
 
@@ -67,7 +67,7 @@
 			"XJed" EXEC xjed
 			"NEdit" EXEC nedit
 			"Xedit" EXEC xedit
-			"VI" EXEC xterm -e vi
+			"VI" EXEC waystep-default terminal vi
 	        "Editores ..." END
 
 		"Multimedia ..." MENU
@@ -86,7 +86,7 @@
 			"Portapapeles" EXEC xclipboard
 		"Utilidades ..." END
 
-		"X File Manager" EXEC xfm
+		"File Manager" EXEC waystep-default files
 		"OffiX Files" EXEC files
 		"LyX" EXEC lyx
 		"Ghostview" EXEC ghostview
@@ -95,9 +95,9 @@
 	"Aplicaciones ..." END
 
 	"Internet ..." MENU
-		"Correo" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Navegar" EXEC netscape %s
-		"Buscar en el manual" EXEC xterm -name manualBrowser -e man %s
+		"Correo" EXEC waystep-default mail %s
+		"Navegar" EXEC waystep-default browser %s
+		"Buscar en el manual" EXEC waystep-default terminal man %s
 	"Internet ..." END
 
 	"Configurar Area de Trabajo ..." MENU

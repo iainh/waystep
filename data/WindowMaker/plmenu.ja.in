@@ -4,11 +4,11 @@
   ("Legal パネル", LEGAL_PANEL),
   ("システムコンソール", EXEC, "xconsole"),
   ("システム負荷", SHEXEC, "xosview || xload"),
-  ("プロセス一覧", EXEC, "xterm -e top"),
+  ("プロセス一覧", EXEC, "waystep-default terminal top"),
   ("マニュアルブラウザ", EXEC, "xman")
   ),
  ("コマンド実行", SHEXEC, "%a(Run,Type command to run:)"),
- ("KTerm", EXEC, "kterm -sb"),
+ ("Terminal", EXEC, "waystep-default terminal"),
  ("Rxvt", EXEC, "rxvt -bg black -fg white"),
  ("ワークスペース", WORKSPACE_MENU),
  ("アプリケーション",
@@ -18,10 +18,10 @@
    ("XPaint", EXEC, "xpaint"),
    ("XFig", EXEC, "xfig")
    ),
-  ("X File Manager", EXEC, "xfm"),
+  ("File Manager", EXEC, "waystep-default files"),
   ("OffiX Files", EXEC, "files"),
   ("LyX", EXEC, "lyx"),
-  ("Netscape", EXEC, "netscape"),
+  ("Web Browser", EXEC, "waystep-default browser"),
   ("Ghostview", EXEC, "ghostview %a(Enter file to view)"),
   ("Acrobat", EXEC, "/usr/local/Acrobat3/bin/acroread %a(Enter PDF to view)"),
   ("TkDesk", EXEC, "tkdesk")
@@ -32,7 +32,7 @@
   ("XJed", EXEC, "xjed"),
   ("NEdit", EXEC, "nedit"),
   ("Xedit", EXEC, "xedit"),
-  ("VI", EXEC, "xterm -e vi")
+  ("VI", EXEC, "waystep-default terminal vi")
   ),
  ("いろいろ",
   ("Xmcd", SHEXEC, "xmcd 2> /dev/null"),
@@ -52,8 +52,8 @@
   ),
  ("セレクション",
   ("コピー", SHEXEC, "echo '%s' | wxcopy"),
-  ("Mail To", EXEC, "xterm -name mail -T Pine -e pine %s"),
-  ("Navigate", EXEC, "netscape %s"),
+  ("Mail To", EXEC, "waystep-default mail %s"),
+  ("Navigate", EXEC, "waystep-default browser %s"),
   ("マニュアル検索", EXEC, "MANUAL_SEARCH(%s)")
   ),
  ("ワークスペース",

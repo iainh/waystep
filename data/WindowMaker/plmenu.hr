@@ -6,11 +6,11 @@
     (Legal..., LEGAL_PANEL),
     ("Sistemska konzola", EXEC, xconsole),
     ("Optere\346enje sistema", SHEXEC, "xosview || xload"),
-    ("Lista procesa", EXEC, "xterm -e top"),
+    ("Lista procesa", EXEC, "waystep-default terminal top"),
     ("Pretra\276iva\350 manuala", EXEC, xman)
   ),
   (Pokreni..., EXEC, "%a(Pokreni,Upi\271ite naredbu za pokrenuti:)"),
-  (NXTerm, EXEC, "nxterm -sb"),
+  (Terminal, EXEC, "waystep-default terminal"),
   (Rxvt, EXEC, rxvt),
   (WMTerm, EXEC, "rxvt -wm"),
   ("Radni prostori", WORKSPACE_MENU),
@@ -26,7 +26,7 @@
     (FSViewer, EXEC, fsviewer),
     ("Offix files", EXEC, files),
     (LyX, EXEC, lyx),
-    (Netscape, EXEC, netscape),
+    ("Web Browser", EXEC, "waystep-default browser"),
     (Ghostview, EXEC, "ghostview %a(Enter file to view)"),
     (
       Acrobat,
@@ -42,7 +42,7 @@
     (XJed, EXEC, xjed),
     (NEdit, EXEC, nedit),
     (Xedit, EXEC, xedit),
-    (VI, EXEC, "xterm -e vi")
+    (VI, EXEC, "waystep-default terminal vi")
   ),
   (
     Razno,
@@ -69,8 +69,8 @@
   (
     Odabir,
     (Kopiraj, SHEXEC, "echo '%s' | wxcopy"),
-    ("Po\271alji e-mail", EXEC, "xterm -name mail -T Pine -e pine %s"),
-    ("Otvori web", EXEC, "netscape %s"),
+    ("Po\271alji e-mail", EXEC, "waystep-default mail %s"),
+    ("Otvori web", EXEC, "waystep-default browser %s"),
     ("Potra\276i u manualu", EXEC, "MANUAL_SEARCH(%s)")
   ),
   (

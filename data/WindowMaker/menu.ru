@@ -58,10 +58,10 @@
 		"Info Panel..." INFO_PANEL
 		"Legal" LEGAL_PANEL
 		"Нагрузка Системы" SHEXEC xosview || xload
-		"Список Процессов" EXEC xterm -e top
+		"Список Процессов" EXEC waystep-default terminal top
 		"Просмотр Руководств" EXEC xman
 	"Информация" END
-	"XTerm" EXEC xterm -sb
+	"Terminal" EXEC waystep-default terminal
 	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
 	"XJed"	EXEC xjed
 	"Рабочие места" WORKSPACE_MENU
@@ -72,10 +72,10 @@
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
 		"Графические" END
-		"Менеджер файлов X" EXEC xfm
+		"Менеджер файлов X" EXEC waystep-default files
 		"OffiX Files" EXEC files
 		"LyX" EXEC lyx
-		"Netscape" EXEC netscape
+		"Web Browser" EXEC waystep-default browser
   		"Ghostview" EXEC ghostview %a(Enter file to view)
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Enter PDF to view)
   		"TkDesk" EXEC tkdesk
@@ -85,7 +85,7 @@
 		"XJed" EXEC xjed
 		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
-		"VI" EXEC xterm -e vi
+		"VI" EXEC waystep-default terminal vi
 	"Редакторы" END
 	"Разное" MENU
 		"Xmcd" SHEXEC xmcd 2> /dev/null
@@ -104,8 +104,8 @@
 
 	"Выделение" MENU
 		"Копировать" SHEXEC echo '%s' | wxcopy
-		"Отправить" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Искать в Интернет" EXEC netscape %s
+		"Отправить" EXEC waystep-default mail %s
+		"Искать в Интернет" EXEC waystep-default browser %s
 		"Искать в Руководствах" SHEXEC MANUAL_SEARCH(%s)
 	"Выделение" END
 

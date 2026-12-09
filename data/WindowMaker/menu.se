@@ -107,10 +107,10 @@
 		"Licens..." LEGAL_PANEL
 		"Systemkonsoll" EXEC xconsole
 		"Systembelastning" SHEXEC xosview || xload
-		"Processlista" EXEC xterm -e top
+		"Processlista" EXEC waystep-default terminal top
 		"Manualläsare" EXEC xman
 	"Info" END
-	"XTerm" EXEC xterm -sb
+	"Terminal" EXEC waystep-default terminal
 	"Rxvt (fixed)" EXEC rxvt -bg black -fg white -fn fixed
 	"Rxvt (9x15)" EXEC rxvt -bg black -fg white -fn 9x15
 	"Arbetsbord" WORKSPACE_MENU
@@ -121,10 +121,10 @@
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
 		"Grafik" END
-		"X Filhanterare" EXEC xfm
+		"X Filhanterare" EXEC waystep-default files
 		"OffiX Files" EXEC files
 		"LyX" EXEC lyx
-		"Netscape" EXEC netscape
+		"Web Browser" EXEC waystep-default browser
   		"Ghostview" EXEC ghostview %a(Enter file to view)
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Skriv in PDF-fil som ska visas)
   		"TkDesk" EXEC tkdesk
@@ -135,7 +135,7 @@
 		"XJed" EXEC xjed
 		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
-		"VI" EXEC xterm -e vi
+		"VI" EXEC waystep-default terminal vi
 	"Textredigerare" END
 	"Diverse" MENU
 		"Xmcd" SHEXEC xmcd 2> /dev/null
@@ -156,8 +156,8 @@
 
 	"Markering" MENU
 		"Kopiera" SHEXEC echo '%s' | wxcopy
-		"Skicka e-mail" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Gå till webbsida" EXEC netscape %s
+		"Skicka e-mail" EXEC waystep-default mail %s
+		"Gå till webbsida" EXEC waystep-default browser %s
 		"Sök i manualer" SHEXEC MANUAL_SEARCH(%s)
 	"Markering" END
 

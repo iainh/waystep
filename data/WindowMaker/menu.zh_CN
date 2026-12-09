@@ -110,11 +110,11 @@
 		"版权..." LEGAL_PANEL
 		"系统控制台" EXEC xconsole
 		"系统负载" SHEXEC xosview || xload
-		"进程列表" EXEC xterm -e top
+		"进程列表" EXEC waystep-default terminal top
 		"手册浏览器" EXEC xman
 	"信息" END
 	"运行..." EXEC %a(运行,要执行的命令:)
-	"XTerm" EXEC xterm -sb
+	"Terminal" EXEC waystep-default terminal
 	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
 	"工作空间" WORKSPACE_MENU
 	"应用程序" OPEN_MENU
@@ -124,10 +124,10 @@
                         "XPaint" EXEC xpaint
                         "XFig" EXEC xfig
 		"图形" END
-                "X文件管理器" EXEC xfm
+                "X文件管理器" EXEC waystep-default files
                 "OffiX Files" EXEC files
                 "LyX" EXEC lyx
-                "Netscape" EXEC netscape
+                "Web Browser" EXEC waystep-default browser
                 "Ghostview" EXEC ghostview %a(GhostView,输入要查看的文件名)
                 "Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobat,输入要查看的PDF文件名)
                 "TkDesk" EXEC tkdesk
@@ -138,7 +138,7 @@
                 "XJed" EXEC xjed
                 "NEdit" EXEC nedit
                 "Xedit" EXEC xedit
-                "VI" EXEC xterm -e vi
+                "VI" EXEC waystep-default terminal vi
         "编辑器" END
         "其他" MENU
                 "Xmcd" SHEXEC xmcd 2> /dev/null
@@ -159,8 +159,8 @@ p' -file -
 
 	"选择" MENU
 		"复制" SHEXEC echo '%s' | wxcopy
-		"发送邮件" EXEC xterm -name mail -T "Pine" -e pine %s
-		"浏览" EXEC netscape %s
+		"发送邮件" EXEC waystep-default mail %s
+		"浏览" EXEC waystep-default browser %s
 		"查找手册" SHEXEC MANUAL_SEARCH(%s)
 	"选择" END
 

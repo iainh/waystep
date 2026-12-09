@@ -113,11 +113,11 @@
 		"Jogi..." LEGAL_PANEL
 		"Rendszer konzol" EXEC xconsole
 		"Rendszer kihasználtság" SHEXEC xosview || xload
-		"Processz lista" EXEC xterm -e top
+		"Processz lista" EXEC waystep-default terminal top
 		"Kézikönyv böngésző" EXEC xman
 	"Infó" END
 	"Futtatás..." SHEXEC %a(Futtatás,Írd be a futtatni kívánt programot:)
-	"X Terminál" EXEC xterm -sb
+	"X Terminál" EXEC waystep-default terminal
 	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
 	"Gnome terminál" EXEC gnome-terminal --background black --foreground white --font -misc-fixed-medium-r-normal--20-200-75-75-c-100-iso8859-1
 	"Munkafelületek" WORKSPACE_MENU
@@ -128,10 +128,10 @@
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
 		"Grafika" END
-		"X File Manager" EXEC xfm
+		"File Manager" EXEC waystep-default files
 		"OffiX Files" EXEC files
 		"LyX" EXEC lyx
-		"Netscape" EXEC netscape
+		"Web Browser" EXEC waystep-default browser
   		"Ghostview" EXEC ghostview %a(GhostView,Kérem a fájl nevét)
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobat,Kérem a PDF fájl nevét)
   		"TkDesk" EXEC tkdesk
@@ -142,7 +142,7 @@
 		"XJed" EXEC xjed
 		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
-		"VI" EXEC xterm -e vi
+		"VI" EXEC waystep-default terminal vi
 	"Szerkesztők" END
 	"Egyéb" MENU
 		"Xmcd" SHEXEC xmcd 2> /dev/null
@@ -162,8 +162,8 @@
 
 	"Kijelölés" MENU
 		"Másolás" SHEXEC echo '%s' | wxcopy
-		"Levél írása" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Netscape" EXEC netscape %s
+		"Levél írása" EXEC waystep-default mail %s
+		"Web Browser" EXEC waystep-default browser %s
 		"Keresés a Manuálokban" SHEXEC MANUAL_SEARCH(%s)
 	"Kijelölés" END
 

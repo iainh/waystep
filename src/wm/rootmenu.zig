@@ -757,8 +757,8 @@ pub const Loader = struct {
     fn makeDefaultMenu(l: *Loader) anyerror!*Menu {
         const m = try Menu.create(l.menus, "Commands", true);
         errdefer m.destroy(true);
-        _ = try l.addCmd(m, "XTerm", runCommand, .exec, "xterm");
-        _ = try l.addCmd(m, "rxvt", runCommand, .exec, "rxvt");
+        _ = try l.addCmd(m, "Terminal", runCommand, .exec, "waystep-default terminal");
+        _ = try l.addCmd(m, "Web Browser", runCommand, .exec, "waystep-default browser");
         _ = try l.addCmd(m, "Restart", runCommand, .restart, null);
         _ = try l.addCmd(m, "Exit...", runCommand, .exit, null);
         return m;

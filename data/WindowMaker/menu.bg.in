@@ -117,11 +117,11 @@
 		"Лицензионен панел..." LEGAL_PANEL
 		"Системна конзола" EXEC xconsole
 		"Натоварване на системата" SHEXEC xosview || xload
-		"Списък процеси" EXEC xterm -e top
+		"Списък процеси" EXEC waystep-default terminal top
 		"Ръководства" EXEC xman
 	"Инфо" END
 	"Стартирай..." SHEXEC %a(Run,Въведете команда, която да се стартира:)
-	"XTerm" EXEC xterm -sb
+	"Terminal" EXEC waystep-default terminal
 	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
 	"Работни места" WORKSPACE_MENU
 	"Приложения" MENU
@@ -131,10 +131,10 @@
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
 		"Графични" END
-		"X File Manager" EXEC xfm
+		"File Manager" EXEC waystep-default files
 		"OffiX Files" EXEC files
 		"LyX" EXEC lyx
-		"Netscape" EXEC netscape
+		"Web Browser" EXEC waystep-default browser
 		"Ghostview" EXEC ghostview %a(GhostView,Enter file to view)
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobar,Enter PDF to view)
 		"TkDesk" EXEC tkdesk
@@ -145,7 +145,7 @@
 		"XJed" EXEC xjed
 		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
-		"VI" EXEC xterm -e vi
+		"VI" EXEC waystep-default terminal vi
 	"Редактори" END
 	"Разни" MENU
 		"Xmcd" SHEXEC xmcd 2> /dev/null
@@ -165,8 +165,8 @@
 
 	"Избор" MENU
 		"Copy" SHEXEC echo '%s' | wxcopy
-		"Mail To" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Navigate" EXEC netscape %s
+		"Mail To" EXEC waystep-default mail %s
+		"Navigate" EXEC waystep-default browser %s
 		"Search in Manual" SHEXEC MANUAL_SEARCH(%s)
 	"Избор" END
 

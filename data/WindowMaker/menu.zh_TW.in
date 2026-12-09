@@ -108,11 +108,11 @@
 		"法律..." LEGAL_PANEL
 		"系統主控台" EXEC xconsole
 		"系統負載" SHEXEC xosview || xload
-		"行程清單" EXEC xterm -e top
+		"行程清單" EXEC waystep-default terminal top
 		"手冊瀏覽器" EXEC xman
 	"資訊" END
 	"執行..." EXEC %a (執行，輸入執行的命令：)
-	"終端機" EXEC crxvt -thin -ls -T 終端機 -n 終端機
+	"終端機" EXEC waystep-default terminal
 	"工作區" WORKSPACE_MENU
 	"應用程式" MENU
 		"影像處理" MENU
@@ -121,10 +121,10 @@
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
 		"影像處理" END
-		"X 檔案管理員" EXEC xfm
+		"X 檔案管理員" EXEC waystep-default files
 		"OffiX Files" EXEC files
 		"LyX" EXEC lyx
-		"Netscape" EXEC netscape
+		"Web Browser" EXEC waystep-default browser
   		"Ghostview" EXEC ghostview %a(GhostView,輸入要檢視的檔案)
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(輸入要檢視的 PDF)
   		"TkDesk" EXEC tkdesk
@@ -135,7 +135,7 @@
 		"XJed" EXEC xjed
 		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
-		"VI" EXEC xterm -e vi
+		"VI" EXEC waystep-default terminal vi
 	"編輯器" END
 	"雜項" MENU
 		"Xmcd" SHEXEC xmcd 2> /dev/null
@@ -155,8 +155,8 @@
 
 	"選取" MENU
 		"複製" SHEXEC echo '%s' | wxcopy
-		"郵寄至" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Navigate" EXEC netscape %s
+		"郵寄至" EXEC waystep-default mail %s
+		"Navigate" EXEC waystep-default browser %s
 		"在手冊中搜尋" SHEXEC MANUAL_SEARCH(%s)
 	"選取" END
 

@@ -4,11 +4,11 @@
   ("Legal...", LEGAL_PANEL),
   ("Console di sistema", EXEC, "xconsole"),
   ("Carico del Sistema", EXEC, "xosview || xload"),
-  ("Lista dei Processi", EXEC, "xterm -e top"),
+  ("Lista dei Processi", EXEC, "waystep-default terminal top"),
   ("Ricerca Manuali", EXEC, "xman")
   ),
  ("Esegui...", EXEC, "%a(Esegui,Scrivi il comando da eseguire:)"),
- ("XTerm", EXEC, "xterm -sb"),
+ ("Terminal", EXEC, "waystep-default terminal"),
  ("Rxvt", EXEC, "rxvt -bg black -fg white -fn fixed"),
  ("Workspace", WORKSPACE_MENU),
  ("Programmi",
@@ -18,10 +18,10 @@
    ("XPaint", EXEC, "xpaint"),
    ("XFig", EXEC, "xfig")
    ),
-  ("X File Manager", EXEC, "xfm"),
+  ("File Manager", EXEC, "waystep-default files"),
   ("OffiX Files", EXEC, "files"),
   ("LyX", EXEC, "lyx"),
-  ("Netscape", EXEC, "netscape"),
+  ("Web Browser", EXEC, "waystep-default browser"),
   ("Ghostview", EXEC, "ghostview %a(Ghostview, Scrivi il file da visualizzare)"),
   ("Acrobat", EXEC, "/usr/local/Acrobat3/bin/acroread %a(Acroread, Scrivi il file da visualizzare)"),
   ("TkDesk", EXEC, "tkdesk")
@@ -32,7 +32,7 @@
   ("XJed", EXEC, "xjed"),
   ("NEdit", EXEC, "nedit"),
   ("Xedit", EXEC, "xedit"),
-  ("VI", EXEC, "xterm -e vi")
+  ("VI", EXEC, "waystep-default terminal vi")
   ),
  ("Varie",
   ("Xmcd", EXEC, "xmcd 2> /dev/null"),
@@ -52,8 +52,8 @@
   ),
  ("Selezione",
   ("Copia", EXEC, "echo '%s' | wxcopy"),
-  ("Spedisci a...", EXEC, "xterm -name mail -T Pine -e pine %s"),
-  ("Naviga", EXEC, "netscape %s"),
+  ("Spedisci a...", EXEC, "waystep-default mail %s"),
+  ("Naviga", EXEC, "waystep-default browser %s"),
   ("Cerca nei Manuali", EXEC, "MANUAL_SEARCH(%s)")
   ),
  ("Workspace",

@@ -93,10 +93,10 @@
 	'WindowMaker 'WM_VERSION -file $HOME/GNUstep/Library/WindowMaker/Copyright
 		"Sistem Konsolu" EXEC xconsole
 		"Sistem Yükü" SHEXEC xosview || xload
-		"Süreç Dökümü" EXEC xterm -e top
+		"Süreç Dökümü" EXEC waystep-default terminal top
 		"Kılavuz Tarayıcısı" EXEC xman
 	"Bilgi" END
-	"XTerm" EXEC xterm -sb
+	"Terminal" EXEC waystep-default terminal
 	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
 	"Çalışma Alanları" WORKSPACE_MENU
 	"Uygulamalar" MENU
@@ -106,10 +106,10 @@
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
 		"Graphics" END
-		"X File Manager" EXEC xfm
+		"File Manager" EXEC waystep-default files
 		"OffiX Files" EXEC files
 		"LyX" EXEC lyx
-		"Netscape" EXEC netscape
+		"Web Browser" EXEC waystep-default browser
   		"Ghostview" EXEC ghostview %a(PS dosyasını girin)
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(PDF dosyasını girin)
   		"TkDesk" EXEC tkdesk
@@ -120,7 +120,7 @@
 		"XJed" EXEC xjed
 		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
-		"VI" EXEC xterm -e vi
+		"VI" EXEC waystep-default terminal vi
 	"Düzenleyiciler" END
 	"Çeşitli" MENU
 		"Xmcd" SHEXEC xmcd 2> /dev/null
@@ -141,8 +141,8 @@
 
 	"Seçim" MENU
 		"Kopyala" SHEXEC echo '%s' | wxcopy
-		"Mail ile gönder" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Ağ'da tara" EXEC netscape %s
+		"Mail ile gönder" EXEC waystep-default mail %s
+		"Ağ'da tara" EXEC waystep-default browser %s
 		"Kılavuzda ara" SHEXEC MANUAL_SEARCH(%s)
 	"Seçim" END
 

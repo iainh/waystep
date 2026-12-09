@@ -107,10 +107,10 @@
 		"Licenca..." LEGAL_PANEL
 		"Sistemska konzola" EXEC xconsole
 		"Obremenitev sistema" SHEXEC xosview || xload
-		"Seznam procesov" EXEC xterm -e top
+		"Seznam procesov" EXEC waystep-default terminal top
 		"Pomoč (Iskalec man strani)" EXEC xman
 	"Informacije" END
-	"XTerm" EXEC xterm -sb
+	"Terminal" EXEC waystep-default terminal
 	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
 	"Delovni prostori" WORKSPACE_MENU
 	"Aplikacije" MENU
@@ -120,10 +120,10 @@
 			"XPaint" EXEC xpaint
 			"XFig" EXEC xfig
 		"Grafika" END
-		"X File Manager" EXEC xfm
+		"File Manager" EXEC waystep-default files
 		"OffiX Files" EXEC files
 		"LyX" EXEC lyx
-		"Netscape" EXEC netscape
+		"Web Browser" EXEC waystep-default browser
   		"Ghostview" EXEC ghostview %a(Enter file to view)
 		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Enter PDF to view)
   		"TkDesk" EXEC tkdesk
@@ -134,7 +134,7 @@
 		"XJed" EXEC xjed
 		"NEdit" EXEC nedit
 		"Xedit" EXEC xedit
-		"VI" EXEC xterm -e vi
+		"VI" EXEC waystep-default terminal vi
 	"Urejevalniki besedil" END
 	"Drugo" MENU
 		"Xmcd" SHEXEC xmcd 2> /dev/null
@@ -155,8 +155,8 @@
 
 	"Izbira" MENU
 		"Kopiraj" SHEXEC echo '%s' | wxcopy
-		"Pošlji po pošti" EXEC xterm -name mail -T "Pine" -e pine %s
-		"Odpri WEB stran" EXEC netscape %s
+		"Pošlji po pošti" EXEC waystep-default mail %s
+		"Odpri WEB stran" EXEC waystep-default browser %s
 		"Poišči v navodilih" EXEC MANUAL_SEARCH(%s)
 	"Izbira" END
 

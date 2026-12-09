@@ -97,8 +97,6 @@
 #include "wmmacros"
 #define ULUB_EDYTOR vi
 /* Jeśli nie lubisz edytora vi zmień na swój ulubiony edytor */
-#define ULUB_TERM xterm
-/* A tutaj ustaw swój ulubiony terminal */
 
 "WayStep" MENU
 	"Informacja" MENU
@@ -106,19 +104,19 @@
 		"Legalność..."           LEGAL_PANEL
 		"Konsola Systemu"        EXEC xconsole
 		"Obciążenie Systemu"     EXEC xosview || xload
-		"Lista Procesów"         EXEC ULUB_TERM -T "Lista Procesów" -e top
+		"Lista Procesów"         EXEC waystep-default terminal top
 		"Przeglądarka Manuali"   EXEC xman
 	"Informacja" END
 
 	"Konfiguracja" MENU
-		"Edycja menu"       EXEC ULUB_TERM -T "Edycja menu" -e ULUB_EDYTOR $HOME/GNUstep/Library/WindowMaker/menu
-		"Ustawienie fontów" EXEC ULUB_TERM -T "Ustawienie fontów" -e ULUB_EDYTOR $HOME/GNUstep/Defaults/WMGLOBAL
-		"Konfiguracja"      EXEC ULUB_TERM -T "Konfiguracja" -e ULUB_EDYTOR $HOME/GNUstep/Defaults/WindowMaker
+		"Edycja menu"       EXEC waystep-default terminal ULUB_EDYTOR $HOME/GNUstep/Library/WindowMaker/menu
+		"Ustawienie fontów" EXEC waystep-default terminal ULUB_EDYTOR $HOME/GNUstep/Defaults/WMGLOBAL
+		"Konfiguracja"      EXEC waystep-default terminal ULUB_EDYTOR $HOME/GNUstep/Defaults/WindowMaker
 	"Konfiguracja" END
 
 	"Uruchom..." EXEC %a(Uruchom,Wpisz komende do uruchomienia:)
-	"Terminal"   EXEC ULUB_TERM -T "Mój ulubiony terminal" -sb
-	"Edytor"     EXEC ULUB_TERM -T "Moj ulubiony edytor" -e ULUB_EDYTOR %a(Edytor,Podaj plik do edycji:)
+	"Terminal"   EXEC waystep-default terminal
+	"Edytor"     EXEC waystep-default terminal ULUB_EDYTOR %a(Edytor,Podaj plik do edycji:)
 	"Pulpity"    WORKSPACE_MENU
 
 	"Aplikacje" MENU
@@ -127,7 +125,7 @@
 			"XV"          EXEC xv
 			"XFig"        EXEC xfig
 			"XPaint"      EXEC xpaint
-			"Gnuplot"     EXEC ULUB_TERM -T "GNU plot" -e gnuplot
+			"Gnuplot"     EXEC waystep-default terminal gnuplot
 			"Edytor ikon" EXEC bitmap
 		"Grafika" END
 		"Tekst" MENU
@@ -138,35 +136,35 @@
 			"Xpdf"                EXEC xpdf %a(Xpdf,Wprowadz nazwe pliku *.pdf:)
 			"Arkusz kalkulacyjny" EXEC xspread
 		"Tekst" END
-		"X File Manager"     EXEC xfm
+		"File Manager"     EXEC waystep-default files
 		"OffiX Files"        EXEC files
 		"TkDesk"             EXEC tkdesk
-		"Midnight Commander" EXEC ULUB_TERM -T "Midnight Commander" -e mc
+		"Midnight Commander" EXEC waystep-default terminal mc
 		"X Gnu debbuger"     EXEC xxgdb
 		"Xwpe"               EXEC xwpe
 	"Aplikacje" END
 
 	"Internet" MENU
 		"Przeglądarki" MENU
-			"Netscape" EXEC netscape
+			"Web Browser" EXEC waystep-default browser
 			"Arena"    EXEC arena
-			"Lynx"     EXEC ULUB_TERM -e lynx %a(Lynx,Podaj URL:)
+			"Lynx"     EXEC waystep-default terminal lynx %a(Lynx,Podaj URL:)
 		"Przeglądarki" END
 		"Programy pocztowe" MENU
-			"Pine" EXEC ULUB_TERM -T "Program pocztowy Pine" -e pine
-			"Elm"  EXEC ULUB_TERM -T "Program pocztowy Elm" -e elm
+			"Pine" EXEC waystep-default terminal pine
+			"Elm"  EXEC waystep-default terminal elm
 			"Xmh"  EXEC xmh
 		"Programy pocztowe" END
 		"Emulator terminala" MENU
 			"Minicom" EXEC xminicom
 			"Seyon"   EXEC seyon
 		"Emulator terminala" END
-		"Telnet"     EXEC ULUB_TERM -e telnet %a(Telnet,Podaj nazwe hosta:)
-		"Ssh"        EXEC ULUB_TERM -e ssh %a(Ssh,Podaj nazwe hosta:)
-		"Ftp"        EXEC ULUB_TERM -e ftp %a(Ftp,Podaj nazwe hosta:)
-		"Irc"        EXEC ULUB_TERM -e irc %a(Irc,Podaj swoj pseudonim:)
-		"Ping"       EXEC ULUB_TERM -e ping %a(Ping,Podaj nazwe hosta:)
-		"Talk"       EXEC ULUB_TERM -e talk %a(Talk,Podaj nazwe uzytkownika, z ktorym chcesz nawiazac polaczenie:)
+		"Telnet"     EXEC waystep-default terminal telnet %a(Telnet,Podaj nazwe hosta:)
+		"Ssh"        EXEC waystep-default terminal ssh %a(Ssh,Podaj nazwe hosta:)
+		"Ftp"        EXEC waystep-default terminal ftp %a(Ftp,Podaj nazwe hosta:)
+		"Irc"        EXEC waystep-default terminal irc %a(Irc,Podaj swoj pseudonim:)
+		"Ping"       EXEC waystep-default terminal ping %a(Ping,Podaj nazwe hosta:)
+		"Talk"       EXEC waystep-default terminal talk %a(Talk,Podaj nazwe uzytkownika, z ktorym chcesz nawiazac polaczenie:)
 	"Internet" END
 
 	"Editory" MENU
@@ -176,7 +174,7 @@
 		"NEdit"   EXEC nedit
 		"Xedit"   EXEC xedit
 		"Editres" EXEC editres
-		"VI"      EXEC ULUB_TERM -e vi
+		"VI"      EXEC waystep-default terminal vi
 	"Editory" END
 
 	"Dźwięk" MENU
@@ -216,8 +214,8 @@
 
 	"Selekcyjne" MENU
 		"Kopia"                  EXEC echo '%s' | wxcopy
-		"Poczta do ..."          EXEC ULUB_TERM -name mail -T "Pine" -e pine %s
-		"Serfuj do ..."          EXEC netscape %s
+		"Poczta do ..."          EXEC waystep-default mail %s
+		"Serfuj do ..."          EXEC waystep-default browser %s
 		"Pobierz Manual ..."     EXEC MANUAL_SEARCH(%s)
 		"Połącz się z ..."       EXEC telnet %s
 		"Pobierz plik z FTP ..." EXEC ftp %s
