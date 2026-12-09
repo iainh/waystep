@@ -414,3 +414,153 @@ test "the Dock's dots and the hidden dot" {
 test {
     std.testing.refAllDecls(@This());
 }
+
+// ---- HiDPI ----
+
+/// The files the modern icon set keeps next to NAME for larger sizes:
+/// DIR/128/NAME and DIR/256/NAME, with their pixel sizes.
+pub const hires_sizes = [_]u32{ 128, 256 };
+
+/// DIR/SIZE/NAME for the icon file `source`.
+pub fn hiresPath(gpa: Allocator, source: []const u8, size: u32) ![:0]u8 {
+    const dir = std.fs.path.dirname(source) orelse ".";
+    return std.fmt.allocPrintSentinel(gpa, "{s}/{d}/{s}", .{ dir, size, std.fs.path.basename(source) }, 0);
+}
+
+/// Which hi-res file to use for an icon `needed` device pixels wide: the
+/// smallest that is at least that big, else the biggest there is (null
+/// when there is none). `have` says which of `hires_sizes` exist.
+pub fn pickHires(needed: u32, have: [hires_sizes.len]bool) ?usize {
+    var best: ?usize = null;
+    for (hires_sizes, 0..) |sz, i| {
+        if (!have[i]) continue;
+        best = i;
+        if (sz >= needed) return i;
+    }
+    return best;
+}
+
+/// RSmoothScaleImage on every channel: wrlib's filter on the colour,
+/// and the same filter on the alpha, which RSmoothScaleImage drops.
+pub fn smoothScaleAlpha(src: *const raster.Image, w: u32, h: u32) !*raster.Image {
+    const rgb = try raster.smoothScaleImage(src, w, h, .mitchell);
+    if (!src.hasAlpha()) return rgb;
+    defer rgb.release();
+    const a = try raster.Image.create(src.allocator, src.width, src.height, false);
+    defer a.release();
+    const sp = src.pixels();
+    for (0..@as(usize, src.width) * src.height) |i| @memset(a.data[i * 3 ..][0..3], sp[i * 4 + 3]);
+    const sa = try raster.smoothScaleImage(a, w, h, .mitchell);
+    defer sa.release();
+    const out = try raster.Image.create(src.allocator, w, h, true);
+    for (0..@as(usize, w) * h) |i| {
+        @memcpy(out.data[i * 4 ..][0..3], rgb.data[i * 3 ..][0..3]);
+        out.data[i * 4 + 3] = sa.data[i * 3];
+    }
+    return out;
+}
+
+/// The icon image at `scale`: the hi-res file next to its source when one
+/// exists, else the 1x image smoothly scaled, at the 1x image's size
+/// times the scale. Cached on the image.
+pub fn deviceImage(img: *raster.Image, scale: f32) *raster.Image {
+    if (img.device) |d| if (img.device_scale == scale) return d;
+    const tw: u32 = @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(img.width)) * scale))));
+    const th: u32 = @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(img.height)) * scale))));
+    const gpa = img.allocator;
+    var chosen: ?*raster.Image = null;
+    if (img.source) |src| {
+        var have: [hires_sizes.len]bool = undefined;
+        var loaded: [hires_sizes.len]?*raster.Image = @splat(null);
+        defer for (loaded) |l| if (l) |x| x.release();
+        for (hires_sizes, 0..) |sz, i| {
+            const path = hiresPath(gpa, src, sz) catch continue;
+            defer gpa.free(path);
+            loaded[i] = raster.loadImage(gpa, path, .{}) catch null;
+            have[i] = loaded[i] != null;
+        }
+        if (pickHires(@max(tw, th), have)) |i| chosen = loaded[i].?.retain();
+        // No hi-res file: the source itself, which may be bigger than
+        // the 1x image made from it.
+        if (chosen == null) chosen = raster.loadImage(gpa, src, .{}) catch null;
+    }
+    const base = chosen orelse img.retain();
+    defer base.release();
+    const dev = if (base.width == tw and base.height == th) base.retain() else smoothScaleAlpha(base, tw, th) catch return img;
+    if (img.device) |old| old.release();
+    img.device = dev;
+    img.device_scale = scale;
+    return dev;
+}
+
+/// Draws the icon image at device pixels over `dcv`, the 1x icon `a1x`
+/// (painted without the image) made bigger: inside the image's place,
+/// every device pixel whose logical pixel still shows the bare tile gets
+/// the tile with the device image blended over it, so the title, dots
+/// and other marks drawn over the image stay on top.
+pub fn overlayDeviceImage(l: *const Look, p: Paint, a1x: []const u8, dcv: font.Canvas) void {
+    const img = p.image orelse return;
+    const scale = dcv.scale;
+    const size: i32 = @intCast(l.size);
+    const tile = l.tile(p.tile);
+    const theight: i32 = if (p.show_title) @intCast(l.title_font.height) else 0;
+    // render's placement, in logical pixels.
+    const iw: i32 = @intCast(img.width);
+    const ih: i32 = @intCast(img.height);
+    const w = if (iw > size) size else iw;
+    const x = @divTrunc(size - w, 2);
+    const sx = @divTrunc(iw - w, 2);
+    const h = if (ih + theight > size) size - theight else ih;
+    const y = theight + @divTrunc(size - theight - h, 2);
+    const sy = @divTrunc(ih - h, 2);
+    const dev = deviceImage(@constCast(img), scale);
+    const dch: usize = dev.channels();
+    const tch: usize = tile.channels();
+    var py = dcv.dev(y);
+    while (py < dcv.dev(y + h) and py < dcv.height) : (py += 1) {
+        const ly: i32 = @intFromFloat(@as(f32, @floatFromInt(py)) / scale);
+        const iy = py - dcv.dev(y) + dcv.dev(sy);
+        if (iy < 0 or iy >= dev.height) continue;
+        var px = dcv.dev(x);
+        while (px < dcv.dev(x + w) and px < dcv.width) : (px += 1) {
+            const lx: i32 = @intFromFloat(@as(f32, @floatFromInt(px)) / scale);
+            const ix = px - dcv.dev(x) + dcv.dev(sx);
+            if (ix < 0 or ix >= dev.width or lx >= size or ly >= size) continue;
+            const ao = (@as(usize, @intCast(ly)) * l.size + @as(usize, @intCast(lx))) * 4;
+            const to = (@as(usize, @intCast(ly)) * tile.width + @as(usize, @intCast(lx))) * tch;
+            if (!std.mem.eql(u8, a1x[ao..][0..3], tile.data[to..][0..3])) continue;
+            const io = (@as(usize, @intCast(iy)) * dev.width + @as(usize, @intCast(ix))) * dch;
+            const alpha: u32 = if (dch == 4) dev.data[io + 3] else 255;
+            const o = (@as(usize, @intCast(py)) * dcv.width + @as(usize, @intCast(px))) * 4;
+            for (0..3) |k| {
+                const t: u32 = tile.data[to + k];
+                const s: u32 = dev.data[io + k];
+                dcv.pixels[o + k] = @intCast((s * alpha + t * (255 - alpha) + 127) / 255);
+            }
+        }
+    }
+}
+
+test "the smallest hi-res file that is big enough, else the biggest" {
+    try std.testing.expectEqual(@as(?usize, 0), pickHires(128, .{ true, true }));
+    try std.testing.expectEqual(@as(?usize, 1), pickHires(192, .{ true, true }));
+    try std.testing.expectEqual(@as(?usize, 1), pickHires(96, .{ false, true }));
+    try std.testing.expectEqual(@as(?usize, 0), pickHires(400, .{ true, false }));
+    try std.testing.expectEqual(@as(?usize, null), pickHires(128, .{ false, false }));
+    const p = try hiresPath(std.testing.allocator, "/usr/share/icons/GNUterm.png", 128);
+    defer std.testing.allocator.free(p);
+    try std.testing.expectEqualStrings("/usr/share/icons/128/GNUterm.png", p);
+}
+
+test "smooth scaling keeps the alpha channel" {
+    const gpa = std.testing.allocator;
+    const src = try raster.Image.create(gpa, 4, 4, true);
+    defer src.release();
+    // Opaque red left half, transparent right half.
+    for (0..16) |i| src.data[i * 4 ..][0..4].* = if (i % 4 < 2) .{ 255, 0, 0, 255 } else .{ 0, 0, 0, 0 };
+    const out = try smoothScaleAlpha(src, 8, 8);
+    defer out.release();
+    try std.testing.expect(out.hasAlpha());
+    try std.testing.expect(out.data[(3 * 8 + 0) * 4 + 3] > 200);
+    try std.testing.expect(out.data[(3 * 8 + 7) * 4 + 3] < 50);
+}

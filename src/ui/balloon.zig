@@ -549,7 +549,7 @@ pub const Balloon = struct {
             pb.drop();
             return;
         };
-        c.wlr_scene_buffer_set_buffer(n, &pb.base);
+        pb.present(n);
         pb.drop();
         c.wlr_scene_node_set_position(&n.node, x, y);
         c.wlr_scene_node_raise_to_top(&n.node);
@@ -676,7 +676,7 @@ pub const Balloon = struct {
 
         const pw: u32 = @intCast(width);
         const ph: u32 = @intCast(height + SPACE);
-        const pb = PixelBuffer.create(pw, ph) catch return;
+        const pb = PixelBuffer.createChrome(pw, ph) catch return;
         pb.format = c.DRM_FORMAT_ABGR8888;
         const cv = pb.canvas();
         for (0..ph) |yy| for (0..pw) |xx| {

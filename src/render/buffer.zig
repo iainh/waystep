@@ -9,6 +9,10 @@ const font = @import("font.zig");
 
 const gpa = std.heap.c_allocator;
 
+/// Device pixels per logical pixel waystep draws its own chrome at: the
+/// highest output scale (Server.updateScale sets it).
+pub var chrome_scale: f32 = 1;
+
 pub const PixelBuffer = struct {
     base: c.struct_wlr_buffer,
     pixels: []u8,
@@ -17,6 +21,13 @@ pub const PixelBuffer = struct {
     /// DRM_FORMAT_XBGR8888, or DRM_FORMAT_ABGR8888 (premultiplied) for a
     /// buffer with transparent parts.
     format: u32 = c.DRM_FORMAT_XBGR8888,
+    /// The size it shows at in logical pixels, when it holds device
+    /// pixels for a scaled output; 0 when it is shown 1:1.
+    logical_w: u32 = 0,
+    logical_h: u32 = 0,
+    /// For chrome painted at a scale: the text painted on it, drawn again
+    /// at device pixels when it is shown.
+    text: ?*font.TextLog = null,
 
     const impl: c.struct_wlr_buffer_impl = .{
         .destroy = destroy,
@@ -38,6 +49,40 @@ pub const PixelBuffer = struct {
         return b;
     }
 
+    /// A buffer for chrome painted in logical pixels and shown with
+    /// `present` at the chrome scale.
+    pub fn createChrome(width: u32, height: u32) !*PixelBuffer {
+        const b = try create(width, height);
+        if (chrome_scale != 1) {
+            const l = gpa.create(font.TextLog) catch {
+                b.drop();
+                return error.OutOfMemory;
+            };
+            l.* = .{ .gpa = gpa };
+            b.text = l;
+        }
+        return b;
+    }
+
+    /// Like `createChrome`, cleared to transparent with the alpha used.
+    pub fn createChromeAlpha(width: u32, height: u32) !*PixelBuffer {
+        const b = try createChrome(width, height);
+        b.format = c.DRM_FORMAT_ABGR8888;
+        @memset(b.pixels, 0);
+        return b;
+    }
+
+    /// Shows the buffer on `sb` at the chrome scale: as it is at scale 1,
+    /// else made bigger with its text drawn at device pixels. The caller
+    /// keeps its reference.
+    pub fn present(b: *PixelBuffer, sb: *c.struct_wlr_scene_buffer) void {
+        if (chrome_scale != 1) if (b.scaledCopy(chrome_scale, b.text, 0, 0)) |d| {
+            defer d.drop();
+            return d.showOn(sb);
+        };
+        b.showOn(sb);
+    }
+
     /// Like `create`, cleared to transparent, with the alpha bytes used.
     pub fn createAlpha(width: u32, height: u32) !*PixelBuffer {
         const b = try create(width, height);
@@ -47,7 +92,53 @@ pub const PixelBuffer = struct {
     }
 
     pub fn canvas(b: *PixelBuffer) font.Canvas {
-        return .{ .width = b.width, .height = b.height, .pixels = b.pixels };
+        return .{ .width = b.width, .height = b.height, .pixels = b.pixels, .log = b.text };
+    }
+
+    /// Shows the buffer on a scene buffer, at its logical size when it is
+    /// scaled.
+    pub fn showOn(b: *PixelBuffer, sb: *c.struct_wlr_scene_buffer) void {
+        c.wlr_scene_buffer_set_buffer(sb, &b.base);
+        c.wlr_scene_buffer_set_dest_size(sb, @intCast(b.logical_w), @intCast(b.logical_h));
+    }
+
+    /// The buffer painted at logical size, made into one at `scale`:
+    /// each logical pixel becomes the device pixels it covers, then the
+    /// text in `log` is drawn again at device pixels, moved by
+    /// (dx, dy). Takes over the caller's reference to `b`; at scale 1
+    /// returns it unchanged.
+    pub fn toScale(b: *PixelBuffer, scale: f32, log: ?*const font.TextLog, dx: i32, dy: i32) *PixelBuffer {
+        if (scale == 1) return b;
+        const d = b.scaledCopy(scale, log, dx, dy) orelse return b;
+        b.drop();
+        return d;
+    }
+
+    /// The device-pixel copy `toScale` makes, without giving up `b`.
+    fn scaledCopy(b: *PixelBuffer, scale: f32, log: ?*const font.TextLog, dx: i32, dy: i32) ?*PixelBuffer {
+        const dw: u32 = @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(b.width)) * scale))));
+        const dh: u32 = @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(b.height)) * scale))));
+        const d = create(dw, dh) catch return null;
+        d.format = b.format;
+        var y: u32 = 0;
+        while (y < dh) : (y += 1) {
+            const sy = @min(b.height - 1, @as(u32, @intFromFloat(@as(f32, @floatFromInt(y)) / scale)));
+            var x: u32 = 0;
+            while (x < dw) : (x += 1) {
+                const sx = @min(b.width - 1, @as(u32, @intFromFloat(@as(f32, @floatFromInt(x)) / scale)));
+                const so = (@as(usize, sy) * b.width + sx) * 4;
+                const do_ = (@as(usize, y) * dw + x) * 4;
+                @memcpy(d.pixels[do_..][0..4], b.pixels[so..][0..4]);
+            }
+        }
+        d.logical_w = b.width;
+        d.logical_h = b.height;
+        if (log) |l| {
+            var cv = d.canvas();
+            cv.scale = scale;
+            l.replay(cv, dx, dy);
+        }
+        return d;
     }
 
     /// Gives up the caller's reference.
@@ -62,6 +153,10 @@ pub const PixelBuffer = struct {
 
     fn destroy(buf: [*c]c.struct_wlr_buffer) callconv(.c) void {
         const b = fromBase(buf);
+        if (b.text) |l| {
+            l.deinit();
+            gpa.destroy(l);
+        }
         gpa.free(b.pixels);
         gpa.destroy(b);
     }

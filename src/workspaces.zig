@@ -616,7 +616,7 @@ pub const Workspaces = struct {
             const p = if (back) |b| ws.combine(b[i], t, opacity.?) else t;
             buf.pixels[i * 4 ..][0..4].* = .{ @truncate(p >> 16), @truncate(p >> 8), @truncate(p), 0xff };
         }
-        c.wlr_scene_buffer_set_buffer(self.name_node, &buf.base);
+        buf.present(self.name_node);
     }
 
     fn onNameTimer(data: ?*anyopaque) callconv(.c) c_int {

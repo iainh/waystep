@@ -454,10 +454,10 @@ pub const Menus = struct {
             const h = mm.outerHeight();
             if (!n.painted or n.version != mm.version or w != n.width or h != n.height) {
                 if (w > 0 and h > 0) {
-                    const pb = PixelBuffer.create(@intCast(w), @intCast(h)) catch continue;
+                    const pb = PixelBuffer.createChrome(@intCast(w), @intCast(h)) catch continue;
                     defer pb.drop();
                     menu.render(mm, pb.canvas());
-                    c.wlr_scene_buffer_set_buffer(n.buffer, &pb.base);
+                    pb.present(n.buffer);
                 }
                 n.painted = true;
                 n.version = mm.version;

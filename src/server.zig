@@ -11,6 +11,7 @@ const frame_mod = @import("frame.zig");
 const placement = @import("wm/placement.zig");
 const moveres = @import("wm/moveres.zig");
 const xinerama = @import("wm/xinerama.zig");
+const buffer_mod = @import("render/buffer.zig");
 const ipc_mod = @import("ipc.zig");
 const xwayland_mod = @import("xwayland.zig");
 const focus = @import("focus.zig");
@@ -25,6 +26,7 @@ const icons_mod = @import("icons.zig");
 const font = @import("render/font.zig");
 const wm_theme = @import("wm/theme.zig");
 const dock = @import("dock.zig");
+const dock_mod = @import("docks.zig");
 const config = @import("config/defaults.zig");
 const settings_mod = @import("settings.zig");
 const keybind = @import("keybind.zig");
@@ -104,6 +106,10 @@ fn nowMs() u32 {
     _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
     const ms = @as(u64, @intCast(ts.tv_sec)) * 1000 + @as(u64, @intCast(ts.tv_nsec)) / 1_000_000;
     return @truncate(ms);
+}
+
+fn devicePixels(v: u32, scale: f32) c_uint {
+    return @intFromFloat(@round(@as(f32, @floatFromInt(v)) * scale));
 }
 
 fn nonNull(p: anytype) !@TypeOf(p) {
@@ -450,7 +456,8 @@ pub const Server = struct {
         // Every headless output exists before the Dock and Clip are placed,
         // as every Xinerama head does when Window Maker starts.
         s.adding_outputs = true;
-        for (opts.headless) |h| _ = try nonNull(c.wlr_headless_add_output(backend, h.w, h.h));
+        // WxH is the logical size: a 1024x768@2 output has 2048x1536 pixels.
+        for (opts.headless) |h| _ = try nonNull(c.wlr_headless_add_output(backend, devicePixels(h.w, h.scale), devicePixels(h.h, h.scale)));
         s.adding_outputs = false;
         s.screenReady();
         _ = c.setenv("WAYLAND_DISPLAY", socket, 1);
@@ -621,6 +628,7 @@ pub const Server = struct {
     /// the first screen.
     fn screenReady(s: *Server) void {
         if (s.outputs.items.len == 0) return;
+        buffer_mod.chrome_scale = s.chromeScale();
         var box: c.struct_wlr_box = undefined;
         c.wlr_output_layout_get_box(s.output_layout, null, &box);
         s.icons.scr_width = box.width;
@@ -1585,6 +1593,71 @@ pub const Server = struct {
 
     // ---- control socket ----
 
+    /// `output`: one line per output (name, layout box, scale), or
+    /// `output N scale S` to set output N's scale (N counts from 0, or is
+    /// the output's name).
+    fn outputCommand(s: *Server, it: *std.mem.TokenIterator(u8, .any)) []const u8 {
+        const which = it.next() orelse {
+            var w: std.Io.Writer = .fixed(&s.reply_buf);
+            for (s.outputs.items) |o| {
+                var box: c.struct_wlr_box = .{};
+                c.wlr_output_layout_get_box(s.output_layout, o.wlr_output, &box);
+                w.print("{s} {d},{d} {d}x{d} {d}\n", .{ std.mem.span(o.wlr_output.name), box.x, box.y, box.width, box.height, o.wlr_output.scale }) catch break;
+            }
+            const out = w.buffered();
+            return if (out.len > 0) out[0 .. out.len - 1] else "error: no output";
+        };
+        const o = for (s.outputs.items, 0..) |o, i| {
+            if (std.mem.eql(u8, which, std.mem.span(o.wlr_output.name))) break o;
+            if (std.fmt.parseInt(usize, which, 10) catch null) |n| if (n == i) break o;
+        } else return "error: no such output";
+        const what = it.next() orelse return "error: usage: output N scale S";
+        if (!std.mem.eql(u8, what, "scale")) return "error: usage: output N scale S";
+        const v = it.next() orelse return "error: usage: output N scale S";
+        const scale = std.fmt.parseFloat(f32, v) catch return "error: bad scale";
+        if (!(scale >= 0.25 and scale <= 8)) return "error: bad scale";
+        var state: c.struct_wlr_output_state = undefined;
+        c.wlr_output_state_init(&state);
+        defer c.wlr_output_state_finish(&state);
+        c.wlr_output_state_set_scale(&state, scale);
+        if (!c.wlr_output_commit_state(o.wlr_output, &state)) return "error: the output refused the scale";
+        return "ok";
+    }
+
+    /// The scale waystep draws its own chrome at: the highest output
+    /// scale, so it is sharp there (outputs at lower scales show it
+    /// reduced).
+    pub fn chromeScale(s: *Server) f32 {
+        var m: f32 = 0;
+        for (s.outputs.items) |o| {
+            if (c.wlr_output_layout_get(s.output_layout, o.wlr_output) != null) m = @max(m, o.wlr_output.scale);
+        }
+        return if (m > 0) m else 1;
+    }
+
+    /// Redraws the chrome when the chrome scale changed.
+    fn updateScale(s: *Server) void {
+        const sc = s.chromeScale();
+        if (sc == buffer_mod.chrome_scale) return;
+        buffer_mod.chrome_scale = sc;
+        settings_mod.retheme(s) catch |e| std.log.err("cannot redraw at scale {d}: {t}", .{ sc, e });
+    }
+
+    /// The layout changed (an output came, went, moved or changed its
+    /// scale): the screen size, the backdrop and the Dock's side follow.
+    pub fn layoutChanged(s: *Server) void {
+        if (s.adding_outputs or s.tiles == null) return;
+        s.updateScale();
+        var box: c.struct_wlr_box = undefined;
+        c.wlr_output_layout_get_box(s.output_layout, null, &box);
+        c.wlr_scene_node_set_position(&s.background.node, box.x, box.y);
+        c.wlr_scene_rect_set_size(s.background, box.width, box.height);
+        if (box.width == s.icons.scr_width and box.height == s.icons.scr_height) return;
+        s.icons.scr_width = box.width;
+        s.icons.scr_height = box.height;
+        if (s.icons.dock) |d| dock_mod.swap(&s.icons, d);
+    }
+
     /// Runs one control socket command. Returns the reply, or null when the
     /// reply comes later through `client.reply`.
     pub fn runCommand(s: *Server, line: []const u8, client: *ipc_mod.Client) ?[]const u8 {
@@ -1664,6 +1737,8 @@ pub const Server = struct {
             return s.interact.runCommand(&it);
         } else if (std.mem.eql(u8, cmd, "icons")) {
             return icons_mod.runCommand(&s.icons, &it);
+        } else if (std.mem.eql(u8, cmd, "output")) {
+            return s.outputCommand(&it);
         } else if (s.ui.runCommand(cmd, &it, line)) |r| {
             return r;
         } else if (std.mem.eql(u8, cmd, "quit")) {

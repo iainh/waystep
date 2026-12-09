@@ -9,7 +9,8 @@ const std = @import("std");
 const c = @import("c");
 const raster = @import("render/raster.zig");
 const font = @import("render/font.zig");
-const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const buffer = @import("render/buffer.zig");
+const PixelBuffer = buffer.PixelBuffer;
 const wm_theme = @import("wm/theme.zig");
 const texture = @import("wm/texture.zig");
 
@@ -294,35 +295,42 @@ pub const Frame = struct {
         return &f.style.theme.title_textures[@intFromEnum(f.state)];
     }
 
-    /// Puts `pb`, painted for the part at `r`, into `sb`, clipped to the
-    /// core. Takes over the caller's reference to `pb`.
-    fn show(f: *Frame, sb: *c.struct_wlr_scene_buffer, pb: *PixelBuffer, r: Rect) void {
-        defer pb.drop();
+    /// Puts `pb`, painted for the part at `r` in logical pixels, into
+    /// `sb`, clipped to the core, at the frames' scale with the text in
+    /// `log` drawn at device pixels. Takes over the caller's reference to
+    /// `pb`.
+    fn show(f: *Frame, sb: *c.struct_wlr_scene_buffer, pb: *PixelBuffer, r: Rect, log: ?*const font.TextLog) void {
+        const scale = buffer.chrome_scale;
         const bw = f.borderWidth();
         const x0 = @max(r.x, 0);
         const y0 = @max(r.y, 0);
         const x1 = @min(r.x + r.w, f.width);
         const y1 = @min(r.y + r.h, f.height);
         if (x0 >= x1 or y0 >= y1) {
+            pb.drop();
             c.wlr_scene_buffer_set_buffer(sb, null);
             return;
         }
         c.wlr_scene_node_set_position(&sb.node, bw + x0, bw + y0);
         if (x0 == r.x and y0 == r.y and x1 == r.x + r.w and y1 == r.y + r.h) {
-            c.wlr_scene_buffer_set_buffer(sb, &pb.base);
+            const out = pb.toScale(scale, log, 0, 0);
+            defer out.drop();
+            out.showOn(sb);
             return;
         }
+        defer pb.drop();
         const vw: u32 = @intCast(x1 - x0);
         const vh: u32 = @intCast(y1 - y0);
         const crop = PixelBuffer.create(vw, vh) catch return;
-        defer crop.drop();
         for (0..vh) |row| {
             const sy: usize = @intCast(y0 - r.y + @as(i32, @intCast(row)));
             const sx: usize = @intCast(x0 - r.x);
             const src = pb.pixels[(sy * pb.width + sx) * 4 ..][0 .. vw * 4];
             @memcpy(crop.pixels[row * vw * 4 ..][0 .. vw * 4], src);
         }
-        c.wlr_scene_buffer_set_buffer(sb, &crop.base);
+        const out = crop.toScale(scale, log, r.x - x0, r.y - y0);
+        defer out.drop();
+        out.showOn(sb);
     }
 
     /// renderTexture: the titlebar texture of the current state rendered
@@ -375,7 +383,11 @@ pub const Frame = struct {
         const theme = f.style.theme;
         const tex = f.titleTexture();
         const pb = PixelBuffer.create(@intCast(r.w), @intCast(r.h)) catch return;
-        const cv = pb.canvas();
+        var cv = pb.canvas();
+        // On a scaled output the title is drawn at device pixels later.
+        var log: font.TextLog = .{ .gpa = gpa };
+        defer log.deinit();
+        if (buffer.chrome_scale != 1) cv.log = &log;
 
         var backs: Backs = .{};
         defer backs.deinit();
@@ -389,7 +401,7 @@ pub const Frame = struct {
         }
 
         if (f.title) |title| f.drawTitle(cv, title, tex, backs.title) catch {};
-        f.show(f.titlebar, pb, r);
+        f.show(f.titlebar, pb, r, if (cv.log != null) &log else null);
     }
 
     /// The title text: ShrinkString'd, justified, drawn into a w+2 buffer
@@ -420,7 +432,7 @@ pub const Frame = struct {
         const bh: u32 = @intCast(h);
         const buf = try gpa.alloc(u8, @as(usize, bw) * bh * 4);
         defer gpa.free(buf);
-        const bcv: font.Canvas = .{ .width = bw, .height = bh, .pixels = buf };
+        const bcv: font.Canvas = .{ .width = bw, .height = bh, .pixels = buf, .log = cv.log, .log_x = x - 1, .log_y = y };
         fill(bcv, 0, 0, @intCast(bw), @intCast(bh), tex.normal);
         if (back) |img| raster.toCanvas(img, buf, bw, bh, -(x - 1), -y);
         const col = theme.title_colors[@intFromEnum(f.state)];
@@ -493,7 +505,7 @@ pub const Frame = struct {
                 if (image.mask[@intCast(my * iw + mx)]) put(cv, px, py, ink);
             }
         }
-        f.show(sb, pb, r);
+        f.show(sb, pb, r, null);
     }
 
     fn paintResizebar(f: *Frame) void {
@@ -532,7 +544,7 @@ pub const Frame = struct {
         } else |_| {
             fill(cv, 0, 0, w, h, tex.normal);
         }
-        f.show(f.resizebar, pb, r);
+        f.show(f.resizebar, pb, r, null);
     }
 };
 

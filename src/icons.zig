@@ -448,12 +448,41 @@ pub const Icons = struct {
         if (i.borrowed) return;
         const size: u32 = @intCast(ic.iconSize());
         const pb = PixelBuffer.create(size, size) catch return;
-        defer pb.drop();
         var p = i.p;
         p.image = i.image;
         p.title = i.title;
-        icon_paint.render(&ic.look, p, pb.canvas()) catch {};
-        c.wlr_scene_buffer_set_buffer(i.buf, &pb.base);
+        const scale = @import("render/buffer.zig").chrome_scale;
+        if (scale == 1) {
+            defer pb.drop();
+            icon_paint.render(&ic.look, p, pb.canvas()) catch {};
+            c.wlr_scene_buffer_set_buffer(i.buf, &pb.base);
+            return;
+        }
+        // At a scale, the icon is painted at 1x without its image and with
+        // its title kept aside, made bigger, and the image and title are
+        // drawn on it at device pixels. Shadowed and highlighted icons
+        // keep their 1x image under the tint.
+        const sharp = p.image != null and !p.shadowed and !p.highlighted;
+        if (sharp) p.image = null;
+        var text: font.TextLog = .{ .gpa = gpa };
+        defer text.deinit();
+        var cv = pb.canvas();
+        cv.log = &text;
+        icon_paint.render(&ic.look, p, cv) catch {};
+        const a1x = gpa.dupe(u8, pb.pixels) catch {
+            pb.drop();
+            return;
+        };
+        defer gpa.free(a1x);
+        const dev = pb.toScale(scale, &text, 0, 0);
+        defer dev.drop();
+        if (sharp) {
+            var dcv = dev.canvas();
+            dcv.scale = scale;
+            p.image = i.image;
+            icon_paint.overlayDeviceImage(&ic.look, p, a1x, dcv);
+        }
+        dev.showOn(i.buf);
     }
 
     pub fn placeOnLevel(ic: *Icons, ai: *AppIcon, tree: *c.struct_wlr_scene_tree) void {
@@ -564,7 +593,10 @@ pub const Icons = struct {
             log("error loading image file \"{s}\"", .{path});
             return null;
         };
-        return icon_paint.validateIconSize(img, @intCast(ic.iconSize()));
+        const res = icon_paint.validateIconSize(img, @intCast(ic.iconSize()));
+        // HiDPI outputs look for bigger files next to it.
+        if (res.source == null) res.source = gpa.dupeSentinel(u8, path, 0) catch null;
+        return res;
     }
 
     /// set_icon_image_from_database: the instance.class Icon, without
@@ -2456,7 +2488,7 @@ pub const Icons = struct {
         c.wlr_scene_node_reparent(sh.node(), ai.icon.node().parent);
         c.wlr_scene_node_place_below(sh.node(), ai.icon.node());
         const size: u32 = @intCast(ic.iconSize());
-        const pb = PixelBuffer.create(size, size) catch return;
+        const pb = PixelBuffer.createChrome(size, size) catch return;
         defer pb.drop();
         if (ic.prefs.superfluous) {
             var p = ai.icon.p;
@@ -2469,7 +2501,7 @@ pub const Icons = struct {
             icon_paint.render(&ic.look, p, pb.canvas()) catch {};
             ghost(pb.canvas());
         } else @memset(pb.pixels, 0xff);
-        c.wlr_scene_buffer_set_buffer(sh.buf, &pb.base);
+        pb.present(sh.buf);
         c.wlr_scene_node_set_position(sh.node(), x, y);
         setMiniMapped(sh, true);
     }

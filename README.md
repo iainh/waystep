@@ -80,6 +80,8 @@ wlroots was built with its X11 backend.
 
 `waystep --headless 1024x768` runs with no display at all, for scripts
 and tests; `--capture FILE` saves the screen as a PNG and exits.
+`--headless 1024x768,800x600@2` makes two outputs side by side, the second
+at scale 2; `waystepctl output N scale S` changes a scale later.
 
 ### As a session
 
@@ -114,11 +116,16 @@ options.
 - The window inspector's Browse... button opens the desktop's file
   chooser (xdg-desktop-portal, kdialog or zenity) instead of Window
   Maker's icon chooser.
-- Not implemented yet: the iconify, shade and slide animations;
-  multi-head options; dockapps (withdrawn
-  X windows in the Dock and Clip); and icons supplied by clients
-  (_NET_WM_ICON), so EnforceIconMargin has no effect.
+- Not implemented yet: icons supplied by clients (_NET_WM_ICON), so
+  EnforceIconMargin has no effect.
 - waystep adds what a Wayland session needs from its compositor: panels
   and wallpapers (layer shell), screen locking, idle notification, output
   configuration and the other protocols listed in
   [docs/session.md](docs/session.md).
+- Each output is one Xinerama head, in the order the output layout lists
+  them; the first is the primary head.
+- Scaled outputs: the frames, menus, panels, icons, Dock and Clip are
+  drawn at the highest output scale with the same logical layout, and text
+  is drawn at device pixels. An icon looks for a bigger copy in a `128` or
+  `256` directory next to its file, else it is smooth-scaled. Xwayland
+  windows are not scaled, because wlroots 0.20 has no Xwayland scale.

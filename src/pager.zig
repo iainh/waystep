@@ -265,9 +265,9 @@ pub const Pager = struct {
         const srv = self.server;
         const g = self.geo;
         const buf = (if (self.back_mask != null)
-            PixelBuffer.createAlpha(@intCast(g.wswidth), @intCast(g.height()))
+            PixelBuffer.createChromeAlpha(@intCast(g.wswidth), @intCast(g.height()))
         else
-            PixelBuffer.create(@intCast(g.wswidth), @intCast(g.height()))) catch return;
+            PixelBuffer.createChrome(@intCast(g.wswidth), @intCast(g.height()))) catch return;
         defer buf.drop();
         var names: [wsmap.MAX_SHOWN * 10][]const u8 = undefined;
         const n = @min(srv.workspaces.count(), names.len);
@@ -290,8 +290,9 @@ pub const Pager = struct {
             }
         }
         if (self.node == null) {
-            self.node = c.wlr_scene_buffer_create(srv.level(.overlay), &buf.base);
-        } else c.wlr_scene_buffer_set_buffer(self.node.?, &buf.base);
+            self.node = c.wlr_scene_buffer_create(srv.level(.overlay), null);
+        }
+        if (self.node) |sb| buf.present(sb);
         const node = self.node orelse return;
         c.wlr_scene_node_raise_to_top(&node.node);
         c.wlr_scene_node_set_position(&node.node, self.origin[0], self.origin[1] + self.y);

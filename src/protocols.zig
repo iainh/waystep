@@ -476,6 +476,7 @@ pub const Protocols = struct {
         }
         var it2 = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
         while (it2.next()) |lo| p.arrange(lo.output);
+        s.layoutChanged();
     }
 
     fn onOutputApply(p: *Protocols, data: ?*anyopaque) void {

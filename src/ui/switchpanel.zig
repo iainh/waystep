@@ -385,7 +385,7 @@ pub const Panel = struct {
     /// changeImage draws it, the title, then the shape mask.
     fn paint(p: *Panel) void {
         const node = p.node orelse return;
-        const pb = PixelBuffer.create(@intCast(p.width), @intCast(p.height)) catch return;
+        const pb = PixelBuffer.createChrome(@intCast(p.width), @intCast(p.height)) catch return;
         if (p.bg != null) pb.format = c.DRM_FORMAT_ABGR8888;
         const cv = pb.canvas();
         if (p.bg) |bg| {
@@ -404,7 +404,7 @@ pub const Panel = struct {
                 if (data[k * 4 + 3] <= 250) cv.pixels[k * 4 ..][0..4].* = .{ 0, 0, 0, 0 };
             }
         }
-        c.wlr_scene_buffer_set_buffer(node, &pb.base);
+        pb.present(node);
         pb.drop();
     }
 

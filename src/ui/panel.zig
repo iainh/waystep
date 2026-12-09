@@ -87,13 +87,13 @@ pub const Window = struct {
 
     /// A gray canvas the size of the contents; paint it, then `show` it.
     pub fn begin(w: *Window) !*PixelBuffer {
-        const pb = try PixelBuffer.create(@intCast(w.width), @intCast(w.height));
+        const pb = try PixelBuffer.createChrome(@intCast(w.width), @intCast(w.height));
         wings.fill(pb.canvas(), 0, 0, w.width, w.height, wings.gray);
         return pb;
     }
 
     pub fn show(w: *Window, pb: *PixelBuffer) void {
-        c.wlr_scene_buffer_set_buffer(w.content, &pb.base);
+        pb.present(w.content);
         pb.drop();
     }
 

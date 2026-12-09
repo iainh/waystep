@@ -371,7 +371,7 @@ pub const Interact = struct {
     /// and a black WRSimple relief.
     fn paintGView(self: *Interact) void {
         const f = self.gview_font orelse return;
-        const pb = PixelBuffer.create(@intCast(self.gview_w), @intCast(self.gview_h)) catch return;
+        const pb = PixelBuffer.createChrome(@intCast(self.gview_w), @intCast(self.gview_h)) catch return;
         defer pb.drop();
         const cv = pb.canvas();
         const bg = moveres.GEOMVIEW_BG;
@@ -390,7 +390,7 @@ pub const Interact = struct {
             cv.pixels[(y * w) * 4 ..][0..3].* = .{ 0, 0, 0 };
             cv.pixels[(y * w + w - 1) * 4 ..][0..3].* = .{ 0, 0, 0 };
         }
-        c.wlr_scene_buffer_set_buffer(self.gview_node, &pb.base);
+        pb.present(self.gview_node);
     }
 
     // ---- redrawing ----

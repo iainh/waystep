@@ -24,7 +24,7 @@ const help = "The Window Maker window manager for the X window system\n\n" ++
     " --version\t\tprint version and exit\n" ++
     " --help\t\t\tshow this message\n\n" ++
     "waystep options:\n" ++
-    " --headless WxH[@S],...\trun without a display, with WxH outputs\n\t\t\tleft to right at scale S (1)\n" ++
+    " --headless WxH[@S],...\trun without a display, with WxH outputs\n\t\t\tleft to right, WxH logical pixels\n\t\t\tat scale S (1)\n" ++
     " --capture FILE\t\twrite the screen to FILE (PNG) and exit\n" ++
     " --capture-delay MS\twait MS milliseconds before capturing (500)\n" ++
     " -s, --startup CMD\trun CMD with /bin/sh once started (repeatable)\n" ++

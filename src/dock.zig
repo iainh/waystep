@@ -169,10 +169,11 @@ pub const Tiles = struct {
             defer if (icon) |i| i.release();
             const img = try composeIcon(icon_tile, icon);
             defer img.release();
-            const pb = try PixelBuffer.create(size, size);
+            const pb = try PixelBuffer.createChrome(size, size);
             defer pb.drop();
             raster.toCanvas(img, pb.pixels, size, size, 0, 0);
-            t.dock = c.wlr_scene_buffer_create(tree, &pb.base);
+            t.dock = c.wlr_scene_buffer_create(tree, null);
+            if (t.dock) |d| pb.present(d);
             if (t.dock) |d| c.wlr_scene_node_set_position(&d.node, x + width - @as(i32, @intCast(size)), y);
         }
 
@@ -200,11 +201,11 @@ pub const Tiles = struct {
         const node = t.clip orelse return;
         const base = t.clip_base orelse return;
         const size = t.theme.icon_size;
-        const pb = PixelBuffer.create(size, size) catch return;
+        const pb = PixelBuffer.createChrome(size, size) catch return;
         defer pb.drop();
         raster.toCanvas(base, pb.pixels, size, size, 0, 0);
         paintClipText(pb.canvas(), t.theme, t.clip_font, state);
-        c.wlr_scene_buffer_set_buffer(node, &pb.base);
+        pb.present(node);
     }
 
     /// The Clip as the X server shows it after a window covered it, before
@@ -214,7 +215,7 @@ pub const Tiles = struct {
         const node = t.clip orelse return;
         const base = t.clip_base orelse return;
         const size = t.theme.icon_size;
-        const pb = PixelBuffer.create(size, size) catch return;
+        const pb = PixelBuffer.createChrome(size, size) catch return;
         defer pb.drop();
         raster.toCanvas(base, pb.pixels, size, size, 0, 0);
         paintClipText(pb.canvas(), t.theme, t.clip_font, state);
@@ -231,7 +232,7 @@ pub const Tiles = struct {
             const i = (py * size + px) * 4;
             pb.pixels[i..][0..4].* = bare.pixels[i..][0..4].*;
         };
-        c.wlr_scene_buffer_set_buffer(node, &pb.base);
+        pb.present(node);
     }
 };
 

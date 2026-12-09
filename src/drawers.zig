@@ -32,7 +32,7 @@ fn size(ic: *const Icons) i32 {
 /// collapsed).
 pub fn paint(ic: *Icons, ai: *AppIcon) void {
     const sz: u32 = @intCast(size(ic));
-    const pb = PixelBuffer.create(sz, sz) catch return;
+    const pb = PixelBuffer.createChrome(sz, sz) catch return;
     defer pb.drop();
     var p = ai.icon.p;
     p.image = ai.icon.image;
@@ -56,7 +56,7 @@ pub fn paint(ic: *Icons, ai: *AppIcon) void {
             }
         }
     }
-    c.wlr_scene_buffer_set_buffer(ai.icon.buf, &pb.base);
+    pb.present(ai.icon.buf);
 }
 
 /// getDrawer: the drawer in Dock slot `y_index`.
