@@ -25,6 +25,7 @@ const raster = @import("render/raster.zig");
 const clienticon = @import("clienticon.zig");
 
 const gpa = @import("alloc.zig").gpa;
+const log = std.log.scoped(.xwayland);
 
 /// How long the startup commands wait for XWayland at most.
 const ready_timeout_ms = 3000;
@@ -126,9 +127,7 @@ pub const XWayland = struct {
             if (i < atom_names.len) self.atoms[i] = r.*.atom else self.type_atoms[i - atom_names.len] = r.*.atom;
         }
         self.root = c.xcb_setup_roots_iterator(c.xcb_get_setup(xc)).data.*.root;
-        var buf: [64]u8 = undefined;
-        const msg = std.fmt.bufPrintSentinel(&buf, "XWayland ready on DISPLAY={s}", .{std.mem.span(self.wlr.display_name)}, 0) catch "XWayland ready";
-        c.ws_log(c.WLR_INFO, msg.ptr);
+        log.info("XWayland ready on DISPLAY={s}", .{std.mem.span(self.wlr.display_name)});
         self.server.protocols.publishWorkarea();
         self.xdnd = xdnd.Xdnd.create(self.server.loop, self.wlr.display_name);
         self.server.icons.syncDrops();
@@ -137,7 +136,7 @@ pub const XWayland = struct {
 
     fn onReadyTimeout(data: ?*anyopaque) callconv(.c) c_int {
         const self: *XWayland = @ptrCast(@alignCast(data));
-        c.ws_log(c.WLR_ERROR, "XWayland did not become ready");
+        log.err("XWayland did not become ready", .{});
         self.start();
         return 0;
     }
@@ -152,7 +151,7 @@ pub const XWayland = struct {
 
     fn onNewSurface(self: *XWayland, data: ?*anyopaque) void {
         const xs: *c.struct_wlr_xwayland_surface = @ptrCast(@alignCast(data));
-        XView.create(self, xs) catch c.ws_log(c.WLR_ERROR, "cannot track an X window");
+        XView.create(self, xs) catch |e| log.err("cannot track an X window: {t}", .{e});
     }
 
     /// wWindowFor: the managed window of an X window.
@@ -732,7 +731,7 @@ pub const XView = struct {
         };
 
         const v = View.init(s, .{ .xwayland = self }, emptyTree) catch {
-            c.ws_log(c.WLR_ERROR, "cannot manage an X window");
+            log.err("cannot manage an X window", .{});
             return;
         };
         self.view = v;

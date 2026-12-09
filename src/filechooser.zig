@@ -11,14 +11,9 @@ const std = @import("std");
 const c = @import("c");
 
 const gpa = @import("alloc.zig").gpa;
+const log = std.log.scoped(.filechooser);
 
 pub const Done = *const fn (ctx: ?*anyopaque, path: ?[]const u8) void;
-
-fn log(comptime fmt: []const u8, args: anytype) void {
-    var buf: [512]u8 = undefined;
-    const msg = std.fmt.bufPrintSentinel(&buf, "filechooser: " ++ fmt, args, 0) catch return;
-    c.ws_log(c.WLR_INFO, msg.ptr);
-}
 
 // ---- sd-bus through dlopen ----
 
@@ -60,7 +55,7 @@ fn api() ?*const Api {
         var a: Api = undefined;
         inline for (@typeInfo(Api).@"struct".field_names) |name| {
             const sym = c.dlsym(lib, name) orelse {
-                log("libsystemd lacks {s}", .{name});
+                log.info("libsystemd lacks {s}", .{name});
                 return null;
             };
             @field(a, name) = @ptrCast(@alignCast(sym));
@@ -104,7 +99,7 @@ pub fn open(loop: *c.struct_wl_event_loop, title: []const u8, done: Done, ctx: ?
     errdefer gpa.destroy(r);
     r.* = .{ .loop = loop, .title = try gpa.dupeSentinel(u8, title, 0), .done = done, .ctx = ctx };
     startPortal(r) catch |e| {
-        log("the desktop portal is not available ({s})", .{@errorName(e)});
+        log.info("the desktop portal is not available ({s})", .{@errorName(e)});
         closePortal(r);
         r.stage = .tool;
         startNextTool(r) catch {
@@ -213,7 +208,7 @@ fn onReply(m: ?*Msg, ud: ?*anyopaque, _: ?*anyopaque) callconv(.c) c_int {
     const r: *Request = @ptrCast(@alignCast(ud));
     const a = api().?;
     if (a.sd_bus_message_is_method_error(m, null) > 0) {
-        log("the portal refused OpenFile", .{});
+        log.info("the portal refused OpenFile", .{});
         r.fall_back = true;
     }
     return 1;
@@ -330,10 +325,10 @@ fn startNextTool(r: *Request) !void {
         }
         r.pipe_fd = fds[0];
         r.source = c.wl_event_loop_add_fd(r.loop, r.pipe_fd, c.WL_EVENT_READABLE, onPipe, r) orelse return error.OutOfMemory;
-        log("using {s}", .{name});
+        log.info("using {s}", .{name});
         return;
     }
-    log("no file chooser: neither the desktop portal, kdialog nor zenity is available", .{});
+    log.info("no file chooser: neither the desktop portal, kdialog nor zenity is available", .{});
     return error.NoChooser;
 }
 

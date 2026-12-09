@@ -14,6 +14,7 @@ const iconyard = @import("wm/iconyard.zig");
 const dialog = @import("ui/dialog.zig");
 
 const gpa = @import("alloc.zig").gpa;
+const log = std.log.scoped(.docks);
 
 /// DOCK_MAX_ICONS, DOCK_DETTACH_THRESHOLD, CLIP_ATTACH_VICINITY.
 pub const dock_max_icons = 32;
@@ -796,7 +797,7 @@ pub fn restoreState(icons: *Icons, state: ?*PropList, kind: Kind) !*Dock {
         if (kind == .dock) d.icon_count = 0;
         for (list.items()) |info| {
             if (d.icon_count >= d.maxIcons()) {
-                icons_mod.log("there are too many icons stored in dock. Ignoring what doesn't fit", .{});
+                log.info("there are too many icons stored in dock. Ignoring what doesn't fit", .{});
                 break;
             }
             const idx: usize = @intCast(d.icon_count);

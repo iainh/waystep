@@ -487,7 +487,7 @@ pub const Server = struct {
         cursors.set(s, .root);
         // X clients among the startup commands wait for XWayland.
         if (opts.xwayland) s.xwayland = xwayland_mod.XWayland.create(s, compositor) catch blk: {
-            c.ws_log(c.WLR_ERROR, "XWayland is not available");
+            log.err("XWayland is not available", .{});
             break :blk null;
         };
         if (s.xwayland == null) s.runStartup();
@@ -520,7 +520,7 @@ pub const Server = struct {
         var box: c.struct_wlr_box = undefined;
         c.wlr_output_layout_get_box(s.output_layout, null, &box);
         s.tiles = dock.Tiles.create(s.level(.dock), &s.theme, s.clip_font, s.settings.iconSource(), box.x, box.y, box.width) catch blk: {
-            c.ws_log(c.WLR_ERROR, "cannot draw the Dock and Clip");
+            log.err("cannot draw the Dock and Clip", .{});
             break :blk null;
         };
         // A redraw shows the current workspace (wClipIconPaint); the first
@@ -544,9 +544,7 @@ pub const Server = struct {
     }
 
     pub fn run(s: *Server) void {
-        var buf: [256]u8 = undefined;
-        const msg = std.fmt.bufPrintSentinel(&buf, "Running on WAYLAND_DISPLAY={s}", .{s.socket_name}, 0) catch "Running";
-        c.ws_log(c.WLR_INFO, msg.ptr);
+        log.info("Running on WAYLAND_DISPLAY={s}", .{s.socket_name});
         c.wl_display_run(s.display);
     }
 
@@ -1440,7 +1438,7 @@ pub const Server = struct {
     fn onCaptureTimer(data: ?*anyopaque) callconv(.c) c_int {
         const s: *Server = @ptrCast(@alignCast(data));
         s.requestCapture(s.opts.capture_file.?, null) catch {
-            c.ws_log(c.WLR_ERROR, "capture failed");
+            log.err("capture failed", .{});
             c.wl_display_terminate(s.display);
         };
         return 0;
@@ -1622,7 +1620,7 @@ pub const Server = struct {
         for (s.capture_waiters.items) |w| w.reply(if (ok) "ok" else "error: capture failed");
         s.capture_waiters.clearRetainingCapacity();
         if (s.exit_after_capture) {
-            if (!ok) c.ws_log(c.WLR_ERROR, "capture failed");
+            if (!ok) log.err("capture failed", .{});
             c.wl_display_terminate(s.display);
         }
     }

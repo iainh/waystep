@@ -23,6 +23,7 @@ const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const defaults = @import("config/defaults.zig");
 
 const gpa = @import("alloc.zig").gpa;
+const log = std.log.scoped(.interact);
 const Max = moveres.Max;
 const Dir = moveres.Dir;
 const XorRect = moveres.XorRect;
@@ -491,7 +492,7 @@ pub const Interact = struct {
         var format: u32 = 0;
         var stride: usize = 0;
         if (!c.wlr_buffer_begin_data_ptr_access(buffer, c.WLR_BUFFER_DATA_PTR_ACCESS_READ | c.WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &ptr, &format, &stride)) {
-            if (!self.warned_xor) c.ws_log(c.WLR_ERROR, "cannot draw move and resize outlines: the output buffer is not CPU accessible");
+            if (!self.warned_xor) log.err("cannot draw move and resize outlines: the output buffer is not CPU accessible", .{});
             self.warned_xor = true;
             return;
         }

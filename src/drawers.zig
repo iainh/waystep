@@ -22,6 +22,7 @@ const raster = @import("render/raster.zig");
 const fill = @import("frame.zig").fill;
 
 const gpa = @import("alloc.zig").gpa;
+const log = std.log.scoped(.drawers);
 
 fn size(ic: *const Icons) i32 {
     return ic.iconSize();
@@ -166,7 +167,7 @@ fn purgeInfo(ic: *Icons, instance: ?[]const u8, class: ?[]const u8) void {
         instance orelse class orelse return;
     if (dict.getStr(key) == null) return;
     dict.removeStr(key);
-    st.writeUserWindowAttributes() catch |e| icons_mod.log("could not save WMWindowAttributes: {s}", .{@errorName(e)});
+    st.writeUserWindowAttributes() catch |e| log.info("could not save WMWindowAttributes: {s}", .{@errorName(e)});
 }
 
 // ---- sliding icons ----
@@ -313,7 +314,7 @@ fn restoreOne(ic: *Icons, state: *PropList) void {
     if (ds) |st| if (st.isDictionary()) if (st.getStr("Applications")) |apps| if (apps.isArray()) {
         for (apps.items()) |info| {
             if (d.icon_count >= d.maxIcons()) {
-                icons_mod.log("there are too many icons stored in drawer. Ignoring what doesn't fit", .{});
+                log.info("there are too many icons stored in drawer. Ignoring what doesn't fit", .{});
                 break;
             }
             const idx: usize = @intCast(d.icon_count);

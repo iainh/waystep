@@ -45,12 +45,7 @@ const xdnd_mod = @import("xdnd.zig");
 pub const Dock = docks.Dock;
 
 const gpa = @import("alloc.zig").gpa;
-
-pub fn log(comptime fmt: []const u8, args: anytype) void {
-    var buf: [512]u8 = undefined;
-    const msg = std.fmt.bufPrintSentinel(&buf, "icons: " ++ fmt, args, 0) catch return;
-    c.ws_log(c.WLR_INFO, msg.ptr);
-}
+const log = std.log.scoped(.icons);
 
 /// For timer callbacks, which only get the dock.
 pub var the_icons: ?*Icons = null;
@@ -690,7 +685,7 @@ pub const Icons = struct {
         const path = dock_tiles.findFile(ic.iconSource(), file) orelse return null;
         defer gpa.free(path);
         const img = raster.loadImage(gpa, path, .{}) catch {
-            log("error loading image file \"{s}\"", .{path});
+            log.info("error loading image file \"{s}\"", .{path});
             return null;
         };
         if (path_out) |p| p.* = gpa.dupe(u8, path) catch null;
@@ -759,7 +754,7 @@ pub const Icons = struct {
             if (!clienticon.saveXpm(gpa, img, path)) return;
         }
         s.saveIconPathFor(name, ai.wm_instance, ai.wm_class) catch |e|
-            log("cannot save the icon setting: {t}", .{e});
+            log.err("cannot save the icon setting: {t}", .{e});
     }
 
     /// remove_cache_icon: an icon leaving the dock deletes its image file
@@ -2007,7 +2002,7 @@ pub const Icons = struct {
             } else ic.paintAppIcon(btn);
             if (btn.dock) |d| ic.watchProcess(btn.pid, d);
         } else {
-            log("could not launch application {s}", .{cmd});
+            log.info("could not launch application {s}", .{cmd});
             btn.launching = false;
             if (!btn.relaunching) btn.running = false;
         }
@@ -2157,7 +2152,7 @@ pub const Icons = struct {
             };
             if (!used) return n;
         }
-        log("Couldn't find a unique name for drawer in 128 attempts.", .{});
+        log.info("Couldn't find a unique name for drawer in 128 attempts.", .{});
         return S.buf[0..0];
     }
 
@@ -2578,7 +2573,7 @@ pub const Icons = struct {
     /// RelaunchWindow: runs the window's command again.
     pub fn relaunchWindow(ic: *Icons, v: *View) void {
         const cmd = ic.commandForView(v) orelse {
-            log("cannot relaunch the application because no associated command could be retrieved", .{});
+            log.info("cannot relaunch the application because no associated command could be retrieved", .{});
             return;
         };
         defer gpa.free(cmd);
@@ -2618,7 +2613,7 @@ pub const Icons = struct {
             }
             if (ai.xindex == 0 and ai.yindex == 0) {
                 if (d.kind == .clip and clipButton(ic, lx, ly) != .idle) {
-                    log("the Clip's workspace buttons belong to the workspaces area", .{});
+                    log.info("the Clip's workspace buttons belong to the workspaces area", .{});
                 } else ic.beginDockMove(d, ai, lx, ly, button);
             } else ic.beginAppIconMove(ai, mods, button);
         } else if (xb == 2 and ai == ic.clip_icon) {
@@ -2651,7 +2646,7 @@ pub const Icons = struct {
         } else if (btn.command != null) {
             if (!btn.launching and (!btn.running or mods & ControlMask != 0)) ic.launch(btn, false);
         } else if (btn.xindex == 0 and btn.yindex == 0 and d.kind == .dock) {
-            log("the Info panel belongs to the panels area", .{});
+            log.info("the Info panel belongs to the panels area", .{});
         }
     }
 
@@ -3036,7 +3031,7 @@ pub const Icons = struct {
 // ---- the `icons` control command ----
 
 fn logChoice(_: ?*anyopaque, path: ?[]const u8) void {
-    log("file chooser: {s}", .{path orelse "(cancelled)"});
+    log.info("file chooser: {s}", .{path orelse "(cancelled)"});
 }
 
 /// waystepctl icons iconify|deiconify|hide|hideothers|unhide|showall|

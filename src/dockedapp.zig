@@ -16,6 +16,7 @@ const dialog = @import("ui/dialog.zig");
 const Dialog = dialog.Dialog;
 
 const gpa = @import("alloc.zig").gpa;
+const log = std.log.scoped(.dockedapp);
 
 /// The panel's fields.
 pub const Fields = struct {
@@ -62,7 +63,7 @@ const fld_icon = 3;
 /// ShowDockAppSettingsPanel, for the menus area's "Settings..." entry.
 pub fn show(ic: *Icons, ai: *AppIcon) void {
     if (ai.editing) return;
-    open(ic, ai) catch |e| icons_mod.log("cannot show the Docked Application Settings panel: {s}", .{@errorName(e)});
+    open(ic, ai) catch |e| log.info("cannot show the Docked Application Settings panel: {s}", .{@errorName(e)});
 }
 
 fn open(ic: *Icons, ai: *AppIcon) !void {
@@ -209,7 +210,7 @@ fn updateIcon(d: *Dialog) void {
     const file = d.fields.items[fld_icon].text.items;
     if (file.len == 0) return;
     const img = ic.loadIconFile(file) orelse {
-        icons_mod.log("could not find icon {s}, used in a docked application", .{file});
+        log.info("could not find icon {s}, used in a docked application", .{file});
         return;
     };
     defer img.release();
@@ -253,7 +254,7 @@ fn onButton(d: *Dialog, index: usize) void {
     const ic = icons_mod.the_icons orelse return;
     switch (index) {
         btn_browse => {
-            _ = browse(ic, onIconChosen, p.ai) catch icons_mod.log("no file chooser", .{});
+            _ = browse(ic, onIconChosen, p.ai) catch log.info("no file chooser", .{});
             d.paint();
         },
         btn_ok => {
@@ -315,7 +316,7 @@ pub fn apply(ic: *Icons, ai: *AppIcon, f: Fields) !void {
     // wIconChangeImageFile succeeded (or there was no file): the icon is
     // repainted and the attributes domain records it.
     ic.server.settings.changeIcon(ai.wm_instance, ai.wm_class, file) catch |e|
-        icons_mod.log("could not save WMWindowAttributes: {s}", .{@errorName(e)});
+        log.info("could not save WMWindowAttributes: {s}", .{@errorName(e)});
     applyIgnoringIcon(ic, ai, f);
 }
 

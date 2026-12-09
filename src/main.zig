@@ -11,6 +11,31 @@ const wmaker_inst = @import("wmaker_inst.zig");
 
 const gpa = @import("alloc.zig").gpa;
 
+pub const std_options: std.Options = .{
+    // wlroots' verbosity (--debug) decides what is shown.
+    .log_level = .debug,
+    .logFn = logToWlroots,
+};
+
+/// std.log through wlroots' logger, so every message shares its format,
+/// timestamps and verbosity.
+fn logToWlroots(comptime level: std.log.Level, comptime scope: @EnumLiteral(), comptime format: []const u8, args: anytype) void {
+    // wlroots has no warning level.
+    const importance = switch (level) {
+        .err => c.WLR_ERROR,
+        .warn, .info => c.WLR_INFO,
+        .debug => c.WLR_DEBUG,
+    };
+    const prefix = (if (scope == .default) "" else @tagName(scope) ++ ": ") ++ (if (level == .warn) "warning: " else "");
+    var buf: [1024]u8 = undefined;
+    const msg = std.fmt.bufPrintSentinel(&buf, prefix ++ format, args, 0) catch blk: {
+        // Too long: the start of it.
+        buf[buf.len - 1] = 0;
+        break :blk buf[0 .. buf.len - 1 :0];
+    };
+    c.ws_log(importance, msg.ptr);
+}
+
 /// print_help, with waystep's own options after Window Maker's.
 const help = "The Window Maker window manager for the X window system\n\n" ++
     " --no-dock\t\tdo not open the application Dock\n" ++
