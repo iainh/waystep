@@ -6,7 +6,7 @@ XDG_SHELL = $(PROTO_DIR)/stable/xdg-shell/xdg-shell.xml
 XDG_DECO = $(PROTO_DIR)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
 EXT_WS = $(PROTO_DIR)/staging/ext-workspace/ext-workspace-v1.xml
 
-PROGS = pngdiff xcapture xsolid xdockapp xtree xinput xcursorname wlsolid wlworkspaces xslidecap wlproto
+PROGS = pngdiff xcapture xsolid xdockapp xtree xdndsend xinput xcursorname wlsolid wlworkspaces xslidecap wlproto
 GENERATED = xdg-shell-client-protocol.h xdg-shell-protocol.c \
 	xdg-decoration-unstable-v1-client-protocol.h xdg-decoration-unstable-v1-protocol.c \
 	ext-workspace-v1-client-protocol.h ext-workspace-v1-protocol.c
@@ -33,6 +33,9 @@ xcapture: xcapture.c
 	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs x11 libpng)
 
 xsolid: xsolid.c
+	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs x11)
+
+xdndsend: xdndsend.c
 	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs x11)
 
 xtree: xtree.c

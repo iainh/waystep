@@ -41,6 +41,7 @@ const DockApp = @import("dockapps.zig").DockApp;
 const filechooser = @import("filechooser.zig");
 const anim = @import("anim.zig");
 const clienticon = @import("clienticon.zig");
+const xdnd_mod = @import("xdnd.zig");
 pub const Dock = docks.Dock;
 
 const gpa = std.heap.c_allocator;
@@ -142,6 +143,8 @@ pub const AppIcon = struct {
     pid: c.pid_t = 0,
     /// The Docked Application Settings panel, while open.
     panel: ?*anyopaque = null,
+    /// The XdndAware window for drops on the tile (xdnd.zig).
+    dnd: xdnd_mod.Proxy = .{},
 
     /// icon->owner: the application's main window is known, also for a
     /// dockapp, whose main window Window Maker does not manage.
@@ -506,8 +509,57 @@ pub const Icons = struct {
         syncDockApp(ai);
     }
 
-    fn syncDockApp(ai: *AppIcon) void {
+    /// Keeps the tile's X windows with the tile: a dockapp's tile window
+    /// and the drop window.
+    pub fn syncDockApp(ai: *AppIcon) void {
         if (ai.icon.dockapp) |d| d.sync();
+        const ic = the_icons orelse return;
+        if (ic.xdnd()) |x| x.sync(ai, ic.iconSize());
+    }
+
+    fn xdnd(ic: *Icons) ?*xdnd_mod.Xdnd {
+        const xw = ic.server.xwayland orelse return null;
+        return xw.xdnd;
+    }
+
+    /// Gives every appicon its drop window, once XWayland is ready.
+    pub fn syncDrops(ic: *Icons) void {
+        for (ic.appicons.items) |ai| syncDockApp(ai);
+    }
+
+    /// The first half of acceptXDND: the tile is in the Dock or the
+    /// current workspace's Clip.
+    pub fn takesDrops(ic: *Icons, ai: *AppIcon) bool {
+        const d = ai.dock orelse return false;
+        if (d != ic.dock and d != ic.currentClip()) return false;
+        for (d.icon_array) |slot| if (slot == ai) return true;
+        return false;
+    }
+
+    /// wDockReceiveDNDDrop: runs the DropCommand with %d replaced by the
+    /// dropped file names (` "path"` each).
+    pub fn receiveDrop(ic: *Icons, btn: *AppIcon, names: []const u8) void {
+        if (!ic.takesDrops(btn)) return;
+        // A drop on a dockapp is the application's.
+        if (btn.icon.dockapp != null) return;
+        const cmd = btn.dnd_command orelse return;
+        if (!btn.forced_dock) {
+            btn.relaunching = btn.running;
+            btn.running = true;
+        }
+        if (btn.wm_instance != null or btn.wm_class != null) {
+            const f = window_attributes.fill(ic.server.settings.attributes, btn.wm_instance, btn.wm_class, true, ignoreWarning);
+            if (!f.attr.contains(.no_appicon)) btn.launching = true else btn.running = false;
+        }
+        ic.last_dock = btn.dock;
+        btn.pid = docks.execCommand(cmd, names);
+        if (btn.pid > 0) {
+            ic.paintAppIcon(btn);
+            if (btn.dock) |d| ic.watchProcess(btn.pid, d);
+        } else {
+            btn.launching = false;
+            if (!btn.relaunching) btn.running = false;
+        }
     }
 
     pub fn raiseIcon(ic: *Icons, ai: *AppIcon) void {
@@ -849,6 +901,7 @@ pub const Icons = struct {
         };
         if (ic.server.last_click_window == @as(?*const anyopaque, ai)) ic.server.last_click_window = null;
         if (ai.icon.dockapp) |d| d.releaseIcon();
+        if (ic.xdnd()) |x| x.forget(ai);
         if (!ai.icon.borrowed) c.wlr_scene_node_destroy(ai.icon.node());
         ic.server.ui.balloon.forget(ai);
         freeAppIcon(ai);
@@ -1864,7 +1917,7 @@ pub const Icons = struct {
         ic.last_dock = btn.dock;
         // ExpandOptions' %s (the selection) and other escapes are not
         // expanded yet.
-        btn.pid = docks.execCommand(cmd);
+        btn.pid = docks.execCommand(cmd, null);
         if (btn.pid > 0) {
             if (btn.buggy_app) {
                 btn.launching = true;
@@ -2116,7 +2169,7 @@ pub const Icons = struct {
     pub fn launchWithState(ic: *Icons, btn: *AppIcon) c.pid_t {
         const cmd = btn.command orelse return 0;
         if (btn.running or btn.launching) return 0;
-        btn.pid = docks.execCommand(cmd);
+        btn.pid = docks.execCommand(cmd, null);
         if (btn.pid <= 0) return 0;
         if (!btn.forced_dock and !btn.buggy_app) {
             btn.launching = true;
@@ -2447,7 +2500,7 @@ pub const Icons = struct {
             return;
         };
         defer gpa.free(cmd);
-        _ = docks.execCommand(cmd);
+        _ = docks.execCommand(cmd, null);
     }
 
     /// relaunchApplication: runs the first window's command again.
@@ -2455,7 +2508,7 @@ pub const Icons = struct {
         for (ic.server.views.items) |v| if (v.iconic.app == a) {
             const cmd = ic.commandForView(v) orelse continue;
             defer gpa.free(cmd);
-            _ = docks.execCommand(cmd);
+            _ = docks.execCommand(cmd, null);
             return;
         };
     }

@@ -106,6 +106,7 @@ pub const DockApp = struct {
         d.grab = selectsButtonPress(xc, d.icon_window);
         _ = c.xcb_flush(xc);
         d.setClip();
+        Icons.syncDockApp(ai);
     }
 
     /// The tile's core window: override-redirect, as big as an icon.
@@ -130,6 +131,7 @@ pub const DockApp = struct {
             _ = c.xcb_reparent_window(xc, d.icon_window, d.xw.root, 0, 0);
             _ = c.xcb_flush(xc);
         };
+        Icons.syncDockApp(ai);
     }
 
     /// The application ended: the tile window goes, without taking an

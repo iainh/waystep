@@ -58,6 +58,12 @@
 #               keyboard: the refusal dialog
 #   ws-mouse-off  DisableWSMouseActions: Button3 held on the root window
 #               opens no menu
+#   net-icon, net-margin, net-big, net-user, net-always, hints-icon,
+#   hints-mask, hints-bitmap, net-change  X clients' own icons
+#   cache-dock, cache-remove, cache-load  the icon cache
+#   drop-dock   XDND: files dropped on the docked xsolid run its
+#               DropCommand with them for %d
+#   drop-refused  drops on the Dock and Clip tiles, which refuse them
 #
 # Writes .amp/in/artifacts/cmp-icons-NAME-{ref,ours,diff}.png and prints
 # the differing pixels and whether WMState is byte-identical (apart from
@@ -206,6 +212,28 @@ set -eu
 cp '$TMP/attrs' "\$HOME/GNUstep/Defaults/WMWindowAttributes"
 EOF
 chmod +x "$SEED_BASE_ATTRS"
+
+# The seed with a DropCommand for the docked xsolid: dropped.sh writes its
+# arguments to ~/drop.txt, one per line, and starts xsolid titled with
+# the first.
+DROPPED=$TMP/dropped.sh
+cat >"$DROPPED" <<EOF
+#!/bin/sh
+set -eu
+printf '%s\n' "\$@" >"\$HOME/drop.txt"
+exec '$T/solidapp' -g 300x200 -c ffffff -a xsolid -t "\$1"
+EOF
+chmod +x "$DROPPED"
+SEED_DROP=$TMP/seed-drop.sh
+cat >"$SEED_DROP" <<EOF
+#!/bin/sh
+set -eu
+'$SEED'
+s=\$HOME/GNUstep/Defaults/WMState
+sed 's|^        Name = xsolid.xsolid;|        DropCommand = "$DROPPED %d";\n&|' "\$s" >"\$s.new"
+mv "\$s.new" "\$s"
+EOF
+chmod +x "$SEED_DROP"
 
 # X clients with icons of their own (tools/xsolid -I, -X and -Y): the same
 # pattern on both sides.
@@ -481,6 +509,29 @@ scenario() {
 		ATTRS='{ xsolid.xsolid = { Icon = xsolid.xsolid.xpm; }; }'
 		printf 'motion 500 400\n' >"$s"
 		;;
+	drop-dock)
+		# XDND: tools/xdndsend drops a web address and two files (one
+		# percent-encoded) on the docked xsolid, whose DropCommand gets the
+		# file names for %d. ~/xdnd.txt has how the drop ended.
+		SEEDED=drop
+		XMODE=-x
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		{
+			printf '%s\n' "shell '$T/xdndsend' 990 96 http://example.com/ 'file:///tmp/drop%20me' file:///tmp/two >\"\$HOME/xdnd.txt\""
+			printf 'sleep 2500\nmotion 500 400\n'
+		} >"$s"
+		;;
+	drop-refused)
+		# Drops the Dock and Clip tiles refuse: they have no DropCommand.
+		SEEDED=drop
+		XMODE=-x
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		{
+			printf '%s\n' "shell '$T/xdndsend' 990 32 file:///tmp/one >\"\$HOME/xdnd.txt\""
+			printf '%s\n' "shell '$T/xdndsend' 32 32 file:///tmp/one >>\"\$HOME/xdnd.txt\""
+			printf 'sleep 1000\nmotion 500 400\n'
+		} >"$s"
+		;;
 	*)
 		echo "unknown scenario: $1" >&2
 		exit 2
@@ -494,7 +545,7 @@ scenario() {
 	balloon-dock balloon-clip balloon-appicon balloon-mini balloon-preview balloon-next \
 	clip-merged clip-notitle no-clip no-dock no-drawers wrap clip-wsmenu ws-in-use ws-mouse-off \
 	net-icon net-margin net-big net-user net-always hints-icon hints-mask hints-bitmap net-change \
-	cache-dock cache-remove cache-load
+	cache-dock cache-remove cache-load drop-dock drop-refused
 result=0
 for name in "$@"; do
 	scenario "$name"
@@ -510,6 +561,7 @@ for name in "$@"; do
 	restore-x) setup=$SEED_RESTORE_X ;;
 	attrs) setup=$SEED_ATTRS ;;
 	base-attrs) setup=$SEED_BASE_ATTRS ;;
+	drop) setup=$SEED_DROP ;;
 	esac
 	printf '%s\n' "$ATTRS" >"$TMP/attrs"
 	if [ -n "$PREFS" ]; then
@@ -566,6 +618,22 @@ for name in "$@"; do
 			state="$state, $(basename "$f") differs"
 			cp "$r" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ref.$(basename "$f")" 2>/dev/null || true
 			cp "$o" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ours.$(basename "$f")" 2>/dev/null || true
+			[ $result -eq 2 ] || result=1
+		fi
+	done
+	# XDND: how each drop ended, and what the DropCommand got.
+	for f in xdnd.txt drop.txt; do
+		[ -f "$homes/ref/$f" ] || [ -f "$homes/ours/$f" ] || continue
+		if [ -n "${KEEP_STATE:-}" ]; then
+			cp "$homes/ref/$f" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ref.$f" 2>/dev/null || true
+			cp "$homes/ours/$f" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ours.$f" 2>/dev/null || true
+		fi
+		if cmp -s "$homes/ref/$f" "$homes/ours/$f"; then
+			state="$state, $f identical"
+		else
+			state="$state, $f differs"
+			cp "$homes/ref/$f" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ref.$f" 2>/dev/null || true
+			cp "$homes/ours/$f" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ours.$f" 2>/dev/null || true
 			[ $result -eq 2 ] || result=1
 		fi
 	done

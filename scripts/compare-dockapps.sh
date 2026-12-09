@@ -24,11 +24,15 @@
 #   clipauto    a seeded WMState whose workspace 2 Clip auto-launches the
 #               dockapp, seen from workspace 1; clipauto-ws2 switches to
 #               workspace 2 with the Clip's right arrow
+#   drop        drag, then tools/xdndsend drops a file on the docked tile:
+#               accepted, and left to the dockapp (nothing runs)
+#   dropaware   the same with an XdndAware icon window: refused
 #
 # Writes .amp/in/artifacts/cmp-dockapp-NAME-{ref,ours,diff}.png and
 # prints the differing pixels, whether WMState is byte-identical and
 # whether the icon windows sit the same in the X window tree
-# (tools/xtree: their parent, geometry and map state).
+# (tools/xtree: their parent, geometry and map state), and for drops,
+# how tools/xdndsend saw them end.
 # Exits 0 when every scenario matches, 1 otherwise, 2 on errors.
 # KEEP_STATE=1 keeps both WMState files in .amp/in/artifacts.
 set -eu
@@ -36,7 +40,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$ROOT/tools
 PREFIX=$ROOT/deps/wmaker-prefix
-for t in xdockapp xtree; do
+for t in xdockapp xtree xdndsend; do
 	[ -x "$T/$t" ] || { echo "missing tools/$t; run make -C tools" >&2; exit 2; }
 done
 mkdir -p "$ROOT/.amp/in/artifacts"
@@ -193,6 +197,14 @@ scenario() {
 		CLIENT="$CLIENT -m"
 		printf 'sleep 1000\nmotion 500 400\n' >"$s"
 		;;
+	drop | dropaware)
+		[ "$1" = drop ] || CLIENT="$CLIENT -d"
+		{
+			printf 'motion 3 707\ndown 1\nmotion 40 600\nmotion 600 300\nmotion 950 90\nmotion 963 67\nsleep 200\nup 1\nsleep 300\n'
+			printf '%s\n' "shell '$T/xdndsend' 990 96 file:///tmp/one >\"\$HOME/xdnd.txt\""
+			printf 'sleep 1000\nmotion 500 400\n'
+		} >"$s"
+		;;
 	clipauto | clipauto-ws2)
 		SETUP=$SEED_CLIP
 		XCLIENT=none
@@ -210,7 +222,7 @@ scenario() {
 }
 
 [ $# -gt 0 ] || set -- undocked noiconwin bigicon click edgeclick altclick menu quit drag clipdrag \
-	docked dockmenu exited relaunch mapfirst clipauto clipauto-ws2
+	docked dockmenu exited relaunch mapfirst clipauto clipauto-ws2 drop dropaware
 result=0
 for name in "$@"; do
 	scenario "$name"
@@ -245,6 +257,14 @@ for name in "$@"; do
 		cp "$homes/ref/xtree.txt" "$ROOT/.amp/in/artifacts/cmp-dockapp-$name-ref.xtree" 2>/dev/null || true
 		cp "$homes/ours/xtree.txt" "$ROOT/.amp/in/artifacts/cmp-dockapp-$name-ours.xtree" 2>/dev/null || true
 		[ $result -eq 2 ] || result=1
+	fi
+	if [ -f "$homes/ref/xdnd.txt" ] || [ -f "$homes/ours/xdnd.txt" ]; then
+		if cmp -s "$homes/ref/xdnd.txt" "$homes/ours/xdnd.txt"; then
+			state="$state, drop identical ($(cat "$homes/ref/xdnd.txt"))"
+		else
+			state="$state, drop differs"
+			[ $result -eq 2 ] || result=1
+		fi
 	fi
 	if [ -n "${KEEP_STATE:-}" ] || [ "$state" != "${state#WMState differs}" ]; then
 		cp "$ref" "$ROOT/.amp/in/artifacts/cmp-dockapp-$name-ref.WMState" 2>/dev/null || true

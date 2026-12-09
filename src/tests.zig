@@ -34,4 +34,5 @@ test {
     _ = @import("filechooser.zig");
     _ = @import("dockapps.zig");
     _ = @import("clienticon.zig");
+    _ = @import("xdnd.zig");
 }

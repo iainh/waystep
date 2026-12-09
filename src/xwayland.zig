@@ -20,6 +20,7 @@ const moveres = @import("wm/moveres.zig");
 const config = @import("config/defaults.zig");
 const session = @import("session.zig");
 const dockapps = @import("dockapps.zig");
+const xdnd = @import("xdnd.zig");
 const raster = @import("render/raster.zig");
 const clienticon = @import("clienticon.zig");
 
@@ -70,6 +71,8 @@ pub const XWayland = struct {
     dockapps: std.ArrayList(*dockapps.DockApp) = .empty,
     ready_timer: ?*c.struct_wl_event_source = null,
     started: bool = false,
+    /// Drops on application icons (xdnd.zig).
+    xdnd: ?*xdnd.Xdnd = null,
 
     ready: c.struct_wl_listener = .{},
     new_surface: c.struct_wl_listener = .{},
@@ -97,6 +100,7 @@ pub const XWayland = struct {
         // Destroying the server destroys every surface, and so every XView.
         self.xviews.deinit(gpa);
         dockapps.deinit(self);
+        if (self.xdnd) |x| x.destroy();
         gpa.destroy(self);
     }
 
@@ -125,6 +129,8 @@ pub const XWayland = struct {
         var buf: [64]u8 = undefined;
         const msg = std.fmt.bufPrintSentinel(&buf, "XWayland ready on DISPLAY={s}", .{std.mem.span(self.wlr.display_name)}, 0) catch "XWayland ready";
         c.ws_log(c.WLR_INFO, msg.ptr);
+        self.xdnd = xdnd.Xdnd.create(self.server.loop, self.wlr.display_name);
+        self.server.icons.syncDrops();
         self.start();
     }
 
