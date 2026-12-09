@@ -36,6 +36,10 @@ Window Maker and now changes where Wayland calls for it.
   imported from `~/GNUstep` on the first start, or else set up from the
   installed defaults as `wmaker.inst` does.
 - An Applications menu built from XDG desktop entries.
+- `waystep-default`, which the menus and the default Dock tile use to run
+  your default terminal (`xdg-terminal-exec`, `$TERMINAL` or a common
+  terminal), web browser, file manager and mail client (from
+  `mimeapps.list`, or `xdg-open`) instead of xterm and firefox.
 - `waystep-setstyle`, `waystep-getstyle`, `waystep-seticons`,
   `waystep-geticonset`, `waystep-wdwrite`, `waystep-wdread` and
   `waystep-setbg`, Window Maker's configuration tools writing the XDG

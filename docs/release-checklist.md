@@ -18,9 +18,11 @@ nothing beyond Xwayland's keymap warnings.
 1. Switch to a free console (Ctrl+Alt+F3), log in, and run `waystep`.
    Expect: the desktop appears on every monitor, with the Dock at the top
    right and the Clip at the top left; the mouse and keyboard work.
-2. Open a terminal from the root menu (right-click the desktop), type in
-   it, move and resize it, then start an X program such as `xterm`.
-   Expect: both work; the X window has a WayStep frame.
+2. Open a terminal from the root menu's Terminal entry (right-click the
+   desktop), type in it, move and resize it, then start an X program such
+   as `xterm`. Expect: the terminal is the one you chose as your default
+   (`waystep-default -n terminal` prints it); both work; the X window has
+   a WayStep frame.
 3. Choose Exit from the root menu and confirm. Expect: you are back at the
    console prompt with no error printed, and the console text is readable.
 4. From a display manager (GDM, SDDM or greetd), pick WayStep on the login

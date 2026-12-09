@@ -63,6 +63,7 @@ zig build -Doptimize=ReleaseSafe --prefix /usr/local install
 | --- | --- |
 | `bin/waystep`, `bin/waystepctl` | The compositor and its control program |
 | `bin/waystep-setstyle` and the rest | The configuration tools (see [Configuration tools](#configuration-tools)) |
+| `bin/waystep-default` | Runs your default terminal, browser, file manager or mail client (see [Default applications](#default-applications)) |
 | `share/waystep/` | WayStep's icons beside Window Maker's, Window Maker's pixmaps, backgrounds, styles, themes, icon set and menus, and the `autostart.sh` and `exitscript.sh` templates |
 | `etc/waystep/` | Window Maker's global defaults: WindowMaker, WMWindowAttributes, WMState, WMRootMenu and WMGLOBAL |
 | `share/wayland-sessions/waystep.desktop` | The login screen entry |
@@ -161,6 +162,35 @@ Where they differ from Window Maker's:
   start only imports `~/GNUstep` when that directory does not exist yet.
 
 `scripts/wtools-scenario.sh` checks the tools against Window Maker's.
+
+## Default applications
+
+The installed menus' Terminal, Web Browser, File Manager, Mail To and
+Navigate entries, the built-in menu and the default Dock tile run
+`waystep-default`, which starts the application you chose the
+freedesktop way instead of a fixed program:
+
+| Command | Runs |
+| --- | --- |
+| `waystep-default terminal [-e] [COMMAND...]` | `xdg-terminal-exec` when it is installed (it follows `xdg-terminals.list`), else `$TERMINAL`, else the first of foot, alacritty, kitty, gnome-terminal, konsole and xfce4-terminal on `PATH`, else xterm |
+| `waystep-default browser [URL]` | The default application for `x-scheme-handler/https` (then `http`, then `text/html`) |
+| `waystep-default files [DIRECTORY]` | The default application for `inode/directory` |
+| `waystep-default mail [ADDRESS]` | The default application for `x-scheme-handler/mailto` |
+
+The default applications come from the `mimeapps.list` files, read in
+the order `xdg-mime` reads them: `~/.config`, then `$XDG_CONFIG_DIRS`,
+then each `applications` data directory, with a
+`DESKTOP-mimeapps.list` for each of `$XDG_CURRENT_DESKTOP` first. Set
+them with `xdg-mime default firefox.desktop x-scheme-handler/https` or
+your desktop's settings. When none is set, `waystep-default` runs
+`xdg-open`. `-n` prints the command instead of running it, which shows
+what an entry will start.
+
+Applications menu entries with `Terminal=true` also open in this
+terminal. Menus and Dock tiles you already have are not changed: one
+that names `xterm` still runs xterm. To use the defaults in your own
+menu, write `EXEC waystep-default terminal` and the like.
+`scripts/defaults-scenario.sh` checks the entries in a headless session.
 
 ## Names kept from Window Maker
 
