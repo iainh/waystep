@@ -249,11 +249,11 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     p.save = d.buttons.items.len;
     var save = wings.Button.command(.{ .x = 2 * (bw + 10) + 15, .y = pheight - 40, .w = bw, .h = 28 }, "Save");
     if (session.flags.no_updates or (inst == null and cls == null)) save.enabled = false;
-    d.addButton(save, .other);
+    try d.addButton(save, .other);
     p.apply = d.buttons.items.len;
-    d.addButton(wings.Button.command(.{ .x = bw + 10 + 15, .y = pheight - 40, .w = bw, .h = 28 }, "Apply"), .other);
+    try d.addButton(wings.Button.command(.{ .x = bw + 10 + 15, .y = pheight - 40, .w = bw, .h = 28 }, "Apply"), .other);
     p.revert = d.buttons.items.len;
-    d.addButton(wings.Button.command(.{ .x = 15, .y = pheight - 40, .w = bw, .h = 28 }, "Reload"), .other);
+    try d.addButton(wings.Button.command(.{ .x = 15, .y = pheight - 40, .w = bw, .h = 28 }, "Reload"), .other);
 
     // The page selection.
     var page: wings.PopUpButton = .{ .rect = .{ .x = 25, .y = 15, .w = pwidth - 50, .h = 20 } };
@@ -269,27 +269,27 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     p.default_rb = d.buttons.items.len;
     var def = wings.Button.radio(scr, .{ .x = sx + 10, .y = sy + 78, .w = fw - 20, .h = 20 }, "Defaults for all windows");
     def.group = 1;
-    d.addButton(def, .other);
+    try d.addButton(def, .other);
     if (inst != null and cls != null) {
         p.both_rb = d.buttons.items.len;
         var b = wings.Button.radio(scr, .{ .x = sx + 10, .y = sy + 18, .w = fw - 20, .h = 20 }, try std.fmt.allocPrint(d.arena.allocator(), "{s}.{s}", .{ inst.?, cls.? }));
         b.group = 1;
-        d.addButton(b, .other);
+        try d.addButton(b, .other);
     }
     if (inst) |i| {
         p.inst_rb = d.buttons.items.len;
         var b = wings.Button.radio(scr, .{ .x = sx + 10, .y = sy + 38, .w = fw - 20, .h = 20 }, d.dupe(i));
         b.group = 1;
-        d.addButton(b, .other);
+        try d.addButton(b, .other);
     }
     if (cls) |cl| {
         p.cls_rb = d.buttons.items.len;
         var b = wings.Button.radio(scr, .{ .x = sx + 10, .y = sy + 58, .w = fw - 20, .h = 20 }, d.dupe(cl));
         b.group = 1;
-        d.addButton(b, .other);
+        try d.addButton(b, .other);
     }
     p.sel_win = d.buttons.items.len;
-    d.addButton(wings.Button.command(.{ .x = sx + 20, .y = sy + 145 - 24 - 10, .w = fw - 2 * 10 - 20, .h = 24 }, "Select window"), .other);
+    try d.addButton(wings.Button.command(.{ .x = sx + 20, .y = sy + 145 - 24 - 10, .w = fw - 2 * 10 - 20, .h = 24 }, "Select window"), .other);
     p.spec_lbl = d.labels.items.len;
     try d.labels.append(gpa, .{ .rect = .{ .x = 15, .y = 210, .w = fw, .h = 100 }, .text = spec_text, .wrap = true });
 
@@ -302,7 +302,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
         var b = wings.Button.switchButton(scr, .{ .x = 15 + 10, .y = 45 + 20 * (i + 1), .w = fw - 15, .h = 20 }, a.caption);
         b.selected = flagp(v, a.a);
         b.balloon = a.description;
-        d.addButton(b, .other);
+        try d.addButton(b, .other);
     }
 
     // Advanced Options.
@@ -314,7 +314,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
         var b = wings.Button.switchButton(scr, .{ .x = 15 + 10, .y = 45 + 20 * (i + 1) - 4, .w = fw - 15, .h = 20 }, a.caption);
         b.selected = flagp(v, a.a);
         b.balloon = a.description;
-        d.addButton(b, .other);
+        try d.addButton(b, .other);
     }
 
     // Icon and Initial Workspace.
@@ -325,7 +325,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     p.icon_lbl = d.labels.items.len;
     try d.labels.append(gpa, .{ .rect = .{ .x = ix + pwidth - 2 * 15 - 22 - 64, .y = iy + 20, .w = 64, .h = 64 }, .relief = .groove, .image_position = .image_only });
     p.browse = d.buttons.items.len;
-    d.addButton(wings.Button.command(.{ .x = ix + 22, .y = iy + 32, .w = 120, .h = 26 }, "Browse..."), .other);
+    try d.addButton(wings.Button.command(.{ .x = ix + 22, .y = iy + 32, .w = 120, .h = 26 }, "Browse..."), .other);
     p.file_lbl = d.labels.items.len;
     try d.labels.append(gpa, .{ .rect = .{ .x = ix + 20, .y = iy + 85, .w = pwidth - 2 * 15 - 2 * 20, .h = 14 }, .text = "Icon filename:" });
     var tf = wings.TextField.init(nf, .{ .x = ix + 20, .y = iy + 105, .w = pwidth - 2 * 20 - 2 * 15, .h = 20 });
@@ -334,7 +334,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     p.alw = d.buttons.items.len;
     var alw = wings.Button.switchButton(scr, .{ .x = ix + 20, .y = iy + 130, .w = pwidth - 2 * 15 - 2 * 15, .h = 30 }, "Ignore client supplied icon");
     alw.selected = flagp(v, .always_user_icon);
-    d.addButton(alw, .other);
+    try d.addButton(alw, .other);
 
     p.frm_ws = d.frames.items.len;
     try d.frames.append(gpa, .{ .rect = .{ .x = 15, .y = 225, .w = pwidth - 2 * 15, .h = 70 }, .title = "Initial Workspace", .font = nf, .balloon = "The workspace to place the window when it's first shown." });
@@ -359,7 +359,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
             var b = wings.Button.switchButton(scr, .{ .x = 15 + 10, .y = 50 + 20 * (i + 1), .w = 205, .h = 20 }, a.caption);
             b.selected = flagp(desc, a.a);
             b.balloon = a.description;
-            d.addButton(b, .other);
+            try d.addButton(b, .other);
         }
         const emulate = flagp(v, .emulate_appicon);
         p.btn(p.app0.? + 1).enabled = !emulate;
@@ -380,7 +380,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     const sel = p.both_rb orelse p.inst_rb orelse p.cls_rb orelse p.default_rb;
     p.btn(sel).selected = true;
     selectSpecification(p, sel);
-    ui.openDialog(d);
+    try ui.openDialog(d);
     _ = showIconFor(p, inst, cls, .revert_to_default);
     d.paint();
 }
@@ -445,7 +445,7 @@ fn ignoreAnswer(_: ?*anyopaque, _: dialog.Answer) void {}
 fn errorDialog(p: *Inspector, comptime fmt: []const u8, args: anytype) void {
     const msg = std.fmt.allocPrint(gpa, fmt, args) catch return;
     defer gpa.free(msg);
-    _ = dialog.alertPanel(p.d.ui, "Error", msg, "OK", null, null, null, ignoreAnswer, null) catch {};
+    p.d.ui.messageDialog("Error", msg, "OK", null, null, ignoreAnswer, null);
 }
 
 /// showIconFor: the icon label shows the text field's file, or with
@@ -601,7 +601,7 @@ fn applySettings(p: *Inspector) void {
     s.icons.showAppIcon(app, !flagp(desc, .no_appicon));
     const file = p.fileText();
     if (flagp(v, .always_user_icon) and file.len == 0) {
-        _ = dialog.alertPanel(p.d.ui, "Warning", "Ignore client supplied icon is set, but icon filename textbox is empty. Using client supplied icon", "OK", null, null, null, ignoreAnswer, null) catch {};
+        p.d.ui.messageDialog("Warning", "Ignore client supplied icon is set, but icon filename textbox is empty. Using client supplied icon", "OK", null, null, ignoreAnswer, null);
         setUser(&v.user, .always_user_icon, false);
         syncFlags(v);
         p.btn(p.alw).selected = false;

@@ -38,6 +38,7 @@ const anim_mod = @import("anim.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 
 const gpa = @import("alloc.zig").gpa;
+const log = std.log.scoped(.server);
 
 /// Window Maker's stacking levels (WindowMaker.h), bottom to top, each a
 /// scene tree.
@@ -609,19 +610,20 @@ pub const Server = struct {
             c.wlr_output_state_set_scale(&state, s.opts.headless[s.outputs.items.len].scale);
         _ = c.wlr_output_commit_state(wlr_output, &state);
 
-        const o = gpa.create(Output) catch return;
+        s.outputs.ensureUnusedCapacity(gpa, 1) catch |e| return log.err("cannot add an output: {t}", .{e});
+        const o = gpa.create(Output) catch |e| return log.err("cannot add an output: {t}", .{e});
         const l_output = c.wlr_output_layout_add_auto(s.output_layout, wlr_output);
         const scene_output = c.wlr_scene_output_create(s.scene, wlr_output);
         if (l_output == null or scene_output == null) {
             gpa.destroy(o);
-            return;
+            return log.err("cannot add an output to the layout", .{});
         }
         o.* = .{ .server = s, .wlr_output = wlr_output, .scene_output = scene_output };
         c.wlr_scene_output_layout_add_output(s.scene_layout, l_output, scene_output);
         wl.connect(&wlr_output.events.frame, Output, "frame", o, Output.onFrame);
         wl.connect(&wlr_output.events.request_state, Output, "request_state", o, Output.onRequestState);
         wl.connect(&wlr_output.events.destroy, Output, "destroy", o, Output.onDestroy);
-        s.outputs.append(gpa, o) catch {};
+        s.outputs.appendAssumeCapacity(o);
         s.workspaces.outputAdded(wlr_output);
 
         var box: c.struct_wlr_box = undefined;
@@ -740,12 +742,13 @@ pub const Server = struct {
         const dev: *c.struct_wlr_input_device = @ptrCast(@alignCast(data));
         switch (dev.type) {
             c.WLR_INPUT_DEVICE_KEYBOARD => {
-                const kb = gpa.create(Keyboard) catch return;
-                kb.init(s, c.wlr_keyboard_from_input_device(dev)) catch {
+                s.keyboards.ensureUnusedCapacity(gpa, 1) catch |e| return log.err("cannot add a keyboard: {t}", .{e});
+                const kb = gpa.create(Keyboard) catch |e| return log.err("cannot add a keyboard: {t}", .{e});
+                kb.init(s, c.wlr_keyboard_from_input_device(dev)) catch |e| {
                     gpa.destroy(kb);
-                    return;
+                    return log.err("cannot add a keyboard: {t}", .{e});
                 };
-                s.keyboards.append(gpa, kb) catch {};
+                s.keyboards.appendAssumeCapacity(kb);
             },
             c.WLR_INPUT_DEVICE_POINTER => c.wlr_cursor_attach_input_device(s.cursor, dev),
             else => {},

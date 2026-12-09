@@ -15,6 +15,7 @@ const Level = server_mod.Level;
 const View = @import("view.zig").View;
 
 const gpa = @import("alloc.zig").gpa;
+const log = std.log.scoped(.protocols);
 
 /// The Window Maker level each layer-shell layer lives on.
 fn layerLevel(layer: c_uint) Level {
@@ -343,7 +344,7 @@ pub const Protocols = struct {
 
     fn onLockNewSurface(p: *Protocols, data: ?*anyopaque) void {
         const ls: *c.struct_wlr_session_lock_surface_v1 = @ptrCast(@alignCast(data));
-        LockSurface.create(p, ls) catch {};
+        LockSurface.create(p, ls) catch |e| log.err("cannot show a lock surface: {t}", .{e});
     }
 
     fn dropLockListeners(p: *Protocols) void {
@@ -699,6 +700,9 @@ const LockSurface = struct {
 
     fn create(p: *Protocols, ls: *c.struct_wlr_session_lock_surface_v1) !void {
         const tree = p.lock_tree orelse return error.NotLocked;
+        // Room in the list first, so nothing below fails after the
+        // scene tree exists.
+        try p.lock_surfaces.ensureUnusedCapacity(gpa, 1);
         const l = try gpa.create(LockSurface);
         errdefer gpa.destroy(l);
         l.* = .{ .p = p, .ls = ls };
@@ -707,7 +711,7 @@ const LockSurface = struct {
         const st = c.wlr_scene_subsurface_tree_create(tree, ls.surface) orelse return error.OutOfMemory;
         c.wlr_scene_node_set_position(&st.*.node, box.x, box.y);
         _ = c.wlr_session_lock_surface_v1_configure(ls, @intCast(box.width), @intCast(box.height));
-        try p.lock_surfaces.append(gpa, l);
+        p.lock_surfaces.appendAssumeCapacity(l);
         wl.connect(&ls.surface.*.events.map, LockSurface, "map", l, onMap);
         wl.connect(&ls.events.destroy, LockSurface, "destroy", l, onDestroy);
     }

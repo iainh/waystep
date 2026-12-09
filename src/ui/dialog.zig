@@ -123,14 +123,20 @@ pub const Dialog = struct {
         return d.arena.allocator().dupe(u8, s) catch "";
     }
 
-    pub fn keepFont(d: *Dialog, f: *font.WMFont) *font.WMFont {
-        d.fonts.append(gpa, f) catch {};
+    /// Keeps `f` until the panel closes; releases it when it cannot.
+    pub fn keepFont(d: *Dialog, f: *font.WMFont) !*font.WMFont {
+        errdefer f.release();
+        try d.fonts.append(gpa, f);
         return f;
     }
 
-    pub fn addButton(d: *Dialog, b: wings.Button, r: Result) void {
-        d.buttons.append(gpa, b) catch return;
-        d.results.append(gpa, r) catch {};
+    /// Adds a button and what pressing it answers; the two lists stay
+    /// the same length.
+    pub fn addButton(d: *Dialog, b: wings.Button, r: Result) !void {
+        try d.buttons.ensureUnusedCapacity(gpa, 1);
+        try d.results.ensureUnusedCapacity(gpa, 1);
+        d.buttons.appendAssumeCapacity(b);
+        d.results.appendAssumeCapacity(r);
     }
 
     pub fn paint(d: *Dialog) void {
@@ -442,7 +448,7 @@ pub fn inputPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, default_text: [
     d.ctx = ctx;
 
     if (title) |t| {
-        const large = d.keepFont(try scr.boldSystemFontOfSize(scr.scaleY(24)));
+        const large = try d.keepFont(try scr.boldSystemFontOfSize(scr.scaleY(24)));
         try d.labels.append(gpa, .{
             .rect = .{ .x = sx(scr, 20), .y = scr.scaleY(16), .w = pw - 2 * sx(scr, 20), .h = @as(i32, @intCast(large.height)) + scr.scaleY(4) },
             .text = d.dupe(t),
@@ -468,12 +474,12 @@ pub fn inputPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, default_text: [
     ok.image = &scr.button_arrow;
     ok.alt_image = &scr.pushed_button_arrow;
     ok.image_position = .right;
-    d.addButton(ok, .default);
+    try d.addButton(ok, .default);
     x -= w + sx(scr, 10);
-    d.addButton(wings.Button.command(.{ .x = x, .y = scr.scaleY(124), .w = w, .h = scr.scaleY(24) }, "Cancel"), .alternate);
+    try d.addButton(wings.Button.command(.{ .x = x, .y = scr.scaleY(124), .w = w, .h = scr.scaleY(24) }, "Cancel"), .alternate);
 
     if (history_name) |name| d.history = History.load(ui, name);
-    ui.openDialog(d);
+    try ui.openDialog(d);
     return d;
 }
 
@@ -524,7 +530,7 @@ pub fn alertPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, def: ?[]const u
     if (title) |t| try d.labels.append(gpa, .{
         .rect = .{ .x = hb.x + hr[1].x, .y = hb.y + hr[1].y, .w = hr[1].w, .h = hr[1].h },
         .text = d.dupe(t),
-        .font = d.keepFont(try scr.boldSystemFontOfSize(24)),
+        .font = try d.keepFont(try scr.boldSystemFontOfSize(24)),
     });
     try d.frames.append(gpa, .{ .rect = vr[1], .relief = .groove });
     if (msg) |m| try d.labels.append(gpa, .{
@@ -588,19 +594,19 @@ pub fn alertPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, def: ?[]const u
                 b.image = &scr.button_arrow;
                 b.alt_image = &scr.pushed_button_arrow;
                 b.image_position = .right;
-                d.addButton(b, .default);
+                try d.addButton(b, .default);
             },
-            'a' => d.addButton(wings.Button.command(r, d.dupe(alt.?)), .alternate),
-            'o' => d.addButton(wings.Button.command(r, d.dupe(oth.?)), .other),
+            'a' => try d.addButton(wings.Button.command(r, d.dupe(alt.?)), .alternate),
+            'o' => try d.addButton(wings.Button.command(r, d.dupe(oth.?)), .other),
             else => {
                 var b = wings.Button.switchButton(scr, r, "Save workspace state");
                 b.selected = save_session.?;
                 d.switch_index = d.buttons.items.len;
-                d.addButton(b, .default);
+                try d.addButton(b, .default);
             },
         }
     }
-    ui.openDialog(d);
+    try ui.openDialog(d);
     return d;
 }
 
@@ -695,7 +701,7 @@ pub fn showInfoPanel(ui: *Ui) !*Dialog {
     const name1_font = scr.createFont(std.fmt.bufPrint(&name_buf, "Lucida Sans,Comic Sans MS,URW Gothic L,Trebuchet MS:italic:pixelsize={d}:antialias=true", .{scr.scaleY(24)}) catch "") catch null;
     var width: i32 = 50;
     if (name1_font) |f| {
-        _ = d.keepFont(f);
+        _ = try d.keepFont(f);
         width = wings.textWidth(f, "Window Maker");
     }
     try d.labels.append(gpa, .{
@@ -711,7 +717,7 @@ pub fn showInfoPanel(ui: *Ui) !*Dialog {
         .relief = .simple,
     });
     const name2_font = scr.createFont(std.fmt.bufPrint(&name_buf, "URW Gothic L,Nimbus Sans L:pixelsize={d}:antialias=true", .{scr.scaleY(16)}) catch "") catch null;
-    if (name2_font) |f| _ = d.keepFont(f);
+    if (name2_font) |f| _ = try d.keepFont(f);
     try d.labels.append(gpa, .{
         .rect = .{ .x = scr.scaleX(100), .y = scr.scaleY(60), .w = scr.scaleX(240), .h = scr.scaleY(24) },
         .text = "Window Manager for X",
@@ -723,7 +729,7 @@ pub fn showInfoPanel(ui: *Ui) !*Dialog {
         .text = "Version 0.96.0",
         .alignment = .right,
     });
-    const small = d.keepFont(try scr.systemFontOfSize(scr.scaleY(11)));
+    const small = try d.keepFont(try scr.systemFontOfSize(scr.scaleY(11)));
     try d.labels.append(gpa, .{
         .rect = .{ .x = scr.scaleX(15), .y = scr.scaleY(210), .w = scr.scaleX(360), .h = scr.scaleY(60) },
         .text = copyrightText(d),
@@ -734,7 +740,7 @@ pub fn showInfoPanel(ui: *Ui) !*Dialog {
         .text = try infoText(d, ui),
         .font = small,
     });
-    ui.openDialog(d);
+    try ui.openDialog(d);
     return d;
 }
 
@@ -766,7 +772,7 @@ pub fn showLegalPanel(ui: *Ui) !*Dialog {
         .text = license_text,
         .wrap = true,
     });
-    ui.openDialog(d);
+    try ui.openDialog(d);
     return d;
 }
 

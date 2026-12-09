@@ -202,8 +202,8 @@ pub const Ui = struct {
 
     // ---- dialogs ----
 
-    pub fn openDialog(ui: *Ui, d: *Dialog) void {
-        ui.dialogs.append(gpa, d) catch {};
+    pub fn openDialog(ui: *Ui, d: *Dialog) !void {
+        try ui.dialogs.append(gpa, d);
         ui.focusDialog(d);
     }
 

@@ -15,6 +15,8 @@ const drawers = @import("drawers.zig");
 const dockedapp = @import("dockedapp.zig");
 const session = @import("session.zig");
 const dialog = @import("ui/dialog.zig");
+
+const log = std.log.scoped(.iconmenus);
 const menu = @import("wm/menu.zig");
 const Menu = menu.Menu;
 const Entry = menu.Entry;
@@ -762,7 +764,8 @@ fn onIconChosen(ctx: ?*anyopaque, path: ?[]const u8) void {
         ic.server.ui.messageDialog("Error", "Could not open specified icon file", "OK", null, null, ignoreAnswer, null);
         return;
     }
-    ic.server.settings.changeIcon(ai.wm_instance, ai.wm_class, file) catch {};
+    ic.server.settings.changeIcon(ai.wm_instance, ai.wm_class, file) catch |e|
+        log.err("cannot save the icon setting: {t}", .{e});
     ic.paintAppIcon(ai);
 }
 

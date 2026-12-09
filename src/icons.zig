@@ -758,7 +758,8 @@ pub const Icons = struct {
             defer img.release();
             if (!clienticon.saveXpm(gpa, img, path)) return;
         }
-        s.saveIconPathFor(name, ai.wm_instance, ai.wm_class) catch {};
+        s.saveIconPathFor(name, ai.wm_instance, ai.wm_class) catch |e|
+            log("cannot save the icon setting: {t}", .{e});
     }
 
     /// remove_cache_icon: an icon leaving the dock deletes its image file

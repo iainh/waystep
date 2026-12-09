@@ -95,7 +95,7 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
         .rect = .{ .x = sx.x(10), .y = sx.y(10), .w = icon_size, .h = icon_size },
         .image_position = .image_only,
     });
-    const bold = d.keepFont(try scr.boldSystemFontOfSize(sx.y(14)));
+    const bold = try d.keepFont(try scr.boldSystemFontOfSize(sx.y(14)));
     const name = if (ai.wm_class != null and std.mem.eql(u8, ai.wm_class.?, "DockApp")) ai.wm_instance else ai.wm_class;
     try d.labels.append(gpa, .{
         .rect = .{
@@ -128,10 +128,10 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
 
     var auto = wings.Button.switchButton(scr, vr[0], "Start when Window Maker is started");
     auto.selected = f.auto_launch;
-    d.addButton(auto, .default);
+    try d.addButton(auto, .default);
     var lock = wings.Button.switchButton(scr, vr[1], "Lock (prevent accidental removal)");
     lock.selected = f.lock;
-    d.addButton(lock, .default);
+    try d.addButton(lock, .default);
 
     const titles = [_][]const u8{ "Application path and arguments", "Command for middle-click launch", "Command for dragged and dropped files", "Icon Image" };
     const texts = [_][]const u8{ f.command, f.paste_command, f.drop_command, f.icon };
@@ -149,7 +149,7 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
         });
     }
     const ifr = vr[5];
-    d.addButton(wings.Button.command(.{ .x = ifr.x + sx.x(200), .y = ifr.y + sx.y(18), .w = sx.x(70), .h = sx.y(24) }, "Browse..."), .other);
+    try d.addButton(wings.Button.command(.{ .x = ifr.x + sx.x(200), .y = ifr.y + sx.y(18), .w = sx.x(70), .h = sx.y(24) }, "Browse..."), .other);
 
     // The buttons' box, from its right edge.
     const hb = vr[6];
@@ -162,8 +162,8 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
         r.x += hb.x;
         r.y += hb.y;
     }
-    d.addButton(wings.Button.command(hr[0], "OK"), .default);
-    d.addButton(wings.Button.command(hr[1], "Cancel"), .alternate);
+    try d.addButton(wings.Button.command(hr[0], "OK"), .default);
+    try d.addButton(wings.Button.command(hr[1], "Cancel"), .alternate);
 
     updateIcon(d);
 
@@ -180,7 +180,7 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
 
     ai.panel = d;
     ai.editing = true;
-    ui.openDialog(d);
+    try ui.openDialog(d);
 }
 
 fn panelOf(d: *Dialog) *Panel {
@@ -260,7 +260,7 @@ fn onButton(d: *Dialog, index: usize) void {
             apply(ic, p.ai, fieldsFrom(d)) catch {
                 const msg = std.fmt.allocPrint(gpa, "Could not open specified icon file: {s}", .{d.fields.items[fld_icon].text.items}) catch return;
                 defer gpa.free(msg);
-                _ = dialog.alertPanel(d.ui, "Error", msg, "OK", "Ignore", null, null, onIconError, p.ai) catch {};
+                d.ui.messageDialog("Error", msg, "OK", "Ignore", null, onIconError, p.ai);
                 return d.paint();
             };
             d.ui.closeDialog(d);
