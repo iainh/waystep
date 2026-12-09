@@ -7,7 +7,8 @@
 #   switch   two windows, Alt+Tab held: the switch panel
 #   run      the root menu's Run... dialog
 #   exit     the root menu's Exit confirmation, its message masked
-#   info     the Info Panel, its WayStep name, version and facts masked
+#   info     the Info Panel; it differs on purpose (WayStep's session facts
+#            and copyright) and does not fail the run
 #   legal    the Legal Panel (a seeded root menu opens it in the reference);
 #            it differs on purpose and does not fail the run
 #   kill     the Kill confirmation for a window
@@ -175,7 +176,7 @@ run_scenario() {
 	out=$("$T/pngdiff" "$ART/panel-$name-ref.png" "$ART/panel-$name-ours.png" "$ART/panel-$name-diff.png" $(masks "$name") 2>&1) || s=$?
 	note=
 	case " $INTENDED " in
-	*" $name "*) [ $s -ne 1 ] || { s=0; note=" (intended: WayStep's Legal text)"; } ;;
+	*" $name "*) [ $s -ne 1 ] || { s=0; note=" (intended: $(intended "$name"))"; } ;;
 	esac
 	echo "$name: $(echo "$out" | head -n 1)$note"
 	return $s
@@ -187,16 +188,22 @@ masks() {
 	case $1 in
 	# The message line, "Are you sure you want to quit WayStep?".
 	exit) echo "--mask 340,412,346,26" ;;
-	# The name, version and session facts; the logo, title and Window
-	# Maker's copyright lines stay compared.
-	info) echo "--mask 357,290,300,212" ;;
 	esac
 }
 
 # Scenarios whose whole panel differs from Window Maker on purpose: the
-# Legal panel states WayStep's licence and credits Window Maker, and is
+# Info panel shows WayStep's Wayland session and its copyright, the Legal
+# panel states WayStep's licence and credits Window Maker, and both are
 # taller to fit. They report their differing pixels but do not fail.
-INTENDED="legal"
+INTENDED="info legal"
+
+# intended NAME: why that scenario differs.
+intended() {
+	case $1 in
+	info) echo "WayStep's session facts and copyright" ;;
+	legal) echo "WayStep's Legal text" ;;
+	esac
+}
 
 [ $# -gt 0 ] || set -- switch run exit info legal kill balloon
 status=0
