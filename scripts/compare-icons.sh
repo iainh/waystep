@@ -58,6 +58,14 @@
 #               keyboard: the refusal dialog
 #   ws-mouse-off  DisableWSMouseActions: Button3 held on the root window
 #               opens no menu
+#   net-icon, net-margin, net-big, net-user, net-always, hints-icon,
+#   hints-mask, hints-bitmap, net-change  X clients' own icons
+#   wl-icon, wl-margin, wl-desktop  a Wayland client's xdg-toplevel-icon
+#               and its desktop entry's icon, against _NET_WM_ICON
+#   cache-dock, cache-remove, cache-load  the icon cache
+#   drop-dock   XDND: files dropped on the docked xsolid run its
+#               DropCommand with them for %d
+#   drop-refused  drops on the Dock and Clip tiles, which refuse them
 #
 # Writes .amp/in/artifacts/cmp-icons-NAME-{ref,ours,diff}.png and prints
 # the differing pixels and whether WMState is byte-identical (apart from
@@ -185,11 +193,75 @@ printf '%s\n' '{Applications = ({Name = gone.gone; Command = true; Workspace = "
 EOF
 chmod +x "$SEED_SAVED"
 
+# The seed plus WMWindowAttributes from $ATTRS (written per scenario).
+SEED_ATTRS=$TMP/seed-attrs.sh
+cat >"$SEED_ATTRS" <<EOF
+#!/bin/sh
+set -eu
+'$SEED'
+cp '$TMP/attrs' "\$HOME/GNUstep/Defaults/WMWindowAttributes"
+# An icon in the icon cache, for the attributes to name.
+c=\$HOME/GNUstep/Library/WindowMaker/CachedPixmaps
+mkdir -p "\$c"
+cp '$ROOT/scripts/testdata/cached-icon.xpm' "\$c/xsolid.xsolid.xpm"
+EOF
+chmod +x "$SEED_ATTRS"
+SEED_BASE_ATTRS=$TMP/seed-base-attrs.sh
+cat >"$SEED_BASE_ATTRS" <<EOF
+#!/bin/sh
+set -eu
+'$SEED_BASE'
+cp '$TMP/attrs' "\$HOME/GNUstep/Defaults/WMWindowAttributes"
+EOF
+chmod +x "$SEED_BASE_ATTRS"
+
+# The seed with a DropCommand for the docked xsolid: dropped.sh writes its
+# arguments to ~/drop.txt, one per line, and starts xsolid titled with
+# the first.
+DROPPED=$TMP/dropped.sh
+cat >"$DROPPED" <<EOF
+#!/bin/sh
+set -eu
+printf '%s\n' "\$@" >"\$HOME/drop.txt"
+exec '$T/solidapp' -g 300x200 -c ffffff -a xsolid -t "\$1"
+EOF
+chmod +x "$DROPPED"
+SEED_DROP=$TMP/seed-drop.sh
+cat >"$SEED_DROP" <<EOF
+#!/bin/sh
+set -eu
+'$SEED'
+s=\$HOME/GNUstep/Defaults/WMState
+sed 's|^        Name = xsolid.xsolid;|        DropCommand = "$DROPPED %d";\n&|' "\$s" >"\$s.new"
+mv "\$s.new" "\$s"
+EOF
+chmod +x "$SEED_DROP"
+
+# A desktop entry for the app_id xsolid whose hicolor icon is xsolid -I
+# 48's pattern, for wlsolid -A on waystep's side.
+SEED_DESKTOP=$TMP/seed-desktop.sh
+cat >"$SEED_DESKTOP" <<EOF
+#!/bin/sh
+set -eu
+'$SEED_BASE'
+d=\$HOME/.local/share
+mkdir -p "\$d/applications" "\$d/icons/hicolor/48x48/apps"
+printf '[Desktop Entry]\nType=Application\nName=xsolid\nIcon=waystep-pattern\n' >"\$d/applications/xsolid.desktop"
+cp '$ROOT/scripts/testdata/icon-pattern-48.png' "\$d/icons/hicolor/48x48/apps/waystep-pattern.png"
+EOF
+chmod +x "$SEED_DESKTOP"
+
+# X clients with icons of their own (tools/xsolid -I, -X and -Y): the same
+# pattern on both sides.
+MINI_STEPS='motion 370 266\ndown 1\nup 1\nsleep 500\nmotion 500 400\n'
+
 # scenario NAME: sets CLIENT, SEEDED, PREFS (KEY VALUE pairs written with
-# wdwrite after the seed) and writes the steps to $TMP/NAME.
+# wdwrite after the seed), ATTRS (WMWindowAttributes, for SEEDED=attrs or
+# base-attrs) and writes the steps to $TMP/NAME.
 scenario() {
 	SEEDED=
 	PREFS=
+	ATTRS=
 	XMODE=
 	STATE_CHECK=1
 	CLIENT="-g 300x200 -t Untitled -c ffffff"
@@ -399,6 +471,97 @@ scenario() {
 		PREFS="DisableWSMouseActions YES"
 		printf 'motion 500 500\ndown 3\nsleep 500\n' >"$s"
 		;;
+	net-icon | net-margin | net-big | net-user | net-always | hints-icon | hints-mask | hints-bitmap)
+		# An X client's own icon on its application icon and miniwindow:
+		# _NET_WM_ICON (with and without EnforceIconMargin, one to scale
+		# down), WMWindowAttributes' Icon losing to it and winning with
+		# AlwaysUserIcon, and a WM_HINTS icon pixmap with and without a
+		# mask and of depth 1.
+		XMODE=-x
+		CLIENT="-g 300x200 -t Untitled -c ffffff -a xsolid"
+		case "$1" in
+		net-icon) CLIENT="$CLIENT -I 16,32,48,64,70x40" ;;
+		net-margin) CLIENT="$CLIENT -I 16,32,48,64,70x40"; PREFS="EnforceIconMargin YES" ;;
+		net-big) CLIENT="$CLIENT -I 100x80"; PREFS="EnforceIconMargin YES" ;;
+		net-user | net-always)
+			CLIENT="$CLIENT -I 32"
+			SEEDED=base-attrs
+			ATTRS='{ xsolid = { Icon = Terminal.xpm; }; }'
+			[ "$1" = net-user ] || ATTRS='{ xsolid = { Icon = Terminal.xpm; AlwaysUserIcon = Yes; }; }'
+			;;
+		hints-icon) CLIENT="$CLIENT -X 90x70" ;;
+		hints-mask) CLIENT="$CLIENT -X 40x30" ;;
+		hints-bitmap) CLIENT="$CLIENT -Y 24x20" ;;
+		esac
+		printf "$MINI_STEPS" >"$s"
+		;;
+	wl-icon | wl-margin | wl-desktop)
+		# A Wayland client's icon against the same pattern in _NET_WM_ICON:
+		# xdg-toplevel-icon-v1 buffers (without and with EnforceIconMargin),
+		# and the hicolor icon of the app_id's desktop entry.
+		CLIENT="-g 300x200 -t Untitled -c ffffff -a xsolid -I 16,32,48,64"
+		case "$1" in
+		wl-margin) PREFS="EnforceIconMargin YES" ;;
+		wl-desktop)
+			CLIENT="-g 300x200 -t Untitled -c ffffff -a xsolid -I 48 -A"
+			SEEDED=desktop
+			;;
+		esac
+		printf "$MINI_STEPS" >"$s"
+		;;
+	net-change)
+		# The client replaces its _NET_WM_ICON while miniaturized.
+		XMODE=-x
+		CLIENT="-g 300x200 -t Untitled -c ffffff -a xsolid -I 32 -J 3500"
+		printf 'motion 370 266\ndown 1\nup 1\nsleep 3000\nmotion 500 400\n' >"$s"
+		;;
+	cache-dock | cache-remove)
+		# The icon cache: an X application with _NET_WM_ICON (named "cached",
+		# not the seeded xsolid) dragged into the Dock's third slot saves
+		# CachedPixmaps/cached.cached.xpm and names it in WMWindowAttributes.
+		# cache-remove then drags the docked xsolid out of the Dock: its
+		# icon was loaded from the cache, whose file is deleted.
+		SEEDED=1
+		XMODE=-x
+		CLIENT="-g 300x200 -t Other -c 80c0ff -a cached -I 32"
+		[ "$1" = cache-dock ] || { SEEDED=attrs; ATTRS='{ xsolid.xsolid = { Icon = xsolid.xsolid.xpm; }; }'; }
+		{
+			printf 'motion 32 736\ndown 1\nmotion 60 700\nmotion 400 400\nmotion 980 150\nmotion 990 160\nsleep 300\nup 1\nsleep 1500\n'
+			[ "$1" = cache-dock ] || printf 'motion 990 96\ndown 1\nmotion 900 300\nmotion 500 500\nmotion 400 500\nsleep 300\nup 1\nsleep 1000\n'
+			printf 'motion 500 400\n'
+		} >"$s"
+		;;
+	cache-load)
+		# A docked application whose cached icon WMWindowAttributes names:
+		# the Dock shows it before the application runs.
+		SEEDED=attrs
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		ATTRS='{ xsolid.xsolid = { Icon = xsolid.xsolid.xpm; }; }'
+		printf 'motion 500 400\n' >"$s"
+		;;
+	drop-dock)
+		# XDND: tools/xdndsend drops a web address and two files (one
+		# percent-encoded) on the docked xsolid, whose DropCommand gets the
+		# file names for %d. ~/xdnd.txt has how the drop ended.
+		SEEDED=drop
+		XMODE=-x
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		{
+			printf '%s\n' "shell '$T/xdndsend' 990 96 http://example.com/ 'file:///tmp/drop%20me' file:///tmp/two >\"\$HOME/xdnd.txt\""
+			printf 'sleep 2500\nmotion 500 400\n'
+		} >"$s"
+		;;
+	drop-refused)
+		# Drops the Dock and Clip tiles refuse: they have no DropCommand.
+		SEEDED=drop
+		XMODE=-x
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		{
+			printf '%s\n' "shell '$T/xdndsend' 990 32 file:///tmp/one >\"\$HOME/xdnd.txt\""
+			printf '%s\n' "shell '$T/xdndsend' 32 32 file:///tmp/one >>\"\$HOME/xdnd.txt\""
+			printf 'sleep 1000\nmotion 500 400\n'
+		} >"$s"
+		;;
 	*)
 		echo "unknown scenario: $1" >&2
 		exit 2
@@ -410,7 +573,9 @@ scenario() {
 	session session-mini session-hide save-session clear-session restore restore-x \
 	menu-dock menu-dockicon menu-clip menu-appicon menu-mini dock-x \
 	balloon-dock balloon-clip balloon-appicon balloon-mini balloon-preview balloon-next \
-	clip-merged clip-notitle no-clip no-dock no-drawers wrap clip-wsmenu ws-in-use ws-mouse-off
+	clip-merged clip-notitle no-clip no-dock no-drawers wrap clip-wsmenu ws-in-use ws-mouse-off \
+	net-icon net-margin net-big net-user net-always hints-icon hints-mask hints-bitmap net-change \
+	wl-icon wl-margin wl-desktop cache-dock cache-remove cache-load drop-dock drop-refused
 result=0
 for name in "$@"; do
 	scenario "$name"
@@ -424,7 +589,12 @@ for name in "$@"; do
 	ws-menu) setup=$SEED_WS_MENU ;;
 	restore) setup=$SEED_RESTORE ;;
 	restore-x) setup=$SEED_RESTORE_X ;;
+	attrs) setup=$SEED_ATTRS ;;
+	base-attrs) setup=$SEED_BASE_ATTRS ;;
+	drop) setup=$SEED_DROP ;;
+	desktop) setup=$SEED_DESKTOP ;;
 	esac
+	printf '%s\n' "$ATTRS" >"$TMP/attrs"
 	if [ -n "$PREFS" ]; then
 		{
 			echo '#!/bin/sh'
@@ -469,6 +639,35 @@ for name in "$@"; do
 		cp "$ours" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ours.WMState" 2>/dev/null || true
 		[ $result -eq 2 ] || result=1
 	fi
+	# The icon cache and the WMWindowAttributes that names its files.
+	for f in Defaults/WMWindowAttributes $(cd "$homes/ref/GNUstep" && ls Library/WindowMaker/CachedPixmaps/* 2>/dev/null) \
+		$(cd "$homes/ours/GNUstep" && ls Library/WindowMaker/CachedPixmaps/* 2>/dev/null); do
+		r=$homes/ref/GNUstep/$f
+		o=$homes/ours/GNUstep/$f
+		[ -f "$r" ] || [ -f "$o" ] || continue
+		if ! cmp -s "$r" "$o"; then
+			state="$state, $(basename "$f") differs"
+			cp "$r" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ref.$(basename "$f")" 2>/dev/null || true
+			cp "$o" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ours.$(basename "$f")" 2>/dev/null || true
+			[ $result -eq 2 ] || result=1
+		fi
+	done
+	# XDND: how each drop ended, and what the DropCommand got.
+	for f in xdnd.txt drop.txt; do
+		[ -f "$homes/ref/$f" ] || [ -f "$homes/ours/$f" ] || continue
+		if [ -n "${KEEP_STATE:-}" ]; then
+			cp "$homes/ref/$f" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ref.$f" 2>/dev/null || true
+			cp "$homes/ours/$f" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ours.$f" 2>/dev/null || true
+		fi
+		if cmp -s "$homes/ref/$f" "$homes/ours/$f"; then
+			state="$state, $f identical"
+		else
+			state="$state, $f differs"
+			cp "$homes/ref/$f" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ref.$f" 2>/dev/null || true
+			cp "$homes/ours/$f" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ours.$f" 2>/dev/null || true
+			[ $result -eq 2 ] || result=1
+		fi
+	done
 	[ $st -eq 0 ] || { [ $result -eq 2 ] || result=1; }
 	echo "$name: $pixels, $state"
 done

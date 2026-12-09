@@ -116,8 +116,13 @@ options.
 - The window inspector's Browse... button opens the desktop's file
   chooser (xdg-desktop-portal, kdialog or zenity) instead of Window
   Maker's icon chooser.
-- Not implemented yet: icons supplied by clients (_NET_WM_ICON), so
-  EnforceIconMargin has no effect.
+- Not implemented yet: the icon window (WM_HINTS IconWindowHint) of an
+  X client that is not a dockapp.
+- Wayland clients' icons come from the xdg-toplevel-icon protocol or the
+  icon their desktop entry names, as X clients' come from _NET_WM_ICON.
+- Files dropped on a Dock or Clip tile (DropCommand) arrive by XDND from
+  X clients only, and Xwayland follows the pointer only over X windows;
+  Wayland drags are not accepted yet.
 - waystep adds what a Wayland session needs from its compositor: panels
   and wallpapers (layer shell), screen locking, idle notification, output
   configuration and the other protocols listed in

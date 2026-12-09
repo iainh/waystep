@@ -278,13 +278,22 @@ pub fn placeSaved(v: *View) ?SavedState {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const command = commandFor(arena.allocator(), v) orelse return null;
-    var st = takeSavedState(inst, class, command) orelse return null;
-    if (st.w > 0 and st.h > 0) {
-        v.configure(st.x, st.y, st.w, st.h);
-        return st;
-    }
-    st.deinit();
-    return null;
+    const st = takeSavedState(inst, class, command) orelse return null;
+    // A state without geometry (a docked application's launch) leaves
+    // the window to be placed as usual.
+    if (st.w > 0 and st.h > 0) v.configure(st.x, st.y, st.w, st.h);
+    return st;
+}
+
+/// wWindowAddSavedState for a docked application's launch: its window
+/// goes to `workspace` (wDockDoAutoLaunch's state).
+pub fn addLaunchState(instance: ?[]const u8, class: ?[]const u8, command: []const u8, workspace: i32) void {
+    saved_states.insert(gpa, 0, .{
+        .instance = if (instance) |x| gpa.dupe(u8, x) catch null else null,
+        .class = if (class) |x| gpa.dupe(u8, x) catch null else null,
+        .command = gpa.dupe(u8, command) catch null,
+        .workspace = workspace,
+    }) catch {};
 }
 
 /// The rest of the saved state: maximized, shaded, then miniaturized.

@@ -2,6 +2,8 @@
 /xcapture
 /xsolid
 /xdockapp
+/xtree
+/xdndsend
 /xinput
 /wlsolid
 /*-protocol.c

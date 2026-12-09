@@ -104,6 +104,9 @@ pub const View = struct {
     user: client.UserAttributes = .{},
     /// client_flags: what the client's hints alone set.
     hint_flags: client.ClientFlags = .{},
+    /// net_icon_image: the icon the client supplies (_NET_WM_ICON, or
+    /// xdg-toplevel-icon or the app_id's desktop icon), owned.
+    net_icon: ?*@import("render/raster.zig").Image = null,
 
     map: c.struct_wl_listener = .{},
     unmap: c.struct_wl_listener = .{},
@@ -270,7 +273,10 @@ pub const View = struct {
         v.client_w = geo.width;
         v.client_h = geo.height;
         v.frame.setTitle(v.shell.xdg.title);
-        if (!v.placed) v.applyAttributes();
+        if (!v.placed) {
+            v.applyAttributes();
+            if (v.net_icon == null) v.net_icon = v.server.toplevel_icons.initialIcon(v);
+        }
         v.mapped = true;
         v.layoutFrame();
         if (!v.placed) {
@@ -278,6 +284,11 @@ pub const View = struct {
             v.workspace = v.startWorkspace();
             // A window of a restored session goes where it was saved.
             if (session.placeSaved(v)) |st| {
+                if (st.w <= 0 or st.h <= 0) {
+                    const pt = v.server.placeWindow(v, v.client_w, v.client_h);
+                    v.frame_x = pt.x;
+                    v.frame_y = pt.y;
+                }
                 v.show();
                 return session.applySaved(v, st);
             }
@@ -336,6 +347,7 @@ pub const View = struct {
     fn onDestroy(v: *View, _: ?*anyopaque) void {
         inline for (.{ "map", "unmap", "commit", "destroy", "request_move", "request_resize", "request_maximize", "request_fullscreen", "set_title", "deco_request_mode", "deco_destroy" }) |f|
             wl.disconnect(&@field(v, f));
+        v.server.toplevel_icons.forget(v.shell.xdg);
         v.destroyView();
     }
 
@@ -345,6 +357,7 @@ pub const View = struct {
         v.server.anim.finishNow();
         v.server.viewDestroyed(v);
         v.frame.deinit();
+        if (v.net_icon) |i| i.release();
         c.wlr_scene_node_destroy(&v.tree.node);
         std.heap.c_allocator.destroy(v);
     }

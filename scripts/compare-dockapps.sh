@@ -20,9 +20,19 @@
 #   dockmenu    docked, then Button3 on the docked tile's edge, held
 #   exited      docked, then the dockapp exits
 #   relaunch    exited, then double-click the docked tile
+#   mapfirst    a dockapp that maps its icon window before its main window
+#   clipauto    a seeded WMState whose workspace 2 Clip auto-launches the
+#               dockapp, seen from workspace 1; clipauto-ws2 switches to
+#               workspace 2 with the Clip's right arrow
+#   drop        drag, then tools/xdndsend drops a file on the docked tile:
+#               accepted, and left to the dockapp (nothing runs)
+#   dropaware   the same with an XdndAware icon window: refused
 #
 # Writes .amp/in/artifacts/cmp-dockapp-NAME-{ref,ours,diff}.png and
-# prints the differing pixels and whether WMState is byte-identical.
+# prints the differing pixels, whether WMState is byte-identical and
+# whether the icon windows sit the same in the X window tree
+# (tools/xtree: their parent, geometry and map state), and for drops,
+# how tools/xdndsend saw them end.
 # Exits 0 when every scenario matches, 1 otherwise, 2 on errors.
 # KEEP_STATE=1 keeps both WMState files in .amp/in/artifacts.
 set -eu
@@ -30,7 +40,9 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$ROOT/tools
 PREFIX=$ROOT/deps/wmaker-prefix
-[ -x "$T/xdockapp" ] || { echo "missing tools/xdockapp; run make -C tools" >&2; exit 2; }
+for t in xdockapp xtree xdndsend; do
+	[ -x "$T/$t" ] || { echo "missing tools/$t; run make -C tools" >&2; exit 2; }
+done
 mkdir -p "$ROOT/.amp/in/artifacts"
 TMP=$(mktemp -d "$ROOT/.amp/in/cmpdockapps.XXXXXX")
 trap 'rm -rf "${TMP:?}"' EXIT
@@ -81,6 +93,42 @@ cat >"\$HOME/GNUstep/Defaults/WMState" <<'STATE'
 STATE
 EOF
 chmod +x "$SEED_DOCK"
+
+# The stock domain and two workspaces whose second Clip auto-launches the
+# dockapp.
+SEED_CLIP=$TMP/seed-clip.sh
+cat >"$SEED_CLIP" <<EOF
+#!/bin/sh
+set -eu
+'$SEED_BASE'
+cat >"\$HOME/GNUstep/Defaults/WMState" <<'STATE'
+{
+  Workspaces = (
+    {
+      Clip = { Applications = (); Lowered = Yes; };
+      Name = "Workspace 1";
+    },
+    {
+      Clip = {
+        Applications = (
+          {
+            Command = "$APP";
+            Name = probe.DockApp;
+            AutoLaunch = Yes;
+            Forced = No;
+            Position = "0,1";
+            Lock = No;
+          }
+        );
+        Lowered = Yes;
+      };
+      Name = "Workspace 2";
+    }
+  );
+}
+STATE
+EOF
+chmod +x "$SEED_CLIP"
 
 # scenario NAME: sets CLIENT, SETUP and XCLIENT and writes the steps to
 # $TMP/NAME.
@@ -145,6 +193,27 @@ scenario() {
 		XCLIENT=none
 		printf 'sleep 1500\nshell pkill -x xdockapp || true\nsleep 1000\nmotion 963 67\ndown 1\nup 1\ndown 1\nup 1\nsleep 1500\nmotion 500 400\n' >"$s"
 		;;
+	mapfirst)
+		CLIENT="$CLIENT -m"
+		printf 'sleep 1000\nmotion 500 400\n' >"$s"
+		;;
+	drop | dropaware)
+		[ "$1" = drop ] || CLIENT="$CLIENT -d"
+		{
+			printf 'motion 3 707\ndown 1\nmotion 40 600\nmotion 600 300\nmotion 950 90\nmotion 963 67\nsleep 200\nup 1\nsleep 300\n'
+			printf '%s\n' "shell '$T/xdndsend' 990 96 file:///tmp/one >\"\$HOME/xdnd.txt\""
+			printf 'sleep 1000\nmotion 500 400\n'
+		} >"$s"
+		;;
+	clipauto | clipauto-ws2)
+		SETUP=$SEED_CLIP
+		XCLIENT=none
+		{
+			printf 'sleep 1500\n'
+			[ "$1" = clipauto ] || printf 'motion 60 3\ndown 1\nup 1\nsleep 2500\n'
+			printf 'motion 500 400\n'
+		} >"$s"
+		;;
 	*)
 		echo "unknown scenario: $1" >&2
 		exit 2
@@ -153,11 +222,12 @@ scenario() {
 }
 
 [ $# -gt 0 ] || set -- undocked noiconwin bigicon click edgeclick altclick menu quit drag clipdrag \
-	docked dockmenu exited relaunch
+	docked dockmenu exited relaunch mapfirst clipauto clipauto-ws2 drop dropaware
 result=0
 for name in "$@"; do
 	scenario "$name"
 	homes=$TMP/homes-$name
+	printf "sleep 1000\\nshell '%s' >\"\$HOME/xtree.txt\"\n" "$T/xtree" >>"$TMP/$name"
 	st=0
 	XCLIENT=$XCLIENT HOME_SETUP=$SETUP KEEP_HOMES=$homes "$ROOT/scripts/compare-input.sh" -x "dockapp-$name" 1024x768 \
 		"$CLIENT" "$TMP/$name" >"$TMP/$name.log" 2>&1 || st=$?
@@ -176,7 +246,27 @@ for name in "$@"; do
 		state="WMState differs"
 		[ $result -eq 2 ] || result=1
 	fi
-	if [ -n "${KEEP_STATE:-}" ] || [ "$state" = "WMState differs" ]; then
+	if [ -n "${KEEP_STATE:-}" ]; then
+		cp "$homes/ref/xtree.txt" "$ROOT/.amp/in/artifacts/cmp-dockapp-$name-ref.xtree" 2>/dev/null || true
+		cp "$homes/ours/xtree.txt" "$ROOT/.amp/in/artifacts/cmp-dockapp-$name-ours.xtree" 2>/dev/null || true
+	fi
+	if cmp -s "$homes/ref/xtree.txt" "$homes/ours/xtree.txt"; then
+		state="$state, X tree identical"
+	else
+		state="$state, X tree differs"
+		cp "$homes/ref/xtree.txt" "$ROOT/.amp/in/artifacts/cmp-dockapp-$name-ref.xtree" 2>/dev/null || true
+		cp "$homes/ours/xtree.txt" "$ROOT/.amp/in/artifacts/cmp-dockapp-$name-ours.xtree" 2>/dev/null || true
+		[ $result -eq 2 ] || result=1
+	fi
+	if [ -f "$homes/ref/xdnd.txt" ] || [ -f "$homes/ours/xdnd.txt" ]; then
+		if cmp -s "$homes/ref/xdnd.txt" "$homes/ours/xdnd.txt"; then
+			state="$state, drop identical ($(cat "$homes/ref/xdnd.txt"))"
+		else
+			state="$state, drop differs"
+			[ $result -eq 2 ] || result=1
+		fi
+	fi
+	if [ -n "${KEEP_STATE:-}" ] || [ "$state" != "${state#WMState differs}" ]; then
 		cp "$ref" "$ROOT/.amp/in/artifacts/cmp-dockapp-$name-ref.WMState" 2>/dev/null || true
 		cp "$ours" "$ROOT/.amp/in/artifacts/cmp-dockapp-$name-ours.WMState" 2>/dev/null || true
 	fi

@@ -4,10 +4,13 @@
 //! (set_dockapp_in_icon), on the tile in the icon yard or in the Dock,
 //! Clip or a drawer.
 //!
-//! Rootless XWayland draws only top-level windows, so the icon window
-//! cannot be reparented into the tile: it stays a child of the root, is
-//! moved in X to where the tile shows it, and its surface is drawn just
-//! above the tile, clipped to it. Wayland clients have no equivalent.
+//! As in Window Maker, the icon window is reparented into an X window
+//! the size of the tile (the icon's core window), so the X window tree
+//! matches. Rootless XWayland draws only top-level windows, so that tile
+//! window is an override-redirect window of waystep's own, moved in X to
+//! where the tile is; its surface is drawn just above the tile, showing
+//! only the icon window (waystep draws the tile itself). Wayland clients
+//! have no equivalent.
 
 const std = @import("std");
 const c = @import("c");
@@ -37,48 +40,87 @@ pub const DockApp = struct {
     /// The icon window's offset in the tile.
     dx: i32 = 0,
     dy: i32 = 0,
-    /// The icon window's position in X, as last configured.
+    /// The icon window's size.
+    w: u32 = 0,
+    h: u32 = 0,
+    /// The tile's X window (icon->core->window), the icon window's
+    /// parent while a tile shows it; 0 before the first setIcon.
+    tile_window: c.xcb_window_t = 0,
+    /// Whether the tile window is mapped in X (it follows the tile, as
+    /// XMapWindow and XUnmapWindow of the icon's core window do).
+    tile_mapped: bool = false,
+    /// The icon window was unmapped inside the tile (see setIcon), so the
+    /// tile shows nothing of it.
+    icon_unmapped: bool = false,
+    /// The tile window's position in X, as last configured.
     x_root: i32 = std.math.minInt(i32),
     y_root: i32 = std.math.minInt(i32),
     /// wHackedGrabButton(Button1, MOD_MASK): the icon window takes button
     /// presses, so the tile grabs Mod+Button1.
     grab: bool = false,
-    /// The icon window's XView and surface tree, while it is mapped.
+    /// The icon window's XView.
     xv: ?*XView = null,
+    /// The tile window's XView and surface tree, while it is mapped.
+    tile_xv: ?*XView = null,
     tree: ?*c.struct_wlr_scene_tree = null,
 
     fn icons(d: *const DockApp) *Icons {
         return &d.xw.server.icons;
     }
 
-    /// set_dockapp_in_icon: centres the icon window in the tile, without
-    /// a border, and maps it.
+    /// set_dockapp_in_icon: reparents the icon window into the tile,
+    /// centred and without a border, maps it and adds it to the save set.
     pub fn setIcon(d: *DockApp, ai: *AppIcon) void {
         if (d.icon_window == 0) return;
         const xc = d.xw.conn() orelse return;
         d.ai = ai;
         ai.icon.dockapp = d;
-        var w: u32 = 0;
-        var h: u32 = 0;
+        d.w = 0;
+        d.h = 0;
         if (c.xcb_get_geometry_reply(xc, c.xcb_get_geometry(xc, d.icon_window), null)) |g| {
             defer c.free(g);
-            w = g.*.width;
-            h = g.*.height;
+            d.w = g.*.width;
+            d.h = g.*.height;
         }
         const size: u32 = @intCast(d.icons().iconSize());
-        d.dx = centre(size, w);
-        d.dy = centre(size, h);
+        d.dx = centre(size, d.w);
+        d.dy = centre(size, d.h);
+        d.x_root = std.math.minInt(i32);
+        if (d.tile_window == 0) d.createTileWindow(xc, size);
+        d.sync();
         const bw = [_]u32{0};
         _ = c.xcb_configure_window(xc, d.icon_window, c.XCB_CONFIG_WINDOW_BORDER_WIDTH, &bw);
-        d.x_root = std.math.minInt(i32);
-        d.sync();
+        _ = c.xcb_reparent_window(xc, d.icon_window, d.tile_window, @intCast(d.dx), @intCast(d.dy));
         _ = c.xcb_map_window(xc, d.icon_window);
+        _ = c.xcb_change_save_set(xc, c.XCB_SET_MODE_INSERT, d.icon_window);
+        d.icon_unmapped = false;
+        // An icon window the client mapped before its main window was
+        // managed as a window. The reparent unmaps it, and Window Maker
+        // unmanages it as a reparented window, which unmaps it again in
+        // the tile: the tile stays empty.
+        if (d.xv) |xv| if (xv.view != null) {
+            xv.unmanage();
+            _ = c.xcb_unmap_window(xc, d.icon_window);
+            d.icon_unmapped = true;
+        };
         d.grab = selectsButtonPress(xc, d.icon_window);
         _ = c.xcb_flush(xc);
+        d.setClip();
+        Icons.syncDockApp(ai);
+    }
+
+    /// The tile's core window: override-redirect, as big as an icon.
+    fn createTileWindow(d: *DockApp, xc: *c.xcb_connection_t, size: u32) void {
+        const screen = c.xcb_setup_roots_iterator(c.xcb_get_setup(xc)).data;
+        d.tile_window = c.xcb_generate_id(xc);
+        const values = [_]u32{ screen.*.black_pixel, 1 };
+        _ = c.xcb_create_window(xc, c.XCB_COPY_FROM_PARENT, d.tile_window, d.xw.root, 0, 0, @intCast(size), @intCast(size), 0, c.XCB_WINDOW_CLASS_INPUT_OUTPUT, c.XCB_COPY_FROM_PARENT, c.XCB_CW_BACK_PIXEL | c.XCB_CW_OVERRIDE_REDIRECT, &values);
+        d.tile_mapped = false;
     }
 
     /// The tile lost the icon window (icon_win = None): stop drawing it;
-    /// an undocked tile goes away and unmaps it, as wIconDestroy does.
+    /// an undocked tile goes away, and wIconDestroy unmaps the icon
+    /// window and reparents it back to the root.
     pub fn releaseIcon(d: *DockApp) void {
         const ai = d.ai orelse return;
         d.ai = null;
@@ -86,8 +128,37 @@ pub const DockApp = struct {
         d.dropTree();
         if (!ai.docked) if (d.xw.conn()) |xc| {
             _ = c.xcb_unmap_window(xc, d.icon_window);
+            _ = c.xcb_reparent_window(xc, d.icon_window, d.xw.root, 0, 0);
             _ = c.xcb_flush(xc);
         };
+        Icons.syncDockApp(ai);
+    }
+
+    /// The application ended: the tile window goes, without taking an
+    /// icon window that still exists with it.
+    fn destroyTileWindow(d: *DockApp) void {
+        if (d.tile_window == 0) return;
+        const xc = d.xw.conn() orelse return;
+        if (c.xcb_query_tree_reply(xc, c.xcb_query_tree(xc, d.icon_window), null)) |t| {
+            defer c.free(t);
+            if (t.*.parent == d.tile_window) _ = c.xcb_reparent_window(xc, d.icon_window, d.xw.root, 0, 0);
+        }
+        _ = c.xcb_destroy_window(xc, d.tile_window);
+        _ = c.xcb_flush(xc);
+        d.tile_window = 0;
+    }
+
+    /// The tile window shows only the icon window: X clips that to the
+    /// tile, waystep draws the rest of the tile.
+    fn setClip(d: *DockApp) void {
+        const t = d.tree orelse return;
+        const size = d.icons().iconSize();
+        const x0 = std.math.clamp(d.dx, 0, size);
+        const y0 = std.math.clamp(d.dy, 0, size);
+        const x1 = std.math.clamp(d.dx + @as(i32, @intCast(d.w)), 0, size);
+        const y1 = std.math.clamp(d.dy + @as(i32, @intCast(d.h)), 0, size);
+        var clip: c.struct_wlr_box = .{ .x = x0, .y = y0, .width = x1 - x0, .height = y1 - y0 };
+        c.wlr_scene_subsurface_tree_set_clip(&t.*.node, &clip);
     }
 
     fn dropTree(d: *DockApp) void {
@@ -96,26 +167,31 @@ pub const DockApp = struct {
         c.wlr_scene_node_destroy(&t.*.node);
     }
 
-    /// Keeps the icon window's drawing just above its tile and its X
-    /// position where the tile shows it.
+    /// Keeps the tile window's drawing just above the tile and its X
+    /// position where the tile is.
     pub fn sync(d: *DockApp) void {
         const ai = d.ai orelse return;
         const tile = &ai.icon.buf.node;
-        const x = ai.icon.x + d.dx;
-        const y = ai.icon.y + d.dy;
+        const x = ai.icon.x;
+        const y = ai.icon.y;
         if (d.tree) |t| {
             const n = &t.*.node;
             if (n.parent != tile.parent) c.wlr_scene_node_reparent(n, tile.parent);
             c.wlr_scene_node_set_position(n, x, y);
             c.wlr_scene_node_place_above(n, tile);
-            c.wlr_scene_node_set_enabled(n, ai.icon.mapped);
+            c.wlr_scene_node_set_enabled(n, ai.icon.mapped and !d.icon_unmapped);
         }
-        if (x == d.x_root and y == d.y_root) return;
-        d.x_root = x;
-        d.y_root = y;
         const xc = d.xw.conn() orelse return;
-        const v = [_]u32{ @bitCast(clamp16(x)), @bitCast(clamp16(y)) };
-        _ = c.xcb_configure_window(xc, d.icon_window, c.XCB_CONFIG_WINDOW_X | c.XCB_CONFIG_WINDOW_Y, &v);
+        if (x != d.x_root or y != d.y_root) {
+            d.x_root = x;
+            d.y_root = y;
+            const v = [_]u32{ @bitCast(clamp16(x)), @bitCast(clamp16(y)) };
+            _ = c.xcb_configure_window(xc, d.tile_window, c.XCB_CONFIG_WINDOW_X | c.XCB_CONFIG_WINDOW_Y, &v);
+        }
+        if (d.tile_mapped != ai.icon.mapped) {
+            d.tile_mapped = ai.icon.mapped;
+            _ = if (d.tile_mapped) c.xcb_map_window(xc, d.tile_window) else c.xcb_unmap_window(xc, d.tile_window);
+        }
         _ = c.xcb_flush(xc);
     }
 
@@ -207,6 +283,12 @@ fn find(xw: *XWayland, main_window: c.xcb_window_t) ?*DockApp {
     return null;
 }
 
+fn forTileWindow(xw: *XWayland, w: c.xcb_window_t) ?*DockApp {
+    if (w == 0) return null;
+    for (xw.dockapps.items) |d| if (d.tile_window == w) return d;
+    return null;
+}
+
 fn forIconWindow(xw: *XWayland, w: c.xcb_window_t) ?*DockApp {
     if (w == 0) return null;
     for (xw.dockapps.items) |d| if (d.icon_window == w) return d;
@@ -254,35 +336,36 @@ pub fn manage(xw: *XWayland, main_window: c.xcb_window_t) void {
         instance = std.mem.span(cr.instance_name);
         class = std.mem.span(cr.class_name);
     }
-    xw.server.icons.dockAppStarted(d, instance, class);
-    // The icon window may already have a surface.
-    for (xw.xviews.items) |xv| if (xv.xs.window_id == d.icon_window and xv.surface_mapped) {
-        _ = surfaceMapped(xv);
+    for (xw.xviews.items) |xv| if (xv.xs.window_id == d.icon_window) {
+        d.xv = xv;
     };
+    xw.server.icons.dockAppStarted(d, instance, class);
 }
 
-/// The icon window's surface was mapped: draw it on the tile. Returns
-/// whether the window is an icon window.
+/// A surface was mapped: the tile window's is drawn on the tile; an icon
+/// window's (before it is reparented) is not drawn. Returns whether the
+/// window is one of a dockapp's.
 pub fn surfaceMapped(xv: *XView) bool {
-    const d = forIconWindow(xv.xw, xv.xs.window_id) orelse return false;
-    d.xv = xv;
+    if (forIconWindow(xv.xw, xv.xs.window_id)) |d| {
+        d.xv = xv;
+        return true;
+    }
+    const d = forTileWindow(xv.xw, xv.xs.window_id) orelse return false;
+    d.tile_xv = xv;
     if (d.tree != null) return true;
     const ai = d.ai orelse return true;
     const surf = xv.xs.surface orelse return true;
-    const tree = c.wlr_scene_subsurface_tree_create(ai.icon.buf.node.parent, surf) orelse return true;
-    d.tree = tree;
-    const size = d.icons().iconSize();
-    // The tile clips its child window.
-    var clip: c.struct_wlr_box = .{ .x = -d.dx, .y = -d.dy, .width = size, .height = size };
-    c.wlr_scene_subsurface_tree_set_clip(&tree.*.node, &clip);
+    d.tree = c.wlr_scene_subsurface_tree_create(ai.icon.buf.node.parent, surf) orelse return true;
+    d.setClip();
     d.sync();
     return true;
 }
 
-/// The icon window's surface went away. Returns whether it is an icon
-/// window.
+/// A surface went away. Returns whether the window is one of a
+/// dockapp's.
 pub fn surfaceUnmapped(xv: *XView) bool {
-    const d = forIconWindow(xv.xw, xv.xs.window_id) orelse return false;
+    if (forIconWindow(xv.xw, xv.xs.window_id) != null) return true;
+    const d = forTileWindow(xv.xw, xv.xs.window_id) orelse return false;
     d.dropTree();
     return true;
 }
@@ -302,6 +385,9 @@ pub fn destroyed(xv: *XView) void {
     const w = xv.xs.window_id;
     if (forIconWindow(xw, w)) |d| {
         if (d.xv == xv) d.xv = null;
+    }
+    if (forTileWindow(xw, w)) |d| {
+        if (d.tile_xv == xv) d.tile_xv = null;
         d.dropTree();
     }
     const d = find(xw, w) orelse return;
@@ -310,6 +396,7 @@ pub fn destroyed(xv: *XView) void {
         xw.server.icons.destroyApplication(a);
     }
     d.releaseIcon();
+    d.destroyTileWindow();
     for (xw.dockapps.items, 0..) |x, i| if (x == d) {
         _ = xw.dockapps.swapRemove(i);
         break;

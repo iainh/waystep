@@ -387,6 +387,7 @@ fn place(icons: *Icons, d: *Dock, ai: *AppIcon, x: i32, y: i32) bool {
     icons.placeOnLevel(ai, level(icons, d));
     icons.moveAppIcon(ai, d.x_pos + x * icons.iconSize(), d.y_pos + y * icons.iconSize());
     icons.paintAppIcon(ai);
+    icons.saveAppIcon(ai);
     if (icons.prefs.auto_arrange) icons.arrange(true);
     if (ai.command) |cmd| {
         if (ai.dnd_command == null) ai.dnd_command = std.fmt.allocPrint(gpa, "{s} %d", .{cmd}) catch null;
@@ -474,6 +475,7 @@ pub fn detach(icons: *Icons, d: *Dock, ai: *AppIcon) void {
     ai.yindex = -1;
     ai.xindex = -1;
     d.icon_count -= 1;
+    icons.removeCacheIcon(ai);
     if (!ai.running or ai.app == null) {
         icons.destroyAppIcon(ai);
     } else {
@@ -942,9 +944,13 @@ pub fn dockSaveState(icons: *Icons, old: ?*PropList) !*PropList {
 
 // ---- launching ----
 
-/// execCommand: forks and runs the command line in a new session.
-pub fn execCommand(command: []const u8) c.pid_t {
-    const argv = iconyard.tokenSplit(gpa, command) catch return 0;
+/// execCommand: forks and runs the command line in a new session. `drop`
+/// replaces ExpandOptions' %d; without it, a command using %d does not
+/// run. Its other escapes are not expanded yet.
+pub fn execCommand(command: []const u8, drop: ?[]const u8) c.pid_t {
+    const line = expandDrop(command, drop) orelse return 0;
+    defer gpa.free(line);
+    const argv = iconyard.tokenSplit(gpa, line) catch return 0;
     defer iconyard.freeTokens(gpa, argv);
     if (argv.len == 0) return 0;
     var cargs = gpa.alloc(?[*:0]u8, argv.len + 1) catch return 0;
@@ -959,6 +965,33 @@ pub fn execCommand(command: []const u8) c.pid_t {
     // Without the signals the event loop blocks, which exec would keep.
     const pid = c.ws_spawn_argv(@ptrCast(cargs.ptr));
     return if (pid < 0) 0 else pid;
+}
+
+/// ExpandOptions' %d (after a backslash, % is literal).
+fn expandDrop(command: []const u8, drop: ?[]const u8) ?[]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < command.len) : (i += 1) {
+        const ch = command[i];
+        if ((ch == '\\' or ch == '%') and i + 1 < command.len) {
+            if (ch == '%' and command[i + 1] == 'd') {
+                const d = drop orelse {
+                    out.deinit(gpa);
+                    return null;
+                };
+                out.appendSlice(gpa, d) catch return null;
+            } else out.appendSlice(gpa, command[i .. i + 2]) catch return null;
+            i += 1;
+        } else out.append(gpa, ch) catch return null;
+    }
+    return out.toOwnedSlice(gpa) catch null;
+}
+
+test "expandDrop" {
+    const t = expandDrop("cat %d \\%d", " \"/a b\"").?;
+    defer gpa.free(t);
+    try std.testing.expectEqualStrings("cat  \"/a b\" \\%d", t);
+    try std.testing.expect(expandDrop("cat %d", null) == null);
 }
 
 test {

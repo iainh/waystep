@@ -34,4 +34,7 @@ test {
     _ = @import("wm/icon.zig");
     _ = @import("filechooser.zig");
     _ = @import("dockapps.zig");
+    _ = @import("clienticon.zig");
+    _ = @import("xdnd.zig");
+    _ = @import("toplevelicon.zig");
 }

@@ -55,6 +55,7 @@
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_ext_workspace_v1.h>
+#include <wlr/types/wlr_xdg_toplevel_icon_v1.h>
 #include <wlr/render/swapchain.h>
 #include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>

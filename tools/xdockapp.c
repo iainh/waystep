@@ -1,7 +1,7 @@
 /*
  * xdockapp: a minimal X dockapp, for the dockapp parity tests.
  *
- * Usage: xdockapp [-g WxH] [-c RRGGBB] [-k RRGGBB] [-a NAME] [-n]
+ * Usage: xdockapp [-g WxH] [-c RRGGBB] [-k RRGGBB] [-a NAME] [-n] [-m] [-d]
  *
  * Maps a main window in WithdrawnState, its own window group, whose
  * WM_HINTS icon window (WxH, default 48x48) is filled with the colour
@@ -9,17 +9,22 @@
  * colour with -k (default 00ff00). WM_CLASS is (NAME, "DockApp"), NAME
  * defaulting to "xdockapp", and WM_COMMAND is the command line. -n leaves
  * out the icon window, so the window manager shows an ordinary tile.
+ * -m maps the icon window itself, half a second before the main window,
+ * as some dockapps do. -d makes the icon window XdndAware, so the window
+ * manager leaves drops on the tile to the dockapp.
  * Exits when its main window is destroyed or the connection breaks.
  */
+#include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: xdockapp [-g WxH] [-c RRGGBB] [-k RRGGBB] [-a NAME] [-n]\n");
+	fprintf(stderr, "usage: xdockapp [-g WxH] [-c RRGGBB] [-k RRGGBB] [-a NAME] [-n] [-m] [-d]\n");
 	exit(2);
 }
 
@@ -49,11 +54,19 @@ int main(int argc, char **argv)
 	unsigned w = 48, h = 48;
 	unsigned long rgb[2] = { 0xff0000, 0x00ff00 };
 	const char *name = "xdockapp";
-	int no_icon = 0;
+	int no_icon = 0, map_icon = 0, dnd_aware = 0;
 
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-n")) {
 			no_icon = 1;
+			continue;
+		}
+		if (!strcmp(argv[i], "-m")) {
+			map_icon = 1;
+			continue;
+		}
+		if (!strcmp(argv[i], "-d")) {
+			dnd_aware = 1;
 			continue;
 		}
 		if (i + 1 >= argc)
@@ -100,7 +113,17 @@ int main(int argc, char **argv)
 		.icon_window = icon_win,
 	};
 	XSetWMHints(dpy, main_win, &hints);
+	if (dnd_aware && icon_win) {
+		long version = 5;
+		XChangeProperty(dpy, icon_win, XInternAtom(dpy, "XdndAware", False), XA_ATOM, 32, PropModeReplace,
+				(unsigned char *)&version, 1);
+	}
 	XSetCommand(dpy, main_win, argv, argc);
+	if (map_icon && icon_win) {
+		XMapWindow(dpy, icon_win);
+		XSync(dpy, False);
+		usleep(500000);
+	}
 	XMapWindow(dpy, main_win);
 	XFlush(dpy);
 

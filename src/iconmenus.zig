@@ -549,6 +549,7 @@ fn keepIcons(ic: *Icons, d: *Dock, clicked: ?*AppIcon) void {
                 ic.paintAppIcon(ai);
             }
         }
+        ic.saveAppIcon(ai);
     }
 }
 

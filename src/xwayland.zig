@@ -20,6 +20,9 @@ const moveres = @import("wm/moveres.zig");
 const config = @import("config/defaults.zig");
 const session = @import("session.zig");
 const dockapps = @import("dockapps.zig");
+const xdnd = @import("xdnd.zig");
+const raster = @import("render/raster.zig");
+const clienticon = @import("clienticon.zig");
 
 const gpa = std.heap.c_allocator;
 
@@ -38,6 +41,7 @@ const atom_names = [_][]const u8{
     "_NET_WM_STATE_BELOW",
     "_NET_WM_WINDOW_TYPE",
     "_MOTIF_WM_HINTS",
+    "_NET_WM_ICON",
 };
 const Atom = enum {
     wm_protocols,
@@ -51,6 +55,7 @@ const Atom = enum {
     net_wm_state_below,
     net_wm_window_type,
     motif_wm_hints,
+    net_wm_icon,
 };
 const window_types = std.enums.values(client.WindowType);
 
@@ -66,6 +71,8 @@ pub const XWayland = struct {
     dockapps: std.ArrayList(*dockapps.DockApp) = .empty,
     ready_timer: ?*c.struct_wl_event_source = null,
     started: bool = false,
+    /// Drops on application icons (xdnd.zig).
+    xdnd: ?*xdnd.Xdnd = null,
 
     ready: c.struct_wl_listener = .{},
     new_surface: c.struct_wl_listener = .{},
@@ -93,6 +100,7 @@ pub const XWayland = struct {
         // Destroying the server destroys every surface, and so every XView.
         self.xviews.deinit(gpa);
         dockapps.deinit(self);
+        if (self.xdnd) |x| x.destroy();
         gpa.destroy(self);
     }
 
@@ -122,6 +130,8 @@ pub const XWayland = struct {
         const msg = std.fmt.bufPrintSentinel(&buf, "XWayland ready on DISPLAY={s}", .{std.mem.span(self.wlr.display_name)}, 0) catch "XWayland ready";
         c.ws_log(c.WLR_INFO, msg.ptr);
         self.server.protocols.publishWorkarea();
+        self.xdnd = xdnd.Xdnd.create(self.server.loop, self.wlr.display_name);
+        self.server.icons.syncDrops();
         self.start();
     }
 
@@ -299,6 +309,97 @@ pub const XWayland = struct {
         return p;
     }
 
+    /// get_window_image_from_x11: the best image of a window's _NET_WM_ICON
+    /// for IconSize and EnforceIconMargin, or null.
+    pub fn netIcon(self: *XWayland, window: c.xcb_window_t) ?*raster.Image {
+        const xc = self.conn() orelse return null;
+        const ck = c.xcb_get_property(xc, 0, window, self.atom(.net_wm_icon), c.XCB_ATOM_CARDINAL, 0, std.math.maxInt(u32) / 4);
+        const r = c.xcb_get_property_reply(xc, ck, null) orelse return null;
+        defer c.free(r);
+        const data = items32(r, c.XCB_ATOM_CARDINAL);
+        if (data.len < 2) return null;
+        const d = &self.server.settings.defaults;
+        return clienticon.bestIcon(gpa, data, d.int("IconSize"), d.boolean("EnforceIconMargin"));
+    }
+
+    /// A window's WM_HINTS, read now.
+    pub fn wmHints(self: *XWayland, window: c.xcb_window_t) ?c.xcb_icccm_wm_hints_t {
+        const xc = self.conn() orelse return null;
+        var wh: c.xcb_icccm_wm_hints_t = undefined;
+        if (c.xcb_icccm_get_wm_hints_reply(xc, c.xcb_icccm_get_wm_hints(xc, window), &wh, null) == 0) return null;
+        return wh;
+    }
+
+    /// get_wwindow_image_from_wmhints: the IconPixmapHint pixmap, with
+    /// its mask when IconMaskHint is set. Null without the hint or when
+    /// the pixmap is gone.
+    pub fn hintsImage(self: *XWayland, h: c.xcb_icccm_wm_hints_t) ?*raster.Image {
+        if (h.flags & c.XCB_ICCCM_WM_HINT_ICON_PIXMAP == 0 or h.icon_pixmap == 0) return null;
+        return self.drawableImage(h.icon_pixmap, if (h.flags & c.XCB_ICCCM_WM_HINT_ICON_MASK != 0) h.icon_mask else 0);
+    }
+
+    /// One drawable's contents, as XGetImage(ZPixmap) returns them.
+    const Got = struct {
+        reply: *c.xcb_get_image_reply_t,
+        z: clienticon.ZImage,
+    };
+
+    fn getImage(self: *XWayland, d: c.xcb_drawable_t) ?Got {
+        const xc = self.conn() orelse return null;
+        const g = c.xcb_get_geometry_reply(xc, c.xcb_get_geometry(xc, d), null) orelse return null;
+        defer c.free(g);
+        const w: u32 = g.*.width;
+        const h: u32 = g.*.height;
+        const r = c.xcb_get_image_reply(xc, c.xcb_get_image(xc, c.XCB_IMAGE_FORMAT_Z_PIXMAP, d, 0, 0, @intCast(w), @intCast(h), 0xffffffff), null) orelse return null;
+        const setup = c.xcb_get_setup(xc);
+        var bpp: u32 = r.*.depth;
+        var pad: u32 = 32;
+        var it = c.xcb_setup_pixmap_formats_iterator(setup);
+        while (it.rem > 0) : (c.xcb_format_next(&it)) if (it.data.*.depth == r.*.depth) {
+            bpp = it.data.*.bits_per_pixel;
+            pad = it.data.*.scanline_pad;
+        };
+        const stride: usize = ((w * bpp + pad - 1) / pad) * pad / 8;
+        const len: usize = @intCast(c.xcb_get_image_data_length(r));
+        if (len < stride * h) {
+            c.free(r);
+            return null;
+        }
+        const data: [*]const u8 = c.xcb_get_image_data(r);
+        return .{ .reply = r, .z = .{
+            .width = w,
+            .height = h,
+            .depth = r.*.depth,
+            .bits_per_pixel = @intCast(bpp),
+            .stride = stride,
+            .data = data[0..len],
+            .lsb_first = setup.*.image_byte_order == c.XCB_IMAGE_ORDER_LSB_FIRST,
+            .bitmap_lsb_first = setup.*.bitmap_format_bit_order == c.XCB_IMAGE_ORDER_LSB_FIRST,
+        } };
+    }
+
+    /// RCreateImageFromDrawable.
+    fn drawableImage(self: *XWayland, d: c.xcb_drawable_t, mask: c.xcb_pixmap_t) ?*raster.Image {
+        const xc = self.conn() orelse return null;
+        const img = self.getImage(d) orelse return null;
+        defer c.free(img.reply);
+        const m = if (mask != 0) self.getImage(mask) else null;
+        defer if (m) |x| c.free(x.reply);
+        const screen = c.xcb_setup_roots_iterator(c.xcb_get_setup(xc)).data;
+        // XGetImage of a pixmap of another depth has no channel masks.
+        var masks: [3]u32 = .{ 0, 0, 0 };
+        if (img.z.depth == screen.*.root_depth) {
+            var dit = c.xcb_screen_allowed_depths_iterator(screen);
+            while (dit.rem > 0) : (c.xcb_depth_next(&dit)) {
+                var vit = c.xcb_depth_visuals_iterator(dit.data);
+                while (vit.rem > 0) : (c.xcb_visualtype_next(&vit)) if (vit.data.*.visual_id == screen.*.root_visual) {
+                    masks = .{ vit.data.*.red_mask, vit.data.*.green_mask, vit.data.*.blue_mask };
+                };
+            }
+        }
+        return clienticon.fromZImage(gpa, &img.z, if (m) |*x| &x.z else null, screen.*.root_depth, masks);
+    }
+
     /// wlroots reads properties synchronously when it associates a surface,
     /// outside its X event loop, and X events that arrive meanwhile (such
     /// as another window's WL_SURFACE_SERIAL) wait in xcb's queue until the
@@ -355,6 +456,8 @@ pub const XView = struct {
     /// main_window: the WM_HINTS window group, else WM_CLIENT_LEADER (0
     /// for none). Windows with the same one are one application.
     group_leader: c.xcb_window_t = 0,
+    /// wwin->wm_hints, kept up to date.
+    wm_hints: ?c.xcb_icccm_wm_hints_t = null,
 
     destroy_l: c.struct_wl_listener = .{},
     associate: c.struct_wl_listener = .{},
@@ -366,6 +469,7 @@ pub const XView = struct {
     set_title: c.struct_wl_listener = .{},
     set_geometry: c.struct_wl_listener = .{},
     set_hints: c.struct_wl_listener = .{},
+    set_icon: c.struct_wl_listener = .{},
     surface_map: c.struct_wl_listener = .{},
     surface_unmap: c.struct_wl_listener = .{},
 
@@ -385,6 +489,7 @@ pub const XView = struct {
         wl.connect(&e.set_title, XView, "set_title", self, onSetTitle);
         wl.connect(&e.set_geometry, XView, "set_geometry", self, onSetGeometry);
         wl.connect(&e.set_hints, XView, "set_hints", self, onSetHints);
+        wl.connect(&e.set_icon, XView, "set_icon", self, onSetIcon);
     }
 
     fn server(self: *const XView) *Server {
@@ -405,7 +510,7 @@ pub const XView = struct {
         self.unmanage();
         dockapps.destroyed(self);
         _ = self.dropUnmanaged();
-        inline for (.{ "destroy_l", "associate", "dissociate", "map_request", "request_configure", "request_activate", "request_close", "set_title", "set_geometry", "set_hints", "surface_map", "surface_unmap" }) |f|
+        inline for (.{ "destroy_l", "associate", "dissociate", "map_request", "request_configure", "request_activate", "request_close", "set_title", "set_geometry", "set_hints", "set_icon", "surface_map", "surface_unmap" }) |f|
             wl.disconnect(&@field(self, f));
         const list = &self.xw.xviews;
         for (list.items, 0..) |x, i| if (x == self) {
@@ -443,6 +548,7 @@ pub const XView = struct {
         const surf = self.xs.surface orelse return;
         self.surface_mapped = true;
         const s = self.server();
+        if (dockapps.surfaceMapped(self)) return;
         if (self.xs.override_redirect) {
             const tree = c.wlr_scene_subsurface_tree_create(s.level(.popup), surf) orelse return;
             self.unmanaged_tree = tree;
@@ -450,7 +556,6 @@ pub const XView = struct {
             if (c.wlr_xwayland_surface_override_redirect_wants_focus(self.xs)) s.keyboardEnter(surf);
             return;
         }
-        if (dockapps.surfaceMapped(self)) return;
         // Mapped before the XWM took over: manage it now, as
         // manageAllWindows does at startup.
         if (self.view == null and !self.withdrawn) self.manage();
@@ -482,7 +587,7 @@ pub const XView = struct {
         return true;
     }
 
-    fn unmanage(self: *XView) void {
+    pub fn unmanage(self: *XView) void {
         const v = self.view orelse return;
         self.view = null;
         self.client_tree = null;
@@ -508,8 +613,20 @@ pub const XView = struct {
     fn onSetHints(self: *XView, _: ?*anyopaque) void {
         const v = self.view orelse return;
         const h = self.xs.hints orelse return;
+        self.wm_hints = h.*;
         v.urgent = h.*.flags & c.XCB_ICCCM_WM_HINT_X_URGENCY != 0;
+        // An icon pixmap updates the miniwindow and the application icon.
+        if (h.*.flags & (c.XCB_ICCCM_WM_HINT_ICON_PIXMAP | c.XCB_ICCCM_WM_HINT_ICON_WINDOW) != 0)
+            v.server.icons.clientIconChanged(v, true);
         v.server.icons.urgencyChanged(v);
+    }
+
+    /// The _NET_WM_ICON PropertyNotify: updateIconImage.
+    fn onSetIcon(self: *XView, _: ?*anyopaque) void {
+        const v = self.view orelse return;
+        if (v.net_icon) |i| i.release();
+        v.net_icon = self.xw.netIcon(self.xs.window_id);
+        v.server.icons.clientIconChanged(v, false);
     }
 
     // ---- wManageWindow ----
@@ -620,6 +737,9 @@ pub const XView = struct {
         };
         self.view = v;
         if (p.hints) |h| v.urgent = h.flags & c.XCB_ICCCM_WM_HINT_X_URGENCY != 0;
+        self.wm_hints = p.hints;
+        // wNETWMCheckInitialClientState.
+        v.net_icon = self.xw.netIcon(self.xs.window_id);
         const f = attrs.flags;
         v.flags = f;
         v.user = user;
