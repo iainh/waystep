@@ -49,6 +49,11 @@
 #   XCLIENT   the X client both sides start with -x (and the reference
 #             without it) instead of xsolid, such as xdockapp; "none"
 #             starts no client
+#
+# scripts/scenarios/*.txt run at 640x480 with the default client. The
+# subdirectories need other settings:
+#   heads/      -x, HEADS=1024x768,800x600 XCLIENT=none, size 1824x768
+#   transient/  XCLIENT=none, size 1024x768, with and without -x
 set -eu
 
 # Our client, how long it gets to map, and whether waystep starts XWayland.
