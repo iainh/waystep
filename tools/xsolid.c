@@ -23,7 +23,16 @@
  *   -k       each button press a window gets inverts its colour, to show
  *            which clicks reach the client
  *   -U MS    set the WM_HINTS UrgencyHint MS milliseconds after mapping
- * -P, -D, -f, -M, -y and -i apply to the main windows, not the transient.
+ * For the icon tests:
+ *   -I SIZES _NET_WM_ICON with one icon per comma-separated WxH (or N for
+ *            NxN), each the test pattern of icon_pixel() below
+ *   -X WxH   a WM_HINTS icon pixmap of the default depth with the
+ *            pattern, and an icon mask
+ *   -Y WxH   a WM_HINTS icon pixmap of depth 1 (a 4-pixel checkerboard)
+ *   -J MS    MS milliseconds after mapping, replace _NET_WM_ICON with the
+ *            -I icons drawn in a second pattern
+ * -P, -D, -f, -M, -y, -i, -I, -X and -Y apply to the main windows, not
+ * the transient.
  */
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
@@ -36,8 +45,91 @@
 static void usage(void)
 {
 	fprintf(stderr, "usage: xsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a NAME]\n"
-			"              [-P] [-D] [-f] [-T WxH] [-M HEX] [-y TYPE] [-k] [-U MS]\n");
+			"              [-P] [-D] [-f] [-T WxH] [-M HEX] [-y TYPE] [-k] [-U MS] [-I SIZES] [-X WxH]\n"
+			"              [-Y WxH] [-J MS]\n");
 	exit(2);
+}
+
+/* The icon test pattern as ARGB, the same as wlsolid's: a transparent
+ * 2-pixel border, red rising to the right, green downwards and blue
+ * telling the sizes (or, for pattern 1, the other way round). */
+static unsigned long icon_pixel(int x, int y, int w, int h, int pattern)
+{
+	if (x < 2 || y < 2 || x >= w - 2 || y >= h - 2)
+		return 0;
+	unsigned long r = w > 1 ? (unsigned long)x * 255 / (w - 1) : 0;
+	unsigned long g = h > 1 ? (unsigned long)y * 255 / (h - 1) : 0;
+	unsigned long b = (unsigned long)(w * 3 + h) & 0xff;
+	if (pattern)
+		return 0xff000000ul | g << 16 | b << 8 | r;
+	return 0xff000000ul | r << 16 | g << 8 | b;
+}
+
+/* -I's property data in _NET_WM_ICON's layout (longs, as Xlib wants). */
+static long *net_icon(const char *spec, int pattern, int *n)
+{
+	long *data = NULL;
+	int len = 0;
+	char *s = strdup(spec), *save = NULL;
+	for (char *tok = strtok_r(s, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
+		int w, h;
+		if (sscanf(tok, "%dx%d", &w, &h) != 2) {
+			if (sscanf(tok, "%d", &w) != 1)
+				usage();
+			h = w;
+		}
+		if (w < 1 || h < 1)
+			usage();
+		data = realloc(data, sizeof *data * (len + 2 + w * h));
+		data[len++] = w;
+		data[len++] = h;
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+				data[len++] = (long)icon_pixel(x, y, w, h, pattern);
+	}
+	free(s);
+	*n = len;
+	return data;
+}
+
+/* -X and -Y: the icon pixmap and (for -X) its mask. */
+static void icon_pixmap(Display *dpy, int scr, Window win, unsigned w, unsigned h, int one_bit, XWMHints *hints)
+{
+	Window root = RootWindow(dpy, scr);
+	if (one_bit) {
+		Pixmap p = XCreatePixmap(dpy, root, w, h, 1);
+		GC gc = XCreateGC(dpy, p, 0, NULL);
+		for (unsigned y = 0; y < h; y++)
+			for (unsigned x = 0; x < w; x++) {
+				XSetForeground(dpy, gc, ((x / 4) + (y / 4)) & 1);
+				XDrawPoint(dpy, p, gc, x, y);
+			}
+		XFreeGC(dpy, gc);
+		hints->flags |= IconPixmapHint;
+		hints->icon_pixmap = p;
+		return;
+	}
+	(void)win;
+	int depth = DefaultDepth(dpy, scr);
+	Pixmap p = XCreatePixmap(dpy, root, w, h, depth);
+	Pixmap m = XCreatePixmap(dpy, root, w, h, 1);
+	GC gc = XCreateGC(dpy, p, 0, NULL);
+	GC mgc = XCreateGC(dpy, m, 0, NULL);
+	for (unsigned y = 0; y < h; y++)
+		for (unsigned x = 0; x < w; x++) {
+			/* Opaque colours only: the pattern's border is black. */
+			XSetForeground(dpy, gc, icon_pixel(x, y, w, h, 0) & 0xffffff);
+			XDrawPoint(dpy, p, gc, x, y);
+			/* The mask: a diamond. */
+			int dx = 2 * (int)x - (int)w + 1, dy = 2 * (int)y - (int)h + 1;
+			XSetForeground(dpy, mgc, abs(dx) + abs(dy) <= (int)(w < h ? w : h));
+			XDrawPoint(dpy, m, mgc, x, y);
+		}
+	XFreeGC(dpy, gc);
+	XFreeGC(dpy, mgc);
+	hints->flags |= IconPixmapHint | IconMaskHint;
+	hints->icon_pixmap = p;
+	hints->icon_mask = m;
 }
 
 int main(int argc, char **argv)
@@ -48,7 +140,10 @@ int main(int argc, char **argv)
 	unsigned tw = 0, th = 0;
 	const char *title = "xsolid", *app = NULL, *type = NULL;
 	unsigned long rgb = 0xffffff;
-	int urgent_ms = -1;
+	int urgent_ms = -1, reicon_ms = -1;
+	const char *icon_spec = NULL;
+	unsigned pw = 0, ph = 0;
+	int pixmap_kind = 0;
 
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-P")) {
@@ -112,6 +207,17 @@ int main(int argc, char **argv)
 			app = argv[++i];
 		else if (!strcmp(argv[i], "-U"))
 			urgent_ms = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "-J"))
+			reicon_ms = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "-I"))
+			icon_spec = argv[++i];
+		else if (!strcmp(argv[i], "-X") || !strcmp(argv[i], "-Y")) {
+			int gx, gy;
+			pixmap_kind = argv[i][1] == 'X' ? 1 : 2;
+			int mask = XParseGeometry(argv[++i], &gx, &gy, &pw, &ph);
+			if (!(mask & WidthValue) || !(mask & HeightValue))
+				usage();
+		}
 		else
 			usage();
 	}
@@ -203,7 +309,16 @@ int main(int argc, char **argv)
 			hints->flags |= WindowGroupHint;
 			hints->window_group = leader;
 		}
+		if (pixmap_kind && !tr)
+			icon_pixmap(dpy, scr, win, pw, ph, pixmap_kind == 2, hints);
 		XSetWMHints(dpy, win, hints);
+		if (icon_spec && !tr) {
+			int n;
+			long *data = net_icon(icon_spec, 0, &n);
+			XChangeProperty(dpy, win, XInternAtom(dpy, "_NET_WM_ICON", False), XA_CARDINAL, 32,
+					PropModeReplace, (unsigned char *)data, n);
+			free(data);
+		}
 		XFree(hints);
 
 		XClassHint class = {
@@ -236,6 +351,20 @@ int main(int argc, char **argv)
 				}
 				XFlush(dpy);
 				urgent_ms = -1;
+			}
+			continue;
+		}
+		if (reicon_ms >= 0 && icon_spec && !XPending(dpy)) {
+			struct pollfd pfd = { .fd = ConnectionNumber(dpy), .events = POLLIN };
+			if (poll(&pfd, 1, reicon_ms) == 0) {
+				int n;
+				long *data = net_icon(icon_spec, 1, &n);
+				for (int k = 0; k < count - (tw ? 1 : 0); k++)
+					XChangeProperty(dpy, wins[k], XInternAtom(dpy, "_NET_WM_ICON", False), XA_CARDINAL, 32,
+							PropModeReplace, (unsigned char *)data, n);
+				free(data);
+				XFlush(dpy);
+				reicon_ms = -1;
 			}
 			continue;
 		}

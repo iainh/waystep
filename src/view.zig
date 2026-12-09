@@ -104,6 +104,9 @@ pub const View = struct {
     user: client.UserAttributes = .{},
     /// client_flags: what the client's hints alone set.
     hint_flags: client.ClientFlags = .{},
+    /// net_icon_image: the icon the client supplies (_NET_WM_ICON, or
+    /// xdg-toplevel-icon or the app_id's desktop icon), owned.
+    net_icon: ?*@import("render/raster.zig").Image = null,
 
     map: c.struct_wl_listener = .{},
     unmap: c.struct_wl_listener = .{},
@@ -318,6 +321,7 @@ pub const View = struct {
         v.server.anim.finishNow();
         v.server.viewDestroyed(v);
         v.frame.deinit();
+        if (v.net_icon) |i| i.release();
         c.wlr_scene_node_destroy(&v.tree.node);
         std.heap.c_allocator.destroy(v);
     }

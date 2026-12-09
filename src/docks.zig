@@ -377,6 +377,7 @@ fn place(icons: *Icons, d: *Dock, ai: *AppIcon, x: i32, y: i32) bool {
     icons.placeOnLevel(ai, level(icons, d));
     icons.moveAppIcon(ai, d.x_pos + x * icons.iconSize(), d.y_pos + y * icons.iconSize());
     icons.paintAppIcon(ai);
+    icons.saveAppIcon(ai);
     if (icons.prefs.auto_arrange) icons.arrange(true);
     if (ai.command) |cmd| {
         if (ai.dnd_command == null) ai.dnd_command = std.fmt.allocPrint(gpa, "{s} %d", .{cmd}) catch null;
@@ -464,6 +465,7 @@ pub fn detach(icons: *Icons, d: *Dock, ai: *AppIcon) void {
     ai.yindex = -1;
     ai.xindex = -1;
     d.icon_count -= 1;
+    icons.removeCacheIcon(ai);
     if (!ai.running or ai.app == null) {
         icons.destroyAppIcon(ai);
     } else {

@@ -232,6 +232,43 @@ pub const Settings = struct {
         try s.writeUserWindowAttributes();
     }
 
+    /// wApplicationSaveIconPathFor: gives the "instance.class" window the
+    /// Icon `path` when it has none, then saves the domain.
+    pub fn saveIconPathFor(s: *Settings, path: []const u8, instance: ?[]const u8, class: ?[]const u8) !void {
+        const dict = s.attributes orelse blk: {
+            s.attributes = try PropList.createDictionary(gpa);
+            break :blk s.attributes.?;
+        };
+        // get_name_for_instance_class.
+        const key = if (instance != null and class != null)
+            try std.fmt.allocPrint(gpa, "{s}.{s}", .{ instance.?, class.? })
+        else
+            try gpa.dupe(u8, class orelse instance orelse "");
+        defer gpa.free(key);
+        const attr = dict.getStr(key) orelse blk: {
+            const entry = try PropList.createDictionary(gpa);
+            defer entry.release();
+            try dict.putStr(key, entry);
+            break :blk entry;
+        };
+        if (!attr.isDictionary() or attr.getStr("Icon") != null) return;
+        try putString(attr, "Icon", path);
+        if (!session.flags.no_updates) try s.writeUserWindowAttributes();
+    }
+
+    /// get_icon_cache_path: ~/GNUstep/Library/WindowMaker/CachedPixmaps/,
+    /// created when missing.
+    pub fn iconCachePath(s: *const Settings) ?[]u8 {
+        const data = gnustep_paths.userDataPath(gpa, s.env, s.homeDir()) catch return null;
+        defer gpa.free(data);
+        const path = std.fmt.allocPrint(gpa, "{s}/WindowMaker/CachedPixmaps/", .{data}) catch return null;
+        std.Io.Dir.cwd().createDirPath(s.io, path) catch {
+            gpa.free(path);
+            return null;
+        };
+        return path;
+    }
+
     /// UpdateDomainFile for WMWindowAttributes: writes the domain without
     /// the values it shares with the global file. Like Window Maker, the
     /// next check reloads the file it wrote.

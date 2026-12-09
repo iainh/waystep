@@ -40,6 +40,7 @@ pub const dockedapp = @import("dockedapp.zig");
 const DockApp = @import("dockapps.zig").DockApp;
 const filechooser = @import("filechooser.zig");
 const anim = @import("anim.zig");
+const clienticon = @import("clienticon.zig");
 pub const Dock = docks.Dock;
 
 const gpa = std.heap.c_allocator;
@@ -67,6 +68,9 @@ pub const Icon = struct {
     p: icon_paint.Paint = .{},
     /// icon->file_image (owned reference).
     image: ?*raster.Image = null,
+    /// icon->file: the path of the database or chosen image file while
+    /// `image` is loaded from it (owned).
+    file: ?[]u8 = null,
     title: ?[]u8 = null,
     mapped: bool = false,
     /// The scene node belongs to the Clip tile drawing (dock.zig and the
@@ -171,6 +175,33 @@ pub const Application = struct {
     /// flags.bouncing: a wAppBounce holds a reference (bounce.zig).
     bouncing: bool = false,
     urgent_timer: ?*c.struct_wl_event_source = null,
+    /// main_window_desc's net_icon_image (the first window's, owned) and
+    /// wm_hints (the X main window's when the application was made).
+    net_icon: ?*raster.Image = null,
+    wm_hints: ?c.xcb_icccm_wm_hints_t = null,
+
+    /// icon->owner of the application icon, for wIconUpdate.
+    fn owner(a: *const Application) Owner {
+        return .{ .instance = a.instance, .class = a.class, .net_icon = a.net_icon, .wm_hints = a.wm_hints };
+    }
+};
+
+/// What wIconUpdate reads from an icon's owner window.
+pub const Owner = struct {
+    instance: ?[]const u8,
+    class: ?[]const u8,
+    net_icon: ?*raster.Image,
+    wm_hints: ?c.xcb_icccm_wm_hints_t = null,
+
+    fn ofView(v: *const View) Owner {
+        const id = Icons.instanceClass(v);
+        return .{
+            .instance = id[0],
+            .class = id[1],
+            .net_icon = v.net_icon,
+            .wm_hints = if (v.shell == .xwayland) v.shell.xwayland.wm_hints else null,
+        };
+    }
 };
 
 /// The menus the menus area opens on icons (openDockMenu,
@@ -361,13 +392,16 @@ pub const Icons = struct {
         }
         for (ic.appicons.items) |ai| {
             if (ai.icon.borrowed) continue;
-            if (ai.kind == .app or ai.kind == .dock_main or ai.kind == .drawer_main)
-                setImage(&ai.icon, ic.iconImage(ai.wm_instance, ai.wm_class));
+            if (ai.kind == .app or ai.kind == .dock_main or ai.kind == .drawer_main) {
+                setImage(&ai.icon, null);
+                ic.setUserImage(&ai.icon, ai.wm_instance, ai.wm_class, appIconOwner(ai));
+            }
             ic.paintAppIcon(ai);
         }
         for (s.views.items) |v| if (v.iconic.mini) |m| {
             const id = instanceClass(v);
-            setImage(m, ic.iconImage(id[0], id[1]));
+            setImage(m, null);
+            ic.setUserImage(m, id[0], id[1], Owner.ofView(v));
             ic.repaint(m);
         };
     }
@@ -418,8 +452,16 @@ pub const Icons = struct {
     fn freeAppIcon(ai: *AppIcon) void {
         inline for (.{ "wm_instance", "wm_class", "command", "dnd_command", "paste_command" }) |f|
             if (@field(ai, f)) |s| gpa.free(s);
-        if (ai.icon.image) |i| i.release();
+        setImage(&ai.icon, null);
         gpa.destroy(ai);
+    }
+
+    /// The application icon's owner: the main window while the
+    /// application runs. A dockapp's icon window stands in for an image.
+    fn appIconOwner(ai: *const AppIcon) ?Owner {
+        const a = ai.app orelse return null;
+        if (a.app_icon != ai or a.dockapp != null) return null;
+        return a.owner();
     }
 
     pub fn iconSize(ic: *const Icons) i32 {
@@ -558,12 +600,19 @@ pub const Icons = struct {
     }
 
     fn loadFile(ic: *Icons, file: []const u8) ?*raster.Image {
+        return ic.loadFileAt(file, null);
+    }
+
+    /// FindImage, then get_rimage_from_file; `path_out` gets the path the
+    /// image came from.
+    fn loadFileAt(ic: *Icons, file: []const u8, path_out: ?*?[]u8) ?*raster.Image {
         const path = dock_tiles.findFile(ic.iconSource(), file) orelse return null;
         defer gpa.free(path);
         const img = raster.loadImage(gpa, path, .{}) catch {
             log("error loading image file \"{s}\"", .{path});
             return null;
         };
+        if (path_out) |p| p.* = gpa.dupe(u8, path) catch null;
         return icon_paint.validateIconSize(img, @intCast(ic.iconSize()));
     }
 
@@ -572,6 +621,101 @@ pub const Icons = struct {
     fn databaseImage(ic: *Icons, instance: ?[]const u8, class: ?[]const u8) ?*raster.Image {
         const file = window_attributes.iconFile(ic.server.settings.attributes, instance, class, false, ignoreWarning) orelse return null;
         return ic.loadFile(file);
+    }
+
+    /// set_icon_image_from_database on an icon, which keeps its image when
+    /// there is no database entry, then wIconUpdate.
+    fn setUserImage(ic: *Icons, i: *Icon, instance: ?[]const u8, class: ?[]const u8, owner: ?Owner) void {
+        if (window_attributes.iconFile(ic.server.settings.attributes, instance, class, false, ignoreWarning)) |file| {
+            var path: ?[]u8 = null;
+            if (ic.loadFileAt(file, &path)) |img| {
+                setImage(i, img);
+                i.file = path;
+            }
+        }
+        ic.updateIcon(i, owner);
+    }
+
+    /// wIconUpdate (for icons without an icon window): AlwaysUserIcon
+    /// keeps the user's image; otherwise the client's _NET_WM_ICON, else
+    /// its WM_HINTS icon pixmap, wins over it. An icon left without an
+    /// image gets the default one.
+    fn updateIcon(ic: *Icons, i: *Icon, owner: ?Owner) void {
+        const o = owner orelse return ic.userIcon(i);
+        if (ic.server.settings.windowAttributes(o.instance, o.class).contains(.always_user_icon)) return ic.userIcon(i);
+        if (o.net_icon) |n| return setImage(i, n.retain());
+        if (o.wm_hints) |h| if (h.flags & c.XCB_ICCCM_WM_HINT_ICON_PIXMAP != 0) {
+            // get_rimage_icon_from_wm_hints: scaled to fit.
+            const xw = ic.server.xwayland orelse return ic.userIcon(i);
+            setImage(i, if (xw.hintsImage(h)) |img| icon_paint.validateIconSize(img, @intCast(ic.iconSize())) else null);
+            return ic.userIcon(i);
+        };
+        ic.userIcon(i);
+    }
+
+    /// save_appicon: wIconStore saves a docked icon's client image in the
+    /// icon cache as "instance.class.xpm", unless that file exists, and
+    /// wApplicationSaveIconPathFor names it in WMWindowAttributes.
+    pub fn saveAppIcon(ic: *Icons, ai: *AppIcon) void {
+        if (!ai.docked or ai.attracted) return;
+        const o = appIconOwner(ai) orelse return;
+        const s = ic.server.settings;
+        const dir = s.iconCachePath() orelse return;
+        defer gpa.free(dir);
+        const name = if (o.instance != null and o.class != null)
+            std.fmt.allocPrint(gpa, "{s}.{s}.xpm", .{ o.instance.?, o.class.? }) catch return
+        else
+            std.fmt.allocPrint(gpa, "{s}.xpm", .{(o.class orelse o.instance) orelse return}) catch return;
+        defer gpa.free(name);
+        const path = std.fmt.allocPrintSentinel(gpa, "{s}{s}", .{ dir, name }, 0) catch return;
+        defer gpa.free(path);
+        if (c.access(path.ptr, c.F_OK) != 0) {
+            const img = ic.storeImage(o) orelse return;
+            defer img.release();
+            if (!clienticon.saveXpm(gpa, img, path)) return;
+        }
+        s.saveIconPathFor(name, ai.wm_instance, ai.wm_class) catch {};
+    }
+
+    /// remove_cache_icon: an icon leaving the dock deletes its image file
+    /// when it is in the icon cache.
+    pub fn removeCacheIcon(ic: *Icons, ai: *AppIcon) void {
+        const file = ai.icon.file orelse return;
+        const dir = ic.server.settings.iconCachePath() orelse return;
+        defer gpa.free(dir);
+        if (!std.mem.startsWith(u8, file, dir)) return;
+        const z = gpa.dupeSentinel(u8, file, 0) catch return;
+        defer gpa.free(z);
+        _ = c.unlink(z.ptr);
+    }
+
+    /// The client changed its icon: wIconUpdate on the miniwindow and the
+    /// application icon. A WM_HINTS change updates the miniwindow only
+    /// while the window is miniaturized (client.c).
+    pub fn clientIconChanged(ic: *Icons, v: *View, from_hints: bool) void {
+        if (v.iconic.mini) |m| if (!from_hints or v.iconic.miniaturized) {
+            ic.updateIcon(m, Owner.ofView(v));
+            ic.repaint(m);
+        };
+        const a = v.iconic.app orelse return;
+        const ai = a.app_icon orelse return;
+        if (appIconOwner(ai) == null) return;
+        ic.updateIcon(&ai.icon, a.owner());
+        ic.paintAppIcon(ai);
+    }
+
+    /// get_rimage_icon_from_user_icon.
+    fn userIcon(ic: *Icons, i: *Icon) void {
+        if (i.image == null) setImage(i, ic.defaultImage());
+    }
+
+    /// wIconStore's image: the client's _NET_WM_ICON, else its WM_HINTS
+    /// pixmap as it is.
+    fn storeImage(ic: *Icons, o: Owner) ?*raster.Image {
+        if (o.net_icon) |n| return n.retain();
+        const h = o.wm_hints orelse return null;
+        const xw = ic.server.xwayland orelse return null;
+        return xw.hintsImage(h);
     }
 
     /// get_rimage_icon_from_default_icon.
@@ -592,14 +736,19 @@ pub const Icons = struct {
     /// wIconChangeImageFile: false when the file is not found on
     /// IconPath or does not load.
     pub fn changeImageFile(ic: *Icons, ai: *AppIcon, file: []const u8) bool {
-        const img = ic.loadFile(file) orelse return false;
+        var path: ?[]u8 = null;
+        const img = ic.loadFileAt(file, &path) orelse return false;
         setImage(&ai.icon, img);
+        ai.icon.file = path;
         ic.paintAppIcon(ai);
         return true;
     }
 
+    /// set_icon_image_from_image (unset_icon_image forgets the file).
     fn setImage(i: *Icon, img: ?*raster.Image) void {
         if (i.image) |old| old.release();
+        if (i.file) |f| gpa.free(f);
+        i.file = null;
         i.image = img;
     }
 
@@ -639,7 +788,7 @@ pub const Icons = struct {
         const ai = try ic.newAppIcon(instance, class);
         ai.command = dupe(command);
         ic.addToList(ai);
-        setImage(&ai.icon, ic.iconImage(instance, class));
+        ic.setUserImage(&ai.icon, instance, class, null);
         ic.setIconMapped(ai, true);
         ic.paintAppIcon(ai);
         return ai;
@@ -820,6 +969,7 @@ pub const Icons = struct {
         gpa.free(a.key);
         if (a.instance) |s| gpa.free(s);
         if (a.class) |s| gpa.free(s);
+        if (a.net_icon) |i| i.release();
         gpa.destroy(a);
     }
 
@@ -879,6 +1029,11 @@ pub const Icons = struct {
             .class = dupe(ident[1]),
             .leader = v,
             .last_workspace = ic.server.workspaces.current,
+            .net_icon = if (v.net_icon) |i| i.retain() else null,
+        };
+        // makeMainWindow reads the main window's WM_HINTS.
+        if (v.shell == .xwayland) if (ic.server.xwayland) |xw| {
+            a.wm_hints = xw.wmHints(v.shell.xwayland.group_leader);
         };
         ic.apps.append(gpa, a) catch {};
         v.iconic.app = a;
@@ -948,7 +1103,7 @@ pub const Icons = struct {
         if (a.leader) |l| ai.command = ic.commandForView(l);
         if (a.dockapp != null and a.dockapp.?.icon_window != 0) {
             a.dockapp.?.setIcon(ai);
-        } else setImage(&ai.icon, ic.iconImage(a.instance, a.class));
+        } else ic.setUserImage(&ai.icon, a.instance, a.class, a.owner());
         ic.paintAppIconFor(a);
     }
 
@@ -972,12 +1127,15 @@ pub const Icons = struct {
             ai.running = true;
             ai.owner = a.leader;
             // A dockapp's tile is the bare tile under its icon window.
-            if (a.dockapp) |d| if (d.icon_window != 0) {
+            if (a.dockapp != null and a.dockapp.?.icon_window != 0) {
                 setImage(&ai.icon, null);
-                d.setIcon(ai);
-            };
+                a.dockapp.?.setIcon(ai);
+            } else ic.updateIcon(&ai.icon, a.owner());
             ic.paintAppIcon(ai);
         }
+        // The end of create_appicon_for_application: the docked
+        // application's icon is cached for the next start.
+        ic.saveAppIcon(ai);
     }
 
     /// paint_app_icon.
@@ -1038,7 +1196,7 @@ pub const Icons = struct {
                     ic.paintAppIcon(ai);
                     if (ic.newAppIcon(a.instance, a.class)) |tmp| {
                         ic.addToList(tmp);
-                        setImage(&tmp.icon, ic.iconImage(a.instance, a.class));
+                        ic.setUserImage(&tmp.icon, a.instance, a.class, null);
                         const p = ic.placeIcon();
                         ic.moveAppIcon(tmp, p.x, p.y);
                         if (d.lowered) ic.lowerIcon(tmp) else ic.raiseIcon(tmp);
@@ -1209,7 +1367,8 @@ pub const Icons = struct {
             ai.app = null;
             ai.owner = null;
             ai.pid = 0;
-            setImage(&ai.icon, ic.iconImage(ai.wm_instance, ai.wm_class));
+            // The client's image stays when the database has none.
+            ic.setUserImage(&ai.icon, ai.wm_instance, ai.wm_class, null);
             ic.paintAppIcon(ai);
         } else if (ai.docked) {
             ai.running = false;
@@ -1273,7 +1432,7 @@ pub const Icons = struct {
         if (ic.server.last_click_window == @as(?*const anyopaque, m)) ic.server.last_click_window = null;
         c.wlr_scene_node_destroy(m.node());
         ic.server.ui.balloon.forget(m);
-        if (m.image) |i| i.release();
+        setImage(m, null);
         if (m.preview) |p| p.release();
         if (m.title) |t| gpa.free(t);
         gpa.destroy(m);
@@ -1324,7 +1483,7 @@ pub const Icons = struct {
             m.p.show_title = true;
             m.title = dupe(viewTitle(v));
             const id = instanceClass(v);
-            m.image = ic.iconImage(id[0], id[1]);
+            ic.setUserImage(m, id[0], id[1], Owner.ofView(v));
             st.mini = m;
             ic.repaint(m);
             ic.moveMini(v);
