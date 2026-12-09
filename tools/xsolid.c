@@ -31,6 +31,7 @@
  *   -Y WxH   a WM_HINTS icon pixmap of depth 1 (a 4-pixel checkerboard)
  *   -J MS    MS milliseconds after mapping, replace _NET_WM_ICON with the
  *            -I icons drawn in a second pattern
+ *   -A       accepted for wlsolid -A and ignored
  * -P, -D, -f, -M, -y, -i, -I, -X and -Y apply to the main windows, not
  * the transient.
  */
@@ -46,7 +47,7 @@ static void usage(void)
 {
 	fprintf(stderr, "usage: xsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a NAME]\n"
 			"              [-P] [-D] [-f] [-T WxH] [-M HEX] [-y TYPE] [-k] [-U MS] [-I SIZES] [-X WxH]\n"
-			"              [-Y WxH] [-J MS]\n");
+			"              [-Y WxH] [-J MS] [-A]\n");
 	exit(2);
 }
 
@@ -157,6 +158,8 @@ int main(int argc, char **argv)
 			continue;
 		} else if (!strcmp(argv[i], "-k")) {
 			clicks = 1;
+			continue;
+		} else if (!strcmp(argv[i], "-A")) {
 			continue;
 		}
 		if (i + 1 >= argc)

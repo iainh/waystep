@@ -35,4 +35,5 @@ test {
     _ = @import("dockapps.zig");
     _ = @import("clienticon.zig");
     _ = @import("xdnd.zig");
+    _ = @import("toplevelicon.zig");
 }

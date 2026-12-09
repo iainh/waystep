@@ -60,6 +60,8 @@
 #               opens no menu
 #   net-icon, net-margin, net-big, net-user, net-always, hints-icon,
 #   hints-mask, hints-bitmap, net-change  X clients' own icons
+#   wl-icon, wl-margin, wl-desktop  a Wayland client's xdg-toplevel-icon
+#               and its desktop entry's icon, against _NET_WM_ICON
 #   cache-dock, cache-remove, cache-load  the icon cache
 #   drop-dock   XDND: files dropped on the docked xsolid run its
 #               DropCommand with them for %d
@@ -234,6 +236,20 @@ sed 's|^        Name = xsolid.xsolid;|        DropCommand = "$DROPPED %d";\n&|' 
 mv "\$s.new" "\$s"
 EOF
 chmod +x "$SEED_DROP"
+
+# A desktop entry for the app_id xsolid whose hicolor icon is xsolid -I
+# 48's pattern, for wlsolid -A on waystep's side.
+SEED_DESKTOP=$TMP/seed-desktop.sh
+cat >"$SEED_DESKTOP" <<EOF
+#!/bin/sh
+set -eu
+'$SEED_BASE'
+d=\$HOME/.local/share
+mkdir -p "\$d/applications" "\$d/icons/hicolor/48x48/apps"
+printf '[Desktop Entry]\nType=Application\nName=xsolid\nIcon=waystep-pattern\n' >"\$d/applications/xsolid.desktop"
+cp '$ROOT/scripts/testdata/icon-pattern-48.png' "\$d/icons/hicolor/48x48/apps/waystep-pattern.png"
+EOF
+chmod +x "$SEED_DESKTOP"
 
 # X clients with icons of their own (tools/xsolid -I, -X and -Y): the same
 # pattern on both sides.
@@ -479,6 +495,20 @@ scenario() {
 		esac
 		printf "$MINI_STEPS" >"$s"
 		;;
+	wl-icon | wl-margin | wl-desktop)
+		# A Wayland client's icon against the same pattern in _NET_WM_ICON:
+		# xdg-toplevel-icon-v1 buffers (without and with EnforceIconMargin),
+		# and the hicolor icon of the app_id's desktop entry.
+		CLIENT="-g 300x200 -t Untitled -c ffffff -a xsolid -I 16,32,48,64"
+		case "$1" in
+		wl-margin) PREFS="EnforceIconMargin YES" ;;
+		wl-desktop)
+			CLIENT="-g 300x200 -t Untitled -c ffffff -a xsolid -I 48 -A"
+			SEEDED=desktop
+			;;
+		esac
+		printf "$MINI_STEPS" >"$s"
+		;;
 	net-change)
 		# The client replaces its _NET_WM_ICON while miniaturized.
 		XMODE=-x
@@ -545,7 +575,7 @@ scenario() {
 	balloon-dock balloon-clip balloon-appicon balloon-mini balloon-preview balloon-next \
 	clip-merged clip-notitle no-clip no-dock no-drawers wrap clip-wsmenu ws-in-use ws-mouse-off \
 	net-icon net-margin net-big net-user net-always hints-icon hints-mask hints-bitmap net-change \
-	cache-dock cache-remove cache-load drop-dock drop-refused
+	wl-icon wl-margin wl-desktop cache-dock cache-remove cache-load drop-dock drop-refused
 result=0
 for name in "$@"; do
 	scenario "$name"
@@ -562,6 +592,7 @@ for name in "$@"; do
 	attrs) setup=$SEED_ATTRS ;;
 	base-attrs) setup=$SEED_BASE_ATTRS ;;
 	drop) setup=$SEED_DROP ;;
+	desktop) setup=$SEED_DESKTOP ;;
 	esac
 	printf '%s\n' "$ATTRS" >"$TMP/attrs"
 	if [ -n "$PREFS" ]; then

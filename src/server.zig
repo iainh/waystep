@@ -17,6 +17,7 @@ const pointer_mod = @import("pointer.zig");
 const cursors = @import("cursors.zig");
 const shortcuts_mod = @import("shortcuts.zig");
 const Protocols = @import("protocols.zig").Protocols;
+const toplevelicon = @import("toplevelicon.zig");
 const Interact = @import("interact.zig").Interact;
 const Workspaces = @import("workspaces.zig").Workspaces;
 const Pager = @import("pager.zig").Pager;
@@ -268,6 +269,8 @@ pub const Server = struct {
     /// The logind or seatd session on a DRM backend, for VT switching.
     session: ?*c.struct_wlr_session = null,
     protocols: Protocols = undefined,
+    /// xdg-toplevel-icon-v1 and desktop entry icons.
+    toplevel_icons: toplevelicon.Manager = undefined,
     /// Interactive move, resize, placement and selection.
     interact: Interact = undefined,
     /// The animation running, if any.
@@ -401,6 +404,7 @@ pub const Server = struct {
         try s.workspaces.init(s);
         s.pager.init(s);
         try s.protocols.init(s);
+        try s.toplevel_icons.init(s);
         try s.menus.init(s);
         try s.icons.init(s);
 
@@ -528,6 +532,7 @@ pub const Server = struct {
         s.icons.closeMenus();
         s.menus.deinit();
         s.protocols.deinit();
+        s.toplevel_icons.deinit();
         s.icons.deinit();
         s.interact.deinit();
         s.pager.deinit();

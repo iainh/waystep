@@ -256,7 +256,10 @@ pub const View = struct {
         v.client_w = geo.width;
         v.client_h = geo.height;
         v.frame.setTitle(v.shell.xdg.title);
-        if (!v.placed) v.applyAttributes();
+        if (!v.placed) {
+            v.applyAttributes();
+            if (v.net_icon == null) v.net_icon = v.server.toplevel_icons.initialIcon(v);
+        }
         v.mapped = true;
         v.layoutFrame();
         if (!v.placed) {
@@ -317,6 +320,7 @@ pub const View = struct {
     fn onDestroy(v: *View, _: ?*anyopaque) void {
         inline for (.{ "map", "unmap", "commit", "destroy", "request_move", "request_resize", "request_maximize", "request_fullscreen", "set_title", "deco_request_mode", "deco_destroy" }) |f|
             wl.disconnect(&@field(v, f));
+        v.server.toplevel_icons.forget(v.shell.xdg);
         v.destroyView();
     }
 

@@ -3,13 +3,15 @@
  * counterpart of xsolid for waystep.
  *
  * Usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT]
- *                [-i normal|iconic] [-a APP_ID] [-k]
+ *                [-i normal|iconic] [-a APP_ID] [-k] [-I SIZES] [-A]
  *
  * Asks for server-side decorations. The position and -i are accepted for
  * compatibility with xsolid and ignored (xdg-shell cannot express them).
  * The app_id is set only with -a. A 0x0 configure keeps the current size.
  * With -k, each button press a window gets inverts its colour, as xsolid
- * -k does.
+ * -k does. -I sets an xdg-toplevel-icon-v1 icon with a buffer for each
+ * comma-separated size N (or NxN), each xsolid -I's test pattern; with
+ * -A it does not, leaving the icon to the app_id's desktop entry.
  * Runs until the compositor closes every window.
  */
 #define _GNU_SOURCE
@@ -23,6 +25,7 @@
 
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
+#include "xdg-toplevel-icon-v1-client-protocol.h"
 
 struct win {
 	struct wl_surface *surface;
@@ -38,6 +41,7 @@ static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct xdg_wm_base *wm_base;
 static struct zxdg_decoration_manager_v1 *deco_mgr;
+static struct xdg_toplevel_icon_manager_v1 *icon_mgr;
 static struct wl_seat *seat;
 static struct win *pointer_win;
 static struct win *wins;
@@ -47,11 +51,50 @@ static int open_count;
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a APP_ID] [-k]\n");
+	fprintf(stderr, "usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a APP_ID] [-k]\n"
+			"               [-I SIZES] [-A]\n");
 	exit(2);
 }
 
+/* xsolid's icon_pixel(), pattern 0. */
+static uint32_t icon_pixel(int x, int y, int w, int h)
+{
+	if (x < 2 || y < 2 || x >= w - 2 || y >= h - 2)
+		return 0;
+	uint32_t r = w > 1 ? (uint32_t)x * 255 / (w - 1) : 0;
+	uint32_t g = h > 1 ? (uint32_t)y * 255 / (h - 1) : 0;
+	uint32_t b = (uint32_t)(w * 3 + h) & 0xff;
+	return 0xff000000u | r << 16 | g << 8 | b;
+}
+
+static struct wl_buffer *make_buffer_with(int w, int h, uint32_t colour, int icon);
+
 static struct wl_buffer *make_buffer(int w, int h, uint32_t colour)
+{
+	return make_buffer_with(w, h, colour, 0);
+}
+
+/* -I: the icon, with a buffer per size. */
+static struct xdg_toplevel_icon_v1 *make_icon(const char *spec)
+{
+	struct xdg_toplevel_icon_v1 *icon = xdg_toplevel_icon_manager_v1_create_icon(icon_mgr);
+	char *s = strdup(spec), *save = NULL;
+	for (char *tok = strtok_r(s, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
+		int w, h;
+		if (sscanf(tok, "%dx%d", &w, &h) != 2) {
+			if (sscanf(tok, "%d", &w) != 1)
+				usage();
+			h = w;
+		}
+		if (w < 1 || w != h)
+			usage();
+		xdg_toplevel_icon_v1_add_buffer(icon, make_buffer_with(w, h, 0, 1), 1);
+	}
+	free(s);
+	return icon;
+}
+
+static struct wl_buffer *make_buffer_with(int w, int h, uint32_t colour, int icon)
 {
 	int stride = w * 4, size = stride * h;
 	int fd = memfd_create("wlsolid", MFD_CLOEXEC);
@@ -65,10 +108,11 @@ static struct wl_buffer *make_buffer(int w, int h, uint32_t colour)
 		exit(1);
 	}
 	for (int i = 0; i < w * h; i++)
-		px[i] = colour;
+		px[i] = icon ? icon_pixel(i % w, i / w, w, h) : colour;
 	munmap(px, size);
 	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
-	struct wl_buffer *buf = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_XRGB8888);
+	struct wl_buffer *buf =
+		wl_shm_pool_create_buffer(pool, 0, w, h, stride, icon ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
 	wl_shm_pool_destroy(pool);
 	close(fd);
 	return buf;
@@ -210,6 +254,8 @@ static void global(void *data, struct wl_registry *reg, uint32_t name, const cha
 		seat = wl_registry_bind(reg, name, &wl_seat_interface, 1);
 	else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name))
 		deco_mgr = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
+	else if (!strcmp(iface, xdg_toplevel_icon_manager_v1_interface.name))
+		icon_mgr = wl_registry_bind(reg, name, &xdg_toplevel_icon_manager_v1_interface, 1);
 }
 
 static void global_remove(void *data, struct wl_registry *reg, uint32_t name)
@@ -223,11 +269,16 @@ int main(int argc, char **argv)
 {
 	int w = 300, h = 200, count = 1;
 	const char *title = "xsolid", *app_id = NULL;
-	int clicks = 0;
+	int clicks = 0, desktop_icon = 0;
+	const char *icon_spec = NULL;
 
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-k")) {
 			clicks = 1;
+			continue;
+		}
+		if (!strcmp(argv[i], "-A")) {
+			desktop_icon = 1;
 			continue;
 		}
 		if (i + 1 >= argc)
@@ -253,6 +304,8 @@ int main(int argc, char **argv)
 				usage();
 		} else if (!strcmp(argv[i], "-a"))
 			app_id = argv[++i];
+		else if (!strcmp(argv[i], "-I"))
+			icon_spec = argv[++i];
 		else
 			usage();
 	}
@@ -288,6 +341,11 @@ int main(int argc, char **argv)
 		xdg_toplevel_set_title(win->toplevel, title);
 		if (app_id)
 			xdg_toplevel_set_app_id(win->toplevel, app_id);
+		if (icon_spec && !desktop_icon && icon_mgr) {
+			struct xdg_toplevel_icon_v1 *icon = make_icon(icon_spec);
+			xdg_toplevel_icon_manager_v1_set_icon(icon_mgr, win->toplevel, icon);
+			xdg_toplevel_icon_v1_destroy(icon);
+		}
 		if (deco_mgr) {
 			struct zxdg_toplevel_decoration_v1 *d =
 				zxdg_decoration_manager_v1_get_toplevel_decoration(deco_mgr, win->toplevel);

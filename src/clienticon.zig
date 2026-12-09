@@ -279,9 +279,9 @@ pub fn appendArgb(gpa: std.mem.Allocator, out: *std.ArrayList(u32), width: u32, 
                 try out.append(gpa, if (a == 0) 0 else p | 0xff000000);
                 continue;
             }
-            const r = @min(255, ((p >> 16) & 0xff) * 255 / a);
-            const g = @min(255, ((p >> 8) & 0xff) * 255 / a);
-            const b = @min(255, (p & 0xff) * 255 / a);
+            const r: u32 = @min(255, ((p >> 16) & 0xff) * 255 / a);
+            const g: u32 = @min(255, ((p >> 8) & 0xff) * 255 / a);
+            const b: u32 = @min(255, (p & 0xff) * 255 / a);
             try out.append(gpa, a << 24 | r << 16 | g << 8 | b);
         }
     }
