@@ -111,8 +111,11 @@ options.
 - Builtin cursors show the xcursor theme's cursor of the same X cursor
   font name (left_ptr, fleur and so on); a theme without one shows its
   default cursor.
+- The window inspector's Browse... button opens the desktop's file
+  chooser (xdg-desktop-portal, kdialog or zenity) instead of Window
+  Maker's icon chooser.
 - Not implemented yet: the iconify, shade and slide animations;
-  balloons; the window inspector; multi-head options; dockapps (withdrawn
+  multi-head options; dockapps (withdrawn
   X windows in the Dock and Clip); and icons supplied by clients
   (_NET_WM_ICON), so EnforceIconMargin has no effect.
 - waystep adds what a Wayland session needs from its compositor: panels
