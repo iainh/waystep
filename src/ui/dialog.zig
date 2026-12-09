@@ -650,48 +650,146 @@ fn prettyOsName(buf: []u8) ?[]const u8 {
     return null;
 }
 
-fn infoText(d: *Dialog, ui: *Ui) ![]const u8 {
-    const a = d.arena.allocator();
-    var s: std.ArrayList(u8) = .empty;
+// The copyright notices both panels show. WayStep is derived from Window
+// Maker 0.96.0, whose notices the GPL requires keeping; its team's years
+// end with that release.
+const waystep_holder = "Iain H";
+const waystep_first_year = 2026;
+const wm_copyrights = [_][]const u8{
+    "1997-2006 Alfredo K. Kojima",
+    "1998-2006 Dan Pascu",
+    "2013-2023 Window Maker Developers Team",
+};
+
+/// WayStep's copyright years: its first year through `year`.
+fn waystepYears(buf: []u8, year: i32) []const u8 {
+    if (year <= waystep_first_year) return std.fmt.bufPrint(buf, "{d}", .{waystep_first_year}) catch "";
+    return std.fmt.bufPrint(buf, "{d}-{d}", .{ waystep_first_year, year }) catch "";
+}
+
+fn currentYear() i32 {
+    const now = c.time(null);
+    var tm: c.struct_tm = undefined;
+    if (now <= 0 or c.localtime_r(&now, &tm) == null) return waystep_first_year;
+    return tm.tm_year + 1900;
+}
+
+/// `hundredths` / 100 with at most two decimals and no trailing zeros:
+/// 6000 is "60", 150 is "1.5", 5994 is "59.94".
+fn fixed2(buf: []u8, hundredths: u32) []const u8 {
+    const whole = hundredths / 100;
+    const frac = hundredths % 100;
+    if (frac == 0) return std.fmt.bufPrint(buf, "{d}", .{whole}) catch "";
+    if (frac % 10 == 0) return std.fmt.bufPrint(buf, "{d}.{d}", .{ whole, frac / 10 }) catch "";
+    return std.fmt.bufPrint(buf, "{d}.{d:0>2}", .{ whole, frac }) catch "";
+}
+
+/// An output's line: its name, mode in pixels, refresh rate (mHz, 0 when
+/// unknown) and scale.
+fn outputLine(a: std.mem.Allocator, name: []const u8, enabled: bool, w: i32, h: i32, refresh_mhz: i32, scale: f32) ![]const u8 {
+    if (!enabled) return std.fmt.allocPrint(a, "{s}: off", .{name});
+    var rb: [16]u8 = undefined;
+    var sb: [16]u8 = undefined;
+    const sc = fixed2(&sb, @intFromFloat(@round(@max(scale, 0) * 100)));
+    if (refresh_mhz <= 0) return std.fmt.allocPrint(a, "{s}: {d}\xc3\x97{d}, scale {s}", .{ name, w, h, sc });
+    const hz = fixed2(&rb, @intCast(@divTrunc(refresh_mhz + 5, 10)));
+    return std.fmt.allocPrint(a, "{s}: {d}\xc3\x97{d} @ {s} Hz, scale {s}", .{ name, w, h, hz, sc });
+}
+
+extern fn wlr_renderer_is_pixman(r: *c.struct_wlr_renderer) bool;
+extern fn wlr_renderer_is_gles2(r: *c.struct_wlr_renderer) bool;
+
+/// The renderer wlr_renderer_autocreate chose: Pixman, GLES2 or Vulkan.
+fn rendererName(r: *c.struct_wlr_renderer) []const u8 {
+    if (wlr_renderer_is_pixman(r)) return "Pixman (software)";
+    if (wlr_renderer_is_gles2(r)) return "OpenGL ES 2";
+    return "Vulkan";
+}
+
+/// The Info panel's facts about this session: a column of names and a
+/// column of values, one line each.
+const Facts = struct {
+    a: std.mem.Allocator,
+    keys: std.ArrayList(u8) = .empty,
+    values: std.ArrayList(u8) = .empty,
+    lines: i32 = 0,
+
+    fn add(f: *Facts, key: []const u8, value: []const u8) !void {
+        if (f.lines > 0) {
+            try f.keys.append(f.a, '\n');
+            try f.values.append(f.a, '\n');
+        }
+        try f.keys.appendSlice(f.a, key);
+        try f.values.appendSlice(f.a, value);
+        f.lines += 1;
+    }
+};
+
+fn infoFacts(a: std.mem.Allocator, ui: *Ui) !Facts {
+    const s = ui.server;
+    var f: Facts = .{ .a = a };
     var uts: c.struct_utsname = undefined;
     if (c.uname(&uts) != -1) {
         var buf: [200]u8 = undefined;
-        const machine = std.mem.sliceTo(&uts.machine, 0);
         const name = prettyOsName(&buf) orelse std.mem.sliceTo(&uts.sysname, 0);
-        try s.print(a, "Running on: {s} ({s})\n", .{ name, machine });
+        try f.add("System:", try std.fmt.allocPrint(a, "{s} ({s})", .{ name, std.mem.sliceTo(&uts.machine, 0) }));
     }
-    try s.print(a, "Wayland display: {s} (wlroots {s})\n", .{ ui.server.socket_name, c.WLR_VERSION_STR });
-    if (ui.server.xwayland) |x|
-        try s.print(a, "Xwayland: DISPLAY={s}\n", .{std.mem.span(x.wlr.display_name)})
+    try f.add("wlroots:", c.WLR_VERSION_STR);
+    try f.add("Renderer:", rendererName(s.renderer));
+    try f.add("Display:", s.socket_name);
+    try f.add("Xwayland:", if (s.xwayland) |x|
+        try std.fmt.allocPrint(a, "running on DISPLAY {s}", .{std.mem.span(x.wlr.display_name)})
     else
-        try s.appendSlice(a, "Xwayland: not running\n");
-    try s.print(a, "Outputs: {d}\n", .{ui.server.outputs.items.len});
-    const ma = c.mallinfo2();
-    try s.print(a, "Total memory allocated: {d} kB (in use: {d} kB)\n", .{ (ma.arena + ma.hblkhd) / 1024, (ma.uordblks + ma.hblkhd) / 1024 });
-    // RSupportedFileFormats of this build's raster port.
-    try s.appendSlice(a, "Image formats: XPM, PNM, PPM, PNG, JPEG");
-    return s.items;
-}
-
-fn copyrightText(d: *Dialog) []const u8 {
-    var year: i32 = 2020;
-    const now = c.time(null);
-    if (now != 0) {
-        var tm: c.struct_tm = undefined;
-        if (c.localtime_r(&now, &tm) != null and tm.tm_year > year - 1900) year = tm.tm_year + 1900;
+        "off");
+    for (s.outputs.items, 0..) |o, i| {
+        const wo = o.wlr_output;
+        try f.add(if (i == 0) "Outputs:" else "", try outputLine(a, std.mem.span(wo.name), wo.enabled, wo.width, wo.height, wo.refresh, wo.scale));
     }
-    return std.fmt.allocPrint(d.arena.allocator(), "Copyright \xc2\xa9 1997-2006 Alfredo K. Kojima\n" ++
-        "Copyright \xc2\xa9 1998-2006 Dan Pascu\n" ++
-        "Copyright \xc2\xa9 2013-{d} Window Maker Developers Team", .{year}) catch "";
+    if (s.outputs.items.len == 0) try f.add("Outputs:", "none");
+    const ma = c.mallinfo2();
+    try f.add("Memory:", try std.fmt.allocPrint(a, "{d} kB in use", .{(ma.uordblks + ma.hblkhd) / 1024}));
+    return f;
 }
 
-/// wShowInfoPanel.
+/// The Info panel's copyright lines: WayStep's, then Window Maker's.
+fn infoCopyright(d: *Dialog) []const u8 {
+    var yb: [16]u8 = undefined;
+    const wm = comptime blk: {
+        var s: []const u8 = "";
+        for (wm_copyrights) |l| s = s ++ "\nCopyright \xc2\xa9 " ++ l;
+        break :blk s;
+    };
+    return std.fmt.allocPrint(d.arena.allocator(), "Copyright \xc2\xa9 {s} {s}" ++ wm, .{ waystepYears(&yb, currentYear()), waystep_holder }) catch "";
+}
+
+/// wShowInfoPanel, laid out for WayStep: the logo, name and version, a
+/// "Session" box of facts about this compositor, then the copyright
+/// notices. The box has a line per output, so the panel grows with them.
 pub fn showInfoPanel(ui: *Ui) !*Dialog {
     const scr = &ui.scr;
     const pw = scr.scaleX(382);
-    const ph = scr.scaleY(270);
+    var facts_arena = std.heap.ArenaAllocator.init(gpa);
+    defer facts_arena.deinit();
+    const facts = try infoFacts(facts_arena.allocator(), ui);
+
+    const small = try scr.systemFontOfSize(scr.scaleY(11));
+    var small_kept = false;
+    errdefer if (!small_kept) small.release();
+    const lh: i32 = @intCast(small.height);
+    const title_h: i32 = @intCast(scr.normal_font.height);
+    const box: wings.Rect = .{
+        .x = scr.scaleX(15),
+        .y = scr.scaleY(118),
+        .w = pw - 2 * scr.scaleX(15),
+        .h = title_h + scr.scaleY(4) + facts.lines * lh + scr.scaleY(8),
+    };
+    const copyright_y = box.y + box.h + scr.scaleY(8);
+    const ph = copyright_y + (1 + @as(i32, wm_copyrights.len)) * lh + scr.scaleY(12);
+
     const d = try Dialog.create(ui, .info, "Info", true, pw, ph);
     errdefer d.destroy();
+    small_kept = true;
+    _ = try d.keepFont(small);
 
     if (ui.logo) |*logo| try d.labels.append(gpa, .{
         .rect = .{ .x = scr.scaleX(30), .y = scr.scaleY(20), .w = scr.scaleX(64), .h = scr.scaleY(64) },
@@ -732,29 +830,51 @@ pub fn showInfoPanel(ui: *Ui) !*Dialog {
         .text = "Version " ++ build_options.version ++ ", based on Window Maker 0.96.0",
         .alignment = .right,
     });
-    const small = try d.keepFont(try scr.systemFontOfSize(scr.scaleY(11)));
+
+    try d.frames.append(gpa, .{ .rect = box, .relief = .groove, .title = "Session", .font = scr.normal_font });
+    var key_w: i32 = 0;
+    var keys = std.mem.splitScalar(u8, facts.keys.items, '\n');
+    while (keys.next()) |k| key_w = @max(key_w, wings.textWidth(small, k));
+    // A label pads its text by 4 pixels on each side.
+    const facts_y = box.y + title_h + scr.scaleY(4);
+    const key_x = box.x + scr.scaleX(6);
+    const value_x = key_x + key_w + 8;
     try d.labels.append(gpa, .{
-        .rect = .{ .x = scr.scaleX(15), .y = scr.scaleY(210), .w = scr.scaleX(360), .h = scr.scaleY(60) },
-        .text = copyrightText(d),
+        .rect = .{ .x = key_x, .y = facts_y, .w = key_w + 8, .h = facts.lines * lh },
+        .text = d.dupe(facts.keys.items),
+        .font = small,
+        .alignment = .right,
+    });
+    try d.labels.append(gpa, .{
+        .rect = .{ .x = value_x, .y = facts_y, .w = box.x + box.w - scr.scaleX(8) - value_x, .h = facts.lines * lh },
+        .text = d.dupe(facts.values.items),
         .font = small,
     });
     try d.labels.append(gpa, .{
-        .rect = .{ .x = scr.scaleX(15), .y = scr.scaleY(115), .w = scr.scaleX(350), .h = scr.scaleY(100) },
-        .text = try infoText(d, ui),
+        .rect = .{ .x = box.x, .y = copyright_y, .w = pw - box.x, .h = (1 + @as(i32, wm_copyrights.len)) * lh },
+        .text = infoCopyright(d),
         .font = small,
     });
     try ui.openDialog(d);
     return d;
 }
 
+/// Window Maker's notices in one sentence: "Copyright © A, © B and © C".
+const wm_copyright_sentence = blk: {
+    var s: []const u8 = "";
+    for (wm_copyrights, 0..) |l, i| {
+        const sep = if (i == 0) "Copyright \xc2\xa9 " else if (i + 1 == wm_copyrights.len) " and \xc2\xa9 " else ", \xc2\xa9 ";
+        s = s ++ sep ++ l;
+    }
+    break :blk s;
+};
+
+/// The Legal panel's licence paragraphs, which follow the copyright.
 const license_text =
     "    WayStep is free software; you can redistribute it and/or " ++
     "modify it under the terms of the GNU General Public License as " ++
     "published by the Free Software Foundation; either version 2 of the " ++
     "License, or (at your option) any later version.\n\n" ++
-    "    WayStep is based on Window Maker: Copyright \xc2\xa9 1997-2006 " ++
-    "Alfredo K. Kojima, \xc2\xa9 1998-2006 Dan Pascu and \xc2\xa9 2013-2023 " ++
-    "the Window Maker Developers Team.\n\n" ++
     "    WayStep is distributed in the hope that it will be useful, " ++
     "but WITHOUT ANY WARRANTY; without even the implied warranty " ++
     "of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. " ++
@@ -762,6 +882,12 @@ const license_text =
     "    You should have received a copy of the GNU General Public " ++
     "License along with this program; if not, see " ++
     "https://www.gnu.org/licenses/.";
+
+fn legalText(d: *Dialog) []const u8 {
+    var yb: [16]u8 = undefined;
+    return std.fmt.allocPrint(d.arena.allocator(), "    WayStep is Copyright \xc2\xa9 {s} {s}. It is derived from Window Maker, " ++
+        wm_copyright_sentence ++ ".\n\n" ++ license_text, .{ waystepYears(&yb, currentYear()), waystep_holder }) catch license_text;
+}
 
 /// wShowLegalPanel.
 pub fn showLegalPanel(ui: *Ui) !*Dialog {
@@ -774,7 +900,7 @@ pub fn showLegalPanel(ui: *Ui) !*Dialog {
     try d.frames.append(gpa, .{ .rect = fr, .relief = .groove });
     try d.labels.append(gpa, .{
         .rect = .{ .x = fr.x + scr.scaleX(8), .y = fr.y + scr.scaleY(8), .w = pw - 4 * scr.scaleX(10), .h = ph - 4 * scr.scaleY(10) },
-        .text = license_text,
+        .text = legalText(d),
         .wrap = true,
     });
     try ui.openDialog(d);
@@ -905,3 +1031,24 @@ pub const History = struct {
         return used;
     }
 };
+
+test "the Info panel's output lines round the refresh rate and scale" {
+    const a = std.testing.allocator;
+    const cases = [_]struct { enabled: bool, refresh: i32, scale: f32, want: []const u8 }{
+        .{ .enabled = true, .refresh = 59940, .scale = 1.5, .want = "DP-1: 1920\xc3\x971080 @ 59.94 Hz, scale 1.5" },
+        .{ .enabled = true, .refresh = 143998, .scale = 1, .want = "DP-1: 1920\xc3\x971080 @ 144 Hz, scale 1" },
+        .{ .enabled = true, .refresh = 0, .scale = 1.3333334, .want = "DP-1: 1920\xc3\x971080, scale 1.33" },
+        .{ .enabled = false, .refresh = 60000, .scale = 2, .want = "DP-1: off" },
+    };
+    for (cases) |t| {
+        const got = try outputLine(a, "DP-1", t.enabled, 1920, 1080, t.refresh, t.scale);
+        defer a.free(got);
+        try std.testing.expectEqualStrings(t.want, got);
+    }
+}
+
+test "WayStep's copyright years run from its first year to this one" {
+    var buf: [16]u8 = undefined;
+    try std.testing.expectEqualStrings("2026", waystepYears(&buf, 2026));
+    try std.testing.expectEqualStrings("2026-2028", waystepYears(&buf, 2028));
+}

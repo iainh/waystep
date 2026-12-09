@@ -25,6 +25,7 @@ test {
     _ = @import("wm/wsback.zig");
     _ = @import("ui/wings.zig");
     _ = @import("ui/complete.zig");
+    _ = @import("ui/dialog.zig");
     _ = @import("session.zig");
     _ = @import("wmaker_inst.zig");
     _ = @import("wm/menucmd.zig");
