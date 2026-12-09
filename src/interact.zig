@@ -478,14 +478,14 @@ pub const Interact = struct {
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
         if (!c.wlr_scene_output_build_state(so, &state, null)) return;
-        if (state.buffer != null) self.renderOverlay(state.buffer, so.x, so.y);
+        if (state.buffer != null) self.renderOverlay(state.buffer, so.x, so.y, output.scale);
         _ = c.wlr_output_commit_state(output, &state);
         if (self.rects.items.len == 0 and self.anim_rects.items.len == 0 and self.xor_cleanup > 0) self.xor_cleanup -= 1;
     }
 
     /// XORs the outline into a rendered buffer showing the layout from
     /// (ox, oy).
-    pub fn renderOverlay(self: *Interact, buffer: *c.struct_wlr_buffer, ox: i32, oy: i32) void {
+    pub fn renderOverlay(self: *Interact, buffer: *c.struct_wlr_buffer, ox: i32, oy: i32, scale: f32) void {
         if (self.rects.items.len == 0 and self.anim_rects.items.len == 0) return;
         var ptr: ?*anyopaque = null;
         var format: u32 = 0;
@@ -496,8 +496,8 @@ pub const Interact = struct {
             return;
         }
         defer c.wlr_buffer_end_data_ptr_access(buffer);
-        moveres.xorRects(@ptrCast(ptr.?), stride, buffer.width, buffer.height, ox, oy, self.rects.items, xor_pattern);
-        moveres.xorRects(@ptrCast(ptr.?), stride, buffer.width, buffer.height, ox, oy, self.anim_rects.items, xor_pattern);
+        moveres.xorRects(@ptrCast(ptr.?), stride, buffer.width, buffer.height, ox, oy, scale, self.rects.items, xor_pattern);
+        moveres.xorRects(@ptrCast(ptr.?), stride, buffer.width, buffer.height, ox, oy, scale, self.anim_rects.items, xor_pattern);
     }
 
     // ---- sessions ----

@@ -1054,12 +1054,18 @@ pub fn transparentFrame(list: *std.ArrayList(XorRect), gpa: std.mem.Allocator, s
 
 /// XORs `rects` with `pattern` into 32-bit pixels (stride in bytes) of a
 /// buffer showing the layout area at (ox, oy).
-pub fn xorRects(pixels: [*]u8, stride: usize, width: i32, height: i32, ox: i32, oy: i32, rects: []const XorRect, pattern: u32) void {
+/// `scale` is the buffer's device pixels per layout pixel.
+pub fn xorRects(pixels: [*]u8, stride: usize, width: i32, height: i32, ox: i32, oy: i32, scale: f32, rects: []const XorRect, pattern: u32) void {
+    const dev = struct {
+        fn f(v: i32, s: f32) i32 {
+            return if (s == 1) v else @intFromFloat(@round(@as(f32, @floatFromInt(v)) * s));
+        }
+    }.f;
     for (rects) |r| {
-        const x0 = @max(r.x - ox, 0);
-        const y0 = @max(r.y - oy, 0);
-        const x1 = @min(r.x - ox + r.w, width);
-        const y1 = @min(r.y - oy + r.h, height);
+        const x0 = @max(dev(r.x - ox, scale), 0);
+        const y0 = @max(dev(r.y - oy, scale), 0);
+        const x1 = @min(dev(r.x - ox + r.w, scale), width);
+        const y1 = @min(dev(r.y - oy + r.h, scale), height);
         if (x0 >= x1 or y0 >= y1) continue;
         var yy = y0;
         while (yy < y1) : (yy += 1) {
@@ -1389,12 +1395,12 @@ test "outline rectangles cover each pixel once" {
     l.clearRetainingCapacity();
     try drawRectangle(&l, gpa, 1, 1, 5, 5);
     try drawRectangle(&l, gpa, 1, 1, 5, 5);
-    xorRects(@ptrCast(&px), 8 * 4, 8, 8, 0, 0, l.items, 0xffffff);
+    xorRects(@ptrCast(&px), 8 * 4, 8, 8, 0, 0, 1, l.items, 0xffffff);
     for (px) |p| try testing.expectEqual(@as(u32, 0x123456), p);
     // One outline touches the 20 border pixels of a 6x6 square once.
     l.clearRetainingCapacity();
     try drawRectangle(&l, gpa, 1, 1, 5, 5);
-    xorRects(@ptrCast(&px), 8 * 4, 8, 8, 0, 0, l.items, 0xffffff);
+    xorRects(@ptrCast(&px), 8 * 4, 8, 8, 0, 0, 1, l.items, 0xffffff);
     var n: usize = 0;
     for (px) |p| n += @intFromBool(p != 0x123456);
     try testing.expectEqual(@as(usize, 20), n);

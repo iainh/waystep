@@ -588,7 +588,7 @@ pub const Balloon = struct {
         // The window's 1-pixel border (border_pixel 0) around its contents.
         const pw: u32 = @intCast(width + 2);
         const ph: u32 = @intCast(height + 2);
-        const pb = PixelBuffer.create(pw, ph) catch return;
+        const pb = PixelBuffer.createChrome(pw, ph) catch return;
         const cv = pb.canvas();
         @memset(cv.pixels[0 .. pw * ph * 4], 0);
         const theme = &b.ui.server.theme;

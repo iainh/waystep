@@ -230,7 +230,9 @@ pub const Frame = struct {
         c.wlr_scene_node_set_enabled(&f.resizebar.node, on);
         if (!on) return;
         c.wlr_scene_node_set_position(&f.resizebar.node, bw, bw + bar_y);
-        const src: c.struct_wlr_fbox = .{ .x = 0, .y = 0, .width = @floatFromInt(f.width), .height = @floatFromInt(rows) };
+        // The source box is in buffer pixels: device pixels at a scale.
+        const sc = @import("render/buffer.zig").chrome_scale;
+        const src: c.struct_wlr_fbox = .{ .x = 0, .y = 0, .width = @as(f64, @floatFromInt(f.width)) * sc, .height = @as(f64, @floatFromInt(rows)) * sc };
         c.wlr_scene_buffer_set_source_box(f.resizebar, &src);
         c.wlr_scene_buffer_set_dest_size(f.resizebar, f.width, rows);
     }
@@ -238,7 +240,10 @@ pub const Frame = struct {
     /// Undoes `animResize`'s clipping of the resizebar.
     pub fn animEnd(f: *Frame) void {
         c.wlr_scene_buffer_set_source_box(f.resizebar, null);
-        c.wlr_scene_buffer_set_dest_size(f.resizebar, 0, 0);
+        // At a scale the bar is shown at its logical size (PixelBuffer.showOn).
+        const sc = @import("render/buffer.zig").chrome_scale;
+        if (sc == 1) c.wlr_scene_buffer_set_dest_size(f.resizebar, 0, 0) else if (f.resizebar.buffer) |b|
+            c.wlr_scene_buffer_set_dest_size(f.resizebar, @intFromFloat(@round(@as(f32, @floatFromInt(b.*.width)) / sc)), @intFromFloat(@round(@as(f32, @floatFromInt(b.*.height)) / sc)));
         c.wlr_scene_node_set_enabled(&f.resizebar.node, true);
     }
 

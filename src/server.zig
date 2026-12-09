@@ -1483,7 +1483,15 @@ pub const Server = struct {
             c.wlr_output_schedule_frame(o.wlr_output);
         }
         if (!c.wlr_scene_output_build_state(o.scene_output, &state, null) or state.buffer == null) return null;
-        const pb = PixelBuffer.create(@intCast(w), @intCast(h)) catch return null;
+        // At a scale the copy is in device pixels, shown at w x h.
+        const sc = o.wlr_output.scale;
+        const dw: i32 = if (sc == 1) w else @intFromFloat(@round(@as(f32, @floatFromInt(w)) * sc));
+        const dh: i32 = if (sc == 1) h else @intFromFloat(@round(@as(f32, @floatFromInt(h)) * sc));
+        const pb = PixelBuffer.create(@intCast(dw), @intCast(dh)) catch return null;
+        if (sc != 1) {
+            pb.logical_w = @intCast(w);
+            pb.logical_h = @intCast(h);
+        }
         var ptr: ?*anyopaque = null;
         var format: u32 = 0;
         var stride: usize = 0;
@@ -1492,17 +1500,17 @@ pub const Server = struct {
         const src: [*]const u8 = @ptrCast(ptr.?);
         const bw = state.buffer.*.width;
         const bh = state.buffer.*.height;
-        const ox = o.scene_output.x;
-        const oy = o.scene_output.y;
-        for (0..@intCast(h)) |row| {
-            const sy = y + @as(i32, @intCast(row)) - oy;
+        const ox: i32 = if (sc == 1) x - o.scene_output.x else @intFromFloat(@round(@as(f32, @floatFromInt(x - o.scene_output.x)) * sc));
+        const oy: i32 = if (sc == 1) y - o.scene_output.y else @intFromFloat(@round(@as(f32, @floatFromInt(y - o.scene_output.y)) * sc));
+        for (0..@intCast(dh)) |row| {
+            const sy = oy + @as(i32, @intCast(row));
             if (sy < 0 or sy >= bh) continue;
-            for (0..@intCast(w)) |col| {
-                const sx = x + @as(i32, @intCast(col)) - ox;
+            for (0..@intCast(dw)) |col| {
+                const sx = ox + @as(i32, @intCast(col));
                 if (sx < 0 or sx >= bw) continue;
                 const p = src + @as(usize, @intCast(sy)) * stride + @as(usize, @intCast(sx)) * 4;
                 // XRGB8888 in memory: B, G, R, X.
-                pb.pixels[(row * @as(usize, @intCast(w)) + col) * 4 ..][0..4].* = .{ p[2], p[1], p[0], 0xff };
+                pb.pixels[(row * @as(usize, @intCast(dw)) + col) * 4 ..][0..4].* = .{ p[2], p[1], p[0], 0xff };
             }
         }
         return pb;
@@ -1518,7 +1526,7 @@ pub const Server = struct {
         // Render everything: earlier buffers may hold outlines.
         c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
         if (!c.wlr_scene_output_build_state(o.scene_output, &state, null) or state.buffer == null) return null;
-        s.interact.renderOverlay(state.buffer, o.scene_output.x, o.scene_output.y);
+        s.interact.renderOverlay(state.buffer, o.scene_output.x, o.scene_output.y, o.wlr_output.scale);
         var layout: c.struct_wlr_box = .{};
         c.wlr_output_layout_get_box(s.output_layout, null, &layout);
         // The capture is at the highest output scale; outputs at a lower

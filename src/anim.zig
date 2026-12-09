@@ -382,7 +382,7 @@ const Shade = struct {
         const bw = v.frame.borderWidth();
         if (srv.snapshot(v.frame_x + bw, v.frame_y + bw, v.frame.width, sh.h)) |pb| {
             if (sh.bg == null) sh.bg = c.wlr_scene_buffer_create(v.frame.tree, null);
-            if (sh.bg) |b| c.wlr_scene_buffer_set_buffer(b, &pb.base);
+            if (sh.bg) |b| pb.showOn(b);
             pb.drop();
         }
         v.shadeStep(sh.h, sh.y, sh.bar_y, sh.bg);

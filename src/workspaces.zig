@@ -689,7 +689,19 @@ pub const Workspaces = struct {
         const base: [*]const u8 = @ptrCast(ptr.?);
         const ox: usize = @intCast(x - ob.x);
         const oy: usize = @intCast(y - ob.y);
+        const scale = out.*.scale;
         for (0..@intCast(h)) |row| {
+            if (scale != 1) {
+                // A scaled output renders device pixels: one per logical pixel.
+                const dev = struct {
+                    fn f(v: usize, s: f32, n: c_int) usize {
+                        return @min(@as(usize, @intCast(n - 1)), @as(usize, @intFromFloat(@as(f32, @floatFromInt(v)) * s)));
+                    }
+                }.f;
+                const line: [*]align(1) const u32 = @ptrCast(base + dev(oy + row, scale, state.buffer.*.height) * stride);
+                for (0..@intCast(w)) |col| px[row * @as(usize, @intCast(w)) + col] = line[dev(ox + col, scale, state.buffer.*.width)] & 0xffffff;
+                continue;
+            }
             const line: [*]align(1) const u32 = @ptrCast(base + (oy + row) * stride + ox * 4);
             for (0..@intCast(w)) |col| px[row * @as(usize, @intCast(w)) + col] = line[col] & 0xffffff;
         }

@@ -553,7 +553,7 @@ pub const Icons = struct {
     /// with the workspace and the arrows over its own icon.
     fn repaintMergedClip(ic: *Icons, ai: *AppIcon) void {
         const size: u32 = @intCast(ic.iconSize());
-        const pb = PixelBuffer.create(size, size) catch return;
+        const pb = PixelBuffer.createChrome(size, size) catch return;
         defer pb.drop();
         var p = ai.icon.p;
         p.image = ai.icon.image;
@@ -561,7 +561,7 @@ pub const Icons = struct {
         icon_paint.render(&ic.look, p, pb.canvas()) catch {};
         const s = ic.server;
         dock_tiles.paintClipText(pb.canvas(), &s.theme, s.clip_font, s.workspaces.clipState());
-        c.wlr_scene_buffer_set_buffer(ai.icon.buf, &pb.base);
+        pb.present(ai.icon.buf);
     }
 
     /// The Dock's tile when ClipMergedInDock makes it the Clip.
