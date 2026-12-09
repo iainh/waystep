@@ -941,7 +941,7 @@ pub const Server = struct {
             if (pressed) s.consumed_buttons |= bit else s.consumed_buttons &= ~bit;
             return;
         }
-        if (s.cursor_mode == .passthrough and s.ui.pointerButton(pressed)) {
+        if (s.cursor_mode == .passthrough and s.ui.pointerButton(time, xb, pressed)) {
             if (pressed) s.consumed_buttons |= bit else s.consumed_buttons &= ~bit;
             return;
         }
@@ -1788,9 +1788,13 @@ pub const Server = struct {
             s.setVirtualMods(m);
             return "ok";
         } else if (std.mem.eql(u8, cmd, "key")) {
-            const name = it.next() orelse return "error: usage: key KEYSYM";
+            const name = it.next() orelse return "error: usage: key KEYSYM [press|release|click]";
+            const action = it.next() orelse "click";
+            const press = std.mem.eql(u8, action, "press") or std.mem.eql(u8, action, "click");
+            const release = std.mem.eql(u8, action, "release") or std.mem.eql(u8, action, "click");
+            if (!press and !release) return "error: action must be press, release or click";
             s.keys.outcome = .none;
-            const r = s.typeKey(name);
+            const r = s.typeKey(name, press, release);
             return if (std.mem.eql(u8, r, "ok")) s.keys.outcome.reply() else r;
         } else if (std.mem.eql(u8, cmd, "cursor")) {
             return s.cursors.name;
@@ -1830,8 +1834,9 @@ pub const Server = struct {
     }
 
     /// Presses and releases the key that produces `name` on the virtual
-    /// keyboard, with Shift when the keysym needs it.
-    fn typeKey(s: *Server, name_: []const u8) []const u8 {
+    /// keyboard, with Shift when the keysym needs it. A key only pressed
+    /// stays down, and repeats, until it is released.
+    fn typeKey(s: *Server, name_: []const u8, press: bool, release: bool) []const u8 {
         var buf: [64]u8 = undefined;
         const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{name_}, 0) catch return "error: keysym too long";
         var sym = c.xkb_keysym_from_name(name.ptr, c.XKB_KEYSYM_NO_FLAGS);
@@ -1849,10 +1854,10 @@ pub const Server = struct {
                     const shift: u32 = if (lvl == 1) ShiftMask else 0;
                     s.setVirtualMods(s.ipc_mods | shift);
                     var ev: c.struct_wlr_keyboard_key_event = .{ .time_msec = nowMs(), .keycode = kc - 8, .update_state = false, .state = c.WL_KEYBOARD_KEY_STATE_PRESSED };
-                    c.wlr_keyboard_notify_key(&s.vkbd, &ev);
+                    if (press) c.wlr_keyboard_notify_key(&s.vkbd, &ev);
                     ev.time_msec = nowMs();
                     ev.state = c.WL_KEYBOARD_KEY_STATE_RELEASED;
-                    c.wlr_keyboard_notify_key(&s.vkbd, &ev);
+                    if (release) c.wlr_keyboard_notify_key(&s.vkbd, &ev);
                     s.setVirtualMods(s.ipc_mods);
                     return "ok";
                 };

@@ -82,6 +82,13 @@ pub const Dialog = struct {
     /// The pop-up menu that is open: its button, where it is, the item
     /// under the pointer and whether that item is drawn highlighted.
     menu: ?PopUpMenu = null,
+    /// Button1 went down on the active text field: motion selects.
+    field_drag: bool = false,
+    /// The times of the last two releases on a text field, for double
+    /// and triple clicks (lastButtonReleasedEvent and
+    /// lastButtonReleasedEvent2).
+    last_release: u32 = 0,
+    last_release2: u32 = 0,
 
     /// Input and alert panels run a modal loop: nothing else gets input.
     pub fn modal(d: *const Dialog) bool {
@@ -102,6 +109,7 @@ pub const Dialog = struct {
 
     pub fn destroy(d: *Dialog) void {
         if (d.on_destroy) |f| f(d);
+        d.ui.clipboard.cancel(d);
         d.closeMenu();
         for (d.popups.items) |*p| p.deinit();
         d.popups.deinit(gpa);
@@ -166,7 +174,7 @@ pub const Dialog = struct {
     }
 
     /// The text field that gets keys.
-    fn activeField(d: *Dialog) ?*wings.TextField {
+    pub fn activeField(d: *Dialog) ?*wings.TextField {
         if (d.text) |*t| return t;
         const i = d.field_focus orelse return null;
         return &d.fields.items[i];
@@ -222,8 +230,9 @@ pub const Dialog = struct {
         for (d.results.items) |r| if (r == result) return d.finish(result);
     }
 
-    /// A key while the panel has the focus.
-    pub fn key(d: *Dialog, sym: u32, ctrl: bool, utf8: []const u8) void {
+    /// A key while the panel has the focus; `mods` are WLR_MODIFIER_*
+    /// bits.
+    pub fn key(d: *Dialog, sym: u32, mods: u32, utf8: []const u8) void {
         switch (d.kind) {
             .info, .legal => return,
             .panel => {
@@ -232,10 +241,7 @@ pub const Dialog = struct {
                     if (d.on_field_return) |f| f(d, d.field_focus.?);
                     return;
                 }
-                if (t.key(sym, ctrl, utf8)) {
-                    t.cursor_on = true;
-                    d.paint();
-                }
+                d.fieldKey(t, sym, mods, utf8);
             },
             .alert => switch (sym) {
                 c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => d.click(.default),
@@ -259,12 +265,52 @@ pub const Dialog = struct {
                         return d.paint();
                     }
                 }
-                if (t.key(sym, ctrl, utf8)) {
-                    t.cursor_on = true;
-                    d.paint();
-                }
+                d.fieldKey(t, sym, mods, utf8);
             },
         }
+    }
+
+    /// A key in text field `t`: editing, selecting, and the clipboard. A
+    /// new selection becomes the primary selection.
+    fn fieldKey(d: *Dialog, t: *wings.TextField, sym: u32, mods: u32, utf8: []const u8) void {
+        const before = t.selection();
+        const m: wings.TextField.Mods = .{ .shift = mods & c.WLR_MODIFIER_SHIFT != 0, .ctrl = mods & c.WLR_MODIFIER_CTRL != 0 };
+        switch (t.key(sym, m, utf8)) {
+            .ignored => return,
+            .handled => {},
+            .copy => {
+                if (t.selectedText().len > 0) d.ui.clipboard.set(.clipboard, t.selectedText());
+                return;
+            },
+            .cut => {
+                if (t.selectedText().len == 0) return;
+                d.ui.clipboard.set(.clipboard, t.selectedText());
+                t.replaceSelection("");
+            },
+            .paste => return d.ui.clipboard.paste(.clipboard, d, onPaste),
+        }
+        const after = t.selection();
+        if (after.end > after.start and (after.start != before.start or after.end != before.end))
+            d.ui.clipboard.set(.primary, t.selectedText());
+        t.cursor_on = true;
+        d.paint();
+    }
+
+    /// pasteText: the clipboard's or primary selection's text arrived.
+    fn onPaste(ctx: *anyopaque, text: []const u8) void {
+        const d: *Dialog = @ptrCast(@alignCast(ctx));
+        const t = d.activeField() orelse return;
+        t.paste(text);
+        t.cursor_on = true;
+        d.paint();
+    }
+
+    /// The text field at (x, y), and its index among `fields` (null for
+    /// an input panel's).
+    fn fieldAt(d: *Dialog, x: i32, y: i32) ?struct { t: *wings.TextField, index: ?usize } {
+        if (d.text) |*t| if (t.rect.contains(x, y)) return .{ .t = t, .index = null };
+        for (d.fields.items, 0..) |*t, i| if (!t.hidden and t.rect.contains(x, y)) return .{ .t = t, .index = i };
+        return null;
     }
 
     fn buttonAt(d: *const Dialog, x: i32, y: i32) ?usize {
@@ -272,25 +318,40 @@ pub const Dialog = struct {
         return null;
     }
 
-    /// A pointer button on the panel's contents (x, y) or elsewhere on it
-    /// (null).
-    pub fn button(d: *Dialog, pt: ?[2]i32, pressed: bool) void {
+    /// Pointer button `xb` (X numbering) at `time` on the panel's
+    /// contents (x, y) or elsewhere on it (null).
+    pub fn button(d: *Dialog, pt: ?[2]i32, pressed: bool, xb: u32, time: u32) void {
         if (pressed) {
             const p = pt orelse return;
             for (d.popups.items, 0..) |*pb, i| if (!pb.hidden and pb.rect.contains(p[0], p[1])) {
                 if (pb.enabled and pb.count() > 0) d.openMenu(i);
                 return;
             };
-            for (d.fields.items, 0..) |*t, i| if (!t.hidden and t.rect.contains(p[0], p[1])) {
-                // WMSetFocusToWidget, then the cursor where it was clicked.
-                if (d.field_focus) |old| d.fields.items[old].focused = false;
-                d.field_focus = i;
-                t.focused = true;
+            if (d.fieldAt(p[0], p[1])) |hit| {
+                const t = hit.t;
+                // WMSetFocusToWidget, then Button1 puts the cursor where
+                // it was clicked and starts a selection; Button2 pastes
+                // the primary selection at the cursor.
+                if (hit.index) |i| {
+                    if (d.field_focus) |old| d.fields.items[old].focused = false;
+                    d.field_focus = i;
+                    t.focused = true;
+                }
+                switch (xb) {
+                    1 => {
+                        t.press(p[0] - t.rect.x);
+                        d.field_drag = true;
+                    },
+                    2 => {
+                        t.setCursor(t.cursor);
+                        d.ui.clipboard.paste(.primary, d, onPaste);
+                    },
+                    else => {},
+                }
                 t.cursor_on = true;
-                t.setCursor(t.pointToCursor(p[0] - t.rect.x));
                 d.startBlink(blink_on_ms);
                 return d.paint();
-            };
+            }
             const i = d.buttonAt(p[0], p[1]) orelse return;
             const b = &d.buttons.items[i];
             if (!b.enabled) return;
@@ -306,6 +367,7 @@ pub const Dialog = struct {
             return;
         }
         if (d.menu != null) return d.releaseMenu();
+        if (d.field_drag) return d.fieldRelease(time);
         const i = d.pressed orelse return;
         d.pressed = null;
         const b = &d.buttons.items[i];
@@ -326,8 +388,33 @@ pub const Dialog = struct {
         d.finish(d.results.items[i]);
     }
 
+    /// The release of a press on a text field: a double click selects the
+    /// word, a triple click everything, and a selection becomes the
+    /// primary selection.
+    fn fieldRelease(d: *Dialog, time: u32) void {
+        d.field_drag = false;
+        const t = d.activeField() orelse return;
+        const dbl: u32 = @intCast(@max(d.ui.server.settings.defaults.int("DoubleClickTime"), 0));
+        if (d.last_release != 0 and time -% d.last_release <= dbl) {
+            t.selectClicks(if (d.last_release2 != 0 and time -% d.last_release2 <= 2 * dbl) 3 else 2);
+        }
+        d.last_release2 = d.last_release;
+        d.last_release = time;
+        if (t.selectedText().len > 0) d.ui.clipboard.set(.primary, t.selectedText());
+        d.paint();
+    }
+
     pub fn motion(d: *Dialog, pt: ?[2]i32) void {
         if (d.menu != null) return d.menuMotion();
+        if (d.field_drag) {
+            // Button1 motion, also outside the field and the panel.
+            const t = d.activeField() orelse return;
+            const o = d.origin();
+            const x: i32 = @intFromFloat(@floor(d.ui.server.cursor.x));
+            t.drag(x - o[0] - t.rect.x);
+            t.cursor_on = true;
+            return d.paint();
+        }
         const i = d.pressed orelse return;
         const b = &d.buttons.items[i];
         if (b.group > 0) return;

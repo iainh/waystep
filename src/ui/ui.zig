@@ -19,6 +19,8 @@ const session = @import("../session.zig");
 const wings = @import("wings.zig");
 const dialog = @import("dialog.zig");
 const Dialog = dialog.Dialog;
+const clipboard = @import("clipboard.zig");
+const wl = @import("../wl.zig");
 const switchpanel = @import("switchpanel.zig");
 const Balloon = @import("balloon.zig").Balloon;
 const HelpBalloon = @import("balloon.zig").HelpBalloon;
@@ -134,6 +136,13 @@ pub const Ui = struct {
     kill_target: ?*View = null,
     /// An ExecuteInputCommand waiting for its dialog.
     pending: ?*Expansion = null,
+    /// The text fields' clipboard and primary selection.
+    clipboard: clipboard.Clipboard,
+    /// The key held in a text field, repeating at its keyboard's rate.
+    repeat: ?*c.struct_wl_event_source = null,
+    repeat_kb: ?*c.struct_wlr_keyboard = null,
+    repeat_keycode: u32 = 0,
+    repeat_kb_destroy: c.struct_wl_listener = .{},
 
     pub fn create(s: *Server) !*Ui {
         const ui = try gpa.create(Ui);
@@ -147,6 +156,7 @@ pub const Ui = struct {
             .cycle = .{ .ui = ui },
             .balloon = .{ .ui = ui },
             .help = .{ .balloon = .{ .ui = ui } },
+            .clipboard = .{ .seat = s.seat, .display = s.display, .loop = s.loop },
         };
         errdefer ui.arena.deinit();
         ui.scr = try wings.Screen.init(&s.fonts, fontConfig(s, ui.arena.allocator()));
@@ -179,6 +189,8 @@ pub const Ui = struct {
         while (ui.dialogs.items.len > 0) ui.closeDialog(ui.dialogs.items[ui.dialogs.items.len - 1]);
         ui.dialogs.deinit(gpa);
         if (ui.pending) |e| e.destroy();
+        ui.stopRepeat();
+        ui.clipboard.deinit();
         ui.balloon.deinit();
         ui.help.deinit();
         ui.freeImages();
@@ -213,6 +225,7 @@ pub const Ui = struct {
     fn focusDialog(ui: *Ui, d: *Dialog) void {
         d.win.raise();
         if (ui.focused_dialog == d) return;
+        ui.stopRepeat();
         if (ui.focused_dialog) |old| {
             old.setFocused(false);
             unsemi(old);
@@ -243,6 +256,7 @@ pub const Ui = struct {
         }
         ui.help.reset();
         const had_focus = ui.focused_dialog == d;
+        if (had_focus) ui.stopRepeat();
         if (had_focus) unsemi(d);
         if (had_focus) ui.focused_dialog = null;
         d.destroy();
@@ -410,19 +424,80 @@ pub const Ui = struct {
             if (!pressed and ev.keycode < 1024) s.keys.consumed.unset(ev.keycode);
             return true;
         }
+        if (!pressed and kb == ui.repeat_kb and keycode == ui.repeat_keycode) ui.stopRepeat();
         const d = ui.focused_dialog orelse return false;
         // A focused panel has the keyboard, as its internal window does.
         if (!d.modal() and d.kind != .panel) return false;
         if (pressed) {
-            var buf: [16]u8 = undefined;
-            const n = c.xkb_state_key_get_utf8(state, keycode, &buf, buf.len);
-            const len: usize = if (n > 0) @min(@as(usize, @intCast(n)), buf.len - 1) else 0;
-            const utf8 = buf[0..len];
-            // Control characters are not text.
-            const text = if (len == 1 and (utf8[0] < 0x20 or utf8[0] == 0x7f)) utf8[0..0] else utf8;
-            d.key(sym, mods & c.WLR_MODIFIER_CTRL != 0, text);
+            // A key held in a text field repeats, as it does in clients;
+            // the keys that end the panel do not.
+            const repeats = d.activeField() != null and kb.repeat_info.rate > 0 and kb.keymap != null and
+                c.xkb_keymap_key_repeats(kb.keymap, keycode) != 0 and switch (sym) {
+                c.XKB_KEY_Return, c.XKB_KEY_KP_Enter, c.XKB_KEY_Escape, c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => false,
+                else => true,
+            };
+            if (repeats) ui.startRepeat(kb, keycode);
+            ui.dialogKey(d, kb, keycode);
         }
         return true;
+    }
+
+    /// Key `keycode` (an XKB keycode) of `kb` in panel `d`.
+    fn dialogKey(ui: *Ui, d: *Dialog, kb: *c.struct_wlr_keyboard, keycode: u32) void {
+        const state = kb.xkb_state orelse return;
+        const sym = c.xkb_state_key_get_one_sym(state, keycode);
+        const mods = (c.wlr_keyboard_get_modifiers(kb) | ui.server.ipc_mods) & keybind.modifiers_mask;
+        var buf: [16]u8 = undefined;
+        const n = c.xkb_state_key_get_utf8(state, keycode, &buf, buf.len);
+        const len: usize = if (n > 0) @min(@as(usize, @intCast(n)), buf.len - 1) else 0;
+        const utf8 = buf[0..len];
+        // Control characters are not text.
+        const text = if (len == 1 and (utf8[0] < 0x20 or utf8[0] == 0x7f)) utf8[0..0] else utf8;
+        d.key(sym, mods, text);
+    }
+
+    /// Repeats `keycode` after the keyboard's repeat delay, then at its
+    /// rate (wlr_keyboard's repeat_info, which clients get too).
+    fn startRepeat(ui: *Ui, kb: *c.struct_wlr_keyboard, keycode: u32) void {
+        ui.stopRepeat();
+        const t = c.wl_event_loop_add_timer(ui.server.loop, onRepeat, ui) orelse return;
+        ui.repeat = t;
+        ui.repeat_kb = kb;
+        ui.repeat_keycode = keycode;
+        wl.connect(&kb.base.events.destroy, Ui, "repeat_kb_destroy", ui, onRepeatKeyboardDestroy);
+        _ = c.wl_event_source_timer_update(t, @max(kb.repeat_info.delay, 1));
+    }
+
+    pub fn stopRepeat(ui: *Ui) void {
+        const t = ui.repeat orelse return;
+        _ = c.wl_event_source_remove(t);
+        ui.repeat = null;
+        ui.repeat_kb = null;
+        wl.disconnect(&ui.repeat_kb_destroy);
+    }
+
+    fn onRepeatKeyboardDestroy(ui: *Ui, _: ?*anyopaque) void {
+        ui.stopRepeat();
+    }
+
+    fn onRepeat(data: ?*anyopaque) callconv(.c) c_int {
+        const ui: *Ui = @ptrCast(@alignCast(data));
+        const kb = ui.repeat_kb orelse return 0;
+        // The key is still down and a panel with a text field still has
+        // the keyboard; else the release went elsewhere.
+        const held = for (kb.keycodes[0..kb.num_keycodes]) |k| {
+            if (k + 8 == ui.repeat_keycode) break true;
+        } else false;
+        const d = ui.focused_dialog orelse return ui.stopRepeatFromTimer();
+        if (!held or kb.repeat_info.rate <= 0 or d.activeField() == null) return ui.stopRepeatFromTimer();
+        _ = c.wl_event_source_timer_update(ui.repeat.?, @max(@divTrunc(1000, kb.repeat_info.rate), 1));
+        ui.dialogKey(d, kb, ui.repeat_keycode);
+        return 0;
+    }
+
+    fn stopRepeatFromTimer(ui: *Ui) c_int {
+        ui.stopRepeat();
+        return 0;
     }
 
     /// The keyboard modifiers changed: a cycle bound with modifiers ends
@@ -459,8 +534,9 @@ pub const Ui = struct {
         return false;
     }
 
-    /// A pointer button. Returns true when the panels took it.
-    pub fn pointerButton(ui: *Ui, pressed: bool) bool {
+    /// Pointer button `xb` (X numbering) at `time`. Returns true when the
+    /// panels took it.
+    pub fn pointerButton(ui: *Ui, time: u32, xb: u32, pressed: bool) bool {
         const s = ui.server;
         const lx = s.cursor.x;
         const ly = s.cursor.y;
@@ -494,7 +570,7 @@ pub const Ui = struct {
             if (ui.pressed_close) {
                 ui.pressed_close = false;
                 if (d.win.onCloseButton(lx, ly)) ui.closeDialog(d);
-            } else d.button(d.win.contentPoint(lx, ly), false);
+            } else d.button(d.win.contentPoint(lx, ly), false, xb, time);
             return true;
         }
         ui.balloon.hide();
@@ -503,7 +579,7 @@ pub const Ui = struct {
         ui.focusDialog(d);
         ui.pressed = d;
         ui.pressed_close = d.win.onCloseButton(lx, ly);
-        if (!ui.pressed_close) d.button(d.win.contentPoint(lx, ly), true);
+        if (!ui.pressed_close) d.button(d.win.contentPoint(lx, ly), true, xb, time);
         return true;
     }
 
@@ -577,7 +653,7 @@ pub const Ui = struct {
             const text = std.mem.trimStart(u8, line[@min(it.index, line.len)..], " \t");
             var view = std.unicode.Utf8View.init(text) catch return "error: not UTF-8";
             var cps = view.iterator();
-            while (cps.nextCodepointSlice()) |cp| d.key(0, false, cp);
+            while (cps.nextCodepointSlice()) |cp| d.key(0, 0, cp);
             return "ok";
         } else if (std.mem.eql(u8, cmd, "balloon")) {
             const what = it.next() orelse return "error: usage: balloon show X Y W H TEXT|hide";
