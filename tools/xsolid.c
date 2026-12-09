@@ -3,7 +3,7 @@
  *
  * Usage: xsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT]
  *               [-i normal|iconic] [-a NAME] [-P] [-D] [-f] [-T WxH]
- *               [-M HEX] [-y TYPE]
+ *               [-M HEX] [-y TYPE] [-U MS]
  *
  * Sets WM_NAME and _NET_WM_NAME to TITLE (default "xsolid"),
  * WM_CLASS = ("xsolid", "XSolid"), and WM_PROTOCOLS with WM_DELETE_WINDOW
@@ -22,11 +22,13 @@
  *   -y TYPE  _NET_WM_WINDOW_TYPE_TYPE, e.g. DIALOG, TOOLBAR or SPLASH
  *   -k       each button press a window gets inverts its colour, to show
  *            which clicks reach the client
+ *   -U MS    set the WM_HINTS UrgencyHint MS milliseconds after mapping
  * -P, -D, -f, -M, -y and -i apply to the main windows, not the transient.
  */
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,7 +36,7 @@
 static void usage(void)
 {
 	fprintf(stderr, "usage: xsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a NAME]\n"
-			"              [-P] [-D] [-f] [-T WxH] [-M HEX] [-y TYPE] [-k]\n");
+			"              [-P] [-D] [-f] [-T WxH] [-M HEX] [-y TYPE] [-k] [-U MS]\n");
 	exit(2);
 }
 
@@ -46,6 +48,7 @@ int main(int argc, char **argv)
 	unsigned tw = 0, th = 0;
 	const char *title = "xsolid", *app = NULL, *type = NULL;
 	unsigned long rgb = 0xffffff;
+	int urgent_ms = -1;
 
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-P")) {
@@ -107,6 +110,8 @@ int main(int argc, char **argv)
 				usage();
 		} else if (!strcmp(argv[i], "-a"))
 			app = argv[++i];
+		else if (!strcmp(argv[i], "-U"))
+			urgent_ms = atoi(argv[++i]);
 		else
 			usage();
 	}
@@ -220,6 +225,20 @@ int main(int argc, char **argv)
 
 	for (;;) {
 		XEvent ev;
+		if (urgent_ms >= 0 && !XPending(dpy)) {
+			struct pollfd pfd = { .fd = ConnectionNumber(dpy), .events = POLLIN };
+			if (poll(&pfd, 1, urgent_ms) == 0) {
+				XWMHints *hints = XGetWMHints(dpy, leader);
+				if (hints) {
+					hints->flags |= XUrgencyHint;
+					XSetWMHints(dpy, leader, hints);
+					XFree(hints);
+				}
+				XFlush(dpy);
+				urgent_ms = -1;
+			}
+			continue;
+		}
 		XNextEvent(dpy, &ev);
 		if (ev.type == ButtonPress) {
 			for (int n = 0; n < count; n++) {

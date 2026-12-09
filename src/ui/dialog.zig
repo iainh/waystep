@@ -35,7 +35,10 @@ pub const Callback = *const fn (ctx: ?*anyopaque, answer: Answer) void;
 const blink_on_ms = 600;
 const blink_off_ms = 300;
 
-pub const Kind = enum { input, alert, info, legal };
+/// `panel` is any other internal window built from these widgets, such
+/// as the Docked Application Settings panel: its buttons call
+/// `on_button`.
+pub const Kind = enum { input, alert, info, legal, panel };
 
 pub const Dialog = struct {
     ui: *Ui,
@@ -55,13 +58,19 @@ pub const Dialog = struct {
     ctx: ?*anyopaque = null,
     blink: ?*c.struct_wl_event_source = null,
     history: ?History = null,
+    /// A panel's text fields and the one that has the keyboard.
+    fields: std.ArrayList(wings.TextField) = .empty,
+    field_focus: ?usize = null,
+    on_button: ?*const fn (d: *Dialog, index: usize) void = null,
+    /// Runs when the panel is destroyed, however it was closed.
+    on_destroy: ?*const fn (d: *Dialog) void = null,
 
     /// Input and alert panels run a modal loop: nothing else gets input.
     pub fn modal(d: *const Dialog) bool {
         return d.kind == .input or d.kind == .alert;
     }
 
-    fn create(ui: *Ui, kind: Kind, title: ?[]const u8, closable: bool, w: i32, h: i32) !*Dialog {
+    pub fn create(ui: *Ui, kind: Kind, title: ?[]const u8, closable: bool, w: i32, h: i32) !*Dialog {
         const d = try gpa.create(Dialog);
         errdefer gpa.destroy(d);
         d.* = .{
@@ -74,8 +83,11 @@ pub const Dialog = struct {
     }
 
     pub fn destroy(d: *Dialog) void {
+        if (d.on_destroy) |f| f(d);
         if (d.blink) |b| _ = c.wl_event_source_remove(b);
         if (d.text) |*t| t.deinit();
+        for (d.fields.items) |*t| t.deinit();
+        d.fields.deinit(gpa);
         if (d.history) |*h| h.deinit();
         for (d.fonts.items) |f| f.release();
         d.labels.deinit(gpa);
@@ -88,16 +100,16 @@ pub const Dialog = struct {
         gpa.destroy(d);
     }
 
-    fn dupe(d: *Dialog, s: []const u8) []const u8 {
+    pub fn dupe(d: *Dialog, s: []const u8) []const u8 {
         return d.arena.allocator().dupe(u8, s) catch "";
     }
 
-    fn keepFont(d: *Dialog, f: *font.WMFont) *font.WMFont {
+    pub fn keepFont(d: *Dialog, f: *font.WMFont) *font.WMFont {
         d.fonts.append(gpa, f) catch {};
         return f;
     }
 
-    fn addButton(d: *Dialog, b: wings.Button, r: Result) void {
+    pub fn addButton(d: *Dialog, b: wings.Button, r: Result) void {
         d.buttons.append(gpa, b) catch return;
         d.results.append(gpa, r) catch {};
     }
@@ -110,12 +122,20 @@ pub const Dialog = struct {
         for (d.labels.items) |*l| l.paint(scr, cv);
         for (d.buttons.items) |*b| b.paint(scr, cv);
         if (d.text) |*t| t.paint(cv);
+        for (d.fields.items) |*t| t.paint(cv);
         d.win.show(pb);
+    }
+
+    /// The text field that gets keys.
+    fn activeField(d: *Dialog) ?*wings.TextField {
+        if (d.text) |*t| return t;
+        const i = d.field_focus orelse return null;
+        return &d.fields.items[i];
     }
 
     pub fn setFocused(d: *Dialog, focused: bool) void {
         d.win.setFocused(focused);
-        if (d.text) |*t| {
+        if (d.activeField()) |t| {
             t.focused = focused;
             t.cursor_on = true;
             if (focused) d.startBlink(blink_on_ms) else if (d.blink) |b| {
@@ -133,7 +153,7 @@ pub const Dialog = struct {
 
     fn onBlink(data: ?*anyopaque) callconv(.c) c_int {
         const d: *Dialog = @ptrCast(@alignCast(data));
-        const t = &(d.text orelse return 0);
+        const t = d.activeField() orelse return 0;
         // blinkCursor: an on cursor stays off for the short delay.
         d.startBlink(if (t.cursor_on) blink_off_ms else blink_on_ms);
         t.cursor_on = !t.cursor_on;
@@ -167,6 +187,13 @@ pub const Dialog = struct {
     pub fn key(d: *Dialog, sym: u32, ctrl: bool, utf8: []const u8) void {
         switch (d.kind) {
             .info, .legal => return,
+            .panel => {
+                const t = d.activeField() orelse return;
+                if (t.key(sym, ctrl, utf8)) {
+                    t.cursor_on = true;
+                    d.paint();
+                }
+            },
             .alert => switch (sym) {
                 c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => d.click(.default),
                 c.XKB_KEY_Escape => {
@@ -207,6 +234,16 @@ pub const Dialog = struct {
     pub fn button(d: *Dialog, pt: ?[2]i32, pressed: bool) void {
         if (pressed) {
             const p = pt orelse return;
+            for (d.fields.items, 0..) |*t, i| if (t.rect.contains(p[0], p[1])) {
+                // WMSetFocusToWidget, then the cursor where it was clicked.
+                if (d.field_focus) |old| d.fields.items[old].focused = false;
+                d.field_focus = i;
+                t.focused = true;
+                t.cursor_on = true;
+                t.setCursor(t.pointToCursor(p[0] - t.rect.x));
+                d.startBlink(blink_on_ms);
+                return d.paint();
+            };
             d.pressed = d.buttonAt(p[0], p[1]);
             if (d.pressed) |i| {
                 d.buttons.items[i].pushed = true;
@@ -219,10 +256,11 @@ pub const Dialog = struct {
         d.buttons.items[i].pushed = false;
         const over = if (pt) |p| d.buttonAt(p[0], p[1]) == i else false;
         if (!over) return d.paint();
-        if (d.switch_index == i) {
+        if (d.switch_index == i or d.buttons.items[i].state_change) {
             d.buttons.items[i].selected = !d.buttons.items[i].selected;
             return d.paint();
         }
+        if (d.on_button) |f| return f(d, i);
         d.finish(d.results.items[i]);
     }
 

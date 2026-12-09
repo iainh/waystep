@@ -260,9 +260,17 @@ pub const Protocols = struct {
         p.syncView(v);
     }
 
+    /// xdg-activation. A token made for user input activates the window;
+    /// any other only makes it urgent, as an X client's UrgencyHint does,
+    /// so its application icon bounces until the window gets the focus.
     fn onRequestActivate(p: *Protocols, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_xdg_activation_v1_request_activate_event = @ptrCast(@alignCast(data));
-        for (p.server.views.items) |v| if (v.surface() == ev.surface) return p.activateView(v);
+        for (p.server.views.items) |v| if (v.surface() == ev.surface) {
+            if (ev.token.*.seat != null) return p.activateView(v);
+            if (v.focused or v.urgent) return;
+            v.urgent = true;
+            return p.server.icons.urgencyChanged(v);
+        };
     }
 
     // ---- idle ----

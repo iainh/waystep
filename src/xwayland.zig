@@ -364,6 +364,7 @@ pub const XView = struct {
     request_close: c.struct_wl_listener = .{},
     set_title: c.struct_wl_listener = .{},
     set_geometry: c.struct_wl_listener = .{},
+    set_hints: c.struct_wl_listener = .{},
     surface_map: c.struct_wl_listener = .{},
     surface_unmap: c.struct_wl_listener = .{},
 
@@ -382,6 +383,7 @@ pub const XView = struct {
         wl.connect(&e.request_close, XView, "request_close", self, onRequestClose);
         wl.connect(&e.set_title, XView, "set_title", self, onSetTitle);
         wl.connect(&e.set_geometry, XView, "set_geometry", self, onSetGeometry);
+        wl.connect(&e.set_hints, XView, "set_hints", self, onSetHints);
     }
 
     fn server(self: *const XView) *Server {
@@ -402,7 +404,7 @@ pub const XView = struct {
         self.unmanage();
         dockapps.destroyed(self);
         _ = self.dropUnmanaged();
-        inline for (.{ "destroy_l", "associate", "dissociate", "map_request", "request_configure", "request_activate", "request_close", "set_title", "set_geometry", "surface_map", "surface_unmap" }) |f|
+        inline for (.{ "destroy_l", "associate", "dissociate", "map_request", "request_configure", "request_activate", "request_close", "set_title", "set_geometry", "set_hints", "surface_map", "surface_unmap" }) |f|
             wl.disconnect(&@field(self, f));
         const list = &self.xw.xviews;
         for (list.items, 0..) |x, i| if (x == self) {
@@ -498,6 +500,15 @@ pub const XView = struct {
             v.server.menus.viewTitleChanged(v);
             v.server.icons.titleChanged(v);
         }
+    }
+
+    /// The WM_HINTS PropertyNotify (client.c): the UrgencyHint, then
+    /// wAppBounceWhileUrgent.
+    fn onSetHints(self: *XView, _: ?*anyopaque) void {
+        const v = self.view orelse return;
+        const h = self.xs.hints orelse return;
+        v.urgent = h.*.flags & c.XCB_ICCCM_WM_HINT_X_URGENCY != 0;
+        v.server.icons.urgencyChanged(v);
     }
 
     // ---- wManageWindow ----
@@ -606,6 +617,7 @@ pub const XView = struct {
             return;
         };
         self.view = v;
+        if (p.hints) |h| v.urgent = h.flags & c.XCB_ICCCM_WM_HINT_X_URGENCY != 0;
         const f = attrs.flags;
         v.flags = f;
         v.omnipresent = f.omnipresent;

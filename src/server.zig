@@ -30,6 +30,8 @@ const keybind = @import("keybind.zig");
 const Ui = @import("ui/ui.zig").Ui;
 const wm_session = @import("session.zig");
 const Menus = @import("menus.zig").Menus;
+const anim_mod = @import("anim.zig");
+const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 
 const gpa = std.heap.c_allocator;
 
@@ -266,6 +268,8 @@ pub const Server = struct {
     protocols: Protocols = undefined,
     /// Interactive move, resize, placement and selection.
     interact: Interact = undefined,
+    /// The animation running, if any.
+    anim: anim_mod.Animator = undefined,
     /// The root, window list, window and workspace menus.
     menus: Menus = undefined,
     keys: keybind.State = .{},
@@ -391,6 +395,7 @@ pub const Server = struct {
         try s.loadLook();
         s.ui = try Ui.create(s);
         s.interact = try Interact.init(s);
+        s.anim.init(s);
         try s.workspaces.init(s);
         s.pager.init(s);
         try s.protocols.init(s);
@@ -507,6 +512,7 @@ pub const Server = struct {
     pub fn destroy(s: *Server) void {
         // Saved while the docked applications still run, also when the
         // display stopped without Shutdown (quit, captures).
+        s.anim.deinit();
         wm_session.saveState(s);
         if (s.xwayland) |x| {
             s.xwayland = null;
@@ -1141,6 +1147,11 @@ pub const Server = struct {
             s.focused = v;
             s.icons.focusChanged(v);
         }
+        // An xdg-activation request has been answered.
+        if (v.urgent and v.shell == .xdg) {
+            v.urgent = false;
+            s.icons.urgencyChanged(v);
+        }
         focus.windowFocus(v, old);
         if (v.surface()) |surface| s.keyboardEnter(surface);
         s.protocols.focusChanged();
@@ -1195,8 +1206,19 @@ pub const Server = struct {
         // Taskbars list windows on every workspace.
         s.protocols.viewMapped(v);
         if (!v.isVisible()) return;
-        v.raise();
+        // A launch slide runs before the window maps (wManageWindow).
+        c.wlr_scene_node_set_enabled(&v.tree.node, false);
         s.icons.viewMapped(v);
+        // Above the application icon wApplicationCreate made.
+        v.raise();
+        if (s.anim.running()) return s.anim.then(viewMappedRest, v);
+        viewMappedRest(v);
+    }
+
+    fn viewMappedRest(ctx: ?*anyopaque) void {
+        const v: *View = @ptrCast(@alignCast(ctx));
+        const s = v.server;
+        c.wlr_scene_node_set_enabled(&v.tree.node, v.isVisible());
         const owner_focused = if (v.transientOwner()) |o| o.focused else false;
         if ((owner_focused or s.settings.defaults.boolean("AutoFocus")) and !v.flags.no_focusable) s.focusView(v);
         s.menus.viewMapped(v);
@@ -1282,18 +1304,60 @@ pub const Server = struct {
         c.wlr_output_schedule_frame(s.outputs.items[0].wlr_output);
     }
 
-    fn captureFrame(s: *Server, o: *Output) void {
-        const path = s.capture_path.?;
+    /// Renders the first output now, outlines included, commits the frame
+    /// and writes it to `path`. Null when nothing could be rendered yet.
+    pub fn captureNow(s: *Server, path: [:0]const u8) ?bool {
+        if (s.outputs.items.len == 0) return null;
+        return s.renderPng(s.outputs.items[0], path);
+    }
+
+    /// What the first output shows now in the w x h area at (x, y), as a
+    /// PixelBuffer (null if nothing could be rendered). The frame is not
+    /// committed; the next one renders the whole output.
+    pub fn snapshot(s: *Server, x: i32, y: i32, w: i32, h: i32) ?*PixelBuffer {
+        if (s.outputs.items.len == 0 or w <= 0 or h <= 0) return null;
+        const o = s.outputs.items[0];
+        var state: c.struct_wlr_output_state = undefined;
+        c.wlr_output_state_init(&state);
+        defer c.wlr_output_state_finish(&state);
+        c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
+        defer {
+            c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
+            c.wlr_output_schedule_frame(o.wlr_output);
+        }
+        if (!c.wlr_scene_output_build_state(o.scene_output, &state, null) or state.buffer == null) return null;
+        const pb = PixelBuffer.create(@intCast(w), @intCast(h)) catch return null;
+        var ptr: ?*anyopaque = null;
+        var format: u32 = 0;
+        var stride: usize = 0;
+        if (!c.wlr_buffer_begin_data_ptr_access(state.buffer, c.WLR_BUFFER_DATA_PTR_ACCESS_READ, &ptr, &format, &stride)) return pb;
+        defer c.wlr_buffer_end_data_ptr_access(state.buffer);
+        const src: [*]const u8 = @ptrCast(ptr.?);
+        const bw = state.buffer.*.width;
+        const bh = state.buffer.*.height;
+        const ox = o.scene_output.x;
+        const oy = o.scene_output.y;
+        for (0..@intCast(h)) |row| {
+            const sy = y + @as(i32, @intCast(row)) - oy;
+            if (sy < 0 or sy >= bh) continue;
+            for (0..@intCast(w)) |col| {
+                const sx = x + @as(i32, @intCast(col)) - ox;
+                if (sx < 0 or sx >= bw) continue;
+                const p = src + @as(usize, @intCast(sy)) * stride + @as(usize, @intCast(sx)) * 4;
+                // XRGB8888 in memory: B, G, R, X.
+                pb.pixels[(row * @as(usize, @intCast(w)) + col) * 4 ..][0..4].* = .{ p[2], p[1], p[0], 0xff };
+            }
+        }
+        return pb;
+    }
+
+    fn renderPng(s: *Server, o: *Output, path: [:0]const u8) ?bool {
         var state: c.struct_wlr_output_state = undefined;
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
         // Render everything: earlier buffers may hold outlines.
         c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
-        if (!c.wlr_scene_output_build_state(o.scene_output, &state, null) or state.buffer == null) {
-            // Nothing rendered yet: try the next frame.
-            c.wlr_output_schedule_frame(o.wlr_output);
-            return;
-        }
+        if (!c.wlr_scene_output_build_state(o.scene_output, &state, null) or state.buffer == null) return null;
         s.interact.renderOverlay(state.buffer, o.scene_output.x, o.scene_output.y);
         var ok = false;
         var ptr: ?*anyopaque = null;
@@ -1305,6 +1369,16 @@ pub const Server = struct {
             c.wlr_buffer_end_data_ptr_access(state.buffer);
         }
         _ = c.wlr_output_commit_state(o.wlr_output, &state);
+        return ok;
+    }
+
+    fn captureFrame(s: *Server, o: *Output) void {
+        const path = s.capture_path.?;
+        // Nothing rendered yet: try the next frame.
+        const ok = s.renderPng(o, path) orelse {
+            c.wlr_output_schedule_frame(o.wlr_output);
+            return;
+        };
         gpa.free(path);
         s.capture_path = null;
         for (s.capture_waiters.items) |w| w.reply(if (ok) "ok" else "error: capture failed");
@@ -1390,6 +1464,8 @@ pub const Server = struct {
             return null;
         } else if (std.mem.eql(u8, cmd, "workspace")) {
             return s.workspaces.command(&it, &s.reply_buf);
+        } else if (std.mem.eql(u8, cmd, "anim")) {
+            return s.anim.command(&it);
         } else if (std.mem.eql(u8, cmd, "wm")) {
             return s.interact.runCommand(&it);
         } else if (std.mem.eql(u8, cmd, "icons")) {

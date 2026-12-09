@@ -29,6 +29,8 @@ const window_attributes = config.window_attributes;
 const session = @import("session.zig");
 const iconmenus = @import("iconmenus.zig");
 const proplist = @import("config/proplist.zig");
+const bounce = @import("bounce.zig");
+const balloon = @import("ui/balloon.zig");
 const PropList = proplist.PropList;
 const dock_tiles = @import("dock.zig");
 const wl = @import("wl.zig");
@@ -37,6 +39,7 @@ pub const drawers = @import("drawers.zig");
 pub const dockedapp = @import("dockedapp.zig");
 const DockApp = @import("dockapps.zig").DockApp;
 const filechooser = @import("filechooser.zig");
+const anim = @import("anim.zig");
 pub const Dock = docks.Dock;
 
 const gpa = std.heap.c_allocator;
@@ -71,9 +74,17 @@ pub const Icon = struct {
     borrowed: bool = false,
     /// The dockapp whose icon window this tile shows (icon->icon_win).
     dockapp: ?*DockApp = null,
+    /// icon->mini_preview: the window scaled to MiniPreviewSize less the
+    /// border, taken when it was miniaturized.
+    preview: ?*raster.Image = null,
 
-    fn node(ic: *Icon) *c.struct_wlr_scene_node {
+    pub fn node(ic: *Icon) *c.struct_wlr_scene_node {
         return &ic.buf.node;
+    }
+
+    /// The icon window's geometry (icon->core).
+    fn rect(ic: *const Icon, size: i32) iconyard.Rect {
+        return .{ .x = ic.x, .y = ic.y, .w = size, .h = size };
     }
 };
 
@@ -87,6 +98,8 @@ pub const WindowState = struct {
     icon_moved: bool = false,
     icon_x: i32 = 0,
     icon_y: i32 = 0,
+    /// flags.skip_next_animation.
+    skip_next_animation: bool = false,
 };
 
 pub const AppIconKind = enum { app, dock_main, clip_main, drawer_main };
@@ -153,6 +166,11 @@ pub const Application = struct {
     hidden: bool = false,
     last_focused: ?*View = null,
     last_workspace: usize = 0,
+    /// flags.skip_next_animation.
+    skip_next_animation: bool = false,
+    /// flags.bouncing: a wAppBounce holds a reference (bounce.zig).
+    bouncing: bool = false,
+    urgent_timer: ?*c.struct_wl_event_source = null,
 };
 
 /// The menus the menus area opens on icons (openDockMenu,
@@ -182,6 +200,13 @@ pub const Prefs = struct {
     auto_expand_delay: i32 = 600,
     auto_collapse_delay: i32 = 1000,
     sticky_icons: bool = false,
+    /// DisableAnimations.
+    no_animations: bool = false,
+    iconification_style: iconyard.Style = .zoom,
+    bounce_when_urgent: bool = true,
+    raise_when_bouncing: bool = false,
+    /// DoNotMakeAppIconsBounce.
+    no_bounce: bool = false,
 };
 
 const Watch = struct {
@@ -302,6 +327,11 @@ pub const Icons = struct {
             .auto_expand_delay = d.int("ClipAutoexpandDelay"),
             .auto_collapse_delay = d.int("ClipAutocollapseDelay"),
             .sticky_icons = d.boolean("StickyIcons"),
+            .no_animations = d.boolean("DisableAnimations"),
+            .iconification_style = d.enumeration("IconificationStyle", config.IconificationStyle),
+            .bounce_when_urgent = d.boolean("BounceAppIconsWhenUrgent"),
+            .raise_when_bouncing = d.boolean("RaiseAppIconsWhenBouncing"),
+            .no_bounce = d.boolean("DoNotMakeAppIconsBounce"),
         };
     }
 
@@ -452,13 +482,14 @@ pub const Icons = struct {
 
     /// wAppIconMove.
     pub fn moveAppIcon(ic: *Icons, ai: *AppIcon, x: i32, y: i32) void {
-        _ = ic;
         ai.x_pos = x;
         ai.y_pos = y;
         ai.icon.x = x;
         ai.icon.y = y;
         c.wlr_scene_node_set_position(ai.icon.node(), x, y);
         syncDockApp(ai);
+        // XMoveWindow, for `anim capture DIR move`.
+        ic.server.anim.captureExternal();
     }
 
     pub fn setIconMapped(ic: *Icons, ai: *AppIcon, on: bool) void {
@@ -491,6 +522,13 @@ pub const Icons = struct {
     }
 
     fn ignoreWarning(_: []const u8) void {}
+
+    /// RLoadImage of `file` found on IconPath (FindImage), unscaled.
+    pub fn loadIconFile(ic: *Icons, file: []const u8) ?*raster.Image {
+        const path = dock_tiles.findFile(ic.iconSource(), file) orelse return null;
+        defer gpa.free(path);
+        return raster.loadImage(gpa, path, .{}) catch null;
+    }
 
     fn loadFile(ic: *Icons, file: []const u8) ?*raster.Image {
         const path = dock_tiles.findFile(ic.iconSource(), file) orelse return null;
@@ -626,6 +664,8 @@ pub const Icons = struct {
 
     /// wAppIconDestroy.
     pub fn destroyAppIcon(ic: *Icons, ai: *AppIcon) void {
+        ic.server.anim.finishNow();
+        ic.closeSettingsPanel(ai);
         ic.removeFromList(ai);
         for (ic.appicons.items, 0..) |x, i| if (x == ai) {
             _ = ic.appicons.orderedRemove(i);
@@ -634,6 +674,7 @@ pub const Icons = struct {
         if (ic.server.last_click_window == @as(?*const anyopaque, ai)) ic.server.last_click_window = null;
         if (ai.icon.dockapp) |d| d.releaseIcon();
         if (!ai.icon.borrowed) c.wlr_scene_node_destroy(ai.icon.node());
+        ic.server.ui.balloon.forget(ai);
         freeAppIcon(ai);
     }
 
@@ -665,29 +706,80 @@ pub const Icons = struct {
 
     /// wArrangeIcons.
     pub fn arrange(ic: *Icons, all: bool) void {
-        var w = iconyard.Walk.init(ic.yardArea(), ic.iconSize(), ic.prefs.yard);
-        var i = ic.app_icon_list.items.len;
-        while (i > 0) {
-            i -= 1;
-            const ai = ic.app_icon_list.items[i];
+        const s = ic.server;
+        s.anim.finishNow();
+        const wk = gpa.create(ArrangeWalk) catch return;
+        const apps = gpa.dupe(*AppIcon, ic.app_icon_list.items) catch {
+            gpa.destroy(wk);
+            return;
+        };
+        const views = gpa.dupe(*View, s.views.items) catch {
+            gpa.free(apps);
+            gpa.destroy(wk);
+            return;
+        };
+        wk.* = .{ .ic = ic, .all = all, .walk = iconyard.Walk.init(ic.yardArea(), ic.iconSize(), ic.prefs.yard), .apps = apps, .i = apps.len, .views = views };
+        arrangeWalk(wk);
+    }
+
+    /// wArrangeIcons' walk; each icon that moves slides there first
+    /// (slide_window, move_window) and the walk goes on when it arrived.
+    const ArrangeWalk = struct {
+        ic: *Icons,
+        all: bool,
+        walk: iconyard.Walk,
+        /// app_icon_list, walked from the end.
+        apps: []*AppIcon,
+        i: usize,
+        views: []*View,
+        j: usize = 0,
+    };
+
+    fn arrangeWalk(ctx: ?*anyopaque) void {
+        const wk: *ArrangeWalk = @ptrCast(@alignCast(ctx));
+        const ic = wk.ic;
+        const s = ic.server;
+        const animate = ic.ready and !ic.prefs.no_animations;
+        while (wk.i > 0) {
+            wk.i -= 1;
+            const ai = wk.apps[wk.i];
             if (ai.docked) continue;
-            const p = w.current();
+            const p = wk.walk.current();
+            const from_x = ai.x_pos;
+            const from_y = ai.y_pos;
             ic.moveAppIcon(ai, p.x, p.y);
-            w.advance();
+            wk.walk.advance();
+            if (animate and (from_x != p.x or from_y != p.y)) {
+                anim.slideNodes(s, &.{ai.icon.node()}, from_x, from_y, p.x, p.y, null, null);
+                if (s.anim.running()) return s.anim.then(arrangeWalk, wk);
+            }
         }
-        for (ic.server.views.items) |v| {
+        while (wk.j < wk.views.len) {
+            const v = wk.views[wk.j];
+            wk.j += 1;
             const st = &v.iconic;
             if (st.mini != null and st.miniaturized and !st.hidden and ic.stickyOrPresent(v)) {
-                if (all or !st.icon_moved) {
-                    const p = w.current();
+                if (wk.all or !st.icon_moved) {
+                    const p = wk.walk.current();
+                    const from_x = st.icon_x;
+                    const from_y = st.icon_y;
                     st.icon_x = p.x;
                     st.icon_y = p.y;
                     ic.moveMini(v);
-                    w.advance();
+                    wk.walk.advance();
+                    if (wk.all) st.icon_moved = false;
+                    if (animate and (from_x != p.x or from_y != p.y)) {
+                        anim.slideNodes(s, &.{st.mini.?.node()}, from_x, from_y, p.x, p.y, null, null);
+                        if (s.anim.running()) return s.anim.then(arrangeWalk, wk);
+                    }
+                    continue;
                 }
             }
-            if (all) st.icon_moved = false;
+            if (wk.all) st.icon_moved = false;
         }
+        gpa.free(wk.apps);
+        gpa.free(wk.views);
+        gpa.destroy(wk);
     }
 
     // ---- applications ----
@@ -745,8 +837,9 @@ pub const Icons = struct {
         if (ic.appOf(key)) |a| {
             a.refcount += 1;
             v.iconic.app = a;
+            if (v.urgent) bounce.whileUrgent(ic, a);
             if (a.app_icon) |ai| if (ai.docked and ai.relaunching) ic.finishLaunch(ai);
-            return;
+            return ic.bounceApp(a);
         }
         const a = gpa.create(Application) catch return;
         const ident = instanceClass(v);
@@ -763,6 +856,32 @@ pub const Icons = struct {
         ic.apps.append(gpa, a) catch {};
         v.iconic.app = a;
         if (!v.attributes.contains(.no_appicon)) ic.createAppIconFor(a);
+        ic.bounceApp(a);
+    }
+
+    /// wAppBounce, after a launch slide whose end gives the application
+    /// its docked icon.
+    fn bounceApp(ic: *Icons, a: *Application) void {
+        if (!ic.server.anim.running()) return bounce.bounce(ic, a);
+        ic.server.anim.then(bounceLater, a);
+    }
+
+    fn bounceLater(ctx: ?*anyopaque) void {
+        const a: *Application = @ptrCast(@alignCast(ctx));
+        const ic = the_icons orelse return;
+        for (ic.apps.items) |x| if (x == a) return bounce.bounce(ic, a);
+    }
+
+    /// wApplicationDestroy's reference drop, for a reference other than a
+    /// window's.
+    pub fn releaseApplication(ic: *Icons, a: *Application) void {
+        a.refcount -|= 1;
+        if (a.refcount == 0) ic.destroyApplication(a);
+    }
+
+    /// A window's urgency changed: wAppBounceWhileUrgent.
+    pub fn urgencyChanged(ic: *Icons, v: *View) void {
+        if (v.iconic.app) |a| bounce.whileUrgent(ic, a);
     }
 
     /// create_appicon_for_application.
@@ -782,6 +901,45 @@ pub const Icons = struct {
             if (found != null) break;
         };
         if (found) |ai| {
+            // After the launch slide, if one runs.
+            if (ic.server.anim.running()) {
+                if (gpa.create(DockedFound)) |df| {
+                    df.* = .{ .ic = ic, .a = a, .ai = ai };
+                    return ic.server.anim.then(dockedFoundLater, df);
+                } else |_| {}
+            }
+            ic.dockedFound(a, ai);
+            return;
+        }
+        // wAppIconCreate, then paint_app_icon.
+        const ai = ic.newAppIcon(a.instance, a.class) catch return;
+        a.app_icon = ai;
+        ai.app = a;
+        ai.owner = a.leader;
+        // The WM_COMMAND PropertyNotify fixLeaderProperties causes
+        // (client.c) gives an undocked icon its main window's command.
+        if (a.leader) |l| ai.command = ic.commandForView(l);
+        if (a.dockapp != null and a.dockapp.?.icon_window != 0) {
+            a.dockapp.?.setIcon(ai);
+        } else setImage(&ai.icon, ic.iconImage(a.instance, a.class));
+        ic.paintAppIconFor(a);
+    }
+
+    const DockedFound = struct { ic: *Icons, a: *Application, ai: *AppIcon };
+
+    fn dockedFoundLater(ctx: ?*anyopaque) void {
+        const df: *DockedFound = @ptrCast(@alignCast(ctx));
+        const ic = df.ic;
+        const a = df.a;
+        const ai = df.ai;
+        gpa.destroy(df);
+        ic.dockedFound(a, ai);
+    }
+
+    /// The application's icon is the docked one: create_appicon_from_dock's
+    /// end.
+    fn dockedFound(ic: *Icons, a: *Application, ai: *AppIcon) void {
+        {
             a.app_icon = ai;
             ai.app = a;
             ai.running = true;
@@ -792,17 +950,7 @@ pub const Icons = struct {
                 d.setIcon(ai);
             };
             ic.paintAppIcon(ai);
-            return;
         }
-        // wAppIconCreate, then paint_app_icon.
-        const ai = ic.newAppIcon(a.instance, a.class) catch return;
-        a.app_icon = ai;
-        ai.app = a;
-        ai.owner = a.leader;
-        if (a.dockapp != null and a.dockapp.?.icon_window != 0) {
-            a.dockapp.?.setIcon(ai);
-        } else setImage(&ai.icon, ic.iconImage(a.instance, a.class));
-        ic.paintAppIconFor(a);
     }
 
     /// paint_app_icon.
@@ -856,12 +1004,57 @@ pub const Icons = struct {
                 if (ai.wm_class) |wc| if (a.class == null or !std.mem.eql(u8, wc, a.class.?)) continue;
                 if (first) if (command) |cm| if (ai.command == null or !std.mem.eql(u8, ai.command.?, cm)) continue;
                 if (!ai.relaunching and !ai.forced_dock) ai.app = a;
-                // The launch slide animation is not drawn.
+                if (ic.ready and !ic.prefs.no_animations and !ai.launching and !d.collapsed) {
+                    // A temporary icon slides from the icon yard to the
+                    // docked one, which shows as launching meanwhile.
+                    ai.launching = true;
+                    ic.paintAppIcon(ai);
+                    if (ic.newAppIcon(a.instance, a.class)) |tmp| {
+                        ic.addToList(tmp);
+                        setImage(&tmp.icon, ic.iconImage(a.instance, a.class));
+                        const p = ic.placeIcon();
+                        ic.moveAppIcon(tmp, p.x, p.y);
+                        if (d.lowered) ic.lowerIcon(tmp) else ic.raiseIcon(tmp);
+                        tmp.launching = true;
+                        ic.setIconMapped(tmp, true);
+                        ic.paintAppIcon(tmp);
+                        const ctx = gpa.create(LaunchSlide) catch {
+                            ic.destroyAppIcon(tmp);
+                            ic.finishLaunch(ai);
+                            return;
+                        };
+                        ctx.* = .{ .ic = ic, .tmp = tmp, .ai = ai };
+                        anim.slideNodesMoved(ic.server, &.{tmp.icon.node()}, p.x, p.y, ai.x_pos, ai.y_pos, launchSlideDone, ctx, launchSlideMoved);
+                        return;
+                    } else |_| {}
+                }
                 ic.finishLaunch(ai);
                 return;
             }
             if (!first) return;
         }
+    }
+
+    const LaunchSlide = struct { ic: *Icons, tmp: *AppIcon, ai: *AppIcon };
+
+    /// The launching stipple, drawn on the temporary icon's window, is gone
+    /// once it moved.
+    fn launchSlideMoved(ctx: ?*anyopaque) void {
+        const ls: *LaunchSlide = @ptrCast(@alignCast(ctx));
+        ls.tmp.launching = false;
+        ls.ic.paintAppIcon(ls.tmp);
+    }
+
+    /// After the launch slide: the temporary icon goes, then
+    /// wDockFinishLaunch.
+    fn launchSlideDone(ctx: ?*anyopaque) void {
+        const ls: *LaunchSlide = @ptrCast(@alignCast(ctx));
+        const ic = ls.ic;
+        const ai = ls.ai;
+        ic.setIconMapped(ls.tmp, false);
+        ic.destroyAppIcon(ls.tmp);
+        gpa.destroy(ls);
+        ic.finishLaunch(ai);
     }
 
     /// wDockFinishLaunch.
@@ -903,6 +1096,13 @@ pub const Icons = struct {
     /// The end of wApplicationDestroy, once no window holds the
     /// application.
     pub fn destroyApplication(ic: *Icons, a: *Application) void {
+        bounce.stopUrgent(a);
+        // The bounce's last tick destroys it.
+        if (a.bouncing) {
+            a.refcount = 1;
+            return;
+        }
+        ic.server.anim.finishNow();
         if (ic.active_app == a) ic.active_app = null;
         ic.removeAppIconFor(a);
         for (ic.apps.items, 0..) |x, i| if (x == a) {
@@ -1037,7 +1237,9 @@ pub const Icons = struct {
         if (ic.grab == .mini and ic.grab.mini.v == v) ic.grab = .none;
         if (ic.server.last_click_window == @as(?*const anyopaque, m)) ic.server.last_click_window = null;
         c.wlr_scene_node_destroy(m.node());
+        ic.server.ui.balloon.forget(m);
         if (m.image) |i| i.release();
+        if (m.preview) |p| p.release();
         if (m.title) |t| gpa.free(t);
         gpa.destroy(m);
         v.iconic.mini = null;
@@ -1051,7 +1253,25 @@ pub const Icons = struct {
         if (v.shell == .xwayland) c.wlr_xwayland_surface_set_minimized(v.shell.xwayland.xs, !shown);
     }
 
-    /// wIconifyWindow.
+    /// getAnimationGeometry: the rectangle the iconify animation runs to or
+    /// from, or null when there is no animation.
+    fn animationGeometry(ic: *Icons, v: *View) ?iconyard.Rect {
+        const st = &v.iconic;
+        if (!ic.ready or ic.prefs.no_animations or st.skip_next_animation) return null;
+        if (!ic.prefs.no_miniwindows) {
+            const m = st.mini orelse return null;
+            _ = m;
+            return .{ .x = st.icon_x, .y = st.icon_y, .w = ic.prefs.icon_size, .h = ic.prefs.icon_size };
+        }
+        return .{ .x = 0, .y = 0, .w = ic.scr_width, .h = ic.scr_height };
+    }
+
+    fn frameRect(v: *const View) iconyard.Rect {
+        return .{ .x = v.frame_x, .y = v.frame_y, .w = v.frame.width, .h = v.frame.height };
+    }
+
+    /// wIconifyWindow. The miniwindow appears once the animation from the
+    /// window to it ends.
     pub fn iconify(ic: *Icons, v: *View) void {
         const st = &v.iconic;
         if (st.miniaturized or !v.mapped) return;
@@ -1073,11 +1293,102 @@ pub const Icons = struct {
             st.mini = m;
             ic.repaint(m);
             ic.moveMini(v);
+            // Taken every time, as the option can be turned on at any time.
+            v.raise();
+            m.preview = ic.miniPreview(v);
         }
         st.miniaturized = true;
         setShown(v, false);
-        // The animation (animateResize) is not drawn.
-        if (st.mini) |m| {
+        const present = v.workspace == ic.server.workspaces.current;
+        if (present) if (ic.animationGeometry(v)) |to|
+            return anim.animateResize(ic.server, ic.prefs.iconification_style, frameRect(v), to, iconifyDone, v);
+        iconifyDone(v);
+    }
+
+    /// The window's contents as wIconifyWindow reads them with XGetImage,
+    /// for set_icon_minipreview; null when they are not all on the screen.
+    fn miniPreview(ic: *Icons, v: *View) ?*raster.Image {
+        const x = v.clientX();
+        const y = v.clientY();
+        // attribs.x and attribs.y: the client's place in its frame.
+        const ax = x - v.frame_x;
+        const ay = y - v.frame_y;
+        var w = v.client_w;
+        var h = v.client_h;
+        if (x - ax + w > ic.scr_width) w = ic.scr_width - x + ax;
+        if (y - ay + h > ic.scr_height) h = ic.scr_height - y + ay;
+        if (w <= 0 or h <= 0) return null;
+        const px = ic.server.workspaces.snapshot(x, y, w, h, false) orelse return null;
+        defer gpa.free(px);
+        const img = raster.Image.create(gpa, @intCast(w), @intCast(h), false) catch return null;
+        defer img.release();
+        for (px, 0..) |p, i| img.data[i * 3 ..][0..3].* = .{ @truncate(p >> 16), @truncate(p >> 8), @truncate(p) };
+        const n = ic.server.ui.prefs.minipreview_size - 2 * balloon.minipreview_border;
+        if (n <= 0) return null;
+        return raster.smoothScaleImage(img, @intCast(n), @intCast(n), .mitchell) catch null;
+    }
+
+    /// wBalloonEnteredObject for the icon at the pointer; false when there
+    /// is none.
+    pub fn balloonEntered(ic: *Icons, b: *balloon.Balloon, lx: f64, ly: f64) bool {
+        if (!ic.ready) return false;
+        var sx: f64 = 0;
+        var sy: f64 = 0;
+        const n = c.wlr_scene_node_at(&ic.server.scene.tree.node, lx, ly, &sx, &sy) orelse return false;
+        const size = ic.iconSize();
+        for (ic.appicons.items) |ai| {
+            // A dockapp's own window has no balloon.
+            if (ai.icon.dockapp) |d| if (d.owns(n)) return false;
+            if (ai.icon.node() != n) continue;
+            const kind: balloon.Kind = if (ai.dock != null or ai == ic.clip_icon) .dock_icon else .appicon;
+            const node = ai.icon.node();
+            b.enterObject(ai, kind, node.x, node.y, size, size - 2, ic.appIconBalloon(ai));
+            return true;
+        }
+        for (ic.server.views.items) |v| if (v.iconic.mini) |m| if (m.node() == n) {
+            const prefs = &ic.server.ui.prefs;
+            const content: balloon.Content = if (!prefs.miniwin_title_balloon and !prefs.miniwin_preview_balloon)
+                .off
+            else if (m.title) |t| .{ .show = .{ .text = t, .preview = m.preview } } else .hide;
+            b.enterObject(m, .miniwindow, m.node().x, m.node().y, size, size, content);
+            return true;
+        };
+        return false;
+    }
+
+    /// appiconBalloon's text: the Clip's long workspace name, or the
+    /// icon's command and name.
+    fn appIconBalloon(ic: *Icons, ai: *AppIcon) balloon.Content {
+        if (!ic.server.ui.prefs.appicon_balloon) return .off;
+        const static = struct {
+            var buf: [4096]u8 = undefined;
+        };
+        if (ai == ic.clip_icon) {
+            const ws = &ic.server.workspaces;
+            const name = ws.list.items[ws.current].name;
+            return if (name.len > 5) .{ .show = .{ .text = name } } else .hide;
+        }
+        if (ai.command) |cmd| {
+            // A docked icon's window count is that of a fake group.
+            if (ai.wm_class != null) {
+                const t = std.fmt.bufPrint(&static.buf, "{s}\n({s})", .{ ai.wm_instance orelse "(null)", cmd }) catch return .hide;
+                return .{ .show = .{ .text = t } };
+            }
+            return .{ .show = .{ .text = cmd } };
+        }
+        if (ai.wm_class) |class| {
+            const name = if (std.mem.eql(u8, class, "GNUstep")) ai.wm_instance orelse return .hide else class;
+            return .{ .show = .{ .text = name } };
+        }
+        return .hide;
+    }
+
+    /// The rest of wIconifyWindow, after the animation.
+    fn iconifyDone(ctx: ?*anyopaque) void {
+        const v: *View = @ptrCast(@alignCast(ctx));
+        const ic = &v.server.icons;
+        v.iconic.skip_next_animation = false;
+        if (v.iconic.mini) |m| {
             setMiniMapped(m, ic.stickyOrPresent(v));
             c.wlr_scene_node_lower_to_bottom(m.node());
         }
@@ -1085,12 +1396,23 @@ pub const Icons = struct {
         if (ic.prefs.auto_arrange) ic.arrange(true);
     }
 
-    /// wDeiconifyWindow.
+    /// wDeiconifyWindow. The window maps once the animation from its
+    /// miniwindow ends.
     pub fn deiconify(ic: *Icons, v: *View) void {
         const st = &v.iconic;
         if (!st.miniaturized) return;
         st.miniaturized = false;
         if (st.mini) |m| setMiniMapped(m, false);
+        if (ic.animationGeometry(v)) |from|
+            return anim.animateResize(ic.server, ic.prefs.iconification_style, from, frameRect(v), deiconifyDone, v);
+        deiconifyDone(v);
+    }
+
+    fn deiconifyDone(ctx: ?*anyopaque) void {
+        const v: *View = @ptrCast(@alignCast(ctx));
+        const ic = &v.server.icons;
+        const st = &v.iconic;
+        st.skip_next_animation = false;
         setShown(v, true);
         v.raise();
         if (st.mini) |m| ic.destroyMini(v, m);
@@ -1108,6 +1430,7 @@ pub const Icons = struct {
         c.wlr_scene_node_set_position(&v.tree.node, v.frame_x, v.frame_y);
         s.views.insert(gpa, 0, v) catch {};
         ic.viewMapped(v);
+        v.iconic.skip_next_animation = true;
         ic.iconify(v);
         s.protocols.syncView(v);
     }
@@ -1115,8 +1438,7 @@ pub const Icons = struct {
     // ---- hiding ----
 
     /// hideWindow.
-    fn hideWindow(ic: *Icons, v: *View) void {
-        _ = ic;
+    fn hideWindow(ic: *Icons, v: *View, ai: *AppIcon, animate: bool) void {
         const st = &v.iconic;
         if (st.miniaturized) {
             if (st.mini) |m| setMiniMapped(m, false);
@@ -1125,23 +1447,74 @@ pub const Icons = struct {
         }
         st.hidden = true;
         setShown(v, false);
-        // The animation to the application icon is not drawn.
+        if (ic.ready and !ic.prefs.no_animations and !st.skip_next_animation and animate)
+            anim.animateResize(ic.server, ic.prefs.iconification_style, frameRect(v), ai.icon.rect(ic.prefs.icon_size), noop, null);
+        st.skip_next_animation = false;
     }
+
+    fn noop(_: ?*anyopaque) void {}
+
+    /// wHideApplication and wUnhideApplication walk the application's
+    /// windows; an animation on the way holds the rest of the walk until it
+    /// ends, as the X loop would.
+    const AppWalk = struct {
+        ic: *Icons,
+        a: *Application,
+        /// A copy of the focus list, last focused last.
+        list: []*View,
+        i: usize,
+        animate: bool,
+        hadfocus: bool = false,
+        focused: ?*View = null,
+        miniwindows: bool = false,
+
+        fn create(ic: *Icons, a: *Application) ?*AppWalk {
+            const w = gpa.create(AppWalk) catch return null;
+            const list = gpa.dupe(*View, ic.server.views.items) catch {
+                gpa.destroy(w);
+                return null;
+            };
+            w.* = .{ .ic = ic, .a = a, .list = list, .i = 0, .animate = !a.skip_next_animation };
+            return w;
+        }
+
+        fn destroy(w: *AppWalk) void {
+            gpa.free(w.list);
+            gpa.destroy(w);
+        }
+    };
 
     /// wHideApplication.
     pub fn hideApplication(ic: *Icons, a: *Application) void {
         const s = ic.server;
+        s.anim.finishNow();
         const focused = s.focused orelse return;
         a.last_focused = if (focused.iconic.app == a) focused else null;
-        var hadfocus = false;
-        var i = s.views.items.len;
-        while (i > 0) {
-            i -= 1;
-            const w = s.views.items[i];
+        const w = AppWalk.create(ic, a) orelse return;
+        // From the focused window down the list.
+        w.i = w.list.len;
+        hideWalk(w);
+    }
+
+    fn hideWalk(ctx: ?*anyopaque) void {
+        const wk: *AppWalk = @ptrCast(@alignCast(ctx));
+        const ic = wk.ic;
+        const a = wk.a;
+        const s = ic.server;
+        while (wk.i > 0) {
+            wk.i -= 1;
+            const w = wk.list[wk.i];
             if (w.iconic.app != a) continue;
-            if (w.focused) hadfocus = true;
-            if (a.app_icon != null) ic.hideWindow(w);
+            if (w.focused) wk.hadfocus = true;
+            if (a.app_icon) |ai| {
+                ic.hideWindow(w, ai, wk.animate);
+                wk.animate = false;
+                if (s.anim.running()) return s.anim.then(hideWalk, wk);
+            }
         }
+        const hadfocus = wk.hadfocus;
+        wk.destroy();
+        a.skip_next_animation = false;
         if (hadfocus) {
             if (s.focused) |f| if (f.hidden) s.viewHidden(f);
         }
@@ -1155,14 +1528,23 @@ pub const Icons = struct {
     pub fn unhideApplication(ic: *Icons, a: *Application, miniwindows: bool, bring_here: bool) void {
         _ = bring_here;
         const s = ic.server;
+        s.anim.finishNow();
         if (s.views.items.len == 0) return;
-        var focused: ?*View = null;
-        // A copy: deiconifying reorders the focus list.
-        const list = gpa.dupe(*View, s.views.items) catch return;
-        defer gpa.free(list);
-        for (list) |w| {
+        const w = AppWalk.create(ic, a) orelse return;
+        w.miniwindows = miniwindows;
+        unhideWalk(w);
+    }
+
+    fn unhideWalk(ctx: ?*anyopaque) void {
+        const wk: *AppWalk = @ptrCast(@alignCast(ctx));
+        const ic = wk.ic;
+        const a = wk.a;
+        const s = ic.server;
+        while (wk.i < wk.list.len) {
+            const w = wk.list[wk.i];
+            wk.i += 1;
             if (w.iconic.app != a) continue;
-            if (w.focused) focused = w else if (focused == null or !focused.?.focused) focused = w;
+            if (w.focused) wk.focused = w else if (wk.focused == null or !wk.focused.?.focused) wk.focused = w;
             const st = &w.iconic;
             if (st.miniaturized) {
                 if (st.mini) |m| {
@@ -1176,15 +1558,23 @@ pub const Icons = struct {
                     c.wlr_scene_node_raise_to_top(m.node());
                 }
                 st.hidden = false;
-                if (miniwindows) ic.deiconify(w);
+                if (wk.miniwindows) ic.deiconify(w);
             } else if (st.hidden) {
                 st.hidden = false;
-                setShown(w, true);
-                w.raise();
+                // unhideWindow: the animation from the application icon,
+                // then the window maps.
+                if (a.app_icon != null and ic.ready and !ic.prefs.no_animations and wk.animate) {
+                    anim.animateResize(s, ic.prefs.iconification_style, a.app_icon.?.icon.rect(ic.prefs.icon_size), frameRect(w), unhideDone, w);
+                } else unhideDone(w);
+                wk.animate = false;
             } else {
                 w.raise();
             }
+            if (s.anim.running()) return s.anim.then(unhideWalk, wk);
         }
+        const focused = wk.focused;
+        wk.destroy();
+        a.skip_next_animation = false;
         a.hidden = false;
         if (a.last_focused) |lf| {
             if (lf.mapped and !lf.hidden) {
@@ -1198,6 +1588,13 @@ pub const Icons = struct {
         ic.server.protocols.focusChanged();
     }
 
+    fn unhideDone(ctx: ?*anyopaque) void {
+        const w: *View = @ptrCast(@alignCast(ctx));
+        w.iconic.skip_next_animation = false;
+        setShown(w, true);
+        w.raise();
+    }
+
     /// wHideOtherApplications.
     pub fn hideOthers(ic: *Icons, awin: *View) void {
         const s = ic.server;
@@ -1208,8 +1605,14 @@ pub const Icons = struct {
             const w = s.views.items[i];
             if (w == awin or w.iconic.miniaturized or w.iconic.hidden or !w.mapped) continue;
             if (w.iconic.app) |a| {
-                if (a != awin.iconic.app) ic.hideApplication(a);
-            } else ic.iconify(w);
+                if (a != awin.iconic.app) {
+                    a.skip_next_animation = true;
+                    ic.hideApplication(a);
+                }
+            } else {
+                w.iconic.skip_next_animation = true;
+                ic.iconify(w);
+            }
         }
     }
 
@@ -1221,7 +1624,10 @@ pub const Icons = struct {
         while (i > 0) {
             i -= 1;
             const w = list[i];
-            if (!w.iconic.miniaturized and !w.iconic.hidden and w.mapped) ic.iconify(w);
+            if (!w.iconic.miniaturized and !w.iconic.hidden and w.mapped) {
+                w.iconic.skip_next_animation = true;
+                ic.iconify(w);
+            }
         }
     }
 
@@ -1236,6 +1642,7 @@ pub const Icons = struct {
             i -= 1;
             const w = list[i];
             if (w.iconic.miniaturized) {
+                w.iconic.skip_next_animation = true;
                 ic.deiconify(w);
             } else if (w.iconic.hidden) {
                 if (w.iconic.app) |a| ic.unhideApplication(a, false, false);
@@ -1322,7 +1729,13 @@ pub const Icons = struct {
         }
     }
 
-    fn dockAlive(ic: *Icons, d: *Dock) bool {
+    /// Whether `ai` still exists, after a dialog or an animation.
+    pub fn appIconAlive(ic: *Icons, ai: *AppIcon) bool {
+        for (ic.appicons.items) |x| if (x == ai) return true;
+        return false;
+    }
+
+    pub fn dockAlive(ic: *Icons, d: *Dock) bool {
         if (ic.dock == d) return true;
         for (ic.clips.items) |x| if (x == d) return true;
         for (ic.drawers.items) |x| if (x == d) return true;
@@ -1333,8 +1746,9 @@ pub const Icons = struct {
         cb(ic, d);
     }
 
-    /// GetCommandForWindow: the client's /proc/PID/cmdline, read to EOF,
-    /// as wtokenjoin joins WM_COMMAND.
+    /// GetCommandForWindow: an X window's WM_COMMAND, or a Wayland
+    /// client's /proc/PID/cmdline, read to EOF, as wtokenjoin joins
+    /// WM_COMMAND.
     pub fn commandForView(ic: *Icons, v: *View) ?[]u8 {
         _ = ic;
         var pid: c.pid_t = 0;
@@ -1342,7 +1756,13 @@ pub const Icons = struct {
         var gid: c.gid_t = 0;
         switch (v.shell) {
             .xdg => |t| c.wl_client_get_credentials(c.wl_resource_get_client(t.resource), &pid, &uid, &gid),
-            .xwayland => |xv| pid = xv.xs.pid,
+            // GetCommandForWindow: an X client's WM_COMMAND, or, as
+            // fixLeaderProperties sets it, its process's command line
+            // (wlroots finds the pid with XRes, like getWindowPid).
+            .xwayland => |xv| {
+                if (DockApp.windowCommand(xv.xw, xv.xs.window_id)) |cmd| return cmd;
+                pid = xv.xs.pid;
+            },
         }
         if (pid <= 0) return null;
         var path_buf: [64]u8 = undefined;
@@ -1425,8 +1845,10 @@ pub const Icons = struct {
         return d.collapsed;
     }
 
+    /// DestroyDockAppSettingsPanel, when the icon leaves its dock.
     pub fn closeSettingsPanel(ic: *Icons, ai: *AppIcon) void {
-        _ = ic;
+        const p = ai.panel orelse return;
+        ic.server.ui.closeDialog(@ptrCast(@alignCast(p)));
         ai.panel = null;
     }
 
@@ -2150,56 +2572,111 @@ pub const Icons = struct {
         return true;
     }
 
+    /// slide_window for an application icon, which then is at (to_x, to_y).
+    /// It slides even with DisableAnimations, as in Window Maker.
+    fn slideAppIcon(ic: *Icons, ai: *AppIcon, from_x: i32, from_y: i32, to_x: i32, to_y: i32) void {
+        ic.moveAppIcon(ai, to_x, to_y);
+        anim.slideNodes(ic.server, &.{ai.icon.node()}, from_x, from_y, to_x, to_y, null, null);
+    }
+
+    /// wHandleAppIconMove's ButtonRelease: an icon dropped on a dock
+    /// slides to the shadow first.
     fn appIconMoveRelease(ic: *Icons, g: AppIconMove) void {
+        if (!g.ondock) return ic.appIconMoveDrop(g);
+        const g2 = gpa.create(AppIconMove) catch return ic.appIconMoveDrop(g);
+        g2.* = g;
+        ic.slideAppIcon(g.ai, g.x, g.y, g.shad_x, g.shad_y);
+        ic.server.anim.then(appIconMoveDropLater, g2);
+    }
+
+    fn appIconMoveDropLater(ctx: ?*anyopaque) void {
+        const g: *AppIconMove = @ptrCast(@alignCast(ctx));
+        const copy = g.*;
+        gpa.destroy(g);
+        if (the_icons) |ic| ic.appIconMoveDrop(copy);
+    }
+
+    fn appIconMoveDrop(ic: *Icons, g: AppIconMove) void {
         const ai = g.ai;
-        var docked = false;
         if (g.ondock) {
             const last = g.last.?;
             ic.moveAppIcon(ai, g.shad_x, g.shad_y);
             ic.hideShadow();
-            if (g.original == null) {
-                docked = docks.attachIcon(ic, last, ai, g.ix, g.iy, false);
-                if (!docked) {
-                    if (last.kind == .drawer) drawers.fillTheGap(ic, last, ai, false);
-                    ic.moveAppIcon(ai, g.old_x, g.old_y);
-                }
-            } else if (g.original == last) {
-                docked = true;
+            if (g.original == last) {
                 docks.reattachIcon(ic, last, ai, g.ix, g.iy);
                 ic.moveAppIcon(ai, ai.x_pos, ai.y_pos);
-            } else {
-                const orig = g.original.?;
-                docked = docks.moveIconBetweenDocks(ic, orig, last, ai, g.ix, g.iy);
-                if (!docked) {
-                    if (last.kind == .drawer) drawers.fillTheGap(ic, last, ai, false);
-                    ic.moveAppIcon(ai, g.old_x, g.old_y);
-                    docks.reattachIcon(ic, orig, ai, ai.xindex, ai.yindex);
-                } else {
-                    if (orig.auto_collapse and !orig.collapsed) {
-                        orig.collapsed = true;
-                        docks.hideIcons(ic, orig);
-                    }
-                    if (orig.auto_raise_lower) docks.lower(ic, orig);
-                }
+                return ic.appIconMoveDropDone(g, true);
             }
-        } else {
-            ic.hideShadow();
-            if (g.original) |orig| {
-                // DoKaboom is not drawn.
-                docks.detach(ic, orig, ai);
-                if (orig.auto_collapse and !orig.collapsed) {
-                    orig.collapsed = true;
-                    docks.hideIcons(ic, orig);
-                }
-                if (orig.auto_raise_lower) docks.lower(ic, orig);
-            }
+            // The dock may ask for a command first.
+            const t = gpa.create(DropTail) catch return ic.appIconMoveDropDone(g, false);
+            t.* = .{ .g = g, .docked = false };
+            if (g.original) |orig|
+                docks.moveIconBetweenDocksAsking(ic, orig, last, ai, g.ix, g.iy, dockedLater, t)
+            else
+                docks.attachIconAsking(ic, last, ai, g.ix, g.iy, dockedLater, t);
+            return;
         }
+        ic.hideShadow();
+        if (g.original) |orig| {
+            // DoKaboom is not drawn.
+            docks.detach(ic, orig, ai);
+            if (orig.auto_collapse and !orig.collapsed) {
+                orig.collapsed = true;
+                docks.hideIcons(ic, orig);
+            }
+            if (orig.auto_raise_lower) docks.lower(ic, orig);
+        }
+        ic.appIconMoveDropDone(g, false);
+    }
+
+    fn dockedLater(ctx: ?*anyopaque, docked: bool) void {
+        const t: *DropTail = @ptrCast(@alignCast(ctx));
+        const g = t.g;
+        gpa.destroy(t);
+        const ic = the_icons orelse return;
+        const ai = g.ai;
+        const last = g.last.?;
+        if (!ic.appIconAlive(ai) or !ic.dockAlive(last)) return;
+        if (!docked) {
+            // Rejected (no command): it slides back.
+            if (last.kind == .drawer) drawers.fillTheGap(ic, last, ai, false);
+            ic.slideAppIcon(ai, g.x, g.y, g.old_x, g.old_y);
+            if (g.original) |orig| docks.reattachIcon(ic, orig, ai, ai.xindex, ai.yindex);
+        } else if (g.original) |orig| {
+            if (orig.auto_collapse and !orig.collapsed) {
+                orig.collapsed = true;
+                docks.hideIcons(ic, orig);
+            }
+            if (orig.auto_raise_lower) docks.lower(ic, orig);
+        }
+        ic.appIconMoveDropDone(g, docked);
+    }
+
+    /// The tail runs after a slide back.
+    fn appIconMoveDropDone(ic: *Icons, g: AppIconMove, docked: bool) void {
+        if (ic.server.anim.running()) {
+            if (gpa.create(DropTail)) |t| {
+                t.* = .{ .g = g, .docked = docked };
+                return ic.server.anim.then(dropTailLater, t);
+            } else |_| {}
+        }
+        ic.appIconMoveDropTail(g, docked);
+    }
+
+    const DropTail = struct { g: AppIconMove, docked: bool };
+
+    fn dropTailLater(ctx: ?*anyopaque) void {
+        const t: *DropTail = @ptrCast(@alignCast(ctx));
+        const copy = t.*;
+        gpa.destroy(t);
+        if (the_icons) |ic| ic.appIconMoveDropTail(copy.g, copy.docked);
+    }
+
+    fn appIconMoveDropTail(ic: *Icons, g: AppIconMove, docked: bool) void {
+        const ai = g.ai;
         if (ic.prefs.auto_arrange and !(g.original != null and docked)) ic.arrange(true);
         // A detached icon may be gone now: look it up before using it.
-        const still = for (ic.appicons.items) |x| {
-            if (x == ai) break true;
-        } else false;
-        if (still and ic.prefs.single_click and !g.has_moved) {
+        if (ic.appIconAlive(ai) and ic.prefs.single_click and !g.has_moved) {
             if (ai.dock != null) ic.dockIconDblClick(ai, 1, 0) else ic.appIconDblClick(ai, 1, 0);
         }
     }

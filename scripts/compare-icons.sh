@@ -14,8 +14,9 @@
 #   hideothers  twoapps, then Alt+double-click the first one's icon
 #   ws-mini     a miniwindow, then a new workspace 2 from the Clip
 #   ws-back     ws-mini, then back to workspace 1
-#   settings-edit  the Dock icon's Docked Application Settings: Start,
-#               Lock and a middle-click command, then OK
+#   settings-panel  the docked xsolid's Docked Application Settings panel
+#   settings-edit  the same panel: Start, Lock and a middle-click
+#               command, then OK; settings-typed captures it before OK
 #   session     launch with SaveSessionOnExit: the saved application
 #               names the Dock it was launched from
 #   session-mini  the same, then miniaturize the docked application
@@ -23,6 +24,14 @@
 #   ws-rename   the Clip menu's Rename Workspace: "xy" typed, then Return
 #   save-session  the root menu's Save Session without SaveSessionOnExit
 #   clear-session  the root menu's Clear Session on a saved session
+#   balloon-dock, balloon-clip  AppIconBalloons over the docked xsolid
+#               and over the Clip
+#   balloon-appicon, balloon-mini, balloon-preview, balloon-next
+#               an application icon's balloon, a miniwindow's title and
+#               its preview balloon, and the miniwindow's balloon shown
+#               at once after the icon's
+#   dock-x      an X client's icon dropped on the Dock: without
+#               WM_COMMAND it is docked with its process's command line
 #   menu-dock, menu-dockicon, menu-clip, menu-appicon, menu-mini
 #               the menu Button3 opens on the Dock tile, the docked
 #               xsolid, the Clip, an application icon and a miniwindow,
@@ -151,9 +160,11 @@ printf '%s\n' '{Applications = ({Name = gone.gone; Command = true; Workspace = "
 EOF
 chmod +x "$SEED_SAVED"
 
-# scenario NAME: sets CLIENT, SEEDED and writes the steps to $TMP/NAME.
+# scenario NAME: sets CLIENT, SEEDED, PREFS (KEY VALUE pairs written with
+# wdwrite after the seed) and writes the steps to $TMP/NAME.
 scenario() {
 	SEEDED=
+	PREFS=
 	XMODE=
 	STATE_CHECK=1
 	CLIENT="-g 300x200 -t Untitled -c ffffff"
@@ -227,39 +238,32 @@ scenario() {
 		CLIENT="-t First -c ffffff -a appa"
 		printf "client -g 200x150 -t Second -c 80c0ff -a appb\nmotion 32 736\nkeydown Alt_L\ndown 1\nup 1\ndown 1\nup 1\nkeyup Alt_L\nmotion 500 400\nsleep 500\n" >"$s"
 		;;
-	settings-edit)
-		# The Dock icon's "Settings..." panel: Start and Lock switched on,
-		# "xy" typed as the middle-click command, OK. waystep has no panel
-		# yet (it belongs to the panels area) and applies the same OK
-		# through waystepctl.
+	settings-panel)
+		# The docked xsolid's "Settings..." (the Dock icon menu's sixth
+		# entry), opened with the button held over it and released.
 		SEEDED=1
 		CLIENT="-g 300x200 -t Other -c 80c0ff"
-		cat >"$s" <<'EOF'
-ref "$XINPUT" motion 990 96
-ref "$XINPUT" down 3
-ref "$XINPUT" sleep 200
-ref "$XINPUT" motion 960 208
-ref "$XINPUT" sleep 200
-ref "$XINPUT" up 3
-ref "$XINPUT" sleep 500
-ref "$XINPUT" motion 645 294
-ref "$XINPUT" down 1
-ref "$XINPUT" up 1
-ref "$XINPUT" key x
-ref "$XINPUT" key y
-ref "$XINPUT" motion 530 198
-ref "$XINPUT" down 1
-ref "$XINPUT" up 1
-ref "$XINPUT" motion 530 177
-ref "$XINPUT" down 1
-ref "$XINPUT" up 1
-ref "$XINPUT" motion 733 472
-ref "$XINPUT" down 1
-ref "$XINPUT" up 1
-ref "$XINPUT" sleep 500
-ours icons appsettings 1 autolaunch=yes lock=yes paste=xy
-motion 500 400
-EOF
+		printf 'motion 990 96\ndown 3\nsleep 200\nmotion 960 225\nsleep 200\nup 3\nsleep 800\n' >"$s"
+		;;
+	settings-edit | settings-typed)
+		# The Dock icon's "Settings..." panel, as settings-panel opens it:
+		# "xy" typed as the middle-click command, Start and Lock switched
+		# on, then OK. The panel's frame is at (512, 64) beside the Dock and
+		# its contents start 26 px lower; the points are the centres of the
+		# middle-click field, the two switches and OK in its layout.
+		SEEDED=1
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		{
+			printf 'motion 990 96\ndown 3\nsleep 200\nmotion 960 225\nsleep 200\nup 3\nsleep 800\n'
+			printf 'motion 645 327\ndown 1\nup 1\nkey x\nkey y\n'
+			printf 'motion 530 187\ndown 1\nup 1\nmotion 530 212\ndown 1\nup 1\n'
+			if [ "$1" = settings-typed ]; then
+				# Before OK, the field focused and its cursor shown.
+				printf 'motion 645 327\nsleep 200\n'
+			else
+				printf 'motion 740 543\ndown 1\nup 1\nsleep 500\nmotion 500 400\n'
+			fi
+		} >"$s"
 		;;
 	ws-mini|ws-back)
 		# Miniaturize, then Control-click the Clip's right arrow: a new
@@ -276,6 +280,46 @@ EOF
 	ws-rename)
 		printf 'motion 32 32\ndown 3\nsleep 400\nmotion 60 69\nsleep 300\nup 3\nsleep 800\nkey x\nkey y\nkey Return\nsleep 500\nmotion 500 400\n' >"$s"
 		;;
+	dock-x)
+		# An X client that sets no WM_COMMAND: its icon dragged to the
+		# Dock's third slot is docked with its process's command line, so
+		# no "Dock Icon" dialog asks for one.
+		SEEDED=1
+		XMODE=-x
+		CLIENT="-g 300x200 -t Other -c 80c0ff -a other"
+		printf 'motion 32 736\ndown 1\nmotion 60 700\nmotion 400 400\nmotion 980 150\nmotion 990 160\nsleep 300\nup 1\nsleep 1500\nmotion 500 400\n' >"$s"
+		;;
+	balloon-dock | balloon-clip)
+		# AppIconBalloons: the docked xsolid's command, the Clip's
+		# workspace name (longer than five characters).
+		SEEDED=1
+		PREFS="AppIconBalloons YES"
+		CLIENT="-g 300x200 -t Other -c 80c0ff"
+		at="990 96"
+		[ "$1" = balloon-dock ] || at="20 40"
+		printf 'motion %s\nsleep 1500\n' "$at" >"$s"
+		;;
+	balloon-appicon | balloon-mini | balloon-preview | balloon-next)
+		# An X application's icon and a miniwindow (both sides run xsolid,
+		# so the commands match): their balloons after the delay, and for
+		# balloon-next the miniwindow's at once after the icon's.
+		XMODE=-x
+		CLIENT="-g 300x200 -t Untitled -c ffffff -a xsolid"
+		case "$1" in
+		balloon-appicon) PREFS="AppIconBalloons YES" ;;
+		balloon-mini) PREFS="MiniwindowTitleBalloons YES" ;;
+		balloon-preview) PREFS="MiniwindowPreviewBalloons YES MiniwindowTitleBalloons YES MiniPreviewSize 100" ;;
+		balloon-next) PREFS="AppIconBalloons YES MiniwindowTitleBalloons YES" ;;
+		esac
+		{
+			[ "$1" = balloon-appicon ] || printf 'client -g 200x150 -t Mini -c 80c0ff\nkeydown Alt_L\nkey m\nkeyup Alt_L\nsleep 1000\n'
+			case "$1" in
+			balloon-appicon) printf 'motion 32 736\nsleep 1500\n' ;;
+			balloon-next) printf 'motion 32 736\nsleep 1500\nmotion 96 736\nsleep 200\n' ;;
+			*) printf 'motion 96 736\nsleep 1500\n' ;;
+			esac
+		} >"$s"
+		;;
 	twoapps)
 		CLIENT="-t First -c ffffff -a appa"
 		printf "client -g 200x150 -t Second -c 80c0ff -a appb\nmotion 500 400\n" >"$s"
@@ -291,9 +335,10 @@ EOF
 	esac
 }
 
-[ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit ws-mini ws-back ws-rename \
+[ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-panel settings-edit settings-typed ws-mini ws-back ws-rename \
 	session session-mini session-hide save-session clear-session restore restore-x \
-	menu-dock menu-dockicon menu-clip menu-appicon menu-mini
+	menu-dock menu-dockicon menu-clip menu-appicon menu-mini dock-x \
+	balloon-dock balloon-clip balloon-appicon balloon-mini balloon-preview balloon-next
 result=0
 for name in "$@"; do
 	scenario "$name"
@@ -307,6 +352,20 @@ for name in "$@"; do
 	restore) setup=$SEED_RESTORE ;;
 	restore-x) setup=$SEED_RESTORE_X ;;
 	esac
+	if [ -n "$PREFS" ]; then
+		{
+			echo '#!/bin/sh'
+			echo 'set -eu'
+			echo "'$setup'"
+			set -- $PREFS
+			while [ $# -ge 2 ]; do
+				echo "'$PREFIX/bin/wdwrite' WindowMaker $1 '$2'"
+				shift 2
+			done
+		} >"$TMP/setup-$name"
+		chmod +x "$TMP/setup-$name"
+		setup=$TMP/setup-$name
+	fi
 	st=0
 	HOME_SETUP=$setup KEEP_HOMES=$homes "$ROOT/scripts/compare-input.sh" $XMODE "icons-$name" 1024x768 \
 		"$CLIENT" "$TMP/$name" >"$TMP/$name.log" 2>&1 || st=$?

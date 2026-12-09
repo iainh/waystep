@@ -11,6 +11,8 @@ const AppIcon = icons_mod.AppIcon;
 const PropList = @import("config/proplist.zig").PropList;
 const proplist = @import("config/proplist.zig");
 const iconyard = @import("wm/iconyard.zig");
+const hooks = @import("hooks.zig");
+const dialog = @import("ui/dialog.zig");
 
 const gpa = std.heap.c_allocator;
 
@@ -255,28 +257,81 @@ fn swapDrawer(icons: *Icons, dr: *Dock, new_x: i32) void {
 
 // ---- attaching ----
 
-/// wDockAttachIcon. Returns false when the icon is rejected (no command
-/// is known; Window Maker would ask with wInputDialog).
+/// wDockAttachIcon for an icon whose command is known, or that need not
+/// have one. Returns false when the dock is full.
 pub fn attachIcon(icons: *Icons, d: *Dock, ai: *AppIcon, x: i32, y: i32, update_icon: bool) bool {
     _ = update_icon; // the icon is always repainted
     ai.editing = false;
     if (ai.command == null) {
         ai.command = icons.ownerCommand(ai);
-        if (ai.command == null) {
-            if (d.kind != .clip or !ai.attracted) {
-                // wInputDialog("Dock Icon", ...) belongs to the panels
-                // area; without it the input counts as cancelled.
-                icons_mod.log("dock: no command for {s}; the input dialog is not available", .{ai.wm_instance orelse ""});
-                if (d.kind == .clip) {
-                    ai.attracted = true;
-                    if (!ai.icon.p.shadowed) {
-                        ai.icon.p.shadowed = true;
-                        // repainted below
-                    }
-                } else return false;
-            }
+        if (ai.command == null and (d.kind != .clip or !ai.attracted)) {
+            // Without the dialog the input counts as cancelled.
+            if (d.kind != .clip) return false;
+            ai.attracted = true;
+            ai.icon.p.shadowed = true;
         }
     }
+    return place(icons, d, ai, x, y);
+}
+
+/// What wDockAttachIcon and wDockMoveIconBetweenDocks report when they
+/// had to ask for a command first.
+pub const Attached = *const fn (ctx: ?*anyopaque, docked: bool) void;
+
+/// The "Dock Icon" wInputDialog the dock asks with: the command it gets,
+/// then whether the icon was docked, to `done`.
+const Ask = struct {
+    icons: *Icons,
+    d: *Dock,
+    src: ?*Dock,
+    ai: *AppIcon,
+    x: i32,
+    y: i32,
+    done: Attached,
+    ctx: ?*anyopaque,
+};
+
+fn ask(a: Ask) void {
+    const t = gpa.create(Ask) catch return a.done(a.ctx, false);
+    t.* = a;
+    a.ai.editing = true;
+    hooks.inputDialog(a.icons.server, "Dock Icon", "Type the command used to launch the application", "", onAnswer, t);
+}
+
+fn onAnswer(ctx: ?*anyopaque, ans: dialog.Answer) void {
+    const t: *Ask = @ptrCast(@alignCast(ctx.?));
+    const a = t.*;
+    gpa.destroy(t);
+    const ai = a.ai;
+    if (!a.icons.appIconAlive(ai) or !a.icons.dockAlive(a.d)) return a.done(a.ctx, false);
+    if (a.src) |src| if (!a.icons.dockAlive(src)) return a.done(a.ctx, false);
+    ai.editing = false;
+    if (ans.result == .default) {
+        const text = ans.text orelse "";
+        if (text.len > 0 and !std.mem.eql(u8, text, "-")) ai.command = gpa.dupe(u8, text) catch null;
+    } else if (a.src == null and a.d.kind == .clip) {
+        // The Clip makes it an attracted icon.
+        ai.attracted = true;
+        ai.icon.p.shadowed = true;
+    } else return a.done(a.ctx, false);
+    const ok = if (a.src) |src| moveBetween(a.icons, src, a.d, ai, a.x, a.y) else place(a.icons, a.d, ai, a.x, a.y);
+    a.done(a.ctx, ok);
+}
+
+/// wDockAttachIcon: asks for the command with the "Dock Icon" dialog
+/// when it is not known, then tells `done` whether the icon was docked.
+pub fn attachIconAsking(icons: *Icons, d: *Dock, ai: *AppIcon, x: i32, y: i32, done: Attached, ctx: ?*anyopaque) void {
+    ai.editing = false;
+    if (ai.command == null) {
+        ai.command = icons.ownerCommand(ai);
+        if (ai.command == null and (d.kind != .clip or !ai.attracted))
+            return ask(.{ .icons = icons, .d = d, .src = null, .ai = ai, .x = x, .y = y, .done = done, .ctx = ctx });
+    }
+    done(ctx, place(icons, d, ai, x, y));
+}
+
+/// The rest of wDockAttachIcon: the icon takes the first free slot.
+fn place(icons: *Icons, d: *Dock, ai: *AppIcon, x: i32, y: i32) bool {
     var index: usize = 1;
     while (index < d.maxIcons()) : (index += 1) if (d.icon_array[index] == null) break;
     if (index >= d.maxIcons()) return false;
@@ -313,16 +368,30 @@ fn slotOf(d: *const Dock, ai: *const AppIcon) ?usize {
     return null;
 }
 
-/// wDockMoveIconBetweenDocks.
+/// wDockMoveIconBetweenDocks for an icon whose command is known, or that
+/// need not have one.
 pub fn moveIconBetweenDocks(icons: *Icons, src: *Dock, dest: *Dock, ai: *AppIcon, x: i32, y: i32) bool {
     if (src == dest) return true;
     if (dest.kind == .dock and ai.command == null) {
         ai.command = icons.ownerCommand(ai);
-        if (ai.command == null) {
-            icons_mod.log("dock: no command for {s}; the input dialog is not available", .{ai.wm_instance orelse ""});
-            return false;
-        }
+        if (ai.command == null) return false;
     }
+    return moveBetween(icons, src, dest, ai, x, y);
+}
+
+/// wDockMoveIconBetweenDocks, asking for the command with the "Dock Icon"
+/// dialog when the Dock gets an icon without one.
+pub fn moveIconBetweenDocksAsking(icons: *Icons, src: *Dock, dest: *Dock, ai: *AppIcon, x: i32, y: i32, done: Attached, ctx: ?*anyopaque) void {
+    if (src == dest) return done(ctx, true);
+    if (dest.kind == .dock and ai.command == null) {
+        ai.command = icons.ownerCommand(ai);
+        if (ai.command == null)
+            return ask(.{ .icons = icons, .d = dest, .src = src, .ai = ai, .x = x, .y = y, .done = done, .ctx = ctx });
+    }
+    done(ctx, moveBetween(icons, src, dest, ai, x, y));
+}
+
+fn moveBetween(icons: *Icons, src: *Dock, dest: *Dock, ai: *AppIcon, x: i32, y: i32) bool {
     if (dest.kind != .clip) icons.makeOmnipresent(ai, false);
     const si = slotOf(src, ai) orelse return false;
     var index: usize = 1;

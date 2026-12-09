@@ -130,8 +130,13 @@ pub const DockApp = struct {
 
     /// GetCommandForWindow: WM_COMMAND, joined as wtokenjoin does.
     pub fn command(d: *const DockApp) ?[]u8 {
-        const xc = d.xw.conn() orelse return null;
-        const ck = c.xcb_get_property(xc, 0, d.main_window, c.XCB_ATOM_WM_COMMAND, c.XCB_ATOM_STRING, 0, 16384);
+        return windowCommand(d.xw, d.main_window);
+    }
+
+    /// GetCommandForWindow for any X window.
+    pub fn windowCommand(xw: *XWayland, window: c.xcb_window_t) ?[]u8 {
+        const xc = xw.conn() orelse return null;
+        const ck = c.xcb_get_property(xc, 0, window, c.XCB_ATOM_WM_COMMAND, c.XCB_ATOM_STRING, 0, 16384);
         const r = c.xcb_get_property_reply(xc, ck, null) orelse return null;
         defer c.free(r);
         if (r.*.format != 8 or r.*.type == 0) return null;

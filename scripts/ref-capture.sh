@@ -17,6 +17,7 @@
 #   REF_PRELOAD     shared object preloaded into wmaker only
 #   SLOWSLEEP_FILE  passed to wmaker, for tools/slowsleep.so
 #   REF_ENV         more NAME=VALUE words for wmaker's environment
+#   ANIMCAP_DIR     passed to wmaker, for tools/animcap.so
 set -eu
 
 [ $# -ge 1 ] || { echo "usage: $0 <out.png> [width height] [hook]" >&2; exit 2; }
@@ -108,6 +109,7 @@ WM_ENV=
 [ -z "${REF_PRELOAD:-}" ] || WM_ENV="LD_PRELOAD=$(realpath "$REF_PRELOAD")"
 [ -z "${SLOWSLEEP_FILE:-}" ] || WM_ENV="$WM_ENV SLOWSLEEP_FILE=$SLOWSLEEP_FILE"
 [ -z "${REF_ENV:-}" ] || WM_ENV="$WM_ENV $REF_ENV"
+[ -z "${ANIMCAP_DIR:-}" ] || WM_ENV="$WM_ENV ANIMCAP_DIR=$ANIMCAP_DIR"
 env -i $SESSION_ENV $WM_ENV setsid wmaker </dev/null >"$TMP/wmaker.log" 2>&1 &
 WM_PID=$!
 poll 150 env DISPLAY="$DPY" sh -c 'xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"' \
