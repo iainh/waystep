@@ -72,6 +72,10 @@ pub const Pager = struct {
     label_bg: [2]?*raster.Image = .{ null, null },
     back_image: ?*raster.Image = null,
     back_color: raster.Color = wsmap.gray,
+    /// The window's shape (XShapeCombineMask) when the pixmap has alpha:
+    /// wswidth x wsheight, true where the alpha is over 250. Everything
+    /// outside it, the bottom BORDER_WIDTH rows too, is cut away.
+    back_mask: ?[]bool = null,
     /// The entry under the pointer and the one Button1 went down on.
     hover: ?u32 = null,
     pressed: ?u32 = null,
@@ -136,7 +140,13 @@ pub const Pager = struct {
         c.wlr_seat_pointer_clear_focus(srv.seat);
         // Mapped at (0, 0) before the first move: the X server restores
         // the Clip's background there; wmaker repaints the rest on Expose.
-        if (srv.tiles) |*t| t.paintClipBare();
+        if (srv.tiles) |*t| t.paintClipBare(wss.clipState(), .{
+            .x = self.origin[0],
+            .y = self.origin[1],
+            .width = self.geo.wswidth,
+            .height = self.geo.height(),
+            .mask = self.back_mask,
+        });
         self.phase = .showing;
         self.beginSlide(self.geo.hidden_y, self.geo.shown_y);
     }
@@ -154,7 +164,15 @@ pub const Pager = struct {
             .solid => self.back_color = back.normal,
             .pixmap => {
                 self.back_color = wsmap.gray;
-                self.back_image = try back.render(gpa, @intCast(g.wswidth), @intCast(g.wsheight), .flat);
+                const img = try back.render(gpa, @intCast(g.wswidth), @intCast(g.wsheight), .flat);
+                self.back_image = img;
+                // RConvertImageMask(..., 250).
+                if (img.hasAlpha()) {
+                    const n: usize = @as(usize, img.width) * img.height;
+                    const mask = try gpa.alloc(bool, n);
+                    for (mask, 0..) |*m, i| m.* = img.data[i * 4 + 3] > 250;
+                    self.back_mask = mask;
+                }
             },
             else => self.back_color = wsmap.gray,
         }
@@ -173,6 +191,8 @@ pub const Pager = struct {
         }
         if (self.back_image) |i| i.release();
         self.back_image = null;
+        if (self.back_mask) |m| gpa.free(m);
+        self.back_mask = null;
         if (self.info_font) |f| f.release();
         self.info_font = null;
     }
@@ -244,7 +264,10 @@ pub const Pager = struct {
     fn place(self: *Pager) void {
         const srv = self.server;
         const g = self.geo;
-        const buf = PixelBuffer.create(@intCast(g.wswidth), @intCast(g.height())) catch return;
+        const buf = (if (self.back_mask != null)
+            PixelBuffer.createAlpha(@intCast(g.wswidth), @intCast(g.height()))
+        else
+            PixelBuffer.create(@intCast(g.wswidth), @intCast(g.height()))) catch return;
         defer buf.drop();
         var names: [wsmap.MAX_SHOWN * 10][]const u8 = undefined;
         const n = @min(srv.workspaces.count(), names.len);
@@ -261,6 +284,11 @@ pub const Pager = struct {
             .info_font = self.info_font.?,
             .names = names[0..n],
         }, self.exposed);
+        if (self.back_mask) |mask| {
+            for (0..buf.width * buf.height) |i| {
+                if (i >= mask.len or !mask[i]) buf.pixels[i * 4 ..][0..4].* = .{ 0, 0, 0, 0 };
+            }
+        }
         if (self.node == null) {
             self.node = c.wlr_scene_buffer_create(srv.level(.overlay), &buf.base);
         } else c.wlr_scene_buffer_set_buffer(self.node.?, &buf.base);
