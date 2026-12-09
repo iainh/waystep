@@ -19,6 +19,8 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+. "$ROOT/scripts/homes.sh"
 ART=$ROOT/.amp/in/artifacts
 CTL=$ROOT/zig-out/bin/waystepctl
 [ -x "$ROOT/zig-out/bin/waystep" ] && [ -x "$CTL" ] || { echo "missing zig-out/bin; run zig build" >&2; exit 2; }
@@ -80,6 +82,7 @@ chmod +x "$TMP/steps.sh"
 
 rm -f "$ART/xdgmenu-first.png" "$ART/xdgmenu-refreshed.png"
 status=0
+ours_home "$TMP/home"
 env -u DISPLAY -u XDG_DATA_HOME -u XDG_CURRENT_DESKTOP HOME="$TMP/home" \
 	XDG_DATA_DIRS="$ROOT/src/wm/xdgmenu-testdata" PATH="$TMP/bin:$PATH" \
 	timeout 60 "$ROOT/zig-out/bin/waystep" --headless 1024x768 --system-fontconfig --no-xwayland \

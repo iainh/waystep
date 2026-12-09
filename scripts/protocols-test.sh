@@ -10,6 +10,8 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+. "$ROOT/scripts/homes.sh"
 T=$ROOT/tools
 ART=$ROOT/.amp/in/artifacts
 CTL=$ROOT/zig-out/bin/waystepctl
@@ -23,6 +25,7 @@ if [ "${1:-}" != --inner ]; then
 	TMP=$(mktemp -d "$ROOT/.amp/in/proto.XXXXXX")
 	trap 'rm -rf "${TMP:?}"' EXIT
 	mkdir "$TMP/home"
+	ours_home "$TMP/home"
 	env -u DISPLAY HOME="$TMP/home" PROTO_TMP="$TMP" timeout 120 "$ROOT/zig-out/bin/waystep" --headless 640x480 \
 		--system-fontconfig --no-xwayland -s "exec sh '$0' --inner" >"$TMP/waystep.log" 2>&1 || true
 	if [ ! -f "$TMP/result" ]; then

@@ -42,6 +42,8 @@ H=${SIZE#*x}
 case "$W$H" in *[!0-9]*|'') echo "bad size: $SIZE" >&2; exit 2 ;; esac
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+. "$ROOT/scripts/homes.sh"
 T=$ROOT/tools
 ART=$ROOT/.amp/in/artifacts
 CTL=$ROOT/zig-out/bin/waystepctl
@@ -76,8 +78,8 @@ WD=$ROOT/deps/wmaker-prefix/bin/wdwrite
 {
 	echo '#!/bin/sh'
 	echo 'set -eu'
-	echo 'mkdir -p "$HOME/GNUstep/Defaults"'
-	echo "cp '$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker' \"\$HOME/GNUstep/Defaults/\""
+	echo 'mkdir -p "$WM_CONFIG" "$WM_STATE"'
+	echo "cp '$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker' \"\$WM_CONFIG/\""
 	[ -z "${POSITION:-}" ] || echo "'$WD' WindowMaker WorkspaceNameDisplayPosition $(quote "$POSITION")"
 	printf '%s\n' "${EXTRA:-}" | while read -r key value; do
 		[ -z "$key" ] || echo "'$WD' WindowMaker $(quote "$key") $(quote "$value")"
@@ -135,6 +137,7 @@ sleep 1.35; \$C capture \$O/back.png
 sleep 0.2; \$C quit
 EOF
 chmod +x "$TMP/ours.sh"
+ours_home "$TMP/home"
 HOME=$TMP/home "$TMP/seed"
 (cd "$ROOT" && env HOME="$TMP/home" timeout 120 ./zig-out/bin/waystep --headless "${W}x${H}" --system-fontconfig \
 	-s "exec '$TMP/ours.sh'") >"$TMP/waystep.log" 2>&1 || { tail -n 20 "$TMP/waystep.log" >&2; exit 2; }

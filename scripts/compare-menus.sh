@@ -40,9 +40,9 @@ cp "$TMP/refhome/GNUstep/Defaults/WindowMaker" "$TMP/WindowMaker"
 {
 	echo '#!/bin/sh'
 	echo 'set -eu'
-	echo 'mkdir -p "$HOME/GNUstep/Defaults"'
-	echo "cp '$TMP/WMRootMenu' \"\$HOME/GNUstep/Defaults/WMRootMenu\""
-	echo "cp '$TMP/WindowMaker' \"\$HOME/GNUstep/Defaults/WindowMaker\""
+	echo 'mkdir -p "$WM_CONFIG" "$WM_STATE"'
+	echo "cp '$TMP/WMRootMenu' \"\$WM_CONFIG/WMRootMenu\""
+	echo "cp '$TMP/WindowMaker' \"\$WM_CONFIG/WindowMaker\""
 } >"$TMP/seed"
 chmod +x "$TMP/seed"
 

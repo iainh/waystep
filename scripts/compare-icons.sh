@@ -90,10 +90,10 @@ SEED=$TMP/seed.sh
 cat >"$SEED" <<EOF
 #!/bin/sh
 set -eu
-d=\$HOME/GNUstep/Defaults
-mkdir -p "\$d"
+d=\$WM_CONFIG
+mkdir -p "\$d" "\$WM_STATE"
 cp '$PREFIX/etc/WindowMaker/WindowMaker' "\$d/WindowMaker"
-cat >"\$d/WMState" <<'STATE'
+cat >"\$WM_STATE/WMState" <<'STATE'
 {
   Dock = {
     Applications = (
@@ -128,8 +128,8 @@ SEED_BASE=$TMP/seed-base.sh
 cat >"$SEED_BASE" <<EOF
 #!/bin/sh
 set -eu
-mkdir -p "\$HOME/GNUstep/Defaults"
-cp '$PREFIX/etc/WindowMaker/WindowMaker' "\$HOME/GNUstep/Defaults/WindowMaker"
+mkdir -p "\$WM_CONFIG" "\$WM_STATE"
+cp '$PREFIX/etc/WindowMaker/WindowMaker' "\$WM_CONFIG/WindowMaker"
 EOF
 chmod +x "$SEED_BASE"
 
@@ -139,7 +139,7 @@ cat >"$SEED_SESSION" <<EOF
 #!/bin/sh
 set -eu
 '$SEED'
-sed -i 's/SaveSessionOnExit = NO;/SaveSessionOnExit = YES;/' "\$HOME/GNUstep/Defaults/WindowMaker"
+sed -i 's/SaveSessionOnExit = NO;/SaveSessionOnExit = YES;/' "\$WM_CONFIG/WindowMaker"
 EOF
 chmod +x "$SEED_SESSION"
 
@@ -149,7 +149,7 @@ cat >"$SEED_RESTORE" <<EOF
 #!/bin/sh
 set -eu
 '$SEED_SESSION'
-sed -i '1a\  Applications = ({Name = xsolid.xsolid; Command = "$T/solidapp $LAUNCH_ARGS"; Dock = Dock; Workspace = "Workspace 1"; Geometry = "300x200+200+150"; Miniaturized = No; Hidden = No; Shaded = No; Maximized = 0x0000; ShortcutMask = 0;});' "\$HOME/GNUstep/Defaults/WMState"
+sed -i '1a\  Applications = ({Name = xsolid.xsolid; Command = "$T/solidapp $LAUNCH_ARGS"; Dock = Dock; Workspace = "Workspace 1"; Geometry = "300x200+200+150"; Miniaturized = No; Hidden = No; Shaded = No; Maximized = 0x0000; ShortcutMask = 0;});' "\$WM_STATE/WMState"
 EOF
 chmod +x "$SEED_RESTORE"
 
@@ -158,7 +158,7 @@ cat >"$SEED_RESTORE_X" <<EOF
 #!/bin/sh
 set -eu
 '$SEED_SESSION'
-sed -i '1a\  Applications = ({Name = saved.saved; Command = "$T/xsolid -g 300x200 -t Saved -c ffffff -a saved"; Workspace = "Workspace 1"; Geometry = "300x200+200+150"; Miniaturized = No; Hidden = No; Shaded = Yes; Maximized = 0x0000; ShortcutMask = 0;});' "\$HOME/GNUstep/Defaults/WMState"
+sed -i '1a\  Applications = ({Name = saved.saved; Command = "$T/xsolid -g 300x200 -t Saved -c ffffff -a saved"; Workspace = "Workspace 1"; Geometry = "300x200+200+150"; Miniaturized = No; Hidden = No; Shaded = Yes; Maximized = 0x0000; ShortcutMask = 0;});' "\$WM_STATE/WMState"
 EOF
 chmod +x "$SEED_RESTORE_X"
 
@@ -170,7 +170,7 @@ cat >"$SEED_SESSION_MENU" <<EOF
 #!/bin/sh
 set -eu
 '$SEED_BASE'
-printf '%s\n' '("Window Maker", ("Save Session", SAVE_SESSION), ("Clear Session", CLEAR_SESSION))' >"\$HOME/GNUstep/Defaults/WMRootMenu"
+printf '%s\n' '("Window Maker", ("Save Session", SAVE_SESSION), ("Clear Session", CLEAR_SESSION))' >"\$WM_CONFIG/WMRootMenu"
 EOF
 chmod +x "$SEED_SESSION_MENU"
 
@@ -180,7 +180,7 @@ cat >"$SEED_WS_MENU" <<EOF
 #!/bin/sh
 set -eu
 '$SEED_BASE'
-printf '%s\n' '("Window Maker", ("Workspaces", WORKSPACE_MENU))' >"\$HOME/GNUstep/Defaults/WMRootMenu"
+printf '%s\n' '("Window Maker", ("Workspaces", WORKSPACE_MENU))' >"\$WM_CONFIG/WMRootMenu"
 EOF
 chmod +x "$SEED_WS_MENU"
 
@@ -189,7 +189,7 @@ cat >"$SEED_SAVED" <<EOF
 #!/bin/sh
 set -eu
 '$SEED_SESSION_MENU'
-printf '%s\n' '{Applications = ({Name = gone.gone; Command = true; Workspace = "Workspace 1"; Geometry = "300x200+200+150"; Miniaturized = No; Hidden = No; Shaded = No; Maximized = 0x0000; ShortcutMask = 0;}); Workspace = "Workspace 1";}' >"\$HOME/GNUstep/Defaults/WMState"
+printf '%s\n' '{Applications = ({Name = gone.gone; Command = true; Workspace = "Workspace 1"; Geometry = "300x200+200+150"; Miniaturized = No; Hidden = No; Shaded = No; Maximized = 0x0000; ShortcutMask = 0;}); Workspace = "Workspace 1";}' >"\$WM_STATE/WMState"
 EOF
 chmod +x "$SEED_SAVED"
 
@@ -199,9 +199,9 @@ cat >"$SEED_ATTRS" <<EOF
 #!/bin/sh
 set -eu
 '$SEED'
-cp '$TMP/attrs' "\$HOME/GNUstep/Defaults/WMWindowAttributes"
+cp '$TMP/attrs' "\$WM_CONFIG/WMWindowAttributes"
 # An icon in the icon cache, for the attributes to name.
-c=\$HOME/GNUstep/Library/WindowMaker/CachedPixmaps
+c=\$WM_CACHE
 mkdir -p "\$c"
 cp '$ROOT/scripts/testdata/cached-icon.xpm' "\$c/xsolid.xsolid.xpm"
 EOF
@@ -211,7 +211,7 @@ cat >"$SEED_BASE_ATTRS" <<EOF
 #!/bin/sh
 set -eu
 '$SEED_BASE'
-cp '$TMP/attrs' "\$HOME/GNUstep/Defaults/WMWindowAttributes"
+cp '$TMP/attrs' "\$WM_CONFIG/WMWindowAttributes"
 EOF
 chmod +x "$SEED_BASE_ATTRS"
 
@@ -231,7 +231,7 @@ cat >"$SEED_DROP" <<EOF
 #!/bin/sh
 set -eu
 '$SEED'
-s=\$HOME/GNUstep/Defaults/WMState
+s=\$WM_STATE/WMState
 sed 's|^        Name = xsolid.xsolid;|        DropCommand = "$DROPPED %d";\n&|' "\$s" >"\$s.new"
 mv "\$s.new" "\$s"
 EOF
@@ -625,7 +625,7 @@ for name in "$@"; do
 		continue
 	fi
 	ref=$homes/ref/GNUstep/Defaults/WMState
-	ours=$homes/ours/GNUstep/Defaults/WMState
+	ours=$homes/ours/.local/state/waystep/WMState
 	if [ -n "${KEEP_STATE:-}" ]; then
 		cp "$ref" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ref.WMState" 2>/dev/null || true
 		cp "$ours" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ours.WMState" 2>/dev/null || true
@@ -645,10 +645,13 @@ for name in "$@"; do
 		[ $result -eq 2 ] || result=1
 	fi
 	# The icon cache and the WMWindowAttributes that names its files.
-	for f in Defaults/WMWindowAttributes $(cd "$homes/ref/GNUstep" && ls Library/WindowMaker/CachedPixmaps/* 2>/dev/null) \
-		$(cd "$homes/ours/GNUstep" && ls Library/WindowMaker/CachedPixmaps/* 2>/dev/null); do
-		r=$homes/ref/GNUstep/$f
-		o=$homes/ours/GNUstep/$f
+	# The reference keeps them under ~/GNUstep, waystep in its XDG directories.
+	for f in WMWindowAttributes $(cd "$homes/ref/GNUstep/Library/WindowMaker" 2>/dev/null && ls CachedPixmaps/* 2>/dev/null) \
+		$(cd "$homes/ours/.cache/waystep" 2>/dev/null && ls CachedPixmaps/* 2>/dev/null); do
+		case $f in
+		CachedPixmaps/*) r=$homes/ref/GNUstep/Library/WindowMaker/$f o=$homes/ours/.cache/waystep/$f ;;
+		*) r=$homes/ref/GNUstep/Defaults/$f o=$homes/ours/.config/waystep/$f ;;
+		esac
 		[ -f "$r" ] || [ -f "$o" ] || continue
 		if ! cmp -s "$r" "$o"; then
 			state="$state, $(basename "$f") differs"

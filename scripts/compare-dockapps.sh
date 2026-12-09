@@ -54,8 +54,8 @@ SEED_BASE=$TMP/seed-base.sh
 cat >"$SEED_BASE" <<EOF
 #!/bin/sh
 set -eu
-mkdir -p "\$HOME/GNUstep/Defaults"
-cp '$PREFIX/etc/WindowMaker/WindowMaker' "\$HOME/GNUstep/Defaults/WindowMaker"
+mkdir -p "\$WM_CONFIG" "\$WM_STATE"
+cp '$PREFIX/etc/WindowMaker/WindowMaker' "\$WM_CONFIG/WindowMaker"
 EOF
 chmod +x "$SEED_BASE"
 
@@ -65,7 +65,7 @@ cat >"$SEED_DOCK" <<EOF
 #!/bin/sh
 set -eu
 '$SEED_BASE'
-cat >"\$HOME/GNUstep/Defaults/WMState" <<'STATE'
+cat >"\$WM_STATE/WMState" <<'STATE'
 {
   Dock = {
     Applications = (
@@ -101,7 +101,7 @@ cat >"$SEED_CLIP" <<EOF
 #!/bin/sh
 set -eu
 '$SEED_BASE'
-cat >"\$HOME/GNUstep/Defaults/WMState" <<'STATE'
+cat >"\$WM_STATE/WMState" <<'STATE'
 {
   Workspaces = (
     {
@@ -239,7 +239,7 @@ for name in "$@"; do
 		continue
 	fi
 	ref=$homes/ref/GNUstep/Defaults/WMState
-	ours=$homes/ours/GNUstep/Defaults/WMState
+	ours=$homes/ours/.local/state/waystep/WMState
 	if [ -f "$ref" ] && [ -f "$ours" ] && cmp -s "$ref" "$ours"; then
 		state="WMState identical"
 	else

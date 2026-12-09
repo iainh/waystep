@@ -14,7 +14,9 @@
 #               with -x)
 #   REGION      X,Y,W,H to compare only part of the screen
 #   HOME_SETUP  executable run with HOME set to each side's fresh home
-#               before the window manager starts (to write ~/GNUstep files)
+#               before the window manager starts (to write the defaults: $WM_CONFIG,
+#               $WM_STATE and $WM_CACHE are each side's directories, see
+#               scripts/homes.sh)
 #   RELOAD_SETUP  executable run with HOME set, 1.1 s after the client
 #               starts on each side, to change the defaults while running;
 #               the reference is then poked so it reads its inotify queue
@@ -35,6 +37,8 @@ H=${SIZE#*x}
 case "$W$H" in *[!0-9]*|'') echo "bad size: $SIZE" >&2; exit 2 ;; esac
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+. "$ROOT/scripts/homes.sh"
 T=$ROOT/tools
 ART=$ROOT/.amp/in/artifacts
 [ -x "$ROOT/zig-out/bin/waystep" ] || { echo "missing zig-out/bin/waystep; run zig build" >&2; exit 2; }
@@ -86,6 +90,7 @@ else
 	DELAY=${OURS_DELAY:-1500}
 fi
 mkdir "$TMP/home"
+ours_home "$TMP/home"
 [ -z "${HOME_SETUP:-}" ] || HOME="$TMP/home" "$HOME_SETUP"
 set -- -s "exec $(quote "$CLIENT")$ARGS"
 [ -z "${RELOAD_SETUP:-}" ] || set -- "$@" -s "sleep 1.1; exec $(quote "$RELOAD_SETUP")"

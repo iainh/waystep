@@ -34,6 +34,8 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+. "$ROOT/scripts/homes.sh"
 T=$ROOT/tools
 ART=$ROOT/.amp/in/artifacts
 CTL=$ROOT/zig-out/bin/waystepctl
@@ -58,8 +60,8 @@ seed() {
 	{
 		echo '#!/bin/sh'
 		echo 'set -eu'
-		echo 'mkdir -p "$HOME/GNUstep/Defaults"'
-		echo "cp '$PREFIX/etc/WindowMaker/WindowMaker' \"\$HOME/GNUstep/Defaults/\""
+		echo 'mkdir -p "$WM_CONFIG" "$WM_STATE"'
+		echo "cp '$PREFIX/etc/WindowMaker/WindowMaker' \"\$WM_CONFIG/\""
 		while [ $# -ge 2 ]; do
 			echo "'$PREFIX/bin/wdwrite' WindowMaker $1 '$2'"
 			shift 2
@@ -126,7 +128,7 @@ scenario() {
 		# temporary icon slides from the icon yard to its Dock icon.
 		SETUP=$(seed launch)
 		cat "$DOCKSTATE" >"$TMP/dockstate-launch"
-		printf "#!/bin/sh\nset -eu\n'%s'\ncp '%s' \"\$HOME/GNUstep/Defaults/WMState\"\n" "$(seed launch0)" "$DOCKSTATE" >"$SETUP"
+		printf "#!/bin/sh\nset -eu\n'%s'\ncp '%s' \"\$WM_STATE/WMState\"\n" "$(seed launch0)" "$DOCKSTATE" >"$SETUP"
 		CLIENT="-g 200x150 -t Other -c 80c0ff"
 		printf 'motion 500 700\nsleep 100\nanim on\nclient -g 300x200 -t Untitled -c ffffff -a xsolid\nsleep 1500\nanim off\n' >"$s"
 		;;
@@ -240,6 +242,7 @@ run() {
 
 	REF_HOME_SETUP=$SETUP REF_PRELOAD=$T/animcap.so ANIMCAP_DIR=$d/ref \
 		"$ROOT/scripts/ref-capture.sh" "$d/ref-final.png" 1024 768 "$REF" >/dev/null
+	ours_home "$d/oursh"
 	HOME=$d/oursh "$SETUP"
 	env -u DISPLAY HOME="$d/oursh" timeout 120 "$ROOT/zig-out/bin/waystep" --headless 1024x768 --system-fontconfig \
 		$XOPT -s "exec '$OURS'" >"$d/waystep.log" 2>&1 || { tail -n 20 "$d/waystep.log" >&2; echo "$name: error"; return 2; }

@@ -12,7 +12,7 @@
 # is at y = 346 + (K - 1) * 20.
 #
 # Scenarios whose name starts with save- also compare the
-# ~/GNUstep/Defaults/WMWindowAttributes each side wrote, byte for byte.
+# WMWindowAttributes each side wrote, byte for byte.
 # Prints each scenario's result; exits 0 when all match.
 set -eu
 
@@ -52,7 +52,7 @@ for n in "$@"; do
 	case $n in
 	save-*)
 		a=$homes/ref/GNUstep/Defaults/WMWindowAttributes
-		b=$homes/ours/GNUstep/Defaults/WMWindowAttributes
+		b=$homes/ours/.config/waystep/WMWindowAttributes
 		if [ -f "$a" ] && [ -f "$b" ] && cmp -s "$a" "$b"; then
 			line="$line; WMWindowAttributes identical"
 		else

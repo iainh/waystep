@@ -21,7 +21,7 @@
 #                       is tools/xinput, $HOME the session's home)
 #   ours CMD...         a waystepctl command for waystep only
 #   shell CMD...        a shell command for both sides
-#   defaults KEY VALUE  set KEY in ~/GNUstep/Defaults/WindowMaker before the
+#   defaults KEY VALUE  set KEY in the user WindowMaker domain before the
 #                       window manager starts (on top of the global
 #                       domain); in VALUE, @SOLID@ is each side's client and
 #                       @DATA@ the scripts/testdata directory
@@ -41,7 +41,8 @@
 #             Maker names itself
 #   KEEP_LOG  copy waystep's log to .amp/in/artifacts/cmp-NAME-ours.log
 #   HOME_SETUP  executable run with HOME set to each side's fresh home
-#             before the window manager starts (to write ~/GNUstep files)
+#             before the window manager starts (to write the defaults into
+#             $WM_CONFIG, $WM_STATE and $WM_CACHE, see scripts/homes.sh)
 #   KEEP_HOMES  directory to copy the homes into once both sessions ended,
 #             as KEEP_HOMES/ref and KEEP_HOMES/ours
 #   HEADS     outputs left to right as WxH,WxH (waystep's --headless);
@@ -81,6 +82,8 @@ H=${SIZE#*x}
 case "$W$H" in *[!0-9]*|'') echo "bad size: $SIZE" >&2; exit 2 ;; esac
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+. "$ROOT/scripts/homes.sh"
 T=$ROOT/tools
 ART=$ROOT/.amp/in/artifacts
 CTL=$ROOT/zig-out/bin/waystepctl
@@ -234,7 +237,7 @@ setup() {
 		echo 'set -eu'
 		[ -z "${HOME_SETUP:-}" ] || echo "'$HOME_SETUP'"
 		if [ -s "$TMP/defaults" ]; then
-			echo 'd=$HOME/GNUstep/Defaults'
+			echo 'd=$WM_CONFIG'
 			echo 'mkdir -p "$d"'
 			echo "[ -e \"\$d/WindowMaker\" ] || cp '$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker' \"\$d/WindowMaker\""
 			while IFS= read -r kv; do
@@ -280,6 +283,7 @@ REF_ENV=$REF_ENV REF_HOME_SETUP=$TMP/setup-ref.sh REF_KEEP_HOME=$REF_KEEP REF_PR
 
 # 2. waystep, headless, with a fresh HOME.
 mkdir "$TMP/home"
+ours_home "$TMP/home"
 HOME="$TMP/home" "$TMP/setup-ours.sh"
 rm -f "$ART/cmp-$NAME-ours.png"
 status=0

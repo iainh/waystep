@@ -24,6 +24,8 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+. "$ROOT/scripts/homes.sh"
 T=$ROOT/tools
 ART=$ROOT/.amp/in/artifacts
 BIN=$ROOT/zig-out/bin
@@ -132,9 +134,9 @@ ours_hook() {
 cat >"$TMP/legal-setup" <<EOF
 #!/bin/sh
 set -eu
-mkdir -p "\$HOME/GNUstep/Defaults"
-cp "$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker" "\$HOME/GNUstep/Defaults/WindowMaker"
-printf '%s\n' '("Window Maker", ("Run...", EXEC, "true"), ("Legal Panel", LEGAL_PANEL))' >"\$HOME/GNUstep/Defaults/WMRootMenu"
+mkdir -p "\$WM_CONFIG" "\$WM_STATE"
+cp "$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker" "\$WM_CONFIG/WindowMaker"
+printf '%s\n' '("Window Maker", ("Run...", EXEC, "true"), ("Legal Panel", LEGAL_PANEL))' >"\$WM_CONFIG/WMRootMenu"
 EOF
 chmod +x "$TMP/legal-setup"
 
@@ -161,6 +163,7 @@ run_scenario() {
 	} >"$O"
 	chmod +x "$O"
 	mkdir "$TMP/home-$name"
+	ours_home "$TMP/home-$name"
 	env HOME="$TMP/home-$name" timeout 60 "$BIN/waystep" --headless 1024x768 --system-fontconfig \
 		-s "exec $O" >"$TMP/ours-$name.log" 2>&1 || {
 		tail -n 20 "$TMP/ours-$name.log" >&2

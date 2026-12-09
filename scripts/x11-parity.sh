@@ -26,7 +26,7 @@ attributes() {
 	{
 		echo '#!/bin/sh'
 		echo 'set -eu'
-		echo 'd=$HOME/GNUstep/Defaults'
+		echo 'd=$WM_CONFIG'
 		echo 'mkdir -p "$d"'
 		echo "cp '$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker' \"\$d/WindowMaker\""
 		echo "cp '$S/testdata/$1.WMWindowAttributes' \"\$d/WMWindowAttributes\""

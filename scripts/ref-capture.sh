@@ -12,7 +12,8 @@
 #
 # Environment:
 #   REF_HOME_SETUP  executable run with HOME set to the fresh home before
-#                   wmaker starts (to seed ~/GNUstep files)
+#                   wmaker starts (to seed ~/GNUstep files; $WM_CONFIG,
+#                   $WM_STATE and $WM_CACHE name its directories)
 #   REF_KEEP_HOME   directory to copy the session's home into afterwards
 #   REF_PRELOAD     shared objects preloaded into wmaker only, separated by
 #                   colons
@@ -30,6 +31,8 @@ case "$W$H" in *[!0-9]*|'') echo "bad size: ${W}x${H}" >&2; exit 2 ;; esac
 [ -z "$HOOK" ] || [ -x "$HOOK" ] || { echo "hook not executable: $HOOK" >&2; exit 2; }
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+. "$ROOT/scripts/homes.sh"
 PREFIX=$ROOT/deps/wmaker-prefix
 T=$ROOT/tools
 [ -x "$PREFIX/bin/wmaker" ] || { echo "missing $PREFIX/bin/wmaker; run scripts/build-ref-wmaker.sh" >&2; exit 2; }
@@ -104,8 +107,8 @@ DPY=:$(head -n1 "$TMP/displayfd")
 # 3. wmaker with a pristine environment and HOME (first run creates ~/GNUstep
 #    through wmaker.inst).
 mkdir "$TMP/home"
-[ -z "${REF_HOME_SETUP:-}" ] || HOME="$TMP/home" "$REF_HOME_SETUP"
-SESSION_ENV="HOME=$TMP/home DISPLAY=$DPY PATH=$PREFIX/bin:/usr/bin:/bin LANG=C XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+[ -z "${REF_HOME_SETUP:-}" ] || env HOME="$TMP/home" $(ref_home "$TMP/home") "$REF_HOME_SETUP"
+SESSION_ENV="$(ref_home "$TMP/home") HOME=$TMP/home DISPLAY=$DPY PATH=$PREFIX/bin:/usr/bin:/bin LANG=C XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
 WM_ENV=
 if [ -n "${REF_PRELOAD:-}" ]; then
 	PRE=

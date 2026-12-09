@@ -2,10 +2,11 @@
 
 WayStep is a Wayland compositor based on Window Maker 0.96.0. It began as
 a pixel-exact reimplementation of Window Maker and now goes its own way
-where Wayland calls for it. It reads Window Maker's configuration from
-`~/GNUstep`, so an existing Window Maker setup carries over: themes,
-styles, menus, the Dock and Clip, workspaces, key bindings and window
-attributes. X programs run through Xwayland.
+where Wayland calls for it. It keeps its configuration in the XDG
+directories (`~/.config/waystep` and the like) and imports an existing
+Window Maker setup from `~/GNUstep` on its first start: themes, styles,
+menus, the Dock and Clip, workspaces, key bindings and window attributes.
+X programs run through Xwayland.
 
 The program is `waystep`, and `waystepctl` controls a running session.
 
@@ -95,31 +96,35 @@ manager's login screen. Running from a console needs a seat manager
 lockers with `-s`, switching consoles, and the Wayland protocols WayStep
 supports for panels, lockers, idle daemons and display layout tools.
 
-On the first start, WayStep sets up `~/GNUstep` from the installed
-defaults, as Window Maker's `wmaker.inst` does. `waystep --help` lists the
-options.
+On the first start, WayStep copies an existing `~/GNUstep` into its XDG
+directories, or else sets them up from the installed defaults, as Window
+Maker's `wmaker.inst` does. [docs/session.md](docs/session.md#files-waystep-uses)
+lists where each file goes. `waystep --help` lists the options.
 
 ## Names kept from Window Maker
 
 WayStep keeps Window Maker's names wherever your files or other programs
-depend on them, so the same `~/GNUstep` works with both:
+depend on them, so your Window Maker files carry over:
 
-- `~/GNUstep/Defaults` and the defaults domains WindowMaker,
-  WMWindowAttributes, WMState, WMRootMenu and WMGLOBAL. WPrefs, wdwrite,
-  setstyle and themes write these.
-- `~/GNUstep/Library/WindowMaker`, which holds your themes, styles,
-  backgrounds, icon sets, menus, cached pixmaps and the `autostart` and
-  `exitscript` scripts.
-- The `WMAKER_USER_ROOT` environment variable, which moves `~/GNUstep`.
-- The history of the Run and other input dialogs, in
-  `$XDG_STATE_HOME/WindowMaker/History` or
-  `~/GNUstep/.AppInfo/WindowMaker/History`.
+- The defaults domains WindowMaker, WMWindowAttributes, WMState,
+  WMRootMenu and WMGLOBAL, with their names and property list format, in
+  `~/.config/waystep` (WMState in `~/.local/state/waystep`).
+- The library's directory names: Icons, Pixmaps, Backgrounds, Themes,
+  Styles and IconSets in `~/.local/share/waystep`, CachedPixmaps in
+  `~/.cache/waystep`, and the `autostart` and `exitscript` scripts and
+  menu files in `~/.config/waystep`.
+- `~/GNUstep` itself, and `WMAKER_USER_ROOT` or `GNUSTEP_USER_ROOT` that
+  move it, which the first start imports from.
 - The first-start setup, which does what `wmaker.inst --batch` does.
 - The `_WINDOWMAKER_XDNDEXCHANGE` X atom that dockapps use for drag and
   drop.
 
 ## Known differences from Window Maker
 
+- WayStep keeps its files in the XDG directories, not `~/GNUstep`.
+  Window Maker's tools, such as WPrefs, wdwrite, setstyle and getstyle,
+  still read and write `~/GNUstep`, which WayStep reads only on its first
+  start; edit the files in `~/.config/waystep` instead.
 - Window Maker's helper programs are not part of WayStep: WPrefs.app,
   wmsetbg, setstyle, wmagnify and the rest. WayStep reads the defaults
   WPrefs writes, and the menu entries that run these programs work when

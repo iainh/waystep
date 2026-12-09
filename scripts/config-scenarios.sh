@@ -19,7 +19,7 @@ TMP=$(mktemp -d "$ROOT/.amp/in/cfgscen.XXXXXX")
 trap 'rm -rf "${TMP:?}"' EXIT
 
 # setup NAME FILE...: an executable that installs each FILE (a testdata
-# file named DESC.DOMAIN) as ~/GNUstep/Defaults/DOMAIN. The global
+# file named DESC.DOMAIN) as $WM_CONFIG/DOMAIN. The global
 # WindowMaker domain goes first so the reference's wmaker.inst does not
 # run and overwrite WMWindowAttributes.
 setup() {
@@ -29,7 +29,7 @@ setup() {
 	{
 		echo '#!/bin/sh'
 		echo 'set -eu'
-		echo 'd=$HOME/GNUstep/Defaults'
+		echo 'd=$WM_CONFIG'
 		echo 'mkdir -p "$d"'
 		echo "[ -e \"\$d/WindowMaker\" ] || cp '$GLOBAL/WindowMaker' \"\$d/WindowMaker\""
 		for file in "$@"; do

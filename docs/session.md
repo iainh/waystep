@@ -63,23 +63,58 @@ login screen.
 `Exec=waystep` is found on the display manager's `PATH`; give the full
 path there if `<prefix>/bin` is not on it.
 
-## Files WayStep reads
+## Files WayStep uses
 
-WayStep looks for Window Maker's files where `zig build install` puts
-them, the way wmaker uses its PKGDATADIR and GLOBAL_DEFAULTS_SUBDIR:
+Your files follow the XDG Base Directory Specification. Each variable
+falls back to the directory shown when it is unset, empty or not an
+absolute path:
+
+| Directory | Holds | Window Maker's |
+| --- | --- | --- |
+| `$XDG_CONFIG_HOME/waystep` (`~/.config/waystep`) | The defaults domains WindowMaker, WMWindowAttributes, WMRootMenu and WMGLOBAL, menu files, `autostart`, `exitscript` | `~/GNUstep/Defaults`, `~/GNUstep/Library/WindowMaker` |
+| `$XDG_STATE_HOME/waystep` (`~/.local/state/waystep`) | The saved session, WMState, and the Run dialog's history | `~/GNUstep/Defaults/WMState`, `~/GNUstep/.AppInfo/WindowMaker` |
+| `$XDG_CACHE_HOME/waystep` (`~/.cache/waystep`) | `CachedPixmaps`, the icons of docked applications | `~/GNUstep/Library/WindowMaker/CachedPixmaps` |
+| `$XDG_DATA_HOME/waystep` (`~/.local/share/waystep`) | Your Icons, Pixmaps, Backgrounds, Themes, Styles and IconSets | `~/GNUstep/Library/Icons`, `~/GNUstep/Library/WindowMaker` |
+
+The domain files keep Window Maker's names and property list format, so
+you can edit them, and WayStep reloads WindowMaker and WMWindowAttributes
+when they change. Icons and pixmaps are looked for in the data and cache
+directories, then on IconPath or PixmapPath, then in `waystep/Icons`,
+`waystep/Pixmaps` or `waystep/Backgrounds` under each directory of
+`$XDG_DATA_DIRS` (`/usr/local/share:/usr/share`). In OPEN_MENU paths,
+`#userdatadir#` names `$XDG_DATA_HOME/waystep`.
+
+The installed files are where `zig build install` puts them, the way
+wmaker uses its PKGDATADIR and GLOBAL_DEFAULTS_SUBDIR:
 
 | Directory | Holds | Window Maker's |
 | --- | --- | --- |
 | `<prefix>/share/waystep` | Icons, Pixmaps, Backgrounds, Styles, Themes, IconSets, menus, `autostart.sh`, `exitscript.sh` | `/usr/share/WindowMaker` |
 | `<prefix>/etc/waystep` | Global defaults: WindowMaker, WMWindowAttributes, WMState, WMRootMenu, WMGLOBAL | `/etc/WindowMaker` |
-| `~/GNUstep` | Your defaults and library, as with Window Maker | `~/GNUstep` |
 
-`-Ddatadir` and `-Dsysconfdir` change `share` and `etc`, relative to the
-prefix. `waystep --global_defaults_path` prints the global defaults
-directory. On its first start, when `~/GNUstep/Defaults/WindowMaker` is
-missing, WayStep does what `wmaker.inst --batch` does and sets up
-`~/GNUstep` from these files. An existing `~/GNUstep` from Window Maker
-works as it is; both read the same files there.
+A global defaults file in `waystep/` under a directory of
+`$XDG_CONFIG_DIRS` (`/etc/xdg`) is read in place of the one in
+`<prefix>/etc/waystep`. `-Ddatadir` and `-Dsysconfdir` change `share` and
+`etc`, relative to the prefix. `waystep --global_defaults_path` prints the
+installed global defaults directory.
+
+### The first start
+
+When `$XDG_CONFIG_HOME/waystep` does not exist and `~/GNUstep` (or
+`$WMAKER_USER_ROOT` or `$GNUSTEP_USER_ROOT`) holds Window Maker's files,
+WayStep copies them to the directories above and logs each one. Paths
+inside the copied files that point into `~/GNUstep`, such as IconPath,
+PixmapPath, WMWindowAttributes Icon entries, OPEN_MENU paths and theme
+backgrounds, are changed to the new places. Other programs' domains,
+`WPrefs` and the README files are not copied. WayStep only reads
+`~/GNUstep`; it never changes it, and does not read it again once
+`~/.config/waystep` exists. To import again, move `~/.config/waystep`
+aside and restart.
+
+Then, when there is no WindowMaker domain, WayStep does what
+`wmaker.inst --batch` does: it creates the directories and copies the
+installed WindowMaker domain, `autostart.sh` and `exitscript.sh` into
+`~/.config/waystep`.
 
 ## Switching consoles
 

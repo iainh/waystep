@@ -13,8 +13,8 @@ trap 'rm -rf "${TMP:?}"' EXIT
 cat >"$TMP/seed" <<EOF
 #!/bin/sh
 set -eu
-mkdir -p "\$HOME/GNUstep/Defaults"
-cp '$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker' "\$HOME/GNUstep/Defaults/"
+mkdir -p "\$WM_CONFIG" "\$WM_STATE"
+cp '$ROOT/deps/wmaker-prefix/etc/WindowMaker/WindowMaker' "\$WM_CONFIG/"
 '$ROOT/deps/wmaker-prefix/bin/wdwrite' WindowMaker DontLinkWorkspaces NO
 EOF
 chmod +x "$TMP/seed"
