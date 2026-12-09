@@ -99,6 +99,11 @@ pub const View = struct {
     /// The WMWindowAttributes the window got when first mapped
     /// (WFLAGP: Wayland clients have no hints that override them).
     attributes: wattr.Set = .empty,
+    /// user_flags and defined_user_flags: the WMWindowAttributes values
+    /// and which of them are defined, as the inspector shows and sets them.
+    user: client.UserAttributes = .{},
+    /// client_flags: what the client's hints alone set.
+    hint_flags: client.ClientFlags = .{},
 
     map: c.struct_wl_listener = .{},
     unmap: c.struct_wl_listener = .{},
@@ -359,6 +364,7 @@ pub const View = struct {
         const app_id: ?[]const u8 = if (v.shell.xdg.app_id) |a| std.mem.span(a) else null;
         const a = v.server.settings.windowAttributes(app_id, app_id);
         v.attributes = a;
+        v.user = v.server.settings.userAttributes(app_id, app_id);
         v.frame.setDecorations(v.decorations());
         if (a.contains(.floating)) v.changeLevel(.floating) else if (a.contains(.sunken)) v.changeLevel(.sunken);
         v.omnipresent = a.contains(.omnipresent);
@@ -701,7 +707,7 @@ pub const View = struct {
 
     /// wWindowConfigureBorders: fullscreen windows have no titlebar,
     /// resizebar or border. The client keeps its place on the screen.
-    fn configureBorders(v: *View) void {
+    pub fn configureBorders(v: *View) void {
         const oldh = v.frame.top_width;
         v.frame.setDecorations(v.decorations());
         v.layoutFrame();

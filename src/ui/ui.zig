@@ -21,6 +21,9 @@ const dialog = @import("dialog.zig");
 const Dialog = dialog.Dialog;
 const switchpanel = @import("switchpanel.zig");
 const Balloon = @import("balloon.zig").Balloon;
+const HelpBalloon = @import("balloon.zig").HelpBalloon;
+const inspector = @import("../inspector.zig");
+const cursors = @import("../cursors.zig");
 
 const gpa = std.heap.c_allocator;
 const log = std.log.scoped(.ui);
@@ -40,6 +43,7 @@ pub const Prefs = struct {
     history_lines: i32 = 500,
     save_session_on_exit: bool = false,
     dont_confirm_kill: bool = false,
+    help_balloon: bool = false,
 
     pub fn fromDefaults(d: *const config.Defaults) Prefs {
         return .{
@@ -56,6 +60,7 @@ pub const Prefs = struct {
             .history_lines = d.int("DialogHistoryLines"),
             .save_session_on_exit = d.boolean("SaveSessionOnExit"),
             .dont_confirm_kill = d.boolean("DontConfirmKill"),
+            .help_balloon = d.boolean("HelpBalloons"),
         };
     }
 };
@@ -115,6 +120,13 @@ pub const Ui = struct {
     pressed_close: bool = false,
     cycle: switchpanel.Cycle,
     balloon: Balloon,
+    /// WINGs' balloon for the panels' widgets (HelpBalloons).
+    help: HelpBalloon,
+    /// Select window's pointer grab: the next press picks a window.
+    select_cb: ?*const fn (ctx: *anyopaque, picked: ?*View) void = null,
+    select_ctx: ?*anyopaque = null,
+    /// The release of the press that picked one.
+    select_release: bool = false,
     info_panel: ?*Dialog = null,
     legal_panel: ?*Dialog = null,
     exit_panel: ?*Dialog = null,
@@ -134,6 +146,7 @@ pub const Ui = struct {
             .prefs = Prefs.fromDefaults(&s.settings.defaults),
             .cycle = .{ .ui = ui },
             .balloon = .{ .ui = ui },
+            .help = .{ .balloon = .{ .ui = ui } },
         };
         errdefer ui.arena.deinit();
         ui.scr = try wings.Screen.init(&s.fonts, fontConfig(s, ui.arena.allocator()));
@@ -167,6 +180,7 @@ pub const Ui = struct {
         ui.dialogs.deinit(gpa);
         if (ui.pending) |e| e.destroy();
         ui.balloon.deinit();
+        ui.help.deinit();
         ui.freeImages();
         ui.info_font.release();
         ui.scr.deinit();
@@ -199,9 +213,17 @@ pub const Ui = struct {
     fn focusDialog(ui: *Ui, d: *Dialog) void {
         d.win.raise();
         if (ui.focused_dialog == d) return;
-        if (ui.focused_dialog) |old| old.setFocused(false);
+        if (ui.focused_dialog) |old| {
+            old.setFocused(false);
+            unsemi(old);
+        }
         ui.focused_dialog = d;
         if (ui.server.focused) |v| if (v.focused) v.setFocused(false);
+        // wWindowFocus of a transient: its owner is semi-focused.
+        if (d.owner) |o| {
+            o.semi_focused = true;
+            o.setFocused(false);
+        }
         // The application of the focused window is no longer active.
         ui.server.icons.focusChanged(null);
         c.wlr_seat_keyboard_clear_focus(ui.server.seat);
@@ -219,7 +241,9 @@ pub const Ui = struct {
         inline for (.{ "info_panel", "legal_panel", "exit_panel", "kill_panel" }) |f| {
             if (@field(ui, f) == d) @field(ui, f) = null;
         }
+        ui.help.reset();
         const had_focus = ui.focused_dialog == d;
+        if (had_focus) unsemi(d);
         if (had_focus) ui.focused_dialog = null;
         d.destroy();
         if (!had_focus) return;
@@ -229,6 +253,14 @@ pub const Ui = struct {
             ui.server.icons.focusChanged(v);
             ui.server.focusView(v);
         }
+    }
+
+    /// wWindowUnfocus of a panel: its owner is no longer semi-focused.
+    fn unsemi(d: *Dialog) void {
+        const o = d.owner orelse return;
+        if (!o.semi_focused) return;
+        o.semi_focused = false;
+        o.setFocused(o.focused);
     }
 
     fn modalDialog(ui: *const Ui) ?*Dialog {
@@ -393,14 +425,17 @@ pub const Ui = struct {
             ui.cycle.pointer(lx, ly, false);
             return false;
         }
+        if (ui.select_cb != null) return true;
         if (ui.pressed) |d| {
             if (!ui.pressed_close) d.motion(d.win.contentPoint(lx, ly));
             return true;
         }
-        if (ui.dialogAt(lx, ly) != null) {
+        if (ui.dialogAt(lx, ly)) |d| {
             ui.balloon.entered(null);
+            ui.helpCrossing(d, lx, ly);
             return false;
         }
+        ui.help.crossed(null, .{}, null);
         const tag = s.hitTest(lx, ly).tag;
         if (tag != null or !s.icons.balloonEntered(&ui.balloon, lx, ly)) ui.balloon.entered(tag);
         return false;
@@ -413,6 +448,26 @@ pub const Ui = struct {
         const ly = s.cursor.y;
         if (ui.cycle.active) {
             if (!pressed) ui.cycle.pointer(lx, ly, true);
+            return true;
+        }
+        if (ui.select_cb) |cb| {
+            if (!pressed) return false;
+            // event.xbutton.subwindow, then wWindowFor: a client window's
+            // frame; the panels are internal windows.
+            var picked: ?*View = null;
+            if (ui.dialogAt(lx, ly) == null) if (s.hitTest(lx, ly).tag) |t| {
+                picked = View.fromFrame(t.frame);
+            };
+            const ctx = ui.select_ctx.?;
+            ui.select_cb = null;
+            ui.select_ctx = null;
+            ui.select_release = true;
+            cursors.set(s, .root);
+            cb(ctx, picked);
+            return true;
+        }
+        if (!pressed and ui.select_release) {
+            ui.select_release = false;
             return true;
         }
         if (!pressed) {
@@ -434,8 +489,35 @@ pub const Ui = struct {
         return true;
     }
 
+    /// The help balloon's crossings for the pointer at (lx, ly) on `d`:
+    /// the innermost widget, else the panel itself.
+    fn helpCrossing(ui: *Ui, d: *Dialog, lx: f64, ly: f64) void {
+        const pt = d.win.contentPoint(lx, ly) orelse return ui.help.crossed(d, .{}, null);
+        const w = d.widgetAt(pt[0], pt[1]) orelse return ui.help.crossed(d, .{}, null);
+        const bw = ui.server.style.borderWidth();
+        const r: wings.Rect = .{ .x = d.win.x + bw + w.rect.x, .y = d.win.y + bw + d.win.frame.top_width + w.rect.y, .w = w.rect.w, .h = w.rect.h };
+        ui.help.crossed(w.id, r, w.balloon);
+    }
+
+    /// selectWindow's grab with SelectCursor: `cb` gets the window the
+    /// next press is on, or null.
+    pub fn startSelect(ui: *Ui, ctx: *anyopaque, cb: *const fn (ctx: *anyopaque, picked: ?*View) void) void {
+        ui.select_cb = cb;
+        ui.select_ctx = ctx;
+        cursors.set(ui.server, .select);
+    }
+
+    /// Ends the grab of `ctx`, which goes away.
+    pub fn cancelSelect(ui: *Ui, ctx: *anyopaque) void {
+        if (ui.select_ctx != ctx) return;
+        ui.select_cb = null;
+        ui.select_ctx = null;
+        cursors.set(ui.server, .root);
+    }
+
     /// A window is unmapped or destroyed.
     pub fn viewGone(ui: *Ui, v: *View) void {
+        inspector.viewGone(v);
         ui.cycle.viewGone(v);
         if (ui.kill_target == v) ui.kill_target = null;
         if (ui.balloon.object) |o| {

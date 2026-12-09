@@ -736,7 +736,7 @@ pub const Server = struct {
     /// crossings and root motion are not reported.
     pub fn pointerGrabbed(s: *Server) bool {
         return s.cursor_mode != .passthrough or s.held_buttons != 0 or s.interact.active() or
-            s.icons.grabbing() or s.pager.phase != .idle;
+            s.icons.grabbing() or s.pager.phase != .idle or s.ui.select_cb != null;
     }
 
     pub fn processMotion(s: *Server, time: u32) void {

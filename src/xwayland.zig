@@ -591,11 +591,9 @@ pub const XView = struct {
         // wWindowSetupInitialAttributes does: the first fill (with the "*"
         // defaults) counts what it turned on as defined, the second only
         // what the window's own entries define.
-        const wa = config.window_attributes;
-        const all = wa.fill(s.settings.attributes, self.instance, self.class, true, config.logWarning);
-        const own = wa.fill(s.settings.attributes, self.instance, self.class, false, config.logWarning);
-        const attrs = client.setupInitialAttributes(.{
-            .user = .{ .attr = all.attr, .mask = all.attr.unionWith(own.mask) },
+        const user = s.settings.userAttributes(self.instance, self.class);
+        var ain: client.AttributeInput = .{
+            .user = user,
             .delete_window = p.delete_window,
             .transient = transient,
             .hints = self.hints,
@@ -605,7 +603,10 @@ pub const XView = struct {
             .below = p.state_below,
             .owner_level = if (owner) |o| o.shell.xwayland.level else null,
             .no_input = client.noInput(input, if (p.hints) |h| h.input != 0 else true, p.take_focus),
-        });
+        };
+        const attrs = client.setupInitialAttributes(ain);
+        ain.user = .{};
+        const hint_flags = client.setupInitialAttributes(ain).flags;
         self.level = attrs.level;
         // Transients do not start miniaturized if their owners are not.
         if (owner) |o| if (iconic and !o.hidden) {
@@ -620,6 +621,8 @@ pub const XView = struct {
         if (p.hints) |h| v.urgent = h.flags & c.XCB_ICCCM_WM_HINT_X_URGENCY != 0;
         const f = attrs.flags;
         v.flags = f;
+        v.user = user;
+        v.hint_flags = hint_flags;
         v.omnipresent = f.omnipresent;
         v.frame.kill_image = f.kill_close;
         v.frame.setDecorations(v.decorations());

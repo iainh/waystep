@@ -213,8 +213,8 @@ pub fn runDialog(s: *Server) void {
 }
 
 /// wShowInspectorForWindow.
-pub fn showInspector(_: *View) void {
-    missing("the window inspector");
+pub fn showInspector(v: *View) void {
+    @import("inspector.zig").show(v);
 }
 
 /// ExecuteExitCommand(scr, 0).

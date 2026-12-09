@@ -15,6 +15,7 @@ const wings = @import("wings.zig");
 const panel = @import("panel.zig");
 const Ui = @import("ui.zig").Ui;
 const complete = @import("complete.zig");
+const PixelBuffer = @import("../render/buffer.zig").PixelBuffer;
 
 const gpa = std.heap.c_allocator;
 
@@ -64,6 +65,21 @@ pub const Dialog = struct {
     on_button: ?*const fn (d: *Dialog, index: usize) void = null,
     /// Runs when the panel is destroyed, however it was closed.
     on_destroy: ?*const fn (d: *Dialog) void = null,
+    /// A panel's pop-up buttons; `on_popup` runs when one gets a new
+    /// selection from its menu.
+    popups: std.ArrayList(wings.PopUpButton) = .empty,
+    on_popup: ?*const fn (d: *Dialog, index: usize) void = null,
+    /// Return in a panel's text field (WMTextDidEndEditingNotification
+    /// with WMReturnTextMovement).
+    on_field_return: ?*const fn (d: *Dialog, index: usize) void = null,
+    /// The window the panel is a transient of (wManageInternalWindow's
+    /// owner): drawn PFOCUSED while the panel has the focus.
+    owner: ?*@import("../view.zig").View = null,
+    /// The pressed button's selection before the press (prevSelected).
+    prev_selected: bool = false,
+    /// The pop-up menu that is open: its button, where it is, the item
+    /// under the pointer and whether that item is drawn highlighted.
+    menu: ?PopUpMenu = null,
 
     /// Input and alert panels run a modal loop: nothing else gets input.
     pub fn modal(d: *const Dialog) bool {
@@ -84,6 +100,9 @@ pub const Dialog = struct {
 
     pub fn destroy(d: *Dialog) void {
         if (d.on_destroy) |f| f(d);
+        d.closeMenu();
+        for (d.popups.items) |*p| p.deinit();
+        d.popups.deinit(gpa);
         if (d.blink) |b| _ = c.wl_event_source_remove(b);
         if (d.text) |*t| t.deinit();
         for (d.fields.items) |*t| t.deinit();
@@ -118,12 +137,24 @@ pub const Dialog = struct {
         const pb = d.win.begin() catch return;
         const cv = pb.canvas();
         const scr = &d.ui.scr;
-        for (d.frames.items) |*f| f.paint(cv);
-        for (d.labels.items) |*l| l.paint(scr, cv);
-        for (d.buttons.items) |*b| b.paint(scr, cv);
+        for (d.frames.items) |*f| if (!f.hidden) f.paint(cv);
+        for (d.labels.items) |*l| if (!l.hidden) l.paint(scr, cv);
+        for (d.buttons.items) |*b| if (!b.hidden) b.paint(scr, cv);
         if (d.text) |*t| t.paint(cv);
-        for (d.fields.items) |*t| t.paint(cv);
+        for (d.fields.items) |*t| if (!t.hidden) t.paint(cv);
+        for (d.popups.items) |*p| if (!p.hidden) p.paint(scr, cv);
         d.win.show(pb);
+    }
+
+    /// The innermost widget at (x, y) in the contents, as the X window
+    /// the pointer is in: its address, rectangle and balloon text.
+    pub fn widgetAt(d: *const Dialog, x: i32, y: i32) ?Widget {
+        for (d.popups.items) |*p| if (!p.hidden and p.rect.contains(x, y)) return .{ .id = p, .rect = p.rect, .balloon = p.balloon };
+        for (d.buttons.items) |*b| if (!b.hidden and b.rect.contains(x, y)) return .{ .id = b, .rect = b.rect, .balloon = b.balloon };
+        for (d.fields.items) |*t| if (!t.hidden and t.rect.contains(x, y)) return .{ .id = t, .rect = t.rect, .balloon = null };
+        for (d.labels.items) |*l| if (!l.hidden and l.rect.contains(x, y)) return .{ .id = l, .rect = l.rect, .balloon = null };
+        for (d.frames.items) |*f| if (!f.hidden and f.rect.contains(x, y)) return .{ .id = f, .rect = f.rect, .balloon = f.balloon };
+        return null;
     }
 
     /// The text field that gets keys.
@@ -189,6 +220,10 @@ pub const Dialog = struct {
             .info, .legal => return,
             .panel => {
                 const t = d.activeField() orelse return;
+                if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) {
+                    if (d.on_field_return) |f| f(d, d.field_focus.?);
+                    return;
+                }
                 if (t.key(sym, ctrl, utf8)) {
                     t.cursor_on = true;
                     d.paint();
@@ -225,7 +260,7 @@ pub const Dialog = struct {
     }
 
     fn buttonAt(d: *const Dialog, x: i32, y: i32) ?usize {
-        for (d.buttons.items, 0..) |b, i| if (b.rect.contains(x, y)) return i;
+        for (d.buttons.items, 0..) |b, i| if (!b.hidden and b.rect.contains(x, y)) return i;
         return null;
     }
 
@@ -234,7 +269,11 @@ pub const Dialog = struct {
     pub fn button(d: *Dialog, pt: ?[2]i32, pressed: bool) void {
         if (pressed) {
             const p = pt orelse return;
-            for (d.fields.items, 0..) |*t, i| if (t.rect.contains(p[0], p[1])) {
+            for (d.popups.items, 0..) |*pb, i| if (!pb.hidden and pb.rect.contains(p[0], p[1])) {
+                if (pb.enabled and pb.count() > 0) d.openMenu(i);
+                return;
+            };
+            for (d.fields.items, 0..) |*t, i| if (!t.hidden and t.rect.contains(p[0], p[1])) {
                 // WMSetFocusToWidget, then the cursor where it was clicked.
                 if (d.field_focus) |old| d.fields.items[old].focused = false;
                 d.field_focus = i;
@@ -244,34 +283,145 @@ pub const Dialog = struct {
                 d.startBlink(blink_on_ms);
                 return d.paint();
             };
-            d.pressed = d.buttonAt(p[0], p[1]);
-            if (d.pressed) |i| {
-                d.buttons.items[i].pushed = true;
-                d.paint();
-            }
+            const i = d.buttonAt(p[0], p[1]) orelse return;
+            const b = &d.buttons.items[i];
+            if (!b.enabled) return;
+            d.pressed = i;
+            d.prev_selected = b.selected;
+            b.pushed = true;
+            // handleActionEvents: a radio button is selected at once, a
+            // switch changes state while the pointer stays on it.
+            if (b.group > 0) {
+                b.selected = true;
+            } else if (b.state_change) b.selected = !b.selected;
+            d.paint();
             return;
         }
+        if (d.menu != null) return d.releaseMenu();
         const i = d.pressed orelse return;
         d.pressed = null;
-        d.buttons.items[i].pushed = false;
-        const over = if (pt) |p| d.buttonAt(p[0], p[1]) == i else false;
-        if (!over) return d.paint();
-        if (d.switch_index == i or d.buttons.items[i].state_change) {
-            d.buttons.items[i].selected = !d.buttons.items[i].selected;
-            return d.paint();
+        const b = &d.buttons.items[i];
+        b.pushed = false;
+        // A radio button gets the release wherever it is (its implicit
+        // grab) and stays selected; the rest of its group is cleared.
+        if (b.group > 0) {
+            for (d.buttons.items, 0..) |*o, j| if (j != i and o.group == b.group) {
+                o.selected = false;
+            };
+            d.paint();
+            if (d.on_button) |f| f(d, i);
+            return;
         }
+        const over = if (pt) |p| d.buttonAt(p[0], p[1]) == i else false;
+        if (!over or b.state_change) return d.paint();
         if (d.on_button) |f| return f(d, i);
         d.finish(d.results.items[i]);
     }
 
     pub fn motion(d: *Dialog, pt: ?[2]i32) void {
+        if (d.menu != null) return d.menuMotion();
         const i = d.pressed orelse return;
+        const b = &d.buttons.items[i];
+        if (b.group > 0) return;
         const over = if (pt) |p| d.buttonAt(p[0], p[1]) == i else false;
-        if (d.buttons.items[i].pushed != over) {
-            d.buttons.items[i].pushed = over;
+        if (b.pushed != over) {
+            // EnterNotify and LeaveNotify while pressed.
+            b.pushed = over;
+            if (b.state_change) b.selected = if (over) !d.prev_selected else d.prev_selected;
             d.paint();
         }
     }
+
+    // ---- pop-up menus (wpopupbutton.c) ----
+
+    /// The content origin on the screen.
+    fn origin(d: *const Dialog) [2]i32 {
+        const bw = d.ui.server.style.borderWidth();
+        return .{ d.win.x + bw, d.win.y + bw + d.win.frame.top_width };
+    }
+
+    /// popUpMenu, then the press's highlight of the selected item.
+    fn openMenu(d: *Dialog, index: usize) void {
+        const pb = &d.popups.items[index];
+        const o = d.origin();
+        const node: *c.struct_wlr_scene_buffer = c.wlr_scene_buffer_create(d.ui.server.level(.popup), null) orelse return;
+        d.menu = .{
+            .popup = index,
+            .node = node,
+            .x = o[0] + pb.rect.x,
+            .y = o[1] + pb.rect.y - pb.rect.h * pb.selected,
+            .highlighted = pb.selected,
+            .inside = true,
+            .lit = true,
+        };
+        c.wlr_scene_node_set_position(&node.node, d.menu.?.x, d.menu.?.y);
+        d.paintMenu();
+    }
+
+    fn paintMenu(d: *Dialog) void {
+        const m = &(d.menu orelse return);
+        const pb = &d.popups.items[m.popup];
+        const buf = PixelBuffer.create(@intCast(pb.rect.w), @intCast(pb.menuHeight())) catch return;
+        pb.paintMenu(&d.ui.scr, buf.canvas(), if (m.lit) m.highlighted else -1);
+        c.wlr_scene_buffer_set_buffer(m.node, &buf.base);
+        buf.drop();
+    }
+
+    fn closeMenu(d: *Dialog) void {
+        const m = d.menu orelse return;
+        c.wlr_scene_node_destroy(&m.node.node);
+        d.menu = null;
+    }
+
+    /// The menu's EnterNotify, LeaveNotify and MotionNotify.
+    fn menuMotion(d: *Dialog) void {
+        const m = &d.menu.?;
+        const pb = &d.popups.items[m.popup];
+        const s = d.ui.server;
+        const x: i32 = @intFromFloat(@floor(s.cursor.x));
+        const y: i32 = @intFromFloat(@floor(s.cursor.y));
+        const inside = x >= m.x and x < m.x + pb.rect.w and y >= m.y and y < m.y + pb.menuHeight();
+        if (!inside) {
+            if (m.inside) {
+                m.inside = false;
+                m.highlighted = -1;
+                m.lit = false;
+                d.paintMenu();
+            }
+            return;
+        }
+        m.inside = true;
+        const item = @divTrunc(y - m.y, pb.rect.h);
+        if (item == m.highlighted) return;
+        m.highlighted = item;
+        m.lit = pb.items.items[@intCast(item)].enabled;
+        d.paintMenu();
+    }
+
+    /// The ButtonRelease: the menu goes away and an enabled item under
+    /// the pointer becomes the selection.
+    fn releaseMenu(d: *Dialog) void {
+        const m = d.menu.?;
+        d.closeMenu();
+        const pb = &d.popups.items[m.popup];
+        if (!m.inside or m.highlighted < 0 or m.highlighted >= pb.count()) return;
+        if (!pb.items.items[@intCast(m.highlighted)].enabled) return;
+        pb.selected = m.highlighted;
+        d.paint();
+        if (d.on_popup) |f| f(d, m.popup);
+    }
+};
+
+pub const Widget = struct { id: *const anyopaque, rect: wings.Rect, balloon: ?[]const u8 };
+
+const PopUpMenu = struct {
+    popup: usize,
+    node: *c.struct_wlr_scene_buffer,
+    x: i32,
+    y: i32,
+    highlighted: i32,
+    inside: bool,
+    lit: bool,
 };
 
 // ---- WMCreateScaledInputPanel ----

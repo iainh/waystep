@@ -21,6 +21,7 @@ const linux = std.os.linux;
 const build_options = @import("build_options");
 const config = @import("config/defaults.zig");
 const wattr = config.window_attributes;
+const client = @import("wm/client.zig");
 const gnustep_paths = @import("config/gnustep_paths.zig");
 const proplist = @import("config/proplist.zig");
 const PropList = proplist.PropList;
@@ -184,6 +185,15 @@ pub const Settings = struct {
         var set = wattr.fill(s.attributes, instance, class, true, config.logWarning).attr;
         if (set.contains(.floating) and set.contains(.sunken)) set.remove(.sunken);
         return set;
+    }
+
+    /// wWindowSetupInitialAttributes' user_flags and defined_user_flags:
+    /// the values with the "*" defaults, defined where that fill turned
+    /// them on or the window's own entries define them.
+    pub fn userAttributes(s: *const Settings, instance: ?[]const u8, class: ?[]const u8) client.UserAttributes {
+        const all = wattr.fill(s.attributes, instance, class, true, config.logWarning);
+        const own = wattr.fill(s.attributes, instance, class, false, config.logWarning);
+        return .{ .attr = all.attr, .mask = all.attr.unionWith(own.mask) };
     }
 
     // ---- writing ----

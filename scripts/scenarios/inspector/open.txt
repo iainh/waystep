@@ -1,0 +1,16 @@
+# Control+Escape opens the window menu with its first entry selected; five
+# Ups from there wrap round to Attributes..., the fifth entry from the end
+# (Kill, Close, Launch, Options, Attributes...). The inspector opens on its
+# Window Attributes page.
+keydown Control_L
+key Escape
+keyup Control_L
+sleep 300
+key Up
+key Up
+key Up
+key Up
+key Up
+sleep 100
+key Return
+sleep 600

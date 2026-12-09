@@ -631,7 +631,13 @@ pub const Balloon = struct {
     /// showText (shaped): the balloon for an object at (x, y), h high and
     /// w wide.
     pub fn show(b: *Balloon, x: i32, y: i32, h: i32, w: i32, text: []const u8) void {
-        const f = b.ui.info_font;
+        b.showWith(b.ui.info_font, b.ui.server.usableArea().x2, 1, x, y, h, w, text);
+    }
+
+    /// showText (shaped) of a balloon of `font`, kept within `scr_w`,
+    /// whose window has a border `bw` pixels wide outside its shape.
+    /// The text is centred in the balloon, which is at least 16 high.
+    fn showWith(b: *Balloon, f: *font.WMFont, scr_w: i32, bw: i32, x: i32, y: i32, h: i32, w: i32, text: []const u8) void {
         const fh: i32 = @intCast(f.height);
         // countLines and getMaxStringWidth.
         const lines = countLines(text);
@@ -642,8 +648,6 @@ pub const Balloon = struct {
         var height = lines * fh + 4;
         if (height < 16) height = 16;
         if (width < height) width = height;
-        const area = b.ui.server.usableArea();
-        const scr_w = area.x2;
         var side: u8 = 0;
         var bx: i32 = undefined;
         if (x + width > scr_w) {
@@ -679,8 +683,8 @@ pub const Balloon = struct {
             const p = s.pix[yy * @as(usize, @intCast(s.w)) + xx];
             cv.pixels[(yy * pw + xx) * 4 ..][0..4].* = .{ p.r, p.g, p.b, 0xff };
         };
-        // drawMultiLineString at (8, ty + 2).
-        var ly = ty + 2;
+        // drawMultiLineString at (8, ty + 2), W_PaintText centred.
+        var ly = ty + @divTrunc(height - lines * fh, 2);
         var it2 = std.mem.splitScalar(u8, text, '\n');
         while (it2.next()) |l| {
             wings.drawString(cv, f, wings.black, 8, ly, l);
@@ -689,7 +693,113 @@ pub const Balloon = struct {
         for (0..ph) |yy| for (0..pw) |xx| {
             if (!s.mask[yy * @as(usize, @intCast(s.w)) + xx]) cv.pixels[(yy * pw + xx) * 4 ..][0..4].* = .{ 0, 0, 0, 0 };
         };
-        // The window's 1-pixel border lies outside the shape.
-        b.map(pb, bx + 1, by + 1);
+        // The window's border lies outside the shape.
+        b.map(pb, bx + bw, by + bw);
+    }
+};
+
+/// WINGs' balloon (wballoon.c), for the widgets of a panel that have
+/// balloon text (WMSetBalloonTextForView): shown after the pointer stays
+/// on a widget for 500 ms, and at once on another widget within 150 ms of
+/// one being shown.
+pub const HelpBalloon = struct {
+    balloon: Balloon,
+    enabled: bool = false,
+    /// forWindow: the widget the balloon is for.
+    for_id: ?*const anyopaque = null,
+    /// What the pointer is in now (a widget or a panel), entered or not.
+    hovered: ?*const anyopaque = null,
+    rect: wings.Rect = .{},
+    text: []const u8 = "",
+    timer: ?*c.struct_wl_event_source = null,
+    no_delay_timer: ?*c.struct_wl_event_source = null,
+    no_delay: bool = false,
+
+    /// DEFAULT_DELAY and NO_DELAY_DELAY.
+    const delay = 500;
+    const no_delay_delay = 150;
+
+    pub fn deinit(h: *HelpBalloon) void {
+        if (h.timer) |t| _ = c.wl_event_source_remove(t);
+        if (h.no_delay_timer) |t| _ = c.wl_event_source_remove(t);
+        h.balloon.deinit();
+    }
+
+    /// WMSetBalloonEnabled.
+    pub fn setEnabled(h: *HelpBalloon, on: bool) void {
+        h.enabled = on;
+        h.balloon.unmap();
+    }
+
+    /// The pointer is in `id` (null: none of the panels), a widget at
+    /// `rect` on the screen with balloon text `text`: the crossing's
+    /// LeaveNotify and EnterNotify.
+    pub fn crossed(h: *HelpBalloon, id: ?*const anyopaque, rect: wings.Rect, text: ?[]const u8) void {
+        if (id == h.hovered) return;
+        if (h.hovered) |old| h.leave(old);
+        h.hovered = id;
+        if (id != null) h.enter(id.?, rect, text);
+    }
+
+    /// W_BalloonHandleLeaveView.
+    fn leave(h: *HelpBalloon, id: *const anyopaque) void {
+        if (h.for_id != id) return;
+        if (h.balloon.mapped) {
+            h.balloon.unmap();
+            h.startTimer(&h.no_delay_timer, onNoDelay, no_delay_delay);
+        }
+        h.stopTimer(h.timer);
+        h.for_id = null;
+    }
+
+    /// W_BalloonHandleEnterView.
+    fn enter(h: *HelpBalloon, id: *const anyopaque, rect: wings.Rect, text: ?[]const u8) void {
+        if (!h.enabled) return;
+        const t = text orelse return h.balloon.unmap();
+        h.stopTimer(h.timer);
+        h.stopTimer(h.no_delay_timer);
+        h.for_id = id;
+        h.rect = rect;
+        h.text = t;
+        if (h.no_delay) return h.showBalloon();
+        h.startTimer(&h.timer, onTimer, delay);
+    }
+
+    /// Forgets the widgets of a panel that closes.
+    pub fn reset(h: *HelpBalloon) void {
+        h.stopTimer(h.timer);
+        h.balloon.unmap();
+        h.for_id = null;
+        h.hovered = null;
+    }
+
+    fn startTimer(h: *HelpBalloon, slot: *?*c.struct_wl_event_source, cb: c.wl_event_loop_timer_func_t, ms: i32) void {
+        if (slot.* == null) slot.* = c.wl_event_loop_add_timer(h.balloon.ui.server.loop, cb, h);
+        if (slot.*) |t| _ = c.wl_event_source_timer_update(t, ms);
+    }
+
+    fn stopTimer(_: *HelpBalloon, t: ?*c.struct_wl_event_source) void {
+        if (t) |x| _ = c.wl_event_source_timer_update(x, 0);
+    }
+
+    fn onTimer(data: ?*anyopaque) callconv(.c) c_int {
+        const h: *HelpBalloon = @ptrCast(@alignCast(data));
+        if (h.for_id != null) h.showBalloon();
+        return 0;
+    }
+
+    fn onNoDelay(data: ?*anyopaque) callconv(.c) c_int {
+        const h: *HelpBalloon = @ptrCast(@alignCast(data));
+        h.no_delay = false;
+        return 0;
+    }
+
+    /// showBalloon: the screen's normal font, kept on the whole screen,
+    /// in a window without a border.
+    fn showBalloon(h: *HelpBalloon) void {
+        const ui = h.balloon.ui;
+        const r = h.rect;
+        h.balloon.showWith(ui.scr.normal_font, ui.server.icons.scr_width, 0, r.x, r.y, r.h, r.w, h.text);
+        h.no_delay = true;
     }
 };

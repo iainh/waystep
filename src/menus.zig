@@ -826,6 +826,12 @@ pub const Menus = struct {
         checkVisibility(sm);
     }
 
+    /// UpdateSwitchMenu with ACTION_ADD (`add`) or ACTION_REMOVE.
+    pub fn updateSwitchMenu(m: *Menus, v: *View, add: bool) void {
+        if (add) m.switchAdd(v) else m.switchRemove(v);
+        m.sync();
+    }
+
     /// UpdateSwitchMenu(ACTION_REMOVE).
     fn switchRemove(m: *Menus, v: *View) void {
         const sm = m.switch_menu orelse return;
@@ -1212,7 +1218,7 @@ pub const Menus = struct {
         wm.setEnabled(@intFromEnum(MC.shade), !v.flags.no_shadeable and !mini);
         e(wm, .select).setText(gpa, if (v.selected) "Deselect" else "Select") catch {};
         wm.setEnabled(@intFromEnum(MC.changewkspc), !omni);
-        wm.setEnabled(@intFromEnum(MC.properties), true);
+        wm.setEnabled(@intFromEnum(MC.properties), !@import("inspector.zig").isOpen(v));
 
         e(wm, .miniaturize).setRtext(gpa, m.keyLabel("MiniaturizeKey"));
         e(wm, .shade).setRtext(gpa, m.keyLabel("ShadeKey"));

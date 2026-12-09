@@ -1189,6 +1189,14 @@ pub const Icons = struct {
         return false;
     }
 
+    /// paint_app_icon (`on`) or unpaint_app_icon: the inspector's No
+    /// application icon.
+    pub fn showAppIcon(ic: *Icons, a: *Application, on: bool) void {
+        if (on) {
+            if (a.app_icon == null) ic.createAppIconFor(a);
+        } else ic.removeAppIconFor(a);
+    }
+
     /// removeAppIconFor.
     fn removeAppIconFor(ic: *Icons, a: *Application) void {
         const ai = a.app_icon orelse return;
