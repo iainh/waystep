@@ -1804,6 +1804,13 @@ pub const Icons = struct {
         }
     };
 
+    /// wHideApplication for `v`'s application, unless it has no
+    /// application icon.
+    pub fn hideWindowApplication(ic: *Icons, v: *View) void {
+        const a = v.iconic.app orelse return;
+        if (a.app_icon != null) ic.hideApplication(a);
+    }
+
     /// wHideApplication.
     pub fn hideApplication(ic: *Icons, a: *Application) void {
         const s = ic.server;

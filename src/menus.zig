@@ -17,8 +17,10 @@ const config = @import("config/defaults.zig");
 const gnustep_paths = @import("config/gnustep_paths.zig");
 const build_options = @import("build_options");
 const shrinkString = @import("frame.zig").shrinkString;
-const hooks = @import("hooks.zig");
 const dialog = @import("ui/dialog.zig");
+const inspector = @import("inspector.zig");
+const session = @import("session.zig");
+const shortcuts = @import("shortcuts.zig");
 const cursors = @import("cursors.zig");
 const wl = @import("wl.zig");
 const server_mod = @import("server.zig");
@@ -626,20 +628,20 @@ pub const Menus = struct {
         const m = self(ctx);
         const s = m.server;
         switch (cmd) {
-            .exec => hooks.executeInputCommand(s, arg orelse return),
-            .exit => hooks.exitSession(s, false),
-            .exit_quick => hooks.exitSession(s, true),
-            .shutdown => hooks.shutdownCommand(s, false),
-            .shutdown_quick => hooks.shutdownCommand(s, true),
-            .restart => hooks.restartCommand(s, arg),
+            .exec => s.ui.executeInputCommand(arg orelse return),
+            .exit => s.ui.exitCommand(false),
+            .exit_quick => s.ui.exitCommand(true),
+            .shutdown => s.ui.shutdownCommand(false),
+            .shutdown_quick => s.ui.shutdownCommand(true),
+            .restart => session.restart(s, arg),
             .refresh => {},
-            .arrange_icons => hooks.arrangeIcons(s),
-            .show_all => hooks.showAllWindows(s),
-            .hide_others => if (s.focused) |v| hooks.hideOtherApplications(v),
-            .save_session => hooks.saveSession(s),
-            .clear_session => hooks.clearSession(s),
-            .info_panel => hooks.showInfoPanel(s),
-            .legal_panel => hooks.showLegalPanel(s),
+            .arrange_icons => s.icons.arrange(true),
+            .show_all => s.icons.showAll(),
+            .hide_others => if (s.focused) |v| s.icons.hideOthers(v),
+            .save_session => session.saveSessionCommand(s),
+            .clear_session => session.clearSessionCommand(s),
+            .info_panel => s.ui.showInfoPanel(),
+            .legal_panel => s.ui.showLegalPanel(),
             .open_menu, .open_plmenu, .xdg_menu => {},
         }
     }
@@ -651,12 +653,12 @@ pub const Menus = struct {
         _ = mm;
         const m = self(ctx);
         const number = entry_no - mc_workspace1;
-        if (number < 0 or number >= hooks.workspaceCount(m.server)) return;
+        if (number < 0 or number >= m.server.workspaces.count()) return;
         if (m.loader.root_menu) |r| r.unmap();
         var buf: [128]u8 = undefined;
         const msg = std.fmt.bufPrint(&buf, "Type the name for workspace {d}:", .{number + 1}) catch return;
         m.rename_workspace = number;
-        hooks.inputDialog(m.server, "Rename Workspace", msg, hooks.workspaceName(m.server, number), onRenameAnswer, m);
+        m.server.ui.inputDialog("Rename Workspace", msg, m.server.workspaces.name(@intCast(number)), onRenameAnswer, m);
         m.sync();
     }
 
@@ -665,7 +667,7 @@ pub const Menus = struct {
         const number = m.rename_workspace;
         m.rename_workspace = -1;
         if (a.result != .default or number < 0) return;
-        hooks.workspaceRename(m.server, number, a.text orelse "");
+        m.server.workspaces.rename(@intCast(number), a.text orelse "");
     }
 
     // ---- shortcut labels ----
@@ -782,15 +784,17 @@ pub const Menus = struct {
         for (sm.entries(), 0..) |e, i| {
             const tw = viewOf(e) orelse continue;
             if (tw == v) move_down = 1;
-            if (hooks.isOmnipresent(tw) or (tw != v and hooks.windowWorkspace(tw) >= hooks.windowWorkspace(v)))
+            if (tw.omnipresent or (tw != v and tw.workspace >= v.workspace))
                 return @as(i32, @intCast(i)) - move_down;
         }
         return sm.count();
     }
 
     fn workspaceRtext(m: *Menus, v: *View) ?[]u8 {
-        if (hooks.isOmnipresent(v)) return gpa.dupe(u8, "[*]") catch null;
-        const name = hooks.workspaceName(m.server, hooks.windowWorkspace(v));
+        if (v.omnipresent) return gpa.dupe(u8, "[*]") catch null;
+        // An omnipresent window keeps the number of a workspace that may
+        // since have been deleted.
+        const name = if (v.workspace < m.server.workspaces.count()) m.server.workspaces.name(v.workspace) else "";
         var buf: [max_workspacename_width + 8]u8 = undefined;
         // snprintf with a MAX_WORKSPACENAME_WIDTH buffer.
         const full = std.fmt.bufPrint(&buf, "[{s}]", .{name}) catch buf[0..];
@@ -808,7 +812,7 @@ pub const Menus = struct {
         if (v.flags.skip_window_list or m.switchIndex(v) != null) return;
         const t = m.windowTitle(v) orelse return;
         defer gpa.free(t);
-        const idx: i32 = if (hooks.isOmnipresent(v)) -1 else menuIndexForWindow(sm, v, 0);
+        const idx: i32 = if (v.omnipresent) -1 else menuIndexForWindow(sm, v, 0);
         const e = sm.insertCallback(idx, t, focusWindow, @intFromPtr(v)) catch return;
         e.indicator = true;
         e.setRtext(gpa, m.workspaceRtext(v));
@@ -904,7 +908,7 @@ pub const Menus = struct {
             defer gpa.free(text);
             const it = e.indicator_type;
             const ion = e.indicator_on;
-            const idx: i32 = if (hooks.isOmnipresent(v)) -1 else menuIndexForWindow(sm, v, i);
+            const idx: i32 = if (v.omnipresent) -1 else menuIndexForWindow(sm, v, i);
             sm.removeItem(i);
             const ne = sm.insertCallback(idx, text, focusWindow, @intFromPtr(v)) catch {
                 gpa.free(rt);
@@ -937,11 +941,10 @@ pub const Menus = struct {
     /// wMakeWindowVisible.
     pub fn makeWindowVisible(m: *Menus, v: *View) void {
         const s = m.server;
-        const ws = hooks.windowWorkspace(v);
-        if (ws != hooks.currentWorkspace(s)) hooks.workspaceChange(s, ws);
+        s.workspaces.switchTo(v.workspace);
         if (v.shaded) v.unshade();
         if (v.hidden) {
-            hooks.deiconifyWindow(v);
+            s.icons.deiconify(v);
         } else {
             if (!v.flags.no_focusable) s.focusView(v);
             v.raise();
@@ -1067,11 +1070,11 @@ pub const Menus = struct {
     /// winmenu.c updateWorkspaceMenu: the Move To list.
     fn updateWindowWorkspaceMenu(m: *Menus, ws: *Menu) void {
         const s = m.server;
-        const count = hooks.workspaceCount(s);
-        const current = hooks.currentWorkspace(s);
+        const count: i32 = @intCast(s.workspaces.count());
+        const current: i32 = @intCast(s.workspaces.current);
         var i: i32 = 0;
         while (i < count) : (i += 1) {
-            const full = hooks.workspaceName(s, i);
+            const full = s.workspaces.name(@intCast(i));
             const name = full[0..@min(full.len, max_workspacename_width)];
             var e: *Entry = undefined;
             if (i < ws.count()) {
@@ -1157,7 +1160,7 @@ pub const Menus = struct {
     fn updateMenuForWindow(m: *Menus, wm: *Menu, v: *View) void {
         const data = @intFromPtr(v);
         const mini = v.hidden;
-        const omni = hooks.isOmnipresent(v);
+        const omni = v.omnipresent;
         const e = struct {
             fn at(mm: *Menu, i: MC) *Entry {
                 return mm.entry(@intFromEnum(i));
@@ -1178,7 +1181,7 @@ pub const Menus = struct {
                 const i: i32 = @intCast(3 + n);
                 if (i >= o.count()) break;
                 const se = o.entry(i);
-                const st = hooks.windowShortcutState(v, n);
+                const st = shortcuts.state(m.server, v, n);
                 se.indicator_on = st.set;
                 if (st.set) se.indicator_type = if (st.has_window) .diamond else .check;
                 var tb: [64]u8 = undefined;
@@ -1230,10 +1233,10 @@ pub const Menus = struct {
 
         for (wm.entries()) |we| we.data = data;
         if (m.workspace_submenu) |ws| {
-            const current = hooks.currentWorkspace(m.server);
+            const current = m.server.workspaces.current;
             for (ws.entries(), 0..) |we, i| {
                 we.data = data;
-                ws.setEnabled(@intCast(i), @as(i32, @intCast(i)) != current);
+                ws.setEnabled(@intCast(i), i != current);
             }
         }
         wm.realize() catch {};
@@ -1273,15 +1276,15 @@ pub const Menus = struct {
         m.closeWindowMenu();
         switch (@as(MC, @enumFromInt(e.order))) {
             .close => v.close(),
-            .kill => hooks.killWindow(v),
-            .miniaturize => if (v.hidden) hooks.deiconifyWindow(v) else v.iconify(),
+            .kill => s.ui.killWindow(v),
+            .miniaturize => if (v.hidden) s.icons.deiconify(v) else v.iconify(),
             .maximize => if (v.max.maximized != 0) v.unmaximize() else v.maximizeTo(view_mod.MAX_VERTICAL | view_mod.MAX_HORIZONTAL),
             .shade => if (v.shaded) v.unshade() else v.shade(),
             .select => s.interact.selectWindow(v, !v.selected),
             .moveresize => s.interact.beginKeyboardMoveResize(v),
-            .properties => hooks.showInspector(v),
-            .relaunch => hooks.relaunchWindow(v),
-            .hide => hooks.hideApplication(v),
+            .properties => inspector.show(v),
+            .relaunch => s.icons.relaunchWindow(v),
+            .hide => s.icons.hideWindowApplication(v),
             .othermax, .changewkspc, .options => {},
         }
     }
@@ -1292,13 +1295,13 @@ pub const Menus = struct {
         switch (@as(WO, @enumFromInt(e.order))) {
             .keep_on_top => v.changeLevel(if (v.level != .floating) .floating else .normal),
             .keep_at_bottom => v.changeLevel(if (v.level != .sunken) .sunken else .normal),
-            .omnipresent => hooks.setOmnipresent(v, !hooks.isOmnipresent(v)),
+            .omnipresent => v.omnipresent = !v.omnipresent,
         }
     }
 
     fn makeShortcutCommand(_: *Menu, e: *Entry) void {
         const v = viewOf(e) orelse return;
-        hooks.setWindowShortcut(v, @intCast(e.order - @as(i32, option_labels.len)));
+        shortcuts.bind(v.server, v, @intCast(e.order - @as(i32, option_labels.len)));
     }
 
     /// execMaximizeCommand.
@@ -1312,7 +1315,7 @@ pub const Menus = struct {
         const m = menusOf(mm);
         const v = viewOf(e) orelse return;
         m.server.interact.selectWindow(v, false);
-        hooks.windowChangeWorkspace(v, e.order);
+        m.server.workspaces.moveViewTo(v, @intCast(e.order));
     }
 
     // ---- the workspace menu (workspace.c) ----
@@ -1362,12 +1365,12 @@ pub const Menus = struct {
     /// wWorkspaceMenuUpdate.
     pub fn updateWorkspaceMenu(m: *Menus, ws: *Menu) void {
         const s = m.server;
-        const count = hooks.workspaceCount(s);
-        const current = hooks.currentWorkspace(s);
-        const last = hooks.lastWorkspace(s);
+        const count: i32 = @intCast(s.workspaces.count());
+        const current: i32 = @intCast(s.workspaces.current);
+        const last: i32 = @intCast(s.workspaces.last);
         while (ws.count() < count + mc_workspace1) {
             const i = ws.count() - mc_workspace1;
-            const full = hooks.workspaceName(s, i);
+            const full = s.workspaces.name(@intCast(i));
             const e = ws.addCallback(full[0..@min(full.len, max_workspacename_width - 1)], switchWorkspaceCommand, @intCast(i)) catch return;
             e.indicator = true;
             e.editable = true;
@@ -1405,7 +1408,7 @@ pub const Menus = struct {
     /// name.
     fn onWorkspaceRenamed(m: *Menus, data: ?*anyopaque) void {
         const i: i32 = @intCast(@as(*const u32, @ptrCast(@alignCast(data.?))).*);
-        const name = hooks.workspaceName(m.server, i);
+        const name = m.server.workspaces.name(@intCast(i));
         for ([_]?*Menu{ m.clip_ws_menu, m.workspace_menu }) |slot| {
             const ws = slot orelse continue;
             if (i + mc_workspace1 >= ws.count()) continue;
@@ -1419,25 +1422,24 @@ pub const Menus = struct {
 
     fn newWorkspaceCommand(mm: *Menu, _: *Entry) void {
         const s = menusOf(mm).server;
-        if (hooks.workspaceNew(s)) |ws| hooks.workspaceChange(s, ws);
+        s.workspaces.createAndSwitch();
     }
 
     fn deleteWorkspaceCommand(mm: *Menu, _: *Entry) void {
         const s = menusOf(mm).server;
-        hooks.workspaceDelete(s, hooks.workspaceCount(s) - 1);
+        _ = s.workspaces.delete(s.workspaces.count() - 1);
     }
 
     fn lastWorkspaceCommand(mm: *Menu, _: *Entry) void {
-        const s = menusOf(mm).server;
-        hooks.workspaceChange(s, hooks.lastWorkspace(s));
+        menusOf(mm).server.workspaces.switchToLast();
     }
 
     fn switchWorkspaceCommand(mm: *Menu, e: *Entry) void {
-        hooks.workspaceChange(menusOf(mm).server, @intCast(e.data));
+        menusOf(mm).server.workspaces.switchTo(@intCast(e.data));
     }
 
     fn onWorkspaceEdited(mm: *Menu, e: *Entry) void {
-        hooks.workspaceRename(menusOf(mm).server, @intCast(e.data), e.text);
+        menusOf(mm).server.workspaces.rename(@intCast(e.data), e.text);
     }
 
     // ---- menus of other modules ----

@@ -236,7 +236,7 @@ pub const Workspaces = struct {
             if (!v.omnipresent and v.workspace == index) {
                 var buf: [256]u8 = undefined;
                 const msg = std.fmt.bufPrint(&buf, "Workspace \"{s}\" in use; cannot delete", .{self.name(index)}) catch buf[0..];
-                @import("hooks.zig").messageDialog(self.server, "Error", msg, "OK", null, null, ignoreAnswer, null);
+                self.server.ui.messageDialog("Error", msg, "OK", null, null, ignoreAnswer, null);
                 return false;
             }
         }

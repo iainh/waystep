@@ -11,7 +11,6 @@
 //! A binding matches a key when the key produces the binding's keysym on
 //! any level (XKeysymToKeycode) and the modifiers held, without Lock and
 //! NumLock, are exactly the binding's. The first action in WKBD order wins.
-//! Actions owned by other modules go through hooks.zig.
 
 const std = @import("std");
 const c = @import("c");
@@ -21,7 +20,8 @@ const server_mod = @import("server.zig");
 const Server = server_mod.Server;
 const view_mod = @import("view.zig");
 const View = view_mod.View;
-const hooks = @import("hooks.zig");
+const docks = @import("docks.zig");
+const shortcuts = @import("shortcuts.zig");
 
 const log = std.log.scoped(.keybind);
 
@@ -219,7 +219,7 @@ pub fn handleKey(s: *Server, kb: *c.struct_wlr_keyboard, ev: *const c.struct_wlr
     const mods = (c.wlr_keyboard_get_modifiers(kb) | s.ipc_mods) & modifiers_mask;
     const action = lookup(&s.settings.defaults, keymap, code + 8, mods) orelse {
         // A root menu entry's shortcut, else the key goes to the client.
-        if (!hooks.rootMenuPerformShortcut(s, code + 8, mods)) {
+        if (!s.menus.performShortcut(code + 8, mods)) {
             st.outcome = .unbound;
             return false;
         }
@@ -254,41 +254,41 @@ pub fn dispatch(s: *Server, action: Action) void {
     switch (action) {
         .root_menu => {
             const p = headCenter(s);
-            hooks.openRootMenu(s, p[0], p[1]);
+            s.menus.openRootMenu(p[0], p[1], true);
         },
         .window_list => {
             const p = headCenter(s);
-            hooks.openSwitchMenu(s, p[0], p[1]);
+            s.menus.openSwitchMenu(p[0], p[1], true);
         },
-        .window_menu => if (fw) |v| hooks.openWindowMenu(v, v.frame_x, v.frame_y + v.frame.top_width),
+        .window_menu => if (fw) |v| s.menus.openWindowMenu(v, v.frame_x, v.frame_y + v.frame.top_width, true),
         .minimize_all => {
-            hooks.closeWindowMenu(s);
-            hooks.hideAll(s);
+            s.menus.closeWindowMenu();
+            s.icons.hideAll();
         },
         .miniaturize => if (fw) |v| if (!v.attributes.contains(.no_miniaturizable)) {
-            hooks.closeWindowMenu(s);
+            s.menus.closeWindowMenu();
             v.iconify();
         },
         .hide => if (fw) |v| {
-            hooks.closeWindowMenu(s);
-            if (!v.attributes.contains(.no_appicon)) hooks.hideApplication(v);
+            s.menus.closeWindowMenu();
+            if (!v.attributes.contains(.no_appicon)) s.icons.hideWindowApplication(v);
         },
         .hide_others => if (fw) |v| {
-            hooks.closeWindowMenu(s);
-            hooks.hideOtherApplications(v);
+            s.menus.closeWindowMenu();
+            s.icons.hideOthers(v);
         },
         .maximize, .vmaximize, .maximus, .keep_on_top, .keep_at_bottom, .move_resize, .select => windowAction(s, fw, action, false),
         .hmaximize, .central, .lhmaximize, .rhmaximize, .thmaximize, .bhmaximize, .ltcmaximize, .rtcmaximize, .lbcmaximize, .rbcmaximize => windowAction(s, fw, action, true),
         .omnipresent => if (fw) |v| {
-            hooks.closeWindowMenu(s);
+            s.menus.closeWindowMenu();
             v.omnipresent = !v.omnipresent;
         },
         .raise => if (fw) |v| {
-            hooks.closeWindowMenu(s);
+            s.menus.closeWindowMenu();
             v.raise();
         },
         .lower => if (fw) |v| {
-            hooks.closeWindowMenu(s);
+            s.menus.closeWindowMenu();
             v.lower();
         },
         // The window under the pointer, not the focused one.
@@ -297,58 +297,56 @@ pub fn dispatch(s: *Server, action: Action) void {
             if (v.shaded) v.unshade() else v.shade();
         },
         .close => if (fw) |v| {
-            hooks.closeWindowMenu(s);
+            s.menus.closeWindowMenu();
             v.close();
         },
-        .workspace_map => if (d.boolean("EnableWorkspacePager")) hooks.startWorkspaceMap(s),
-        .focus_next => hooks.startWindozeCycle(s, wwin, true, false),
-        .focus_prev => hooks.startWindozeCycle(s, wwin, false, false),
-        .group_next => hooks.startWindozeCycle(s, wwin, true, true),
-        .group_prev => hooks.startWindozeCycle(s, wwin, false, true),
+        .workspace_map => if (d.boolean("EnableWorkspacePager")) s.pager.start(),
+        .focus_next => s.ui.startWindozeCycle(wwin, true, false),
+        .focus_prev => s.ui.startWindozeCycle(wwin, false, false),
+        .group_next => s.ui.startWindozeCycle(wwin, true, true),
+        .group_prev => s.ui.startWindozeCycle(wwin, false, true),
         .workspace1, .workspace2, .workspace3, .workspace4, .workspace5, .workspace6, .workspace7, .workspace8, .workspace9, .workspace10 => {
-            const i = layerBase(s) + @as(i32, @intFromEnum(action) - @intFromEnum(Action.workspace1));
-            if (d.boolean("AdvanceToNewWorkspace") or i < hooks.workspaceCount(s)) hooks.workspaceChange(s, i);
+            const i = layerBase(s) + (@intFromEnum(action) - @intFromEnum(Action.workspace1));
+            if (d.boolean("AdvanceToNewWorkspace") or i < s.workspaces.count()) s.workspaces.switchTo(i);
         },
-        .next_workspace => hooks.workspaceRelativeChange(s, 1),
-        .prev_workspace => hooks.workspaceRelativeChange(s, -1),
-        .last_workspace => hooks.workspaceChange(s, hooks.lastWorkspace(s)),
-        .next_ws_layer, .prev_ws_layer => if (layerTarget(s, action == .next_ws_layer)) |i| hooks.workspaceChange(s, i),
+        .next_workspace => s.workspaces.relativeChange(1),
+        .prev_workspace => s.workspaces.relativeChange(-1),
+        .last_workspace => s.workspaces.switchTo(s.workspaces.last),
+        .next_ws_layer, .prev_ws_layer => if (layerTarget(s, action == .next_ws_layer)) |i| s.workspaces.switchTo(i),
         .move_workspace1, .move_workspace2, .move_workspace3, .move_workspace4, .move_workspace5, .move_workspace6, .move_workspace7, .move_workspace8, .move_workspace9, .move_workspace10 => {
-            const i = layerBase(s) + @as(i32, @intFromEnum(action) - @intFromEnum(Action.move_workspace1));
-            if (wwin) |v| if (d.boolean("AdvanceToNewWorkspace") or i < hooks.workspaceCount(s)) hooks.windowChangeWorkspace(v, i);
+            const i = layerBase(s) + (@intFromEnum(action) - @intFromEnum(Action.move_workspace1));
+            if (wwin) |v| if (d.boolean("AdvanceToNewWorkspace") or i < s.workspaces.count()) s.workspaces.moveViewTo(v, i);
         },
-        .move_next_workspace => if (wwin) |v| hooks.windowChangeWorkspaceRelative(v, 1),
-        .move_prev_workspace => if (wwin) |v| hooks.windowChangeWorkspaceRelative(v, -1),
-        .move_last_workspace => if (wwin) |v| hooks.windowChangeWorkspace(v, hooks.lastWorkspace(s)),
-        .move_next_ws_layer, .move_prev_ws_layer => if (wwin) |v| if (layerTarget(s, action == .move_next_ws_layer)) |i| hooks.windowChangeWorkspace(v, i),
-        .window1, .window2, .window3, .window4, .window5, .window6, .window7, .window8, .window9, .window10 => hooks.windowShortcut(s, @intFromEnum(action) - @intFromEnum(Action.window1)),
-        .move_12_to_6_head => if (wwin) |v| hooks.moveBetweenHeads(v, 0),
-        .move_6_to_12_head => if (wwin) |v| hooks.moveBetweenHeads(v, 1),
-        .relaunch => if (fw) |v| hooks.relaunchWindow(v),
+        .move_next_workspace => if (wwin) |v| s.workspaces.moveViewRelative(v, 1),
+        .move_prev_workspace => if (wwin) |v| s.workspaces.moveViewRelative(v, -1),
+        .move_last_workspace => if (wwin) |v| s.workspaces.moveViewTo(v, s.workspaces.last),
+        .move_next_ws_layer, .move_prev_ws_layer => if (wwin) |v| if (layerTarget(s, action == .move_next_ws_layer)) |i| s.workspaces.moveViewTo(v, i),
+        .window1, .window2, .window3, .window4, .window5, .window6, .window7, .window8, .window9, .window10 => shortcuts.run(s, @intFromEnum(action) - @intFromEnum(Action.window1)),
+        .move_12_to_6_head => if (wwin) |v| v.moveBetweenHeads(0),
+        .move_6_to_12_head => if (wwin) |v| v.moveBetweenHeads(1),
+        .relaunch => if (fw) |v| s.icons.relaunchWindow(v),
         // One screen: there is no other to switch to.
         .switch_screen => {},
-        .run => hooks.runDialog(s),
-        .exit => hooks.exitCommand(s),
-        .print_screen => hooks.screenCapture(s, .screen),
-        .print_window => hooks.screenCapture(s, .window),
-        .print_partial => hooks.screenCapture(s, .partial),
-        .clip_raise_lower => if (!d.flags.noclip) hooks.clipRaiseLower(s),
-        .dock_raise_lower => if (!d.flags.nodock) hooks.dockRaiseLower(s),
+        .run => s.ui.runDialog(),
+        .exit => s.ui.exitCommand(false),
+        .print_screen, .print_window, .print_partial => log.info("not implemented: ScreenCapture", .{}),
+        .clip_raise_lower => if (!d.flags.noclip) if (s.icons.currentClip()) |clip| docks.raiseLower(&s.icons, clip),
+        .dock_raise_lower => if (!d.flags.nodock) if (s.icons.dock) |dock| docks.raiseLower(&s.icons, dock),
     }
 }
 
 /// The first workspace of the current row of ten.
-fn layerBase(s: *Server) i32 {
-    return @divTrunc(hooks.currentWorkspace(s), 10) * 10;
+fn layerBase(s: *Server) u32 {
+    return s.workspaces.current / 10 * 10;
 }
 
 /// The same column in the next or previous row of ten, if it exists.
-fn layerTarget(s: *Server, next: bool) ?i32 {
-    const cur = hooks.currentWorkspace(s);
-    const row = @divTrunc(cur, 10);
-    const column = @rem(cur, 10);
+fn layerTarget(s: *Server, next: bool) ?u32 {
+    const cur = s.workspaces.current;
+    const row = cur / 10;
+    const column = cur % 10;
     if (next) {
-        if ((row + 1) * 10 < hooks.workspaceCount(s)) return column + (row + 1) * 10;
+        if ((row + 1) * 10 < s.workspaces.count()) return column + (row + 1) * 10;
     } else if (row > 0) return column + (row - 1) * 10;
     return null;
 }
@@ -357,7 +355,7 @@ fn layerTarget(s: *Server, next: bool) ?i32 {
 /// movePointerToWindowCenter after the keys that move the pointer.
 fn windowAction(s: *Server, fw: ?*View, action: Action, warp: bool) void {
     const v = fw orelse return;
-    hooks.closeWindowMenu(s);
+    s.menus.closeWindowMenu();
     _ = s.interact.windowAction(@tagName(action), v);
     if (warp and s.settings.defaults.boolean("PointerWithHalfMaxWindows")) {
         c.wlr_cursor_warp_closest(s.cursor, null, @floatFromInt(v.frame_x + @divTrunc(v.client_w, 2)), @floatFromInt(v.frame_y + @divTrunc(v.client_h, 2)));

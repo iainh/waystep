@@ -13,7 +13,6 @@ const docks = @import("docks.zig");
 const Dock = docks.Dock;
 const drawers = @import("drawers.zig");
 const dockedapp = @import("dockedapp.zig");
-const hooks = @import("hooks.zig");
 const session = @import("session.zig");
 const dialog = @import("ui/dialog.zig");
 const menu = @import("wm/menu.zig");
@@ -460,14 +459,14 @@ fn renameCb(_: *Menu, _: *Entry) void {
     const ws = s.workspaces.current;
     var buf: [128]u8 = undefined;
     const msg = std.fmt.bufPrint(&buf, "Type the name for workspace {d}:", .{ws + 1}) catch return;
-    hooks.inputDialog(s, "Rename Workspace", msg, s.workspaces.name(ws), onRename, @ptrFromInt(ws + 1));
+    s.ui.inputDialog("Rename Workspace", msg, s.workspaces.name(ws), onRename, @ptrFromInt(ws + 1));
 }
 
 fn onRename(ctx: ?*anyopaque, a: dialog.Answer) void {
     if (a.result != .default) return;
     const text = a.text orelse return;
-    const ws: i32 = @intCast(@intFromPtr(ctx) - 1);
-    hooks.workspaceRename(icons().server, ws, text);
+    const ws: u32 = @intCast(@intFromPtr(ctx) - 1);
+    icons().server.workspaces.rename(ws, text);
 }
 
 /// getSelected, or the clicked icon when none is.
@@ -519,7 +518,7 @@ fn keepIconsCb(_: *Menu, e: *Entry) void {
     if (numberOfSelected(d) == 0 and clicked != ic.clip_icon and clicked.command == null) {
         if (clicked.editing) return;
         clicked.editing = true;
-        hooks.inputDialog(ic.server, "Keep Icon", "Type the command used to launch the application", "", onKeepCommand, clicked);
+        ic.server.ui.inputDialog("Keep Icon", "Type the command used to launch the application", "", onKeepCommand, clicked);
         return;
     }
     keepIcons(ic, d, if (clicked != ic.clip_icon) clicked else null);
@@ -593,7 +592,7 @@ fn removeIconsCb(_: *Menu, e: *Entry) void {
     const clicked = ptr(AppIcon, e.data);
     const d = clicked.dock orelse return;
     if (numberOfSelected(d) > 0) {
-        hooks.messageDialog(ic.server, if (d.kind == .clip) "Workspace Clip" else "Drawer", "All selected icons will be removed!", "OK", "Cancel", null, onRemoveSelected, d);
+        ic.server.ui.messageDialog(if (d.kind == .clip) "Workspace Clip" else "Drawer", "All selected icons will be removed!", "OK", "Cancel", null, onRemoveSelected, d);
         return;
     }
     if (clicked.xindex == 0 and clicked.yindex == 0) return;
@@ -656,7 +655,7 @@ fn hideCb(_: *Menu, e: *Entry) void {
 fn hideOrUnhide(a: *Application) void {
     const ic = icons();
     if (a.hidden) {
-        hooks.workspaceChange(ic.server, @intCast(a.last_workspace));
+        ic.server.workspaces.switchTo(@intCast(a.last_workspace));
         ic.unhideApplication(a, false, false);
     } else ic.hideApplication(a);
 }
@@ -672,7 +671,7 @@ fn confirmKill(ic: *Icons, name: []const u8, cb: dialog.Callback, ctx: ?*anyopaq
     if (ic.server.ui.prefs.dont_confirm_kill) return cb(ctx, .{ .result = .default });
     var buf: [512]u8 = undefined;
     const msg = std.fmt.bufPrint(&buf, "{s} will be forcibly closed.\nAny unsaved changes will be lost.\nPlease confirm.", .{name}) catch return;
-    hooks.messageDialog(ic.server, "Kill Application", msg, "Yes", "No", null, cb, ctx);
+    ic.server.ui.messageDialog("Kill Application", msg, "Yes", "No", null, cb, ctx);
 }
 
 /// wClientKill for every window of the application.
@@ -708,7 +707,7 @@ fn removeDrawerCb(_: *Menu, e: *Entry) void {
     const ic = icons();
     const d = ptr(AppIcon, e.data).dock orelse return;
     if (drawers.needsConfirmation(d)) {
-        hooks.messageDialog(ic.server, "Drawer", "All icons in this drawer will be detached!", "OK", "Cancel", null, onRemoveDrawer, d);
+        ic.server.ui.messageDialog("Drawer", "All icons in this drawer will be detached!", "OK", "Cancel", null, onRemoveDrawer, d);
         return;
     }
     drawers.remove(ic, d);
@@ -760,7 +759,7 @@ fn onIconChosen(ctx: ?*anyopaque, path: ?[]const u8) void {
     ai.editing = false;
     const file = path orelse return;
     if (!ic.changeImageFile(ai, file)) {
-        hooks.messageDialog(ic.server, "Error", "Could not open specified icon file", "OK", null, null, ignoreAnswer, null);
+        ic.server.ui.messageDialog("Error", "Could not open specified icon file", "OK", null, null, ignoreAnswer, null);
         return;
     }
     ic.server.settings.changeIcon(ai.wm_instance, ai.wm_class, file) catch {};

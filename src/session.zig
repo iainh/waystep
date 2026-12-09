@@ -14,7 +14,6 @@ const proplist = @import("config/proplist.zig");
 const config = @import("config/defaults.zig");
 const gnustep_paths = @import("config/gnustep_paths.zig");
 const dock = @import("dock.zig");
-const hooks = @import("hooks.zig");
 const settings_mod = @import("settings.zig");
 
 const gpa = std.heap.c_allocator;
@@ -166,9 +165,9 @@ fn windowState(s: *Server, info: *const PropList, instance: ?[]const u8, class: 
         if (scanInt(w)) |n| {
             st.workspace = n - 1;
         } else {
-            var i: i32 = 0;
-            while (i < hooks.workspaceCount(s)) : (i += 1) if (std.mem.eql(u8, hooks.workspaceName(s, i), w)) {
-                st.workspace = i;
+            var i: u32 = 0;
+            while (i < s.workspaces.count()) : (i += 1) if (std.mem.eql(u8, s.workspaces.name(i), w)) {
+                st.workspace = @intCast(i);
                 break;
             };
         }
@@ -300,8 +299,8 @@ pub fn addLaunchState(instance: ?[]const u8, class: ?[]const u8, command: []cons
 pub fn applySaved(v: *View, st_: SavedState) void {
     var st = st_;
     defer st.deinit();
-    if (st.workspace >= 0 and st.workspace < hooks.workspaceCount(v.server) and st.workspace != @as(i32, @intCast(v.workspace)))
-        hooks.windowChangeWorkspace(v, st.workspace);
+    if (st.workspace >= 0 and st.workspace < v.server.workspaces.count() and st.workspace != v.workspace)
+        v.server.workspaces.moveViewTo(v, @intCast(st.workspace));
     if (st.maximized != 0) v.maximizeTo(st.maximized);
     v.server.shortcuts.restore(v, st.shortcuts);
     // handleMapRequest: without animations.
@@ -389,13 +388,13 @@ fn restoreLastWorkspace(s: *Server) void {
     if (scanInt(name)) |n| {
         w = n - 1;
     } else {
-        var i: i32 = 0;
-        while (i < hooks.workspaceCount(s)) : (i += 1) if (std.mem.eql(u8, hooks.workspaceName(s, i), name)) {
-            w = i;
+        var i: u32 = 0;
+        while (i < s.workspaces.count()) : (i += 1) if (std.mem.eql(u8, s.workspaces.name(i), name)) {
+            w = @intCast(i);
             break;
         };
     }
-    if (w >= 0 and w < hooks.workspaceCount(s) and w != hooks.currentWorkspace(s)) hooks.workspaceChange(s, w);
+    if (w >= 0 and w < s.workspaces.count() and w != s.workspaces.current) s.workspaces.switchTo(@intCast(w));
 }
 
 /// execInitScript and ExecExitScript: `name` on
@@ -468,7 +467,7 @@ fn windowStateOf(a: std.mem.Allocator, s: *Server, v: *View) !?*PropList {
     else if (inst) |i| i else if (class) |cl| try std.fmt.allocPrint(a, ".{s}", .{cl}) else ".";
     try putString(d, "Name", name);
     try putString(d, "Command", command);
-    try putString(d, "Workspace", hooks.workspaceName(s, hooks.currentWorkspace(s)));
+    try putString(d, "Workspace", s.workspaces.name(s.workspaces.current));
     try putString(d, "Shaded", if (v.shaded) "Yes" else "No");
     try putString(d, "Miniaturized", if (v.iconic.miniaturized) "Yes" else "No");
     try putString(d, "Maximized", try std.fmt.allocPrint(a, "0x{X:0>4}", .{v.max.maximized}));
@@ -502,7 +501,7 @@ fn saveSession(s: *Server, st: *PropList) !void {
     }
     st.removeStr("Applications");
     try st.putStr("Applications", list);
-    try putString(st, "Workspace", hooks.workspaceName(s, hooks.currentWorkspace(s)));
+    try putString(st, "Workspace", s.workspaces.name(s.workspaces.current));
 }
 
 /// The root menu's SAVE_SESSION (saveSessionCommand): the session goes

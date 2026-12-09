@@ -11,7 +11,6 @@ const AppIcon = icons_mod.AppIcon;
 const PropList = @import("config/proplist.zig").PropList;
 const proplist = @import("config/proplist.zig");
 const iconyard = @import("wm/iconyard.zig");
-const hooks = @import("hooks.zig");
 const dialog = @import("ui/dialog.zig");
 
 const gpa = std.heap.c_allocator;
@@ -335,7 +334,7 @@ fn ask(a: Ask) void {
     const t = gpa.create(Ask) catch return a.done(a.ctx, false);
     t.* = a;
     a.ai.editing = true;
-    hooks.inputDialog(a.icons.server, "Dock Icon", "Type the command used to launch the application", "", onAnswer, t);
+    a.icons.server.ui.inputDialog("Dock Icon", "Type the command used to launch the application", "", onAnswer, t);
 }
 
 fn onAnswer(ctx: ?*anyopaque, ans: dialog.Answer) void {

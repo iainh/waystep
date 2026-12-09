@@ -5,7 +5,6 @@
 const std = @import("std");
 const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
-const hooks = @import("hooks.zig");
 
 const gpa = std.heap.c_allocator;
 
@@ -53,7 +52,7 @@ pub fn run(s: *Server, index: usize) void {
     const wwin = s.focused;
     if (list.items.len > 0) {
         s.interact.unselectAll();
-        const cw = hooks.currentWorkspace(s);
+        const cw = s.workspaces.current;
         const n = list.items.len;
         // A copy: bringing a window back can change the list. The last
         // window comes back first (WM_ETARETI_ARRAY).
@@ -61,7 +60,7 @@ pub fn run(s: *Server, index: usize) void {
         defer gpa.free(wins);
         std.mem.reverse(*View, wins);
         for (wins) |v| {
-            if (n > 1) hooks.windowChangeWorkspace(v, cw);
+            if (n > 1) s.workspaces.moveViewTo(v, cw);
             s.menus.makeWindowVisible(v);
             if (n > 1) s.interact.selectWindow(v, true);
         }
@@ -90,6 +89,13 @@ pub fn bind(s: *Server, v: *View, index: usize) void {
     // The window flashes selected, too briefly to see.
     s.interact.toggleSelect(v);
     s.interact.toggleSelect(v);
+}
+
+/// Whether window shortcut `index` holds windows, and whether one of them
+/// is `v` (updateMakeShortcutMenu's indicators).
+pub fn state(s: *const Server, v: *View, index: usize) struct { set: bool, has_window: bool } {
+    const list = s.shortcuts.lists[index].items;
+    return .{ .set = list.len > 0, .has_window = std.mem.indexOfScalar(*View, list, v) != null };
 }
 
 fn setList(s: *Server, index: usize, wins: []const *View) void {

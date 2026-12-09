@@ -14,7 +14,6 @@ const PropList = @import("../config/proplist.zig").PropList;
 const gnustep_paths = @import("../config/gnustep_paths.zig");
 const dock = @import("../dock.zig");
 const keybind = @import("../keybind.zig");
-const hooks = @import("../hooks.zig");
 const session = @import("../session.zig");
 const wings = @import("wings.zig");
 const dialog = @import("dialog.zig");
@@ -297,6 +296,24 @@ pub const Ui = struct {
         };
     }
 
+    /// The Run binding: ExecuteInputCommand(scr, "exec %A(Run, Type command:)").
+    pub fn runDialog(ui: *Ui) void {
+        ui.executeInputCommand("exec %A(Run, Type command:)");
+    }
+
+    /// wMessageDialog: an alert panel with up to three buttons; `cb` gets
+    /// the answer when one is chosen.
+    pub fn messageDialog(ui: *Ui, title: []const u8, msg: []const u8, def: ?[]const u8, alt: ?[]const u8, oth: ?[]const u8, cb: dialog.Callback, ctx: ?*anyopaque) void {
+        _ = dialog.alertPanel(ui, title, msg, def, alt, oth, null, cb, ctx) catch |e|
+            log.err("cannot open the \"{s}\" panel: {t}", .{ title, e });
+    }
+
+    /// wInputDialog: a one-line input panel; `cb` gets the text on OK.
+    pub fn inputDialog(ui: *Ui, title: []const u8, msg: []const u8, text: []const u8, cb: dialog.Callback, ctx: ?*anyopaque) void {
+        _ = dialog.inputPanel(ui, title, msg, text, null, cb, ctx) catch |e|
+            log.err("cannot open the \"{s}\" panel: {t}", .{ title, e });
+    }
+
     /// ExecuteInputCommand: expands `cmdline`, asking for the %a and %A
     /// parts, then runs it with /bin/sh.
     pub fn executeInputCommand(ui: *Ui, cmdline: []const u8) void {
@@ -536,7 +553,7 @@ pub const Ui = struct {
         if (std.mem.eql(u8, cmd, "dialog")) {
             const what = it.next() orelse return "error: usage: dialog run|info|legal|exit|shutdown|kill|close";
             if (std.mem.eql(u8, what, "run")) {
-                hooks.runDialog(ui.server);
+                ui.runDialog();
             } else if (std.mem.eql(u8, what, "info")) {
                 ui.showInfoPanel();
             } else if (std.mem.eql(u8, what, "legal")) {
@@ -639,7 +656,7 @@ const Expansion = struct {
                     switch (x) {
                         // No X window ids: as with no focused window.
                         'w' => e.out.append(gpa, ' ') catch return e.destroy(),
-                        'W' => e.out.print(gpa, "0x{x}", .{@as(u32, @intCast(hooks.currentWorkspace(e.ui.server) + 1))}) catch return e.destroy(),
+                        'W' => e.out.print(gpa, "0x{x}", .{e.ui.server.workspaces.current + 1}) catch return e.destroy(),
                         's' => {
                             log.warn("selection not available", .{});
                             return e.destroy();
