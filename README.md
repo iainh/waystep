@@ -8,7 +8,9 @@ Window Maker setup from `~/GNUstep` on its first start: themes, styles,
 menus, the Dock and Clip, workspaces, key bindings and window attributes.
 X programs run through Xwayland.
 
-The program is `waystep`, and `waystepctl` controls a running session.
+The program is `waystep`, `waystepctl` controls a running session, and
+`waystep-setstyle` and the other `waystep-` tools change its
+configuration from the command line, as Window Maker's tools do.
 
 It is written in Zig on wlroots 0.20 and is free software under the GNU
 General Public License, version 2 or later, like Window Maker. See
@@ -55,6 +57,7 @@ zig build -Doptimize=ReleaseSafe -Dwlroots-prefix=/usr --prefix /usr/local insta
 | Path | What |
 | --- | --- |
 | `bin/waystep`, `bin/waystepctl` | The compositor and its control program |
+| `bin/waystep-setstyle` and the rest | The configuration tools (see [Configuration tools](#configuration-tools)) |
 | `share/waystep/` | WayStep's icons beside Window Maker's, Window Maker's pixmaps, backgrounds, styles, themes, icon set and menus, and the `autostart.sh` and `exitscript.sh` templates |
 | `etc/waystep/` | Window Maker's global defaults: WindowMaker, WMWindowAttributes, WMState, WMRootMenu and WMGLOBAL |
 | `share/wayland-sessions/waystep.desktop` | The login screen entry |
@@ -101,6 +104,57 @@ directories, or else sets them up from the installed defaults, as Window
 Maker's `wmaker.inst` does. [docs/session.md](docs/session.md#files-waystep-uses)
 lists where each file goes. `waystep --help` lists the options.
 
+## Configuration tools
+
+Window Maker's command-line tools write to `~/GNUstep`, which WayStep no
+longer reads. WayStep has its own versions, which take the same options,
+print the same output and write the same property lists byte for byte,
+into WayStep's XDG directories:
+
+| WayStep | Window Maker | What it does |
+| --- | --- | --- |
+| `waystep-setstyle` | `setstyle` | Loads a style file or a `.themed` theme pack into the WindowMaker domain |
+| `waystep-getstyle` | `getstyle` | Prints the current style, writes it to a file, or with `-p NAME` makes a theme pack in `~/.local/share/waystep/Themes/NAME.themed` with the images it uses |
+| `waystep-seticons` | `seticons` | Loads an icon set into WMWindowAttributes |
+| `waystep-geticonset` | `geticonset` | Prints the windows' icons as an icon set, or writes it to a file |
+| `waystep-wdwrite` | `wdwrite` | Sets one key of a defaults domain |
+| `waystep-wdread` | `wdread` | Prints one key of a defaults domain |
+| `waystep-setbg` | `wmsetbg` | Sets the workspace background, or one workspace's with `-w` |
+
+Each tool is `waystep-` and the Window Maker name, without the `wm` of
+`wmsetbg`, so they install beside Window Maker's without clashing, and a
+script or menu moves over by adding the prefix. They are separate
+programs rather than `waystepctl` commands because they edit files and
+work whether or not WayStep is running, while `waystepctl` talks to a
+running session.
+
+A running WayStep sees the files change and applies them at once, so
+nothing needs to tell it to reconfigure. The installed menus' Appearance
+entries (themes, styles, icon sets, backgrounds, saving a theme or icon
+set) run these tools.
+
+Where they differ from Window Maker's:
+
+- WayStep only writes a domain once something in it changes, so a domain
+  without a user file yet reads as the installed global one, which is
+  what `wmaker.inst` would have copied into `~/GNUstep`.
+- `waystep-setbg` only saves the background, as `wmsetbg -u` does;
+  WayStep then draws it. It saves it without `-u` too, since there is no
+  root window to paint for the rest of the session only. `-d`, `-m`,
+  `-c`, `-X` and `-display` are accepted and do nothing; `-helper` is
+  not supported.
+- `waystep-getstyle` and `waystep-geticonset` write files anywhere;
+  Window Maker 0.96's only write under `~/GNUstep/Defaults` and
+  `~/GNUstep/Library` and silently do nothing elsewhere.
+- `waystep-getstyle -p` expands `~` in image paths when it copies them
+  into the pack, and warns about an image it cannot find instead of
+  deleting the pack's images.
+- Run WayStep once before the tools if you have a `~/GNUstep` to import:
+  a tool that writes a domain makes `~/.config/waystep`, and the first
+  start only imports `~/GNUstep` when that directory does not exist yet.
+
+`scripts/wtools-scenario.sh` checks the tools against Window Maker's.
+
 ## Names kept from Window Maker
 
 WayStep keeps Window Maker's names wherever your files or other programs
@@ -121,16 +175,17 @@ depend on them, so your Window Maker files carry over:
 
 ## Known differences from Window Maker
 
-- WayStep keeps its files in the XDG directories, not `~/GNUstep`.
-  Window Maker's tools, such as WPrefs, wdwrite, setstyle and getstyle,
+- WayStep keeps its files in the XDG directories, not `~/GNUstep`, and
+  its configuration tools are `waystep-setstyle`, `waystep-getstyle`,
+  `waystep-seticons`, `waystep-geticonset`, `waystep-wdwrite`,
+  `waystep-wdread` and `waystep-setbg` (see
+  [Configuration tools](#configuration-tools)). Window Maker's own tools
   still read and write `~/GNUstep`, which WayStep reads only on its first
-  start; edit the files in `~/.config/waystep` instead.
-- Window Maker's helper programs are not part of WayStep: WPrefs.app,
-  wmsetbg, setstyle, wmagnify and the rest. WayStep reads the defaults
-  WPrefs writes, and the menu entries that run these programs work when
-  Window Maker's versions are installed (WPrefs and wmsetbg run under
-  Xwayland). WayStep draws WorkspaceBack and WorkspaceSpecificBack itself,
-  as wmsetbg would.
+  start, so they no longer change WayStep's setup.
+- WPrefs.app, wmagnify, wmiv and the X clipboard tools (wxcopy,
+  wxpaste) are not part of WayStep. WPrefs writes `~/GNUstep`, so its
+  changes reach WayStep only through the first start's import. WayStep
+  draws WorkspaceBack and WorkspaceSpecificBack itself, as wmsetbg would.
 - WayStep has its own icons: its mark on the Dock and the panels, and
   redrawn Clip, drawer and default application icons, with 2x and 4x
   copies. Window Maker's icons are installed beside them, and

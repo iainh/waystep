@@ -77,9 +77,11 @@ absolute path:
 | `$XDG_DATA_HOME/waystep` (`~/.local/share/waystep`) | Your Icons, Pixmaps, Backgrounds, Themes, Styles and IconSets | `~/GNUstep/Library/Icons`, `~/GNUstep/Library/WindowMaker` |
 
 The domain files keep Window Maker's names and property list format, so
-you can edit them, and WayStep reloads WindowMaker and WMWindowAttributes
-when they change. Icons and pixmaps are looked for in the data and cache
-directories, then on IconPath or PixmapPath, then in `waystep/Icons`,
+you can edit them, by hand or with `waystep-setstyle`, `waystep-wdwrite`
+and the other tools in the [README](../README.md#configuration-tools), and
+WayStep reloads WindowMaker and WMWindowAttributes when they change.
+Icons and pixmaps are looked for in the data and cache directories, then
+on IconPath or PixmapPath, then in `waystep/Icons`,
 `waystep/Pixmaps` or `waystep/Backgrounds` under each directory of
 `$XDG_DATA_DIRS` (`/usr/local/share:/usr/share`). In OPEN_MENU paths,
 `#userdatadir#` names `$XDG_DATA_HOME/waystep`.

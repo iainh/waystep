@@ -13,6 +13,7 @@ runtime modules that talk to wlroots and libraries that do not.
 | `src/wm/` | Window manager logic ported from Window Maker without the display: placement, move and resize, maximize, menus, icons, the pager's geometry, themes | no |
 | `src/config/` | Property lists, the defaults domains and where they live | no |
 | `src/render/` | Raster images (wrlib), Xft-compatible text, and `PixelBuffer`, the one wlroots buffer type | only `buffer.zig` |
+| `src/tools/` | The configuration tools (`waystep-setstyle` and the rest, Window Maker's util/), built from `src/wtools.zig` once per tool | no |
 
 A library module takes an allocator from its caller and never imports a
 runtime module, so `zig build test` runs it without wlroots. A runtime

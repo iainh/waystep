@@ -1,53 +1,52 @@
 
 
 
-Themes For Window Maker
-=======================
+Themes For WayStep
+==================
 
 Note: the information contained in this file is only valid for themes
-in the .themed (for theme directory) format, supported in
+in the .themed (for theme directory) format, which WayStep shares with
 Window Maker 0.20.4 or newer.
 
 
 How To Install a Theme Pack
 ===========================
 
-To install a theme, unpack your theme into your WindowMaker directory
-(the same as old-style themes), usually ~/GNUstep/Library/WindowMaker
+To install a theme, unpack your theme into your WayStep data directory
+(the same as old-style themes), usually ~/.local/share/waystep
 
-cd ~/GNUstep/Library/WindowMaker
+cd ~/.local/share/waystep
 gzip -dc "xyztheme.tar.gz" | tar xvf -
 
-You can also do this in your system-wide WindowMaker directory (usually
-/usr/local/share/WindowMaker) to have the themes be available to all
+You can also do this in your system-wide WayStep directory (usually
+/usr/local/share/waystep) to have the themes be available to all
 your users. This will probably need to be done with root access.
 
 
 How To Load a Theme
 ===================
 
-Use the setstyle command to load a theme. Example:
+Use the waystep-setstyle command to load a theme. Example:
 
-setstyle xyztheme.themed
+waystep-setstyle xyztheme.themed
 
 Note that if you move the directory of the theme (for example, from
-~/GNUstep/Library/WindowMaker/Themes to /usr/local/share/WindowMaker/Themes)
+~/.local/share/waystep/Themes to /usr/local/share/waystep/Themes)
 you will have to reload that theme so that path information is updated.
 
 
 How To Make a Theme Pack
 ========================
 
-To create a theme pack from your current configuration, use the getstyle
-utility with the -p flag. Example:
+To create a theme pack from your current configuration, use the
+waystep-getstyle utility with the -p flag. Example:
 
-getstyle -p ~/GNUstep/Library/WindowMaker/Themes/MyTheme
+waystep-getstyle -p MyTheme
 
-This will create a theme pack (a new directory in either the current
-directory or a directory you specify) named MyTheme.themed, containing
-everything it requires, including all pixmap files. In this example,
-the new theme pack would be made in your themes directory and be
-immediately available in your Themes menu.
+This will create a theme pack named MyTheme.themed in your themes
+directory, ~/.local/share/waystep/Themes, containing everything it
+requires, including all pixmap files. The new theme pack is immediately
+available in your Themes menu.
 
 Additionally, you can put a text file named MyTheme.lsm in the MyTheme.themed
 directory. This file can contain info like copyrights, credits or whatever.
@@ -58,7 +57,7 @@ from to maintain consistancy with the old theme format.
 
 Example:
 
-cd ~/GNUstep/Library/WindowMaker
+cd ~/.local/share/waystep
 tar cvf MyTheme.tar Themes/MyTheme.themed
 gzip MyTheme.tar
 
@@ -68,7 +67,7 @@ How To Delete a Theme Pack
 
 Just remove the .themed directory. Example:
 
-cd ~/GNUstep/Library/WindowMaker/Themes
+cd ~/.local/share/waystep/Themes
 rm -fr themename.themed
 
 
