@@ -1339,7 +1339,8 @@ pub const Icons = struct {
     /// dockapp's icon window whose press goes to its tile.
     pub fn takesSurfacePress(ic: *Icons, surface: *c.struct_wlr_surface, xb: u32, mods: u32) bool {
         for (ic.appicons.items) |ai| if (ai.icon.dockapp) |d| {
-            const xv = d.xv orelse continue;
+            // The tile window gets the presses on the icon window.
+            const xv = d.tile_xv orelse continue;
             if (xv.xs.surface != surface) continue;
             const Mod2: u32 = 1 << 4;
             return d.wmTakesPress(xb, mods & ~Mod2, ic.modMask());

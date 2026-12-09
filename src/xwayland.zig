@@ -541,6 +541,7 @@ pub const XView = struct {
         const surf = self.xs.surface orelse return;
         self.surface_mapped = true;
         const s = self.server();
+        if (dockapps.surfaceMapped(self)) return;
         if (self.xs.override_redirect) {
             const tree = c.wlr_scene_subsurface_tree_create(s.level(.popup), surf) orelse return;
             self.unmanaged_tree = tree;
@@ -548,7 +549,6 @@ pub const XView = struct {
             if (c.wlr_xwayland_surface_override_redirect_wants_focus(self.xs)) s.keyboardEnter(surf);
             return;
         }
-        if (dockapps.surfaceMapped(self)) return;
         // Mapped before the XWM took over: manage it now, as
         // manageAllWindows does at startup.
         if (self.view == null and !self.withdrawn) self.manage();
@@ -580,7 +580,7 @@ pub const XView = struct {
         return true;
     }
 
-    fn unmanage(self: *XView) void {
+    pub fn unmanage(self: *XView) void {
         const v = self.view orelse return;
         self.view = null;
         self.client_tree = null;
