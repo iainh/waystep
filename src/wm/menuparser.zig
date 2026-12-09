@@ -14,6 +14,10 @@ pub const MAXLINE = 1024;
 const MAX_NESTED_INCLUDES = 16;
 const MAX_NESTED_MACROS = 24;
 const MAX_MACRO_ARG_COUNT = 32;
+/// Macro expansions allowed in one menu line. A macro whose value names
+/// itself expands again after every token, so without a limit its line
+/// never ends.
+const MAX_LINE_EXPANSIONS = 256;
 
 pub const WarnFn = *const fn (msg: []const u8) void;
 
@@ -74,6 +78,8 @@ pub const Parser = struct {
     owns_data: bool = false,
     pos: usize = 0,
     line_number: i32 = 0,
+    /// Macros expanded in the current line (MAX_LINE_EXPANSIONS).
+    line_expansions: u32 = 0,
     macros: std.ArrayList(*Macro) = .empty,
     cond_depth: usize = 0,
     cond: [32]CondEntry = @splat(.{}),
@@ -174,6 +180,7 @@ pub const Parser = struct {
                 }
                 cp.line_number += 1;
                 cp.rd = 0;
+                cp.line_expansions = 0;
 
                 while (true) {
                     if (!cp.skipSpacesAndComments()) {
@@ -330,7 +337,11 @@ pub const Parser = struct {
                     }
                     if (!closed) p.err("missing closing simple-quote before end-of-line", .{});
                 } else if (isNameChr(c0)) {
-                    if (p.findMacro(p.line[p.rd..])) |macro| {
+                    const found = if (p.line_expansions < MAX_LINE_EXPANSIONS) p.findMacro(p.line[p.rd..]) else null;
+                    if (found) |macro| {
+                        p.line_expansions += 1;
+                        if (p.line_expansions == MAX_LINE_EXPANSIONS)
+                            p.err("too many macro expansions in one line, leaving the rest unexpanded", .{});
                         try p.expandMacro(macro);
                         if (limit > 0) {
                             limit -= 1;
@@ -1018,6 +1029,20 @@ test "a backslash at the end of a full line buffer ends the token" {
         .{ "T", "EXEC", &ys, null },
         .{ "z", null, null, null },
     });
+}
+
+test "a macro that names itself does not expand forever" {
+    const p = try Parser.create(testing.allocator, "/nonexistent/menu", "#define A x A\nT EXEC A\nU EXEC y\n", "", "/nonexistent", noWarn);
+    defer p.destroy();
+    const l = (try p.getLine()).?;
+    defer l.deinit(testing.allocator);
+    try testing.expectEqualStrings("T", l.title.?);
+    try testing.expect(std.mem.startsWith(u8, l.parameter.?, "x x x"));
+    // The next line is read as usual.
+    const next = (try p.getLine()).?;
+    defer next.deinit(testing.allocator);
+    try testing.expectEqualStrings("y", next.parameter.?);
+    try testing.expectEqual(@as(?Line, null), try p.getLine());
 }
 
 test "macros and conditionals" {
