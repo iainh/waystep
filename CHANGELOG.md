@@ -58,6 +58,9 @@ Window Maker and now changes where Wayland calls for it.
   copyrights.
 - `zig build install` with `--prefix`, `DESTDIR`, `-Ddatadir` and
   `-Dsysconfdir`, and a `wayland-sessions` entry for display managers.
+- The session's display passed to D-Bus and systemd, and a
+  `waystep-portals.conf` that picks the GTK portal, so GTK programs no
+  longer wait minutes for a desktop portal that cannot start.
 
 ### Robustness
 

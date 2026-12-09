@@ -520,6 +520,7 @@ pub const Server = struct {
         // The desktop name clients and the root menu's XDG_MENU match
         // desktop entries' OnlyShowIn and NotShowIn against.
         _ = c.setenv("XDG_CURRENT_DESKTOP", "waystep", 0);
+        _ = c.setenv("XDG_SESSION_TYPE", "wayland", 1);
 
         const runtime = c.getenv("XDG_RUNTIME_DIR");
         if (runtime == null) return error.NoRuntimeDir;
@@ -546,6 +547,7 @@ pub const Server = struct {
     }
 
     pub fn runStartup(s: *Server) void {
+        s.importActivationEnvironment();
         wm_session.startup(s);
         for (s.opts.startup_cmds) |cmd| _ = c.ws_spawn(cmd.ptr);
     }
@@ -1884,6 +1886,20 @@ pub const Server = struct {
             cursors.set(s, .root);
         }
         if (s.xwayland) |x| x.setDefaultCursor();
+    }
+
+    /// Gives D-Bus and the systemd user manager this session's display, so
+    /// services they start on demand, such as xdg-desktop-portal, reach
+    /// WayStep and pick its portals.conf. Only a DRM session owns the user's
+    /// session: a headless or nested WayStep would overwrite the real one's.
+    /// It runs before the startup programs, which would otherwise race the
+    /// portal, and gives up after 5 seconds if the bus does not answer.
+    fn importActivationEnvironment(s: *Server) void {
+        if (s.session == null) return;
+        const cmd = "command -v dbus-update-activation-environment >/dev/null && " ++
+            "timeout 5 dbus-update-activation-environment --systemd " ++
+            "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XCURSOR_THEME XCURSOR_SIZE";
+        if (c.system(cmd) != 0) log.info("could not pass the session environment to D-Bus and systemd", .{});
     }
 
     /// The first line `cmd` prints (empty when it fails).

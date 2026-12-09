@@ -64,6 +64,23 @@ login screen.
 `Exec=waystep` is found on the display manager's `PATH`; give the full
 path there if `<prefix>/bin` is not on it.
 
+### Desktop portals and D-Bus services
+
+When it runs on real hardware, WayStep passes `WAYLAND_DISPLAY`,
+`DISPLAY`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_TYPE`, `XCURSOR_THEME` and
+`XCURSOR_SIZE` to D-Bus and the systemd user manager with
+`dbus-update-activation-environment --systemd`, before it runs the startup
+programs. Services they start on demand, such as xdg-desktop-portal, then
+reach the session. Without this, GTK programs wait up to two minutes at
+startup for a portal that cannot start.
+
+`zig build install` also puts `waystep-portals.conf` in
+`<prefix>/share/xdg-desktop-portal`. It picks the GTK portal backend,
+gnome-keyring for secrets and xdg-desktop-portal-wlr for screenshots and
+screen sharing. Copy it to `~/.config/xdg-desktop-portal/` and edit it to
+choose others. With a prefix whose `share` is not on `XDG_DATA_DIRS`,
+copy it to `/usr/share/xdg-desktop-portal` instead.
+
 ## Files WayStep uses
 
 Your files follow the XDG Base Directory Specification. Each variable
