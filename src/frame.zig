@@ -100,6 +100,9 @@ pub const Frame = struct {
     border_selected: bool = false,
     /// wWindowUpdateButtonImages: kill_close windows show the kill image.
     kill_image: bool = false,
+    /// The system bell flashes the title bar: it is drawn in the other
+    /// state's texture and colours.
+    flashing: bool = false,
 
     pub fn init(f: *Frame, parent: *c.struct_wlr_scene_tree, style: *const Style) !void {
         const tree: *c.struct_wlr_scene_tree = c.wlr_scene_tree_create(parent) orelse return error.OutOfMemory;
@@ -257,6 +260,22 @@ pub const Frame = struct {
         f.paintButton(.right_button);
     }
 
+    /// Draws the title bar and its buttons as if the window had or lacked
+    /// the focus, for the visual bell.
+    pub fn setFlash(f: *Frame, on: bool) void {
+        if (f.flashing == on) return;
+        f.flashing = on;
+        f.paintTitlebar();
+        f.paintButton(.left_button);
+        f.paintButton(.right_button);
+    }
+
+    /// The state the title bar is drawn in.
+    fn titleState(f: *const Frame) State {
+        if (!f.flashing) return f.state;
+        return if (f.state == .focused) .unfocused else .focused;
+    }
+
     /// paintButton(..., pushed) for the left or right button.
     pub fn setPushed(f: *Frame, part: ?Part) void {
         if (f.pushed == part) return;
@@ -289,7 +308,7 @@ pub const Frame = struct {
     }
 
     fn titleTexture(f: *const Frame) *const texture.Texture {
-        return &f.style.theme.title_textures[@backingInt(f.state)];
+        return &f.style.theme.title_textures[@backingInt(f.titleState())];
     }
 
     /// Puts `pb`, painted for the part at `r` in logical pixels, into
@@ -432,7 +451,7 @@ pub const Frame = struct {
         const bcv: font.Canvas = .{ .width = bw, .height = bh, .pixels = buf, .log = cv.log, .log_x = x - 1, .log_y = y };
         fill(bcv, 0, 0, @intCast(bw), @intCast(bh), tex.normal);
         if (back) |img| raster.toCanvas(img, buf, bw, bh, -(x - 1), -y);
-        const col = theme.title_colors[@backingInt(f.state)];
+        const col = theme.title_colors[@backingInt(f.titleState())];
         try fnt.drawString(bcv, .{ .red = col.red, .green = col.green, .blue = col.blue }, 1, 0, title);
         blit(cv, x - 1, y, bcv);
     }
@@ -489,7 +508,7 @@ pub const Frame = struct {
         // when pushed).
         const x = @divTrunc(r.w - width, 2) + d;
         const y = @divTrunc(r.h - ih, 2) + d;
-        const col = theme.title_colors[@backingInt(f.state)];
+        const col = theme.title_colors[@backingInt(f.titleState())];
         const ink = if (pushed) black else raster.Color.rgb(@intCast(col.red >> 8), @intCast(col.green >> 8), @intCast(col.blue >> 8));
         var py: i32 = 0;
         while (py < r.h) : (py += 1) {

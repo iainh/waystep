@@ -69,6 +69,9 @@
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/types/wlr_output_management_v1.h>
+#include <wlr/types/wlr_text_input_v3.h>
+#include <wlr/types/wlr_input_method_v2.h>
+#include <wlr/types/wlr_xdg_system_bell_v1.h>
 #include <wlr/backend/session.h>
 #include <wlr/util/log.h>
 #include <wlr/util/box.h>

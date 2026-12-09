@@ -20,6 +20,8 @@ const cursors = @import("cursors.zig");
 const shortcuts_mod = @import("shortcuts.zig");
 const Protocols = @import("protocols.zig").Protocols;
 const toplevelicon = @import("toplevelicon.zig");
+const textinput = @import("textinput.zig");
+const bell_mod = @import("bell.zig");
 const Interact = @import("interact.zig").Interact;
 const Workspaces = @import("workspaces.zig").Workspaces;
 const Pager = @import("pager.zig").Pager;
@@ -190,7 +192,8 @@ pub const Keyboard = struct {
 
     fn onModifiers(kb: *Keyboard, _: ?*anyopaque) void {
         c.wlr_seat_set_keyboard(kb.server.seat, kb.wlr_keyboard);
-        c.wlr_seat_keyboard_notify_modifiers(kb.server.seat, &kb.wlr_keyboard.modifiers);
+        if (!kb.server.text_input.forwardModifiers(kb.wlr_keyboard))
+            c.wlr_seat_keyboard_notify_modifiers(kb.server.seat, &kb.wlr_keyboard.modifiers);
         kb.server.ui.modifiersChanged();
     }
 
@@ -206,6 +209,7 @@ pub const Keyboard = struct {
         if (kb.server.interact.keyEvent(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED, ev.time_msec)) return;
         if (kb.server.ui.handleKey(kb.wlr_keyboard, ev)) return;
         if (keybind.handleKey(kb.server, kb.wlr_keyboard, ev)) return;
+        if (kb.server.text_input.forwardKey(kb.wlr_keyboard, ev)) return;
         c.wlr_seat_keyboard_notify_key(kb.server.seat, ev.time_msec, ev.keycode, ev.state);
     }
 
@@ -281,6 +285,10 @@ pub const Server = struct {
     /// The logind or seatd session on a DRM backend, for VT switching.
     session: ?*c.struct_wlr_session = null,
     protocols: Protocols = undefined,
+    /// text-input-v3 and input-method-v2.
+    text_input: textinput.Relay = undefined,
+    /// xdg-system-bell-v1.
+    bell: bell_mod.Bell = undefined,
     /// xdg-toplevel-icon-v1 and desktop entry icons.
     toplevel_icons: toplevelicon.Manager = undefined,
     /// Interactive move, resize, placement and selection.
@@ -426,6 +434,8 @@ pub const Server = struct {
         try s.workspaces.init(s);
         s.pager.init(s);
         try s.protocols.init(s);
+        try s.text_input.init(s);
+        try s.bell.init(s);
         try s.toplevel_icons.init(s);
         try s.menus.init(s);
         try s.icons.init(s);
@@ -561,6 +571,8 @@ pub const Server = struct {
         s.icons.closeMenus();
         s.menus.deinit();
         s.protocols.deinit();
+        s.text_input.deinit();
+        s.bell.deinit();
         s.toplevel_icons.deinit();
         s.icons.deinit();
         s.interact.deinit();
@@ -1379,6 +1391,7 @@ pub const Server = struct {
         s.interact.viewGone(v);
         s.pointer.viewGone(v);
         s.shortcuts.viewGone(v);
+        s.bell.viewGone(v);
         // The view's frame parts may be the last clicked window.
         if (s.last_click_window) |w| {
             const addr = @intFromPtr(w);
