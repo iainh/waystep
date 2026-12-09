@@ -42,6 +42,9 @@
 #   no-drawers  DisableDrawers: the Dock tile's menu, button held
 #   wrap        the seeded Dock dragged to the bottom: WrapAppiconsInDock
 #               moves the docked xsolid round to the top
+#   ws-in-use   a window on a new workspace 2, back to workspace 1,
+#               then the root menu's Workspaces > Destroy Last from the
+#               keyboard: the refusal dialog
 #   ws-mouse-off  DisableWSMouseActions: Button3 held on the root window
 #               opens no menu
 #
@@ -151,6 +154,16 @@ set -eu
 printf '%s\n' '("Window Maker", ("Save Session", SAVE_SESSION), ("Clear Session", CLEAR_SESSION))' >"\$HOME/GNUstep/Defaults/WMRootMenu"
 EOF
 chmod +x "$SEED_SESSION_MENU"
+
+# A root menu holding only the Workspaces menu.
+SEED_WS_MENU=$TMP/seed-ws-menu.sh
+cat >"$SEED_WS_MENU" <<EOF
+#!/bin/sh
+set -eu
+'$SEED_BASE'
+printf '%s\n' '("Window Maker", ("Workspaces", WORKSPACE_MENU))' >"\$HOME/GNUstep/Defaults/WMRootMenu"
+EOF
+chmod +x "$SEED_WS_MENU"
 
 SEED_SAVED=$TMP/seed-saved.sh
 cat >"$SEED_SAVED" <<EOF
@@ -325,6 +338,15 @@ EOF
 		CLIENT="-g 300x200 -t Other -c 80c0ff"
 		printf 'motion 990 30\ndown 1\nmotion 990 200\nmotion 990 400\nmotion 990 600\nmotion 990 760\nmotion 990 765\nup 1\nsleep 500\nmotion 500 400\n' >"$s"
 		;;
+	ws-in-use)
+		SEEDED=ws-menu
+		{
+			printf 'motion 60 3\nkeydown Control_L\ndown 1\nup 1\nkeyup Control_L\nsleep 2500\n'
+			printf "client -g 200x150 -t Second -c 80c0ff\n"
+			printf 'motion 3 60\ndown 1\nup 1\nsleep 2500\n'
+			printf 'motion 150 600\nkey F12\nsleep 400\nkey Down\nsleep 300\nkey Right\nsleep 300\nkey Down\nsleep 300\nkey Return\nsleep 800\n'
+		} >"$s"
+		;;
 	ws-mouse-off)
 		DEFAULTS="DisableWSMouseActions YES"
 		printf 'motion 500 500\ndown 3\nsleep 500\n' >"$s"
@@ -339,7 +361,7 @@ EOF
 [ $# -gt 0 ] || set -- mini appmini dock launch twoapps hideothers settings-edit ws-mini ws-back ws-rename \
 	session session-mini session-hide save-session clear-session restore restore-x \
 	menu-dock menu-dockicon menu-clip menu-appicon menu-mini \
-	clip-merged clip-notitle no-clip no-dock no-drawers wrap ws-mouse-off
+	clip-merged clip-notitle no-clip no-dock no-drawers wrap ws-in-use ws-mouse-off
 result=0
 for name in "$@"; do
 	scenario "$name"
@@ -350,6 +372,7 @@ for name in "$@"; do
 	session) setup=$SEED_SESSION ;;
 	session-menu) setup=$SEED_SESSION_MENU ;;
 	saved) setup=$SEED_SAVED ;;
+	ws-menu) setup=$SEED_WS_MENU ;;
 	restore) setup=$SEED_RESTORE ;;
 	restore-x) setup=$SEED_RESTORE_X ;;
 	esac
