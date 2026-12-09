@@ -17,7 +17,7 @@ Window Maker is Copyright (c) 1997-2003 Alfredo K. Kojima, Copyright (c) 1998-20
 | `wrlib/` (libwraster) | LGPL-2.0-or-later | `src/render/raster.zig`, `src/render/raster/` |
 | `WINGs/` (libWINGs, libWUtil) | LGPL-2.0-or-later | `src/config/`, `src/render/font.zig` (WMFont handling) |
 | `WindowMaker/Defaults/` | GPL-2.0-or-later | `src/config/defaults/WindowMaker.in`, `src/config/defaults/WMWindowAttributes.in`, `src/config/defaults/WMState.in`, `src/config/defaults/WMGLOBAL` |
-| `WindowMaker/` (menus, styles, themes, icons, pixmaps, backgrounds, scripts) | GPL-2.0-or-later, with the exceptions under Images | `data/WindowMaker/`, copied unchanged except that the default menus and the `autostart.sh` and `exitscript.sh` comments name WayStep |
+| `WindowMaker/` (menus, styles, themes, icons, pixmaps, backgrounds, scripts) | GPL-2.0-or-later, with the exceptions under Images | `data/WindowMaker/`, copied unchanged except that the default menus and the `autostart.sh` and `exitscript.sh` comments name WayStep, and WayStep's own icons replace some of Window Maker's (see Images) |
 
 Section 3 of the GNU Library General Public License version 2 allows LGPL code to be distributed under the GPL, which is how the wrlib and WINGs ports are licensed here.
 
@@ -62,7 +62,8 @@ Parts of wrlib carry their own origins, which the port keeps:
 ## Images
 
 - `GNUstepGlow.xpm` (the Dock's icon) and `Shell.png`, in `src/render/raster/testdata/`, are by Banlu Kemiyatorn and come from Window Maker, which distributes them under the "do What The Fuck you want to Public License" version 1.0 (Copyright (C) 2000 Banlu Kemiyatorn; `COPYING.WTFPL` holds the licence).
-- In `data/WindowMaker/Icons/`, Banlu Kemiyatorn's `GNUstepGlow`, `Magnify`, `Terminal`, `TerminalGNUstep` and `TerminalLinux` (`.tiff` and `.xpm`) and `Ear.png`, `Ftp.png`, `ICQ.png`, `Jabber.png`, `Mozilla.png`, `Pen.png`, `Pencil.png`, `Shell.png`, `Speaker.png` and `XChat.png` are under the same WTFPL version 1.0, as Window Maker's `COPYING.WTFPL` lists them. The icons by Marco van Hylckama Vlieg that `data/WindowMaker/Icons/README` lists are under the GPL, as Window Maker's README states. The other images in `data/WindowMaker/` are part of Window Maker and under its GPL.
+- In `data/WindowMaker/Icons/`, Banlu Kemiyatorn's `GNUstepGlow`, `Magnify`, `Terminal`, `TerminalGNUstep` and `TerminalLinux` (`.tiff` and `.xpm`) and `ICQ.png`, `Jabber.png`, `Mozilla.png` and `XChat.png` are under the same WTFPL version 1.0, as Window Maker's `COPYING.WTFPL` lists them. The icons by Marco van Hylckama Vlieg that `data/WindowMaker/Icons/README` lists are under the GPL, as Window Maker's README states. The other images in `data/WindowMaker/` are part of Window Maker and under its GPL.
+- WayStep's own icons, listed in `data/WindowMaker/Icons/README.WayStep`, are new drawings made for WayStep and under its licence: the `.png` files in `data/WindowMaker/Icons/` named there, and everything in its `128/` and `256/` directories. They replace Window Maker's `Ear.png`, `Ftp.png`, `Mouth.png`, `Pen.png`, `Pencil.png`, `Shell.png` and `Speaker.png`.
 - `tile.xpm` and `swtile.png` in `src/render/raster/testdata/` come from Window Maker's `WindowMaker/Pixmaps` under the GPL.
 - The button and menu-indicator images in `src/wm/pixmaps.zig` come from Window Maker's `src/def_pixmaps.h` under the GPL.
 - The other files in `src/render/raster/testdata/` were made for the tests: the PNG and JPEG files by `tools/raster-golden/golden.c`, the PNM and XPM files by hand. They are part of WayStep and under its licence.

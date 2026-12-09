@@ -54,7 +54,7 @@ zig build -Doptimize=ReleaseSafe -Dwlroots-prefix=/usr --prefix /usr/local insta
 | Path | What |
 | --- | --- |
 | `bin/waystep`, `bin/waystepctl` | The compositor and its control program |
-| `share/waystep/` | Window Maker's icons, pixmaps, backgrounds, styles, themes, icon set, menus, and the `autostart.sh` and `exitscript.sh` templates |
+| `share/waystep/` | WayStep's icons beside Window Maker's, Window Maker's pixmaps, backgrounds, styles, themes, icon set and menus, and the `autostart.sh` and `exitscript.sh` templates |
 | `etc/waystep/` | Window Maker's global defaults: WindowMaker, WMWindowAttributes, WMState, WMRootMenu and WMGLOBAL |
 | `share/wayland-sessions/waystep.desktop` | The login screen entry |
 
@@ -126,6 +126,11 @@ depend on them, so the same `~/GNUstep` works with both:
   Window Maker's versions are installed (WPrefs and wmsetbg run under
   Xwayland). WayStep draws WorkspaceBack and WorkspaceSpecificBack itself,
   as wmsetbg would.
+- WayStep has its own icons: its mark on the Dock and the panels, and
+  redrawn Clip, drawer and default application icons, with 2x and 4x
+  copies. Window Maker's icons are installed beside them, and
+  WMWindowAttributes entries that name Window Maker's `.xpm` icons bring
+  them back.
 - X-only options (ColormapMode, ColormapSize, UseSaveUnders,
   DisableDithering) are accepted and ignored.
 - The Info panel shows WayStep's version and facts about the Wayland

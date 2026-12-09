@@ -1,0 +1,68 @@
+# WayStep icons
+
+WayStep's own icons, redrawn from Window Maker 0.96.0's. The installed
+WMWindowAttributes uses them for the Dock, the Clip, drawers, the panels'
+logo and the default application icon; the others replace Window Maker's
+icon of the same name for menus and window attributes that name the `.png`.
+Window Maker's `.tiff` and `.xpm` icons stay beside them, so attributes that
+name those keep Window Maker's look.
+
+## Files
+
+The set: GNUstep, GNUstepGlow, GNUstep3D, clip, Drawer, defaultAppIcon,
+Terminal, GNUterm, TerminalGNUstep, TerminalLinux, defaultterm, linuxterm,
+sgiterm, Shell, Magnify, notepad, draw, mixer, pdf, ps, timer, write, xdvi,
+xv, wilber, Pen, Pencil, Ear, Mouth, Speaker and Ftp.
+
+Each icon keeps the base name of the Window Maker original it replaces, as PNG
+with a transparent background:
+
+- `NAME.png`: 64x64, for a 64x64 Dock tile at 1x. The artwork sits inside
+  the tile the way the originals do and is drawn to sit on the tile's gradient.
+- `128/NAME.png` and `256/NAME.png`: the same icon for 2x and 4x displays.
+
+`GNUstep.png`, `GNUstepGlow.png` and `GNUstep3D.png` hold the WayStep mark,
+not the GNUstep logo, so they drop into the Dock tile's existing slot.
+
+There are no SVG versions: the icons are shaded three-dimensional objects that
+don't keep their look as vectors.
+
+Not redrawn: third-party brand logos (`BitchX`, `Mozilla`, `Wine`, `ICQ`,
+`XChat`, `Real`, `real`, `staroffice2`, `Jabber`) and the GIMP mascot
+`GreenWilber`. `wilber.png` replaces the GIMP mascot with a generic paint
+palette and brush.
+
+## Style
+
+OpenStep is the prior art, not the template. The set keeps its habits:
+idealised real objects rather than flat symbols, one light from the top left
+with a soft contact shadow down and to the right, and the OpenStep rule of
+neutral greys with colour used only as an accent. Unlike OpenStep, WayStep has
+its own mark and its own materials:
+
+- The mark: an enamel tile with a staircase engraved into it that runs out as
+  a wave, with an amber ball on the top step. `GNUstep3D.png` raises the
+  staircase in relief instead; `GNUstepGlow.png` adds a soft amber glow.
+- One camera for every icon: a straight-on front view with no perspective.
+  Boxes, screens and paper stand upright facing the viewer. Long tools (pen,
+  pencil, clip, brush, magnifier) lie flat on one 45-degree diagonal.
+- Proportions: realistic workstation-era industrial design, thin walls and
+  small corner radii. Not toy-like or inflated.
+- Materials: matte warm-grey enamel (#D9D6CF), dark graphite (#2E2F33),
+  off-white paper and brushed metal.
+- Colour: one amber accent (#F5A623) per icon, on a single detail such as a
+  fader cap, a prompt, a label card or a sleeve.
+- Legibility at 64x64: heavy strokes and bold shapes, no hairline detail.
+  The terminals share one CRT body and differ only in what the screen shows.
+- No outlines; edges are carried by shading and an anti-aliased alpha
+  channel, checked for halos over light and dark tiles.
+
+## Licence
+
+GPL-2.0-or-later, like the rest of WayStep. See `COPYING` and `LICENSING.md`
+at the repository root.
+
+The subjects follow Window Maker 0.96.0's icons, many by Marco van Hylckama
+Vlieg, which "may be distributed freely and/or modified as long as the
+original Author is mentioned". These are new drawings, not edits of his
+pixels.
