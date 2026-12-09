@@ -254,6 +254,11 @@ depend on them, so your Window Maker files carry over:
   [docs/session.md](docs/session.md).
 - Each output is one Xinerama head, in the order the output layout lists
   them; the first is the primary head.
+- Each monitor starts at a scale chosen from its size and resolution, as
+  KDE Plasma chooses it; the `OutputScales` option sets it by output
+  name. The pointer uses the cursor theme and size from `CursorTheme` and
+  `CursorSize`, the environment or the desktop settings, and programs are
+  told the same. See [docs/session.md](docs/session.md).
 - Scaled outputs: the frames, menus, panels, icons, Dock and Clip are
   drawn at the highest output scale with the same logical layout, and text
   is drawn at device pixels. An icon looks for a bigger copy in a `128` or

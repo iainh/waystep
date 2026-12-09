@@ -32,6 +32,11 @@ Window Maker and now changes where Wayland calls for it.
   repeat held keys, and copy and paste through the Wayland clipboard and
   primary selection.
 - Several outputs as Xinerama heads, at mixed and fractional scales.
+- Each monitor's scale chosen from its size and resolution as KDE Plasma
+  chooses it, with the new OutputScales option to set it per output; the
+  cursor theme and size from the new CursorTheme and CursorSize options,
+  `XCURSOR_THEME` and `XCURSOR_SIZE`, or the desktop settings, sharp on
+  scaled monitors and passed on to programs and Xwayland.
 - Configuration in the XDG directories (`~/.config/waystep` and the like),
   imported from `~/GNUstep` on the first start, or else set up from the
   installed defaults as `wmaker.inst` does.

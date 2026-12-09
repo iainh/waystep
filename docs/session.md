@@ -193,12 +193,75 @@ on and wlroots 0.20 does not report them, so X programs' bells are not
 heard or seen; an Xwayland built with xdg-system-bell support sends them
 through the protocol like any other program's.
 
+### Output scales
+
+Each monitor starts at the scale KDE Plasma would choose for it, from the
+physical size its EDID reports and its preferred mode. A monitor aims at
+96 dpi, a built-in laptop panel (eDP, LVDS or DSI) at 125 dpi and a
+screen over 50 cm tall, a TV, at 30.5 dpi. The scale is rounded to a
+multiple of 0.05, kept between 1 and 3, and low enough to leave at least
+800 logical pixels each way. A scale under 1.2 becomes 1, and one within
+0.06 of a whole number becomes that number. For example:
+
+| Screen | Scale |
+| --- | --- |
+| 27" 3840x2160 monitor | 1.7 |
+| 14" 2880x1800 laptop panel | 2 |
+| 27" 2560x1440 monitor | 1 |
+| 24" 1920x1080 monitor | 1 |
+| 65" 3840x2160 TV | 2.25 |
+
+A monitor whose EDID gives no size, a side under 3 mm, its aspect ratio
+as the size (16x9, 160x90 and the like, which projectors report), or a
+size that works out above 600 dpi starts at scale 1. The log names each
+monitor's size and the scale chosen.
+
+The WindowMaker domain's `OutputScales` option sets a monitor's scale by
+its output name, as `wlr-randr` lists it; `Auto` or no entry keeps the
+automatic choice:
+
+```sh
+waystep-wdwrite WindowMaker OutputScales '{ "DP-1" = 1.5; "eDP-1" = 2; }'
+```
+
+A running WayStep applies a change at once. Scales set through output
+management (`wlr-randr --scale`, kanshi, wdisplays) apply too and last
+for the session, also when a monitor is unplugged and plugged back in;
+WayStep does not write them to `OutputScales`, so a tool such as kanshi
+stays in charge of its own profiles. Changing `OutputScales` replaces a
+scale set that way for the monitors whose entry changed.
+
+### The cursor
+
+The pointer uses the xcursor theme and size from the first of these that
+sets them: the WindowMaker domain's `CursorTheme` and `CursorSize`
+options, `XCURSOR_THEME` and `XCURSOR_SIZE` in WayStep's environment, the
+GNOME interface settings `cursor-theme` and `cursor-size` (which GTK
+reads and Plasma keeps in step, read with `dconf`), and the theme
+`~/.icons/default/index.theme` inherits (also looked for in
+`~/.local/share/icons` and `/usr/share/icons`). Without any of them it is
+the `default` theme at 24 pixels.
+
+```sh
+waystep-wdwrite WindowMaker CursorTheme Adwaita
+waystep-wdwrite WindowMaker CursorSize 32
+```
+
+The size is in logical pixels: each monitor shows the theme's image for
+its scale, so the cursor is sharp at scale 2. WayStep sets
+`XCURSOR_THEME` and `XCURSOR_SIZE` for the programs it starts and for
+Xwayland, and pointer shapes that programs ask for with cursor-shape come
+from the same theme. A running WayStep shows a new theme at once;
+programs already running keep the cursor they loaded.
+
 ## Checking a setup
 
 `scripts/protocols-test.sh` runs these protocols against a headless
 WayStep with `tools/wlproto` (build it with `make -C tools`), and
 `scripts/ime-bell-test.sh` runs the input method and bell protocols with
-`tools/wlime`. It does not
+`tools/wlime`. `scripts/output-scale-test.sh` checks `OutputScales`,
+scales set through output management, and the cursor theme and size
+programs see. They do not
 cover the DRM session, VT switching, cursor-shape, pointer constraints or
 virtual keyboards, which need real hardware or a client that the tests do
 not have yet.
