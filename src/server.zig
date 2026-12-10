@@ -418,6 +418,16 @@ pub const Server = struct {
     request_cursor: c.struct_wl_listener = .{},
     request_set_selection: c.struct_wl_listener = .{},
     request_set_primary_selection: c.struct_wl_listener = .{},
+    request_start_drag: c.struct_wl_listener = .{},
+    start_drag: c.struct_wl_listener = .{},
+    drag_destroy: c.struct_wl_listener = .{},
+    /// Above everything: the icon of a drag and drop.
+    drag_tree: ?*c.struct_wlr_scene_tree = null,
+    /// X's implicit grab: the surface a forwarded press went to keeps the
+    /// pointer until every button is up, at (cursor + offset). wlroots
+    /// forgets held buttons when the focus moves, so a release over
+    /// another surface would otherwise be lost.
+    implicit: ?struct { surface: *c.struct_wlr_surface, dx: f64, dy: f64 } = null,
 
     pub fn create(opts: Options) !*Server {
         const s = try gpa.create(Server);
@@ -511,6 +521,9 @@ pub const Server = struct {
         wl.connect(&s.seat.events.request_set_cursor, Server, "request_cursor", s, onRequestCursor);
         wl.connect(&s.seat.events.request_set_selection, Server, "request_set_selection", s, onRequestSetSelection);
         wl.connect(&s.seat.events.request_set_primary_selection, Server, "request_set_primary_selection", s, onRequestSetPrimarySelection);
+        wl.connect(&s.seat.events.request_start_drag, Server, "request_start_drag", s, onRequestStartDrag);
+        wl.connect(&s.seat.events.start_drag, Server, "start_drag", s, onStartDrag);
+        s.drag_tree = try nonNull(c.wlr_scene_tree_create(&scene.*.tree));
 
         const vkbd_impl = struct {
             const impl: c.struct_wlr_keyboard_impl = .{ .name = "waystep-virtual-keyboard" };
@@ -647,7 +660,7 @@ pub const Server = struct {
         s.pointer.deinit();
         s.shortcuts.deinit();
         if (s.capture_timer) |t| _ = c.wl_event_source_remove(t);
-        inline for (.{ "new_output", "new_input", "new_xdg_toplevel", "new_xdg_popup", "new_decoration", "new_kde_decoration", "cursor_motion", "cursor_motion_absolute", "cursor_button", "cursor_axis", "cursor_frame", "request_cursor", "request_set_selection", "request_set_primary_selection" }) |f|
+        inline for (.{ "new_output", "new_input", "new_xdg_toplevel", "new_xdg_popup", "new_decoration", "new_kde_decoration", "cursor_motion", "cursor_motion_absolute", "cursor_button", "cursor_axis", "cursor_frame", "request_cursor", "request_set_selection", "request_set_primary_selection", "request_start_drag", "start_drag" }) |f|
             wl.disconnect(&@field(s, f));
         s.vkbd_handler.deinit();
         c.wlr_keyboard_finish(&s.vkbd);
@@ -897,6 +910,36 @@ pub const Server = struct {
         c.wlr_seat_set_primary_selection(s.seat, ev.source, ev.serial);
     }
 
+    /// A client asks to drag from a press it was given: allowed when the
+    /// press is the one the pointer holds, as wlroots checks it.
+    fn onRequestStartDrag(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_seat_request_start_drag_event = @ptrCast(@alignCast(data));
+        if (c.wlr_seat_validate_pointer_grab_serial(s.seat, ev.origin, ev.serial)) {
+            c.wlr_seat_start_pointer_drag(s.seat, ev.drag, ev.serial);
+        } else c.wlr_data_source_destroy(ev.drag.*.source);
+    }
+
+    /// A drag began: its icon follows the pointer above everything, and
+    /// the surfaces under the pointer are told of it through the drag's
+    /// grab (processMotion's notify calls go to the grab).
+    fn onStartDrag(s: *Server, data: ?*anyopaque) void {
+        const drag: *c.struct_wlr_drag = @ptrCast(@alignCast(data));
+        s.implicit = null;
+        if (s.drag_tree) |t| {
+            c.wlr_scene_node_raise_to_top(&t.*.node);
+            c.wlr_scene_node_set_position(&t.*.node, @intFromFloat(s.cursor.*.x), @intFromFloat(s.cursor.*.y));
+            if (drag.icon != null) _ = c.wlr_scene_drag_icon_create(t, drag.icon);
+        }
+        wl.connect(&drag.events.destroy, Server, "drag_destroy", s, onDragDestroy);
+    }
+
+    /// The drag ended (dropped or cancelled): the surface under the
+    /// pointer gets it back. The icon's scene node goes with the icon.
+    fn onDragDestroy(s: *Server, _: ?*anyopaque) void {
+        wl.disconnect(&s.drag_destroy);
+        s.processMotion(nowMs());
+    }
+
     fn onCursorMotion(s: *Server, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_pointer_motion_event = @ptrCast(@alignCast(data));
         const d = s.protocols.pointerMotion(ev);
@@ -945,7 +988,11 @@ pub const Server = struct {
 
     pub fn hitTest(s: *Server, lx: f64, ly: f64) Hit {
         var hit: Hit = .{};
+        // The drag icon under the pointer is not what it points at.
+        const icon = if (s.drag_tree) |t| (if (t.*.node.enabled) t else null) else null;
+        if (icon) |t| c.wlr_scene_node_set_enabled(&t.*.node, false);
         const node = c.wlr_scene_node_at(&s.scene.tree.node, lx, ly, &hit.sx, &hit.sy);
+        if (icon) |t| c.wlr_scene_node_set_enabled(&t.*.node, true);
         if (node == null) return hit;
         if (node.*.type == c.WLR_SCENE_NODE_BUFFER) {
             const ss = c.wlr_scene_surface_try_from_buffer(c.wlr_scene_buffer_from_node(node));
@@ -972,6 +1019,9 @@ pub const Server = struct {
     }
 
     pub fn processMotion(s: *Server, time: u32) void {
+        if (s.seat.*.drag != null) if (s.drag_tree) |t| {
+            c.wlr_scene_node_set_position(&t.*.node, @intFromFloat(s.cursor.*.x), @intFromFloat(s.cursor.*.y));
+        };
         if (!s.pointerGrabbed()) {
             pointer_mod.crossing(s);
             pointer_mod.motion(s);
@@ -993,10 +1043,17 @@ pub const Server = struct {
             .clip => return s.workspaces.clipMotion(),
             .passthrough => {},
         }
+        if (s.implicit) |g| if (s.held_buttons != 0 and s.seat.*.pointer_state.focused_surface == g.surface) {
+            c.wlr_seat_pointer_notify_motion(s.seat, time, s.cursor.*.x + g.dx, s.cursor.*.y + g.dy);
+            return;
+        };
         const hit = s.hitTest(s.cursor.x, s.cursor.y);
         if (hit.surface) |surf| {
             c.wlr_seat_pointer_notify_enter(s.seat, surf, hit.sx, hit.sy);
             c.wlr_seat_pointer_notify_motion(s.seat, time, hit.sx, hit.sy);
+        } else if (s.seat.*.drag != null) {
+            // Through the drag's grab: the drop target leaves.
+            c.wlr_seat_pointer_notify_clear_focus(s.seat);
         } else {
             c.wlr_seat_pointer_clear_focus(s.seat);
             cursors.set(s, .root);
@@ -1080,6 +1137,12 @@ pub const Server = struct {
             } else {
                 _ = c.wlr_seat_pointer_notify_button(s.seat, time, button, c.WL_POINTER_BUTTON_STATE_RELEASED);
             }
+            if (s.held_buttons == 0 and s.implicit != null) {
+                // The implicit grab ends: the surface under the pointer
+                // gets it.
+                s.implicit = null;
+                s.processMotion(time);
+            }
             return;
         }
 
@@ -1144,6 +1207,10 @@ pub const Server = struct {
         }
         if (forward) {
             _ = c.wlr_seat_pointer_notify_button(s.seat, time, button, c.WL_POINTER_BUTTON_STATE_PRESSED);
+            const ps = &s.seat.*.pointer_state;
+            if (s.implicit == null) if (ps.focused_surface) |surf| {
+                s.implicit = .{ .surface = surf, .dx = ps.sx - s.cursor.*.x, .dy = ps.sy - s.cursor.*.y };
+            };
         } else {
             s.consumed_buttons |= bit;
         }
