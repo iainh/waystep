@@ -25,6 +25,8 @@ Window Maker and now changes where Wayland calls for it.
   GTK windows with a header bar, get no frame unless their
   IgnoreDecorationChanges attribute is set. Their own minimize buttons,
   and X programs' requests to iconify, miniaturize the window.
+- Framed windows cast a soft drop shadow like KDE's Breeze decoration, a
+  size smaller; the focused window's is larger and darker.
 - What a Wayland session needs from its compositor: layer shell panels,
   session locking, idle notification and inhibition, output management,
   foreign toplevels, activation, virtual input, pointer constraints and

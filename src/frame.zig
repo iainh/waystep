@@ -13,6 +13,7 @@ const buffer = @import("render/buffer.zig");
 const PixelBuffer = buffer.PixelBuffer;
 const wm_theme = @import("wm/theme.zig");
 const texture = @import("wm/texture.zig");
+const Shadow = @import("shadow.zig").Shadow;
 
 const gpa = @import("alloc.zig").gpa;
 
@@ -68,6 +69,8 @@ pub const Decorations = struct {
 pub const Frame = struct {
     style: *const Style,
     tree: *c.struct_wlr_scene_tree,
+    /// Below the border; shown while the frame has any decoration.
+    shadow: Shadow,
     border: *c.struct_wlr_scene_rect,
     resizebar: *c.struct_wlr_scene_buffer,
     titlebar: *c.struct_wlr_scene_buffer,
@@ -107,9 +110,11 @@ pub const Frame = struct {
     pub fn init(f: *Frame, parent: *c.struct_wlr_scene_tree, style: *const Style) !void {
         const tree: *c.struct_wlr_scene_tree = c.wlr_scene_tree_create(parent) orelse return error.OutOfMemory;
         const black = [4]f32{ 0, 0, 0, 1 };
+        const shadow = try Shadow.init(tree);
         f.* = .{
             .style = style,
             .tree = tree,
+            .shadow = shadow,
             .border = c.wlr_scene_rect_create(tree, 0, 0, &black) orelse return error.OutOfMemory,
             // The resizebar is lowered below the titlebar, and the buttons
             // are mapped raised above it, as in framewin.c.
@@ -159,6 +164,7 @@ pub const Frame = struct {
         c.wlr_scene_node_set_enabled(&f.right_button.node, d.titlebar);
         c.wlr_scene_node_set_enabled(&f.resizebar.node, d.resizebar);
         c.wlr_scene_node_set_enabled(&f.border.node, d.border);
+        f.shadow.setEnabled(d.titlebar or d.resizebar or d.border);
     }
 
     pub fn setSelected(f: *Frame, selected: bool) void {
@@ -228,6 +234,7 @@ pub const Frame = struct {
     pub fn animResize(f: *Frame, height: i32, bar_y: i32) void {
         const bw = f.borderWidth();
         c.wlr_scene_rect_set_size(f.border, f.width + 2 * bw, height + 2 * bw);
+        f.paintShadow(height);
         const rows = @min(bar_y + RESIZEBAR_HEIGHT, height) - bar_y;
         const on = f.decorations.resizebar and rows > 0 and f.resizebar.buffer != null;
         c.wlr_scene_node_set_enabled(&f.resizebar.node, on);
@@ -255,6 +262,7 @@ pub const Frame = struct {
         f.state = state;
         f.border_selected = false;
         f.paintBorder();
+        f.paintShadow(f.height);
         f.paintTitlebar();
         f.paintButton(.left_button);
         f.paintButton(.right_button);
@@ -289,6 +297,7 @@ pub const Frame = struct {
 
     fn paint(f: *Frame) void {
         f.paintBorder();
+        f.paintShadow(f.height);
         f.paintResizebar();
         f.paintTitlebar();
         f.paintButton(.left_button);
@@ -305,6 +314,13 @@ pub const Frame = struct {
             1,
         };
         c.wlr_scene_rect_set_color(f.border, &rgba);
+    }
+
+    /// The shadow around the border of a core `height` high: larger for
+    /// the focused window.
+    fn paintShadow(f: *Frame, height: i32) void {
+        const bw = f.borderWidth();
+        f.shadow.update(f.width + 2 * bw, height + 2 * bw, f.state == .focused);
     }
 
     fn titleTexture(f: *const Frame) *const texture.Texture {
