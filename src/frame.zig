@@ -69,7 +69,7 @@ pub const Decorations = struct {
 pub const Frame = struct {
     style: *const Style,
     tree: *c.struct_wlr_scene_tree,
-    /// Below the border; shown while the frame has any decoration.
+    /// Below the border; see `updateShadow`.
     shadow: Shadow,
     border: *c.struct_wlr_scene_rect,
     resizebar: *c.struct_wlr_scene_buffer,
@@ -164,7 +164,14 @@ pub const Frame = struct {
         c.wlr_scene_node_set_enabled(&f.right_button.node, d.titlebar);
         c.wlr_scene_node_set_enabled(&f.resizebar.node, d.resizebar);
         c.wlr_scene_node_set_enabled(&f.border.node, d.border);
-        f.shadow.setEnabled(d.titlebar or d.resizebar or d.border);
+        f.updateShadow();
+    }
+
+    /// Shows the shadow when WindowShadows is set and the frame has any
+    /// decoration.
+    pub fn updateShadow(f: *Frame) void {
+        const d = f.decorations;
+        f.shadow.setEnabled(f.style.theme.window_shadows and (d.titlebar or d.resizebar or d.border));
     }
 
     pub fn setSelected(f: *Frame, selected: bool) void {

@@ -302,6 +302,15 @@ Xwayland, and pointer shapes that programs ask for with cursor-shape come
 from the same theme. A running WayStep shows a new theme at once;
 programs already running keep the cursor they loaded.
 
+### Window shadows
+
+Framed windows cast a soft drop shadow, a size smaller than KDE Breeze's
+default; the focused window's is larger and darker. Windows without a
+frame, such as fullscreen windows and programs that draw their own title
+bar, get none. Turn shadows off with
+`waystep-wdwrite WindowMaker WindowShadows NO`; a running WayStep applies
+it at once.
+
 ## Checking a setup
 
 `scripts/protocols-test.sh` runs these protocols against a headless

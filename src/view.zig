@@ -481,8 +481,9 @@ pub const View = struct {
 
     /// The window's appearanceObserver for a new look: frames with
     /// neither titlebar nor resizebar are left alone, others get
-    /// wWindowConfigureBorders and a repaint.
+    /// wWindowConfigureBorders and a repaint. All follow WindowShadows.
     pub fn retheme(v: *View) void {
+        v.frame.updateShadow();
         const d = v.frame.decorations;
         if (!d.titlebar and !d.resizebar) return;
         if (v.mapped) v.configureBorders() else v.frame.setDecorations(v.decorations());
