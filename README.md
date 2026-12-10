@@ -23,8 +23,9 @@ You need:
 - Zig 0.17.1
 - wlroots 0.20 (headers and library)
 - wayland-server and `wayland-scanner`, xkbcommon, pixman, libdrm,
-  FreeType, fontconfig, libpng, libjpeg (or libjpeg-turbo), libxcb and
-  xcb-util-wm (`xcb-icccm`), found with pkg-config
+  FreeType, fontconfig, libpng, libjpeg (or libjpeg-turbo), libxcb,
+  xcb-util-wm (`xcb-icccm`), libinput, libdbus and libpulse, found with
+  pkg-config
 - `sed` and `sh`, which the build uses to fill in installed paths
 
 At run time, Xwayland is optional (for X programs), a seat manager is
@@ -64,6 +65,7 @@ zig build -Doptimize=ReleaseSafe --prefix /usr/local install
 | `bin/waystep`, `bin/waystepctl` | The compositor and its control program |
 | `bin/waystep-setstyle` and the rest | The configuration tools (see [Configuration tools](#configuration-tools)) |
 | `bin/waystep-default` | Runs your default terminal, browser, file manager or mail client (see [Default applications](#default-applications)) |
+| `bin/waystep-volume`, `bin/waystep-brightness` | Change the volume and the screen's brightness and show the level; the media keys run them (see `docs/session.md`) |
 | `share/waystep/` | WayStep's icons beside Window Maker's, Window Maker's pixmaps, backgrounds, styles, themes, icon set and menus, and the `autostart.sh` and `exitscript.sh` templates |
 | `etc/waystep/` | Window Maker's global defaults: WindowMaker, WMWindowAttributes, WMState, WMRootMenu and WMGLOBAL |
 | `share/wayland-sessions/waystep.desktop` | The login screen entry |

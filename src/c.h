@@ -78,6 +78,7 @@
 #include <wlr/util/box.h>
 #include <wlr/xwayland.h>
 #include <dbus/dbus.h>
+#include <pulse/pulseaudio.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_LCD_FILTER_H

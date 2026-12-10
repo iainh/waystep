@@ -58,6 +58,9 @@ Window Maker and now changes where Wayland calls for it.
   notifications as WINGs-style panels with icons and action buttons, with
   the new Notifications, NotificationPosition, NotificationTimeout and
   NotificationDoNotDisturb options.
+- Volume and brightness keys, which run the new `waystep-volume` and
+  `waystep-brightness` and show the level in a popup at the bottom of the
+  screen.
 - Blanking the screen after ScreenBlankDelay and locking it with
   LockCommand (swaylock) after ScreenLockDelay, before the computer sleeps
   (LockOnSuspend) and on `loginctl lock-session`.

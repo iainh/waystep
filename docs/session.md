@@ -366,6 +366,27 @@ dismissed.
 When another notification server owns the name first, WayStep logs that
 and leaves it alone.
 
+### Volume and brightness keys
+
+The volume keys (`XF86AudioRaiseVolume`, `XF86AudioLowerVolume`,
+`XF86AudioMute` and `XF86AudioMicMute`) and the brightness keys
+(`XF86MonBrightnessUp` and `XF86MonBrightnessDown`) work whichever window
+has the focus, and while the screen is locked. Each runs a separate
+program, so that the compositor itself never talks to the sound server:
+
+| Program | What it does |
+| --- | --- |
+| `waystep-volume up\|down [PERCENT]`, `set PERCENT`, `mute`, `mic-mute`, `get` | Changes the default output's volume by 5% (0 to 100%, keeping the balance), or mutes the output or the default input, through PipeWire's PulseAudio service (`pipewire-pulse`) or PulseAudio. Turning the volume up unmutes it. |
+| `waystep-brightness up\|down [PERCENT]`, `set PERCENT`, `get` | Changes the backlight in `/sys/class/backlight` by 5%, never below 1%, choosing a firmware backlight before a platform one before a raw one. Without permission to write it, it asks logind, as `brightnessctl` does. |
+
+Held down, the volume and brightness keys repeat at the keyboard's repeat
+rate, at most ten times a second. After each change the program shows the
+level in a popup at the bottom centre of the first display: a
+notification with the `value` hint, which WayStep's notification server
+draws as a bar, even in Do Not Disturb, and each popup replaces the last.
+`-q` changes the level without the popup. With another notification
+server, such as mako or dunst, it draws the popup instead.
+
 ### Blanking and locking
 
 After `ScreenBlankDelay` seconds without input WayStep turns the displays

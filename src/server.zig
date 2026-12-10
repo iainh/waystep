@@ -44,6 +44,7 @@ const cursortheme = @import("cursortheme.zig");
 const input = @import("input.zig");
 const Notifications = @import("notify.zig").Notifications;
 const Idle = @import("idle.zig").Idle;
+const MediaKeys = @import("mediakeys.zig").MediaKeys;
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 
 const gpa = @import("alloc.zig").gpa;
@@ -211,6 +212,11 @@ pub const Keyboard = struct {
     fn onKey(kb: *Keyboard, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_keyboard_key_event = @ptrCast(@alignCast(data));
         c.wlr_seat_set_keyboard(kb.server.seat, kb.wlr_keyboard);
+        // The volume and brightness keys, also while the screen is locked.
+        if (kb.server.media_keys.handleKey(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED)) {
+            kb.server.protocols.activity();
+            return;
+        }
         // VT switching, and the session lock's surface takes every key.
         if (kb.server.protocols.handleKey(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED, ev.time_msec)) return;
         // The pager and move or resize sessions grab the keyboard, as
@@ -331,6 +337,7 @@ pub const Server = struct {
     bell: bell_mod.Bell = undefined,
     notifications: Notifications = undefined,
     idle: Idle = undefined,
+    media_keys: MediaKeys = undefined,
     /// xdg-toplevel-icon-v1 and desktop entry icons.
     toplevel_icons: toplevelicon.Manager = undefined,
     /// Interactive move, resize, placement and selection.
@@ -485,6 +492,7 @@ pub const Server = struct {
         try s.bell.init(s);
         s.notifications.init(s);
         s.idle.init(s);
+        s.media_keys.init(s);
         try s.toplevel_icons.init(s);
         try s.menus.init(s);
         try s.icons.init(s);
@@ -625,6 +633,7 @@ pub const Server = struct {
         s.protocols.deinit();
         s.text_input.deinit();
         s.bell.deinit();
+        s.media_keys.deinit();
         s.idle.deinit();
         s.notifications.deinit();
         s.toplevel_icons.deinit();

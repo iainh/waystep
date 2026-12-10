@@ -1,8 +1,9 @@
 //! main for WayStep's configuration tools. build.zig builds this once per
 //! tool, choosing it with the `tool` option, and installs each as
 //! waystep-NAME: setstyle, getstyle, seticons, geticonset, wdwrite, wdread
-//! and setbg (Window Maker's wmsetbg), and WayStep's own default, which
-//! runs the user's default terminal, browser, file manager or mail client.
+//! and setbg (Window Maker's wmsetbg), and WayStep's own: default, which
+//! runs the user's default terminal, browser, file manager or mail client,
+//! and volume and brightness, which the media keys run.
 
 const std = @import("std");
 const build_options = @import("build_options");
@@ -25,6 +26,10 @@ else if (std.mem.eql(u8, tool, "setbg"))
     @import("tools/setbg.zig").run
 else if (std.mem.eql(u8, tool, "default"))
     @import("tools/default.zig").run
+else if (std.mem.eql(u8, tool, "volume"))
+    @import("tools/volume.zig").run
+else if (std.mem.eql(u8, tool, "brightness"))
+    @import("tools/brightness.zig").run
 else
     @compileError("unknown tool " ++ tool);
 

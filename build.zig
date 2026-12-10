@@ -58,6 +58,9 @@ pub fn build(b: *std.Build) void {
     tc.addIncludePath(b.path("src"));
     tc.defineCMacro("WLR_USE_UNSTABLE", null);
     for (system_libs) |lib| tc.linkSystemLibrary(lib, .{});
+    // libpulse's headers, for waystep-volume and the toolkit's sound.zig;
+    // only waystep-volume links the library.
+    tc.linkSystemLibrary("libpulse", .{});
     const c_mod = tc.createModule();
 
     // The compiled-in paths are where the files are deployed (the prefix
@@ -111,6 +114,9 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "c", .module = c_mod },
             },
         }) });
+        // waystep-volume and waystep-brightness talk to the sound server
+        // and the session bus.
+        for (tool_libs) |tl| if (std.mem.eql(u8, tl[0], name)) for (tl[1]) |lib| tool.root_module.linkSystemLibrary(lib, .{});
         b.installArtifact(tool);
     }
 
@@ -126,7 +132,13 @@ pub fn build(b: *std.Build) void {
 }
 
 /// The configuration tools, installed as waystep-NAME (src/wtools.zig).
-const tools = [_][]const u8{ "setstyle", "getstyle", "seticons", "geticonset", "wdwrite", "wdread", "setbg", "default" };
+const tools = [_][]const u8{ "setstyle", "getstyle", "seticons", "geticonset", "wdwrite", "wdread", "setbg", "default", "volume", "brightness" };
+
+/// Libraries a tool links besides libc.
+const tool_libs = [_]struct { []const u8, []const []const u8 }{
+    .{ "volume", &.{ "libpulse", "dbus-1" } },
+    .{ "brightness", &.{"dbus-1"} },
+};
 
 /// A module of the compositor or of its unit tests, with what both link.
 fn appModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, c_mod: *std.Build.Module, build_options: *std.Build.Module) *std.Build.Module {

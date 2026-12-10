@@ -8,6 +8,12 @@
 //! seconds unless it asks for its own timeout or is critical.
 //! NotificationDoNotDisturb shows only critical ones. With Notifications
 //! = NO, WayStep gives up the name so that another server can take it.
+//!
+//! A notification with a `value` hint (0 to 100), as waystep-volume and
+//! waystep-brightness send, is a level popup instead: its icon, summary
+//! and a bar, alone at the bottom centre, shown in Do Not Disturb too. A
+//! notification with the stack tag of one showing (dunst's
+//! x-dunst-stack-tag or x-canonical-private-synchronous) replaces it.
 
 const std = @import("std");
 const c = @import("c");
@@ -20,6 +26,7 @@ const wings = @import("ui/wings.zig");
 const config = @import("config/defaults.zig");
 const toplevelicon = @import("toplevelicon.zig");
 const Server = @import("server.zig").Server;
+const placement = @import("wm/placement.zig");
 
 const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.notify);
@@ -29,6 +36,8 @@ const path = "/org/freedesktop/Notifications";
 
 /// Logical pixels.
 const width = 340;
+const level_width = 300;
+const bar_h = 10;
 const pad = 10;
 const icon_size = 48;
 const gap = 8;
@@ -50,6 +59,10 @@ const Note = struct {
     /// Pairs of key and label, as Notify gives them.
     actions: std.ArrayList([]u8) = .empty,
     critical: bool = false,
+    /// A level popup's level, 0 to 100.
+    value: ?i32 = null,
+    /// The stack tag.
+    tag: []u8 = &.{},
     icon: ?*raster.Image = null,
     timer: ?*c.struct_wl_event_source = null,
     node: ?*c.struct_wlr_scene_buffer = null,
@@ -62,6 +75,8 @@ const Note = struct {
         gpa.free(n.app);
         gpa.free(n.summary);
         gpa.free(n.body);
+        gpa.free(n.tag);
+        n.tag = &.{};
         for (n.actions.items) |a| gpa.free(a);
         n.actions.clearRetainingCapacity();
         if (n.icon) |i| i.release();
@@ -111,8 +126,12 @@ const Note = struct {
 
     fn buttonRect(n: *const Note, b: usize) wings.Rect {
         const count: i32 = @intCast(n.buttonCount());
-        const bw = @divTrunc(width - 2 * pad - (count - 1) * 6, count);
+        const bw = @divTrunc(n.popupWidth() - 2 * pad - (count - 1) * 6, count);
         return .{ .x = pad + @as(i32, @intCast(b)) * (bw + 6), .y = n.h - pad - button_h, .w = bw, .h = button_h };
+    }
+
+    fn popupWidth(n: *const Note) i32 {
+        return if (n.value != null) level_width else width;
     }
 
     fn textX(n: *const Note) i32 {
@@ -207,7 +226,7 @@ pub const Notifications = struct {
         } else if (c.dbus_message_is_method_call(m, iface, "GetCapabilities") != 0) {
             var arr: c.DBusMessageIter = undefined;
             _ = c.dbus_message_iter_open_container(&out, c.DBUS_TYPE_ARRAY, "s", &arr);
-            for ([_][:0]const u8{ "body", "actions", "icon-static" }) |cap| dbus.appendString(&arr, cap);
+            for ([_][:0]const u8{ "body", "actions", "icon-static", "x-canonical-private-synchronous", "x-dunst-stack-tag" }) |cap| dbus.appendString(&arr, cap);
             _ = c.dbus_message_iter_close_container(&out, &arr);
         } else if (c.dbus_message_is_method_call(m, iface, "GetServerInformation") != 0) {
             for ([_][:0]const u8{ "WayStep", "WayStep", build_options.version, "1.2" }) |s| dbus.appendString(&out, s);
@@ -244,15 +263,16 @@ pub const Notifications = struct {
         hints.read(hints_it);
 
         const d = &n.server.settings.defaults;
-        // Do Not Disturb keeps quiet about all but critical ones.
-        if (d.boolean("NotificationDoNotDisturb") and !hints.critical) {
+        // Do Not Disturb keeps quiet about all but critical ones, and
+        // levels, which answer a key the user pressed.
+        if (d.boolean("NotificationDoNotDisturb") and !hints.critical and hints.value == null) {
             if (replaces != 0) return replaces;
             defer n.next_id +%= 1;
             return n.next_id;
         }
 
         var note: *Note = for (n.notes.items) |x| {
-            if (replaces != 0 and x.id == replaces) {
+            if ((replaces != 0 and x.id == replaces) or (replaces == 0 and hints.tag.len > 0 and std.mem.eql(u8, x.tag, hints.tag))) {
                 x.clear();
                 break x;
             }
@@ -271,6 +291,8 @@ pub const Notifications = struct {
         note.summary = gpa.dupe(u8, summary) catch &.{};
         note.body = gpa.dupe(u8, body) catch &.{};
         note.critical = hints.critical;
+        note.value = if (hints.value) |v| std.math.clamp(v, 0, 100) else null;
+        note.tag = gpa.dupe(u8, hints.tag) catch &.{};
         readActions(note, actions_it);
         note.icon = n.iconFor(&hints, app_icon);
 
@@ -362,6 +384,7 @@ pub const Notifications = struct {
     // ---- drawing ----
 
     fn paint(n: *Notifications, note: *Note) void {
+        if (note.value != null) return n.paintLevel(note);
         const scr = &n.server.ui.scr;
         const bold = scr.bold_font;
         const normal = scr.normal_font;
@@ -404,6 +427,46 @@ pub const Notifications = struct {
         if (note.node) |b| pb.present(b);
     }
 
+    /// A level popup: the icon, the summary with the level in percent,
+    /// and a bar under them.
+    fn paintLevel(n: *Notifications, note: *Note) void {
+        const scr = &n.server.ui.scr;
+        const bold = scr.bold_font;
+        const value = note.value.?;
+        const bold_h: i32 = @intCast(bold.height);
+        const block = bold_h + 6 + bar_h;
+        const inner = if (note.icon != null) @max(icon_size, block) else block;
+        const h = pad + inner + pad;
+        note.h = h;
+        const w = level_width;
+        const pb = PixelBuffer.createChrome(w, @intCast(h)) catch return;
+        defer pb.drop();
+        const cv = pb.canvas();
+        wings.fill(cv, 0, 0, w, h, wings.gray);
+        wings.drawRelief(cv, 1, 1, w - 2, h - 2, .raised);
+        wings.rectangle(cv, 0, 0, w, h, wings.black);
+        if (note.icon) |img| drawImage(cv, img, pad + @divTrunc(icon_size - @as(i32, @intCast(img.width)), 2), pad + @divTrunc(inner - @as(i32, @intCast(img.height)), 2));
+        const tx = note.textX();
+        const tw = w - tx - pad;
+        const top = pad + @divTrunc(inner - block, 2);
+        var buf: [8]u8 = undefined;
+        const pct = std.fmt.bufPrint(&buf, "{d}%", .{value}) catch "";
+        const pct_w = wings.textWidth(bold, pct);
+        wings.drawString(cv, bold, wings.black, tx, top, note.summary[0..lineLength(bold, note.summary, tw - pct_w - 8)]);
+        wings.drawString(cv, bold, wings.black, tx + tw - pct_w, top, pct);
+        // The bar: a sunken trough, filled to the level with a raised
+        // white strip.
+        const by = top + bold_h + 6;
+        wings.fill(cv, tx, by, tw, bar_h, wings.dark_gray);
+        wings.drawRelief(cv, tx, by, tw, bar_h, .sunken);
+        const fw = @divTrunc((tw - 4) * value, 100);
+        if (fw > 0) {
+            wings.fill(cv, tx + 2, by + 2, fw, bar_h - 4, wings.white);
+        }
+        if (note.node == null) note.node = c.wlr_scene_buffer_create(n.server.level(.popup), null);
+        if (note.node) |b| pb.present(b);
+    }
+
     fn labelOf(note: *const Note, b: usize) []const u8 {
         var k: usize = 0;
         var i: usize = 0;
@@ -421,18 +484,7 @@ pub const Notifications = struct {
     fn layout(n: *Notifications) void {
         const s = n.server;
         if (n.notes.items.len == 0 or s.heads().count() == 0) return;
-        // Clear of panels, and of the Dock's column.
-        var a = s.windowArea(0);
-        if (s.icons.dock) |d| if (!d.collapsed) {
-            const size = s.icons.iconSize();
-            if (d.on_right_side) a.x2 = @min(a.x2, d.x_pos) else a.x1 = @max(a.x1, d.x_pos + size);
-        };
-        // And of the row or column of application icons (IconPosition).
-        const yard = s.usablePrefs().icon_yard;
-        const size = s.icons.iconSize();
-        if (yard.vertical) {
-            if (yard.right) a.x2 -= size else a.x1 += size;
-        } else if (yard.top) a.y1 += size else a.y2 -= size;
+        const a = popupArea(s);
         const pos = s.settings.defaults.enumeration("NotificationPosition", Position);
         const bottom = pos == .bottom_right or pos == .bottom_left;
         const x: i32 = switch (pos) {
@@ -446,6 +498,15 @@ pub const Notifications = struct {
             i -= 1;
             const note = n.notes.items[i];
             const node = note.node orelse continue;
+            // A level sits apart, at the bottom centre, a little up.
+            if (note.value != null) {
+                note.x = a.x1 + @divTrunc(a.x2 - a.x1 - level_width, 2);
+                note.y = a.y2 - @divTrunc(a.y2 - a.y1, 8) - note.h;
+                c.wlr_scene_node_set_enabled(&node.node, true);
+                c.wlr_scene_node_set_position(&node.node, note.x, note.y);
+                c.wlr_scene_node_raise_to_top(&node.node);
+                continue;
+            }
             const fits = if (bottom) y - note.h >= a.y1 else y + note.h <= a.y2;
             c.wlr_scene_node_set_enabled(&node.node, fits);
             if (!fits) continue;
@@ -463,7 +524,7 @@ pub const Notifications = struct {
         for (n.notes.items) |note| {
             const node = note.node orelse continue;
             if (!node.node.enabled) continue;
-            if (lx >= note.x and lx < note.x + width and ly >= note.y and ly < note.y + note.h) return note;
+            if (lx >= note.x and lx < note.x + note.popupWidth() and ly >= note.y and ly < note.y + note.h) return note;
         }
         return null;
     }
@@ -494,6 +555,22 @@ pub const Notifications = struct {
         return true;
     }
 };
+
+/// Where popups (notifications, the volume) go on the primary head: clear
+/// of panels, the Dock's column and the row or column of application
+/// icons (IconPosition).
+pub fn popupArea(s: *Server) placement.Area {
+    var a = s.windowArea(0);
+    const size = s.icons.iconSize();
+    if (s.icons.dock) |d| if (!d.collapsed) {
+        if (d.on_right_side) a.x2 = @min(a.x2, d.x_pos) else a.x1 = @max(a.x1, d.x_pos + size);
+    };
+    const yard = s.usablePrefs().icon_yard;
+    if (yard.vertical) {
+        if (yard.right) a.x2 -= size else a.x1 += size;
+    } else if (yard.top) a.y1 += size else a.y2 -= size;
+    return a;
+}
 
 /// The length of `text`'s first line in `w` pixels: as many words as
 /// fit, else as many characters, ending at a newline.
@@ -540,7 +617,7 @@ fn paintWrapped(cv: ?font.Canvas, f: *font.WMFont, x: i32, y: i32, w: i32, text:
 }
 
 /// Draws an image with alpha over the canvas.
-fn drawImage(cv: font.Canvas, img: *const raster.Image, x: i32, y: i32) void {
+pub fn drawImage(cv: font.Canvas, img: *const raster.Image, x: i32, y: i32) void {
     const ch: usize = img.channels();
     for (0..img.height) |iy| for (0..img.width) |ix| {
         const cx = x + @as(i32, @intCast(ix));
@@ -559,6 +636,8 @@ const Hints = struct {
     image: ?*raster.Image = null,
     image_path: []const u8 = "",
     desktop_entry: []const u8 = "",
+    value: ?i32 = null,
+    tag: []const u8 = "",
 
     fn read(h: *Hints, it_: c.DBusMessageIter) void {
         var it = it_;
@@ -580,6 +659,10 @@ const Hints = struct {
                 h.image_path = dbus.string(&v);
             } else if (eql(u8, key, "desktop-entry")) {
                 h.desktop_entry = dbus.string(&v);
+            } else if (eql(u8, key, "value")) {
+                h.value = dbus.basic(i32, &v, c.DBUS_TYPE_INT32) orelse if (dbus.basic(u32, &v, c.DBUS_TYPE_UINT32)) |u| @intCast(@min(u, 100)) else null;
+            } else if (eql(u8, key, "x-dunst-stack-tag") or (eql(u8, key, "x-canonical-private-synchronous") and h.tag.len == 0)) {
+                h.tag = dbus.string(&v);
             } else if (eql(u8, key, "image-data") or eql(u8, key, "image_data") or eql(u8, key, "icon_data")) {
                 // image-data outranks the older names.
                 if (h.image == null or eql(u8, key, "image-data")) {
