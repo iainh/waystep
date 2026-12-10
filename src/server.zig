@@ -777,7 +777,7 @@ pub const Server = struct {
         return c.wlr_output_layout_output_at(s.output_layout, @floatFromInt(r.x), @floatFromInt(r.y));
     }
 
-    fn usablePrefs(s: *Server) xinerama.UsablePrefs {
+    pub fn usablePrefs(s: *Server) xinerama.UsablePrefs {
         const d = &s.settings.defaults;
         return .{
             .no_window_over_icons = d.boolean("NoWindowOverIcons"),

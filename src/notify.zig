@@ -427,6 +427,12 @@ pub const Notifications = struct {
             const size = s.icons.iconSize();
             if (d.on_right_side) a.x2 = @min(a.x2, d.x_pos) else a.x1 = @max(a.x1, d.x_pos + size);
         };
+        // And of the row or column of application icons (IconPosition).
+        const yard = s.usablePrefs().icon_yard;
+        const size = s.icons.iconSize();
+        if (yard.vertical) {
+            if (yard.right) a.x2 -= size else a.x1 += size;
+        } else if (yard.top) a.y1 += size else a.y2 -= size;
         const pos = s.settings.defaults.enumeration("NotificationPosition", Position);
         const bottom = pos == .bottom_right or pos == .bottom_left;
         const x: i32 = switch (pos) {
