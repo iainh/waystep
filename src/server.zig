@@ -1629,7 +1629,7 @@ pub const Server = struct {
         // Render everything: earlier buffers may hold outlines.
         c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
         if (!buildRendered(o.wlr_output, o.scene_output, &state)) return null;
-        s.interact.renderOverlay(state.buffer, o.scene_output.x, o.scene_output.y, o.wlr_output.scale);
+        s.interact.renderOverlay(o.scene_output, &state, o.wlr_output.scale);
         var layout: c.struct_wlr_box = .{};
         c.wlr_output_layout_get_box(s.output_layout, null, &layout);
         // The capture is at the highest output scale; outputs at a lower

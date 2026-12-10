@@ -1056,24 +1056,31 @@ pub fn transparentFrame(list: *std.ArrayList(XorRect), gpa: std.mem.Allocator, s
 /// buffer showing the layout area at (ox, oy).
 /// `scale` is the buffer's device pixels per layout pixel.
 pub fn xorRects(pixels: [*]u8, stride: usize, width: i32, height: i32, ox: i32, oy: i32, scale: f32, rects: []const XorRect, pattern: u32) void {
+    for (rects) |r| {
+        const b = deviceBox(r, width, height, ox, oy, scale) orelse continue;
+        var yy = b.y;
+        while (yy < b.y + b.h) : (yy += 1) {
+            const row: [*]align(1) u32 = @ptrCast(pixels + @as(usize, @intCast(yy)) * stride);
+            var xx = b.x;
+            while (xx < b.x + b.w) : (xx += 1) row[@intCast(xx)] ^= pattern;
+        }
+    }
+}
+
+/// The pixels `r` covers in a width x height buffer showing the layout
+/// from (ox, oy) at `scale`, or null when it covers none.
+pub fn deviceBox(r: XorRect, width: i32, height: i32, ox: i32, oy: i32, scale: f32) ?XorRect {
     const dev = struct {
         fn f(v: i32, s: f32) i32 {
             return if (s == 1) v else @intFromFloat(@round(@as(f32, @floatFromInt(v)) * s));
         }
     }.f;
-    for (rects) |r| {
-        const x0 = @max(dev(r.x - ox, scale), 0);
-        const y0 = @max(dev(r.y - oy, scale), 0);
-        const x1 = @min(dev(r.x - ox + r.w, scale), width);
-        const y1 = @min(dev(r.y - oy + r.h, scale), height);
-        if (x0 >= x1 or y0 >= y1) continue;
-        var yy = y0;
-        while (yy < y1) : (yy += 1) {
-            const row: [*]align(1) u32 = @ptrCast(pixels + @as(usize, @intCast(yy)) * stride);
-            var xx = x0;
-            while (xx < x1) : (xx += 1) row[@intCast(xx)] ^= pattern;
-        }
-    }
+    const x0 = @max(dev(r.x - ox, scale), 0);
+    const y0 = @max(dev(r.y - oy, scale), 0);
+    const x1 = @min(dev(r.x - ox + r.w, scale), width);
+    const y1 = @min(dev(r.y - oy + r.h, scale), height);
+    if (x0 >= x1 or y0 >= y1) return null;
+    return .{ .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0 };
 }
 
 // ---- the geometry display (geomview.c) ----

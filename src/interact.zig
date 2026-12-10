@@ -479,26 +479,109 @@ pub const Interact = struct {
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
         if (!Server.buildRendered(output, so, &state)) return;
-        if (state.buffer != null) self.renderOverlay(state.buffer, so.x, so.y, output.scale);
+        self.renderOverlay(so, &state, output.scale);
         _ = c.wlr_output_commit_state(output, &state);
         if (self.rects.items.len == 0 and self.anim_rects.items.len == 0 and self.xor_cleanup > 0) self.xor_cleanup -= 1;
     }
 
-    /// XORs the outline into a rendered buffer showing the layout from
-    /// (ox, oy).
-    pub fn renderOverlay(self: *Interact, buffer: *c.struct_wlr_buffer, ox: i32, oy: i32, scale: f32) void {
+    /// XORs the outline into the frame `state` holds for scene output `so`.
+    pub fn renderOverlay(self: *Interact, so: *c.struct_wlr_scene_output, state: *c.struct_wlr_output_state, scale: f32) void {
         if (self.rects.items.len == 0 and self.anim_rects.items.len == 0) return;
+        const buffer = state.buffer orelse return;
         var ptr: ?*anyopaque = null;
         var format: u32 = 0;
         var stride: usize = 0;
         if (!c.wlr_buffer_begin_data_ptr_access(buffer, c.WLR_BUFFER_DATA_PTR_ACCESS_READ | c.WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &ptr, &format, &stride)) {
-            if (!self.warned_xor) log.err("cannot draw move and resize outlines: the output buffer is not CPU accessible", .{});
-            self.warned_xor = true;
+            if (!self.xorThroughRenderer(so, state, scale) and !self.warned_xor) {
+                log.err("cannot draw move and resize outlines: the renderer cannot read the output buffer", .{});
+                self.warned_xor = true;
+            }
             return;
         }
         defer c.wlr_buffer_end_data_ptr_access(buffer);
-        moveres.xorRects(@ptrCast(ptr.?), stride, buffer.width, buffer.height, ox, oy, scale, self.rects.items, xor_pattern);
-        moveres.xorRects(@ptrCast(ptr.?), stride, buffer.width, buffer.height, ox, oy, scale, self.anim_rects.items, xor_pattern);
+        moveres.xorRects(@ptrCast(ptr.?), stride, buffer.*.width, buffer.*.height, so.x, so.y, scale, self.rects.items, xor_pattern);
+        moveres.xorRects(@ptrCast(ptr.?), stride, buffer.*.width, buffer.*.height, so.x, so.y, scale, self.anim_rects.items, xor_pattern);
+    }
+
+    /// renderOverlay for a buffer the CPU cannot map, such as a GPU's: the
+    /// renderer reads back the pixels under the outline, they are XORed
+    /// here, and a second render pass draws them back. False when the
+    /// renderer cannot read the buffer.
+    fn xorThroughRenderer(self: *Interact, so: *c.struct_wlr_scene_output, state: *c.struct_wlr_output_state, scale: f32) bool {
+        const renderer = self.server.renderer;
+        const buffer = state.buffer;
+        var boxes: std.ArrayList(XorRect) = .empty;
+        defer boxes.deinit(gpa);
+        for ([_][]const XorRect{ self.rects.items, self.anim_rects.items }) |list| for (list) |r| {
+            const b = moveres.deviceBox(r, buffer.*.width, buffer.*.height, so.x, so.y, scale) orelse continue;
+            boxes.append(gpa, b) catch return true;
+        };
+        var total: usize = 0;
+        for (boxes.items) |b| total += @intCast(b.w * b.h);
+        if (total == 0) return true;
+        const px = gpa.alloc(u32, total) catch return true;
+        defer gpa.free(px);
+
+        // Every strip is read before any is drawn back, and each is XORed
+        // with every rectangle over it, so overlaps cancel as in X.
+        const tex = c.wlr_texture_from_buffer(renderer, buffer) orelse return false;
+        var off: usize = 0;
+        for (boxes.items) |b| {
+            const ok = c.wlr_texture_read_pixels(tex, &.{
+                .data = px[off..].ptr,
+                .format = c.DRM_FORMAT_XRGB8888,
+                .stride = @intCast(b.w * 4),
+                .dst_x = 0,
+                .dst_y = 0,
+                .src_box = .{ .x = b.x, .y = b.y, .width = b.w, .height = b.h },
+            });
+            if (!ok) {
+                c.wlr_texture_destroy(tex);
+                return false;
+            }
+            off += @intCast(b.w * b.h);
+        }
+        c.wlr_texture_destroy(tex);
+        off = 0;
+        for (boxes.items) |b| {
+            moveres.xorRects(@ptrCast(px[off..].ptr), @intCast(b.w * 4), b.w, b.h, b.x, b.y, 1, boxes.items, xor_pattern);
+            off += @intCast(b.w * b.h);
+        }
+
+        // With explicit sync the output waits for this pass instead of
+        // the scene's, on the scene's timeline.
+        const priv = &so.WLR_PRIVATE;
+        var opts = std.mem.zeroes(c.struct_wlr_buffer_pass_options);
+        if (priv.in_timeline != null) {
+            priv.in_point += 1;
+            opts.signal_timeline = priv.in_timeline;
+            opts.signal_point = priv.in_point;
+        }
+        const pass = c.wlr_renderer_begin_buffer_pass(renderer, buffer, &opts) orelse return false;
+        var textures: std.ArrayList(*c.struct_wlr_texture) = .empty;
+        defer {
+            for (textures.items) |t| c.wlr_texture_destroy(t);
+            textures.deinit(gpa);
+        }
+        off = 0;
+        for (boxes.items) |b| {
+            const data = px[off..].ptr;
+            off += @intCast(b.w * b.h);
+            const t = c.wlr_texture_from_pixels(renderer, c.DRM_FORMAT_XRGB8888, @intCast(b.w * 4), @intCast(b.w), @intCast(b.h), data) orelse continue;
+            textures.append(gpa, t) catch {
+                c.wlr_texture_destroy(t);
+                continue;
+            };
+            var o = std.mem.zeroes(c.struct_wlr_render_texture_options);
+            o.texture = t;
+            o.dst_box = .{ .x = b.x, .y = b.y, .width = b.w, .height = b.h };
+            o.blend_mode = c.WLR_RENDER_BLEND_MODE_NONE;
+            o.filter_mode = c.WLR_SCALE_FILTER_NEAREST;
+            c.wlr_render_pass_add_texture(pass, &o);
+        }
+        if (c.wlr_render_pass_submit(pass) and priv.in_timeline != null)
+            c.wlr_output_state_set_wait_timeline(state, priv.in_timeline, priv.in_point);
+        return true;
     }
 
     // ---- sessions ----
