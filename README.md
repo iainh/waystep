@@ -264,6 +264,10 @@ depend on them, so your Window Maker files carry over:
   scrolling, tap to click, scroll and click methods, left-handed buttons),
   come from new WindowMaker options and apply to every device at once.
   See [docs/session.md](docs/session.md).
+- WayStep shows desktop notifications itself, in WINGs-style panels with
+  icons and action buttons, blanks the screen when idle, and locks it with
+  swaylock after blanking and before the computer sleeps. See
+  [docs/session.md](docs/session.md).
 - Scaled outputs: the frames, menus, panels, icons, Dock and Clip are
   drawn at the highest output scale with the same logical layout, and text
   is drawn at device pixels. An icon looks for a bigger copy in a `128` or

@@ -461,6 +461,9 @@ pub fn apply(srv: *Server, ch: Changed) void {
             srv.notches.rebuild();
         }
         srv.applyInputSettings(ch_wm);
+        srv.idle.applySettings();
+        srv.notifications.applySettings();
+        srv.notifications.redraw();
         // Clients started from now on get the new XCURSOR_THEME and size.
         if (config.changed(ch_wm, "CursorTheme") or config.changed(ch_wm, "CursorSize")) srv.loadCursorTheme();
         // updateUsableArea: wScreenUpdateUsableArea rearranges the icons.

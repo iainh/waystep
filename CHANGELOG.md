@@ -54,6 +54,13 @@ Window Maker and now changes where Wayland calls for it.
   and libinput settings for mice and touchpads from the new LeftHanded,
   Mouse* and Touchpad* options, applied to every device when it is plugged
   in and when the options change.
+- A notification server (org.freedesktop.Notifications) that shows
+  notifications as WINGs-style panels with icons and action buttons, with
+  the new Notifications, NotificationPosition, NotificationTimeout and
+  NotificationDoNotDisturb options.
+- Blanking the screen after ScreenBlankDelay and locking it with
+  LockCommand (swaylock) after ScreenLockDelay, before the computer sleeps
+  (LockOnSuspend) and on `loginctl lock-session`.
 - Text in menus, title bars, dialogs, the pager and the workspace name,
   and the menu arrows, check marks and diamonds, the close and miniaturize
   buttons, the Clip's arrows and the default button's return arrow, drawn

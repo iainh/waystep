@@ -42,6 +42,8 @@ const outputscale = @import("wm/outputscale.zig");
 const outputlayout = @import("wm/outputlayout.zig");
 const cursortheme = @import("cursortheme.zig");
 const input = @import("input.zig");
+const Notifications = @import("notify.zig").Notifications;
+const Idle = @import("idle.zig").Idle;
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 
 const gpa = @import("alloc.zig").gpa;
@@ -327,6 +329,8 @@ pub const Server = struct {
     text_input: textinput.Relay = undefined,
     /// xdg-system-bell-v1.
     bell: bell_mod.Bell = undefined,
+    notifications: Notifications = undefined,
+    idle: Idle = undefined,
     /// xdg-toplevel-icon-v1 and desktop entry icons.
     toplevel_icons: toplevelicon.Manager = undefined,
     /// Interactive move, resize, placement and selection.
@@ -479,6 +483,8 @@ pub const Server = struct {
         try s.protocols.init(s);
         try s.text_input.init(s);
         try s.bell.init(s);
+        s.notifications.init(s);
+        s.idle.init(s);
         try s.toplevel_icons.init(s);
         try s.menus.init(s);
         try s.icons.init(s);
@@ -619,6 +625,8 @@ pub const Server = struct {
         s.protocols.deinit();
         s.text_input.deinit();
         s.bell.deinit();
+        s.idle.deinit();
+        s.notifications.deinit();
         s.toplevel_icons.deinit();
         s.icons.deinit();
         s.notches.deinit();
@@ -1036,6 +1044,11 @@ pub const Server = struct {
         if (s.cursor_mode == .passthrough and !s.interact.active() and (!pressed or !s.protocols.locked) and
             s.menus.button(time, xb, s.modifiers() & modifiers_mask, pressed))
         {
+            if (pressed) s.consumed_buttons |= bit else s.consumed_buttons &= ~bit;
+            return;
+        }
+        // Notifications lie over everything but the lock screen.
+        if (s.cursor_mode == .passthrough and (!pressed or !s.protocols.locked) and s.notifications.button(xb, pressed)) {
             if (pressed) s.consumed_buttons |= bit else s.consumed_buttons &= ~bit;
             return;
         }
@@ -1763,7 +1776,7 @@ pub const Server = struct {
             for (s.outputs.items) |o| {
                 var box: c.struct_wlr_box = .{};
                 c.wlr_output_layout_get_box(s.output_layout, o.wlr_output, &box);
-                w.print("{s} {d},{d} {d}x{d} {d}; ", .{ std.mem.span(o.wlr_output.name), box.x, box.y, box.width, box.height, o.wlr_output.scale }) catch break;
+                w.print("{s} {d},{d} {d}x{d} {d}{s}; ", .{ std.mem.span(o.wlr_output.name), box.x, box.y, box.width, box.height, o.wlr_output.scale, if (o.wlr_output.enabled) "" else " off" }) catch break;
             }
             const out = w.buffered();
             return if (out.len > 0) out[0 .. out.len - 2] else "error: no output";
@@ -2080,6 +2093,7 @@ pub const Server = struct {
     pub fn layoutChanged(s: *Server) void {
         if (s.adding_outputs or s.tiles == null) return;
         defer s.notches.rebuild();
+        defer s.notifications.redraw();
         s.updateScale();
         var box: c.struct_wlr_box = undefined;
         c.wlr_output_layout_get_box(s.output_layout, null, &box);

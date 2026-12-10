@@ -147,11 +147,14 @@ backend there is no session and they pass to clients like other keys.
 ## Session programs
 
 Window Maker leaves panels, screen locking and idle handling to other
-programs. WayStep supports the Wayland protocols those programs use:
+programs. WayStep shows notifications itself, blanks the screen and runs a
+screen locker (see [Notifications](#notifications) and
+[Blanking and locking](#blanking-and-locking)), and supports the Wayland
+protocols other programs use:
 
 | Job | Protocol | Example programs |
 | --- | --- | --- |
-| Panels, docks, wallpapers, notifications | wlr-layer-shell | waybar, swaybg, mako |
+| Panels, docks, wallpapers, other notification servers | wlr-layer-shell | waybar, swaybg, mako |
 | Taskbars | wlr-foreign-toplevel-management | waybar's taskbar, sfwbar |
 | Screen locking | ext-session-lock-v1 | swaylock, gtklock |
 | Idle actions | ext-idle-notify-v1, idle-inhibit | swayidle; video players inhibit |
@@ -340,6 +343,51 @@ waystep-wdwrite WindowMaker TouchpadTapToClick NO
 
 A layout list XKB cannot compile is logged and replaced by the default
 keymap. A device counts as a touchpad when libinput says it can tap.
+
+### Notifications
+
+WayStep is the session's notification server (`org.freedesktop.Notifications`
+on the session bus, specification 1.2), so `notify-send`, browsers, mail
+programs and the like show their notifications in WINGs-style panels, with
+the program's name, an icon, the summary, the body and a button for each
+action. Clicking a notification runs its default action and dismisses it,
+clicking a button runs that action, and the right button only dismisses
+it. An action hands the program an activation token, so that it can raise
+its window. Critical notifications have a red edge and stay until they are
+dismissed.
+
+| Option | Value | Default |
+| --- | --- | --- |
+| `Notifications` | `NO` leaves the name to another server, such as mako | `YES` |
+| `NotificationPosition` | `TopRight`, `TopLeft`, `BottomRight`, `BottomLeft` or `Top` of the first display, clear of panels and the Dock | `TopRight` |
+| `NotificationTimeout` | Seconds a notification shows when it does not say how long | `5` |
+| `NotificationDoNotDisturb` | `YES` shows only critical notifications | `NO` |
+
+When another notification server owns the name first, WayStep logs that
+and leaves it alone.
+
+### Blanking and locking
+
+After `ScreenBlankDelay` seconds without input WayStep turns the displays
+off, and the next key press, click or pointer motion turns them back on.
+With `ScreenLock`, it locks the screen `ScreenLockDelay` seconds after
+blanking by running `LockCommand`, which must be a locker that uses
+ext-session-lock, such as swaylock. Programs that inhibit idleness, such as
+video players, keep the displays on. With `LockOnSuspend`, WayStep also
+locks before the computer sleeps, holding the sleep back for up to three
+seconds until the lock shows, and `loginctl lock-session` locks it too;
+both go through logind on the system bus.
+
+| Option | Value | Default |
+| --- | --- | --- |
+| `ScreenBlankDelay` | Seconds; `0` never blanks (and never locks) | `300` |
+| `ScreenLock` | `YES` or `NO` | `YES` |
+| `ScreenLockDelay` | Seconds after blanking | `0` |
+| `LockOnSuspend` | `YES` or `NO` | `YES` |
+| `LockCommand` | The locker, without a shell | `"swaylock -f"` |
+
+When the locker is not installed, WayStep logs that instead of locking and
+does not hold sleep back.
 
 ### Window shadows
 

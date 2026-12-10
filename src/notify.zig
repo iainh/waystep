@@ -1,0 +1,648 @@
+//! The desktop notification server (org.freedesktop.Notifications 1.2 on
+//! the session bus), drawn in WINGs' look: each notification is a raised
+//! gray panel with its icon, summary, body and action buttons, stacked
+//! from a corner of the primary head (NotificationPosition), newest
+//! nearest the corner. A click on a notification runs its default action
+//! and dismisses it, a click on a button runs that action, and another
+//! button dismisses it. A notification goes after NotificationTimeout
+//! seconds unless it asks for its own timeout or is critical.
+//! NotificationDoNotDisturb shows only critical ones. With Notifications
+//! = NO, WayStep gives up the name so that another server can take it.
+
+const std = @import("std");
+const c = @import("c");
+const build_options = @import("build_options");
+const dbus = @import("dbus.zig");
+const font = @import("render/font.zig");
+const raster = @import("render/raster.zig");
+const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const wings = @import("ui/wings.zig");
+const config = @import("config/defaults.zig");
+const toplevelicon = @import("toplevelicon.zig");
+const Server = @import("server.zig").Server;
+
+const gpa = @import("alloc.zig").gpa;
+const log = std.log.scoped(.notify);
+
+const bus_name = "org.freedesktop.Notifications";
+const path = "/org/freedesktop/Notifications";
+
+/// Logical pixels.
+const width = 340;
+const pad = 10;
+const icon_size = 48;
+const gap = 8;
+const button_h = 24;
+/// The body is cut after this many pixels.
+const max_body_h = 140;
+
+/// NotificationClosed's reasons.
+const Reason = enum(u32) { expired = 1, dismissed = 2, closed = 3 };
+
+pub const Position = enum(u8) { top_right = 0, top_left = 1, bottom_right = 2, bottom_left = 3, top = 4, _ };
+
+const Note = struct {
+    owner: *Notifications,
+    id: u32,
+    app: []u8 = &.{},
+    summary: []u8 = &.{},
+    body: []u8 = &.{},
+    /// Pairs of key and label, as Notify gives them.
+    actions: std.ArrayList([]u8) = .empty,
+    critical: bool = false,
+    icon: ?*raster.Image = null,
+    timer: ?*c.struct_wl_event_source = null,
+    node: ?*c.struct_wlr_scene_buffer = null,
+    /// Where it is, in layout coordinates, and its height.
+    x: i32 = 0,
+    y: i32 = 0,
+    h: i32 = 0,
+
+    fn clear(n: *Note) void {
+        gpa.free(n.app);
+        gpa.free(n.summary);
+        gpa.free(n.body);
+        for (n.actions.items) |a| gpa.free(a);
+        n.actions.clearRetainingCapacity();
+        if (n.icon) |i| i.release();
+        n.icon = null;
+        n.app = &.{};
+        n.summary = &.{};
+        n.body = &.{};
+    }
+
+    fn destroy(n: *Note) void {
+        n.clear();
+        n.actions.deinit(gpa);
+        if (n.timer) |t| _ = c.wl_event_source_remove(t);
+        if (n.node) |b| c.wlr_scene_node_destroy(&b.node);
+        gpa.destroy(n);
+    }
+
+    /// The buttons: every action but "default", in order.
+    fn buttonCount(n: *const Note) usize {
+        var k: usize = 0;
+        var i: usize = 0;
+        while (i + 1 < n.actions.items.len) : (i += 2) {
+            if (!std.mem.eql(u8, n.actions.items[i], "default")) k += 1;
+        }
+        return k;
+    }
+
+    fn hasDefault(n: *const Note) bool {
+        var i: usize = 0;
+        while (i + 1 < n.actions.items.len) : (i += 2) {
+            if (std.mem.eql(u8, n.actions.items[i], "default")) return true;
+        }
+        return false;
+    }
+
+    /// The action key of button `b`.
+    fn buttonKey(n: *const Note, b: usize) ?[]const u8 {
+        var k: usize = 0;
+        var i: usize = 0;
+        while (i + 1 < n.actions.items.len) : (i += 2) {
+            if (std.mem.eql(u8, n.actions.items[i], "default")) continue;
+            if (k == b) return n.actions.items[i];
+            k += 1;
+        }
+        return null;
+    }
+
+    fn buttonRect(n: *const Note, b: usize) wings.Rect {
+        const count: i32 = @intCast(n.buttonCount());
+        const bw = @divTrunc(width - 2 * pad - (count - 1) * 6, count);
+        return .{ .x = pad + @as(i32, @intCast(b)) * (bw + 6), .y = n.h - pad - button_h, .w = bw, .h = button_h };
+    }
+
+    fn textX(n: *const Note) i32 {
+        return if (n.icon != null) pad + icon_size + pad else pad;
+    }
+
+    fn onTimer(data: ?*anyopaque) callconv(.c) c_int {
+        const n: *Note = @ptrCast(@alignCast(data));
+        n.owner.close(n, .expired);
+        return 0;
+    }
+};
+
+pub const Notifications = struct {
+    server: *Server,
+    bus: ?*dbus.Bus = null,
+    owned: bool = false,
+    next_id: u32 = 1,
+    /// Oldest first.
+    notes: std.ArrayList(*Note) = .empty,
+    small_font: ?*font.WMFont = null,
+    /// The press a notification took, so that its release is not passed on.
+    holding: bool = false,
+
+    pub fn init(n: *Notifications, s: *Server) void {
+        n.* = .{ .server = s };
+        n.small_font = s.ui.scr.systemFontOfSize(10) catch null;
+        const b = dbus.Bus.open(s.loop, c.DBUS_BUS_SESSION) orelse {
+            log.info("no session bus: notifications are not shown", .{});
+            return;
+        };
+        n.bus = b;
+        const vtable: c.DBusObjectPathVTable = .{ .message_function = onMessage };
+        if (c.dbus_connection_register_object_path(b.conn, path, &vtable, n) == 0) {
+            log.err("cannot serve {s}", .{path});
+            return;
+        }
+        n.applySettings();
+    }
+
+    pub fn deinit(n: *Notifications) void {
+        for (n.notes.items) |x| x.destroy();
+        n.notes.deinit(gpa);
+        if (n.small_font) |f| f.release();
+        if (n.bus) |b| b.close();
+    }
+
+    /// Takes or gives up the name as Notifications says, and lays the
+    /// notifications out again for NotificationPosition.
+    pub fn applySettings(n: *Notifications) void {
+        const want = n.server.settings.defaults.boolean("Notifications");
+        if (n.bus) |b| if (want != n.owned) {
+            if (want) {
+                const r = c.dbus_bus_request_name(b.conn, bus_name, c.DBUS_NAME_FLAG_DO_NOT_QUEUE, null);
+                n.owned = r == c.DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER or r == c.DBUS_REQUEST_NAME_REPLY_ALREADY_OWNER;
+                if (!n.owned) log.info("another notification server is running; WayStep's is not used", .{});
+            } else {
+                _ = c.dbus_bus_release_name(b.conn, bus_name, null);
+                n.owned = false;
+                while (n.notes.items.len > 0) n.close(n.notes.items[n.notes.items.len - 1], .closed);
+            }
+        };
+        n.layout();
+    }
+
+    /// Redraws every notification, for a new chrome scale.
+    pub fn redraw(n: *Notifications) void {
+        for (n.notes.items) |x| n.paint(x);
+        n.layout();
+    }
+
+    // ---- D-Bus ----
+
+    fn onMessage(_: ?*c.DBusConnection, msg: ?*c.DBusMessage, data: ?*anyopaque) callconv(.c) c.DBusHandlerResult {
+        const n: *Notifications = @ptrCast(@alignCast(data));
+        const m = msg.?;
+        const iface = "org.freedesktop.Notifications";
+        const reply = c.dbus_message_new_method_return(m) orelse return c.DBUS_HANDLER_RESULT_NEED_MEMORY;
+        defer c.dbus_message_unref(reply);
+        var out: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_init_append(reply, &out);
+        if (c.dbus_message_is_method_call(m, iface, "Notify") != 0) {
+            dbus.append(&out, c.DBUS_TYPE_UINT32, n.notify(m));
+        } else if (c.dbus_message_is_method_call(m, iface, "CloseNotification") != 0) {
+            var it: c.DBusMessageIter = undefined;
+            if (c.dbus_message_iter_init(m, &it) != 0) if (dbus.basic(u32, &it, c.DBUS_TYPE_UINT32)) |id| {
+                for (n.notes.items) |x| if (x.id == id) {
+                    n.close(x, .closed);
+                    break;
+                };
+            };
+        } else if (c.dbus_message_is_method_call(m, iface, "GetCapabilities") != 0) {
+            var arr: c.DBusMessageIter = undefined;
+            _ = c.dbus_message_iter_open_container(&out, c.DBUS_TYPE_ARRAY, "s", &arr);
+            for ([_][:0]const u8{ "body", "actions", "icon-static" }) |cap| dbus.appendString(&arr, cap);
+            _ = c.dbus_message_iter_close_container(&out, &arr);
+        } else if (c.dbus_message_is_method_call(m, iface, "GetServerInformation") != 0) {
+            for ([_][:0]const u8{ "WayStep", "WayStep", build_options.version, "1.2" }) |s| dbus.appendString(&out, s);
+        } else if (c.dbus_message_is_method_call(m, "org.freedesktop.DBus.Introspectable", "Introspect") != 0) {
+            dbus.appendString(&out, introspection);
+        } else return c.DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+        n.bus.?.send(reply);
+        return c.DBUS_HANDLER_RESULT_HANDLED;
+    }
+
+    /// Notify: shows the notification, or replaces the one it names, and
+    /// returns its id.
+    fn notify(n: *Notifications, m: *c.DBusMessage) u32 {
+        var it: c.DBusMessageIter = undefined;
+        if (c.dbus_message_iter_init(m, &it) == 0) return 0;
+        const app = dbus.string(&it);
+        _ = c.dbus_message_iter_next(&it);
+        const replaces = dbus.basic(u32, &it, c.DBUS_TYPE_UINT32) orelse 0;
+        _ = c.dbus_message_iter_next(&it);
+        const app_icon = dbus.string(&it);
+        _ = c.dbus_message_iter_next(&it);
+        const summary = dbus.string(&it);
+        _ = c.dbus_message_iter_next(&it);
+        const body = dbus.string(&it);
+        _ = c.dbus_message_iter_next(&it);
+        const actions_it = it;
+        _ = c.dbus_message_iter_next(&it);
+        const hints_it = it;
+        _ = c.dbus_message_iter_next(&it);
+        const expire = dbus.basic(i32, &it, c.DBUS_TYPE_INT32) orelse -1;
+
+        var hints: Hints = .{};
+        defer if (hints.image) |i| i.release();
+        hints.read(hints_it);
+
+        const d = &n.server.settings.defaults;
+        // Do Not Disturb keeps quiet about all but critical ones.
+        if (d.boolean("NotificationDoNotDisturb") and !hints.critical) {
+            if (replaces != 0) return replaces;
+            defer n.next_id +%= 1;
+            return n.next_id;
+        }
+
+        var note: *Note = for (n.notes.items) |x| {
+            if (replaces != 0 and x.id == replaces) {
+                x.clear();
+                break x;
+            }
+        } else blk: {
+            const x = gpa.create(Note) catch return 0;
+            x.* = .{ .owner = n, .id = n.next_id };
+            n.next_id +%= 1;
+            if (n.next_id == 0) n.next_id = 1;
+            n.notes.append(gpa, x) catch {
+                gpa.destroy(x);
+                return 0;
+            };
+            break :blk x;
+        };
+        note.app = gpa.dupe(u8, app) catch &.{};
+        note.summary = gpa.dupe(u8, summary) catch &.{};
+        note.body = gpa.dupe(u8, body) catch &.{};
+        note.critical = hints.critical;
+        readActions(note, actions_it);
+        note.icon = n.iconFor(&hints, app_icon);
+
+        const ms: i32 = if (note.critical or expire == 0) 0 else if (expire > 0) expire else std.math.clamp(d.int("NotificationTimeout"), 1, 3600) * 1000;
+        if (note.timer == null) note.timer = c.wl_event_loop_add_timer(n.server.loop, Note.onTimer, note);
+        if (note.timer) |t| _ = c.wl_event_source_timer_update(t, ms);
+        n.paint(note);
+        n.layout();
+        return note.id;
+    }
+
+    fn readActions(note: *Note, it_: c.DBusMessageIter) void {
+        var it = it_;
+        if (c.dbus_message_iter_get_arg_type(&it) != c.DBUS_TYPE_ARRAY) return;
+        var arr: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_recurse(&it, &arr);
+        while (c.dbus_message_iter_get_arg_type(&arr) == c.DBUS_TYPE_STRING) : (_ = c.dbus_message_iter_next(&arr)) {
+            note.actions.append(gpa, gpa.dupe(u8, dbus.string(&arr)) catch continue) catch {};
+        }
+        // A key without a label is dropped.
+        if (note.actions.items.len % 2 == 1) gpa.free(note.actions.pop().?);
+    }
+
+    /// The icon the spec ranks first: image-data, image-path, app_icon,
+    /// then the desktop entry's.
+    fn iconFor(n: *Notifications, hints: *Hints, app_icon: []const u8) ?*raster.Image {
+        const img = if (hints.image) |i| i.retain() else if (hints.image_path.len > 0) n.namedIcon(hints.image_path) else null;
+        const found = img orelse (if (app_icon.len > 0) n.namedIcon(app_icon) else null) orelse
+            (if (hints.desktop_entry.len > 0) toplevelicon.appIdIcon(n.server, hints.desktop_entry) else null) orelse return null;
+        defer found.release();
+        if (found.width == icon_size and found.height == icon_size) return found.retain();
+        // Fits it in the icon square, keeping its shape.
+        const big = @max(found.width, found.height);
+        const w: u32 = @max(1, found.width * icon_size / big);
+        const h: u32 = @max(1, found.height * icon_size / big);
+        return raster.smoothScaleImage(found, w, h, .lanczos3) catch null;
+    }
+
+    /// An icon given as a path, a file:// URI or a theme name.
+    fn namedIcon(n: *Notifications, name: []const u8) ?*raster.Image {
+        const p = if (std.mem.startsWith(u8, name, "file://")) name["file://".len..] else name;
+        if (p.len > 0 and p[0] == '/') {
+            const z = gpa.dupeSentinel(u8, p, 0) catch return null;
+            defer gpa.free(z);
+            return raster.loadImage(gpa, z, .{}) catch null;
+        }
+        return toplevelicon.themeImage(n.server, p);
+    }
+
+    fn signal(n: *Notifications, name: [:0]const u8, id: u32, arg: union(enum) { reason: Reason, key: [:0]const u8 }) void {
+        const b = n.bus orelse return;
+        const m = c.dbus_message_new_signal(path, bus_name, name) orelse return;
+        defer c.dbus_message_unref(m);
+        var it: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_init_append(m, &it);
+        dbus.append(&it, c.DBUS_TYPE_UINT32, id);
+        switch (arg) {
+            .reason => |r| dbus.append(&it, c.DBUS_TYPE_UINT32, @backingInt(r)),
+            .key => |k| dbus.appendString(&it, k),
+        }
+        b.send(m);
+    }
+
+    /// Takes the notification away and says why.
+    fn close(n: *Notifications, note: *Note, reason: Reason) void {
+        for (n.notes.items, 0..) |x, i| if (x == note) {
+            _ = n.notes.orderedRemove(i);
+            break;
+        };
+        n.signal("NotificationClosed", note.id, .{ .reason = reason });
+        note.destroy();
+        n.layout();
+    }
+
+    /// Runs an action: hands the program an activation token, so that it
+    /// may raise its window, then the action.
+    fn invoke(n: *Notifications, note: *Note, key: []const u8) void {
+        const keyz = gpa.dupeSentinel(u8, key, 0) catch return;
+        defer gpa.free(keyz);
+        const s = n.server;
+        if (c.wlr_xdg_activation_token_v1_create(s.protocols.activation)) |tok| {
+            tok.*.seat = s.seat;
+            tok.*.serial = 0;
+            if (c.wlr_xdg_activation_token_v1_get_name(tok)) |name| n.signal("ActivationToken", note.id, .{ .key = std.mem.span(name) });
+        }
+        n.signal("ActionInvoked", note.id, .{ .key = keyz });
+    }
+
+    // ---- drawing ----
+
+    fn paint(n: *Notifications, note: *Note) void {
+        const scr = &n.server.ui.scr;
+        const bold = scr.bold_font;
+        const normal = scr.normal_font;
+        const small = n.small_font orelse normal;
+        const tx = note.textX();
+        const tw = width - tx - pad;
+        const small_h: i32 = @intCast(small.height);
+        const sum_h = paintWrapped(null, bold, 0, 0, tw, note.summary);
+        const body_h = @min(paintWrapped(null, normal, 0, 0, tw, note.body), max_body_h);
+        var h = pad + small_h + 4 + sum_h + (if (body_h > 0) 4 + body_h else 0) + pad;
+        if (note.icon != null) h = @max(h, pad + small_h + 4 + icon_size + pad);
+        if (note.buttonCount() > 0) h += button_h + 4;
+        note.h = h;
+
+        const pb = PixelBuffer.createChrome(width, @intCast(h)) catch return;
+        defer pb.drop();
+        const cv = pb.canvas();
+        wings.fill(cv, 0, 0, width, h, wings.gray);
+        wings.drawRelief(cv, 1, 1, width - 2, h - 2, .raised);
+        wings.rectangle(cv, 0, 0, width, h, wings.black);
+        // A critical one has a red stripe down its left side.
+        if (note.critical) wings.fill(cv, 1, 1, 4, h - 2, .{ .r = 0xb0, .g = 0x10, .b = 0x10 });
+
+        wings.drawString(cv, small, wings.dark_gray, pad, pad, if (note.app.len > 0) note.app else "Notification");
+        const top = pad + small_h + 4;
+        if (note.icon) |img| drawImage(cv, img, pad + @divTrunc(icon_size - @as(i32, @intCast(img.width)), 2), top + @divTrunc(icon_size - @as(i32, @intCast(img.height)), 2));
+        _ = paintWrapped(cv, bold, tx, top, tw, note.summary);
+        if (body_h > 0) if (wings.Sub.begin(cv, .{ .x = tx, .y = top + sum_h + 4, .w = tw, .h = body_h })) |sub| {
+            wings.fill(sub.cv, 0, 0, tw, body_h, wings.gray);
+            _ = paintWrapped(sub.cv, normal, 0, 0, tw, note.body);
+            sub.commit();
+        } else |_| {};
+        for (0..note.buttonCount()) |i| {
+            const label = labelOf(note, i);
+            var btn = wings.Button.command(note.buttonRect(i), label);
+            btn.paint(scr, cv);
+        }
+
+        if (note.node == null) note.node = c.wlr_scene_buffer_create(n.server.level(.popup), null);
+        if (note.node) |b| pb.present(b);
+    }
+
+    fn labelOf(note: *const Note, b: usize) []const u8 {
+        var k: usize = 0;
+        var i: usize = 0;
+        while (i + 1 < note.actions.items.len) : (i += 2) {
+            if (std.mem.eql(u8, note.actions.items[i], "default")) continue;
+            if (k == b) return note.actions.items[i + 1];
+            k += 1;
+        }
+        return "";
+    }
+
+    /// Puts the notifications in their corner of the primary head's
+    /// usable area, newest nearest the corner; those that do not fit wait
+    /// hidden.
+    fn layout(n: *Notifications) void {
+        const s = n.server;
+        if (n.notes.items.len == 0 or s.heads().count() == 0) return;
+        // Clear of panels, and of the Dock's column.
+        var a = s.windowArea(0);
+        if (s.icons.dock) |d| if (!d.collapsed) {
+            const size = s.icons.iconSize();
+            if (d.on_right_side) a.x2 = @min(a.x2, d.x_pos) else a.x1 = @max(a.x1, d.x_pos + size);
+        };
+        const pos = s.settings.defaults.enumeration("NotificationPosition", Position);
+        const bottom = pos == .bottom_right or pos == .bottom_left;
+        const x: i32 = switch (pos) {
+            .top_left, .bottom_left => a.x1 + gap,
+            .top => a.x1 + @divTrunc(a.x2 - a.x1 - width, 2),
+            else => a.x2 - gap - width,
+        };
+        var y: i32 = if (bottom) a.y2 - gap else a.y1 + gap;
+        var i = n.notes.items.len;
+        while (i > 0) {
+            i -= 1;
+            const note = n.notes.items[i];
+            const node = note.node orelse continue;
+            const fits = if (bottom) y - note.h >= a.y1 else y + note.h <= a.y2;
+            c.wlr_scene_node_set_enabled(&node.node, fits);
+            if (!fits) continue;
+            note.x = x;
+            note.y = if (bottom) y - note.h else y;
+            c.wlr_scene_node_set_position(&node.node, note.x, note.y);
+            c.wlr_scene_node_raise_to_top(&node.node);
+            y = if (bottom) note.y - gap else note.y + note.h + gap;
+        }
+    }
+
+    // ---- the pointer ----
+
+    fn noteAt(n: *Notifications, lx: i32, ly: i32) ?*Note {
+        for (n.notes.items) |note| {
+            const node = note.node orelse continue;
+            if (!node.node.enabled) continue;
+            if (lx >= note.x and lx < note.x + width and ly >= note.y and ly < note.y + note.h) return note;
+        }
+        return null;
+    }
+
+    /// Pointer button `xb` (X numbering) at the cursor. Returns true when
+    /// a notification took it: the left button runs the action under it
+    /// (a button, else the default action) and dismisses the notification,
+    /// another button only dismisses it.
+    pub fn button(n: *Notifications, xb: u32, pressed: bool) bool {
+        if (!pressed) {
+            defer n.holding = false;
+            return n.holding;
+        }
+        const s = n.server;
+        const lx: i32 = @intFromFloat(@floor(s.cursor.x));
+        const ly: i32 = @intFromFloat(@floor(s.cursor.y));
+        const note = n.noteAt(lx, ly) orelse return false;
+        n.holding = true;
+        if (xb == 1) {
+            const px = lx - note.x;
+            const py = ly - note.y;
+            const key: ?[]const u8 = for (0..note.buttonCount()) |i| {
+                if (note.buttonRect(i).contains(px, py)) break note.buttonKey(i);
+            } else if (note.hasDefault()) "default" else null;
+            if (key) |k| n.invoke(note, k);
+        }
+        n.close(note, .dismissed);
+        return true;
+    }
+};
+
+/// The length of `text`'s first line in `w` pixels: as many words as
+/// fit, else as many characters, ending at a newline.
+fn lineLength(f: *font.WMFont, text: []const u8, w: i32) usize {
+    const end = std.mem.indexOfScalar(u8, text, '\n') orelse text.len;
+    var fit: usize = 0;
+    var i: usize = 0;
+    while (i < end) {
+        // The next word and the spaces before it.
+        var j = i;
+        while (j < end and text[j] == ' ') j += 1;
+        while (j < end and text[j] != ' ') j += 1;
+        if (wings.textWidth(f, text[0..j]) > w) break;
+        fit = j;
+        i = j;
+    }
+    if (fit > 0) return fit;
+    // One word wider than the line: as many whole characters as fit.
+    var k: usize = 0;
+    while (k < end) {
+        const next = k + (std.unicode.utf8ByteSequenceLength(text[k]) catch 1);
+        if (next > end or wings.textWidth(f, text[0..next]) > w) break;
+        k = next;
+    }
+    return @max(k, @min(end, 1));
+}
+
+/// Draws `text` word-wrapped to `w` pixels at (x, y), or only measures it
+/// without a canvas, and returns its height.
+fn paintWrapped(cv: ?font.Canvas, f: *font.WMFont, x: i32, y: i32, w: i32, text: []const u8) i32 {
+    const fh: i32 = @intCast(f.height);
+    var h: i32 = 0;
+    var rest = text;
+    while (rest.len > 0) {
+        const n = lineLength(f, rest, w);
+        if (cv) |cvs| wings.drawString(cvs, f, wings.black, x, y + h, std.mem.trimEnd(u8, rest[0..n], " "));
+        h += fh;
+        rest = rest[n..];
+        // The break: spaces, or the newline.
+        while (rest.len > 0 and rest[0] == ' ') rest = rest[1..];
+        if (rest.len > 0 and rest[0] == '\n') rest = rest[1..];
+    }
+    return h;
+}
+
+/// Draws an image with alpha over the canvas.
+fn drawImage(cv: font.Canvas, img: *const raster.Image, x: i32, y: i32) void {
+    const ch: usize = img.channels();
+    for (0..img.height) |iy| for (0..img.width) |ix| {
+        const cx = x + @as(i32, @intCast(ix));
+        const cy = y + @as(i32, @intCast(iy));
+        if (cx < 0 or cy < 0 or cx >= cv.width or cy >= cv.height) continue;
+        const s = img.data[(iy * img.width + ix) * ch ..];
+        const a: u32 = if (ch == 4) s[3] else 255;
+        const d = cv.pixels[(@as(usize, @intCast(cy)) * cv.width + @as(usize, @intCast(cx))) * 4 ..];
+        for (0..3) |k| d[k] = @intCast((@as(u32, s[k]) * a + @as(u32, d[k]) * (255 - a)) / 255);
+    };
+}
+
+/// The hints the notification uses.
+const Hints = struct {
+    critical: bool = false,
+    image: ?*raster.Image = null,
+    image_path: []const u8 = "",
+    desktop_entry: []const u8 = "",
+
+    fn read(h: *Hints, it_: c.DBusMessageIter) void {
+        var it = it_;
+        if (c.dbus_message_iter_get_arg_type(&it) != c.DBUS_TYPE_ARRAY) return;
+        var arr: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_recurse(&it, &arr);
+        while (c.dbus_message_iter_get_arg_type(&arr) == c.DBUS_TYPE_DICT_ENTRY) : (_ = c.dbus_message_iter_next(&arr)) {
+            var entry: c.DBusMessageIter = undefined;
+            c.dbus_message_iter_recurse(&arr, &entry);
+            const key = dbus.string(&entry);
+            _ = c.dbus_message_iter_next(&entry);
+            if (c.dbus_message_iter_get_arg_type(&entry) != c.DBUS_TYPE_VARIANT) continue;
+            var v: c.DBusMessageIter = undefined;
+            c.dbus_message_iter_recurse(&entry, &v);
+            const eql = std.mem.eql;
+            if (eql(u8, key, "urgency")) {
+                h.critical = (dbus.basic(u8, &v, c.DBUS_TYPE_BYTE) orelse 1) == 2;
+            } else if (eql(u8, key, "image-path") or eql(u8, key, "image_path")) {
+                h.image_path = dbus.string(&v);
+            } else if (eql(u8, key, "desktop-entry")) {
+                h.desktop_entry = dbus.string(&v);
+            } else if (eql(u8, key, "image-data") or eql(u8, key, "image_data") or eql(u8, key, "icon_data")) {
+                // image-data outranks the older names.
+                if (h.image == null or eql(u8, key, "image-data")) {
+                    if (imageData(&v)) |img| {
+                        if (h.image) |old| old.release();
+                        h.image = img;
+                    }
+                }
+            }
+        }
+    }
+};
+
+/// An image-data hint, (iiibiiay): width, height, row stride, has alpha,
+/// bits per sample, channels and the bytes, 8-bit RGB or RGBA.
+fn imageData(v: *c.DBusMessageIter) ?*raster.Image {
+    if (c.dbus_message_iter_get_arg_type(v) != c.DBUS_TYPE_STRUCT) return null;
+    var st: c.DBusMessageIter = undefined;
+    c.dbus_message_iter_recurse(v, &st);
+    var f: [6]i32 = undefined;
+    for (&f, 0..) |*x, i| {
+        x.* = if (i == 3) @intCast(dbus.basic(u32, &st, c.DBUS_TYPE_BOOLEAN) orelse return null) else dbus.basic(i32, &st, c.DBUS_TYPE_INT32) orelse return null;
+        _ = c.dbus_message_iter_next(&st);
+    }
+    const w = f[0];
+    const h = f[1];
+    const stride = f[2];
+    const channels = f[5];
+    if (w <= 0 or h <= 0 or w > 1024 or h > 1024 or f[4] != 8 or (channels != 3 and channels != 4)) return null;
+    if (c.dbus_message_iter_get_arg_type(&st) != c.DBUS_TYPE_ARRAY) return null;
+    var arr: c.DBusMessageIter = undefined;
+    c.dbus_message_iter_recurse(&st, &arr);
+    var ptr: [*c]const u8 = null;
+    var len: c_int = 0;
+    c.dbus_message_iter_get_fixed_array(&arr, @ptrCast(&ptr), &len);
+    const need = @as(usize, @intCast(stride)) * @as(usize, @intCast(h - 1)) + @as(usize, @intCast(w * channels));
+    if (ptr == null or len < 0 or @as(usize, @intCast(len)) < need) return null;
+    const bytes = ptr[0..@intCast(len)];
+    const img = raster.Image.create(gpa, @intCast(w), @intCast(h), true) catch return null;
+    const uw: usize = @intCast(w);
+    const ch: usize = @intCast(channels);
+    for (0..@intCast(h)) |y| for (0..uw) |x| {
+        const s = bytes[y * @as(usize, @intCast(stride)) + x * ch ..];
+        img.data[(y * uw + x) * 4 ..][0..4].* = .{ s[0], s[1], s[2], if (ch == 4) s[3] else 255 };
+    };
+    return img;
+}
+
+const introspection =
+    \\<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+    \\ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+    \\<node>
+    \\ <interface name="org.freedesktop.Notifications">
+    \\  <method name="GetCapabilities"><arg direction="out" type="as"/></method>
+    \\  <method name="Notify">
+    \\   <arg direction="in" type="s"/><arg direction="in" type="u"/><arg direction="in" type="s"/>
+    \\   <arg direction="in" type="s"/><arg direction="in" type="s"/><arg direction="in" type="as"/>
+    \\   <arg direction="in" type="a{sv}"/><arg direction="in" type="i"/><arg direction="out" type="u"/>
+    \\  </method>
+    \\  <method name="CloseNotification"><arg direction="in" type="u"/></method>
+    \\  <method name="GetServerInformation">
+    \\   <arg direction="out" type="s"/><arg direction="out" type="s"/><arg direction="out" type="s"/><arg direction="out" type="s"/>
+    \\  </method>
+    \\  <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
+    \\  <signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
+    \\  <signal name="ActivationToken"><arg type="u"/><arg type="s"/></signal>
+    \\ </interface>
+    \\ <interface name="org.freedesktop.DBus.Introspectable">
+    \\  <method name="Introspect"><arg direction="out" type="s"/></method>
+    \\ </interface>
+    \\</node>
+;

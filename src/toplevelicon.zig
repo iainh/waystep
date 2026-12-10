@@ -104,7 +104,11 @@ fn iconImage(s: *Server, icon: *c.struct_wlr_xdg_toplevel_icon_v1) ?*raster.Imag
 /// its own.
 pub fn desktopIcon(s: *Server, v: *View) ?*raster.Image {
     if (v.shell != .xdg) return null;
-    const app_id = std.mem.span(v.shell.xdg.app_id orelse return null);
+    return appIdIcon(s, std.mem.span(v.shell.xdg.app_id orelse return null));
+}
+
+/// The icon the desktop entry `app_id`.desktop names.
+pub fn appIdIcon(s: *Server, app_id: []const u8) ?*raster.Image {
     if (app_id.len == 0 or std.mem.indexOfScalar(u8, app_id, '/') != null) return null;
     var dirs = DataDirs.init();
     while (dirs.next()) |dir| {
@@ -143,7 +147,7 @@ const theme_sizes = [_]u32{ 64, 48, 72, 96, 128, 256, 512, 32, 24, 22, 16 };
 
 /// A theme icon (hicolor, then pixmaps) or an absolute path, in the
 /// formats the image loader reads (not SVG).
-fn themeImage(s: *Server, name: []const u8) ?*raster.Image {
+pub fn themeImage(s: *Server, name: []const u8) ?*raster.Image {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     if (name.len > 0 and name[0] == '/') {
         const path = std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch return null;

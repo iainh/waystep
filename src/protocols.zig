@@ -294,6 +294,7 @@ pub const Protocols = struct {
 
     pub fn activity(p: *Protocols) void {
         c.wlr_idle_notifier_v1_notify_activity(p.idle, p.server.seat);
+        p.server.idle.activity();
     }
 
     fn onActivity(p: *Protocols, _: ?*anyopaque) void {
