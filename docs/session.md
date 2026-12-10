@@ -318,13 +318,16 @@ Control Centre's Keyboard and Mouse & Touchpad pages write these options.
 | `KeyRepeat` | `YES` or `NO` | `YES` |
 | `KeyRepeatDelay` | Milliseconds before a held key repeats, 100 to 2000 | `600` |
 | `KeyRepeatRate` | Repeats a second, 1 to 100 | `25` |
+| `NumLock` | `On`, `Off` or `Unchanged`: Num Lock when WayStep starts, a keyboard is plugged in or the keymap changes | `Unchanged` |
 | `LeftHanded` | `YES` swaps the primary and secondary buttons | `NO` |
 | `MouseSpeed`, `TouchpadSpeed` | -100 (slow) to 100 (fast) | `0` |
-| `MouseAcceleration` | `Adaptive` or `Flat` | `Adaptive` |
+| `MouseAcceleration`, `TouchpadAcceleration` | `Adaptive` or `Flat` | `Adaptive` |
+| `MouseScrollSpeed`, `TouchpadScrollSpeed` | How far a scroll goes, in percent, 10 to 1000 | `100` |
 | `MouseNaturalScroll`, `TouchpadNaturalScroll` | `YES` scrolls the content with the fingers | `NO`, `YES` |
-| `MouseMiddleEmulation` | `YES`: pressing both buttons is a middle click | `NO` |
+| `MouseMiddleEmulation`, `TouchpadMiddleEmulation` | `YES`: pressing both buttons is a middle click | `NO` |
 | `Touchpad` | `Enabled`, `Disabled` or `DisabledWithMouse` | `Enabled` |
 | `TouchpadTapToClick`, `TouchpadTapAndDrag`, `TouchpadDragLock` | `YES` or `NO` | `YES`, `YES`, `NO` |
+| `TouchpadTapButtons` | `LRM`: two fingers tap a right click and three a middle click; `LMR` the other way round | `LRM` |
 | `TouchpadScrollMethod` | `TwoFinger`, `Edge` or `None` | `TwoFinger` |
 | `TouchpadClickMethod` | `Default`, `Fingers` (two fingers right-click) or `Areas` (the bottom right corner) | `Default`: the touchpad's own |
 | `TouchpadDisableWhileTyping` | `YES` or `NO` | `YES` |

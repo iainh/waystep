@@ -834,6 +834,9 @@ pub const Server = struct {
         if (input.anyChanged(ch, &input.keyboard_options)) {
             for (s.keyboards.items) |kb| input.configureKeyboard(kb.wlr_keyboard, d) catch |e| log.err("cannot set the keyboard layout: {t}", .{e});
             input.configureKeyboard(&s.vkbd, d) catch |e| log.err("cannot set the keyboard layout: {t}", .{e});
+            // A new keymap changes the modifiers without an event, so
+            // clients would keep the old locks.
+            if (c.wlr_seat_get_keyboard(s.seat)) |kb| c.wlr_seat_keyboard_notify_modifiers(s.seat, &kb.*.modifiers);
         }
         if (input.anyChanged(ch, &input.pointer_options)) for (s.pointers.items) |p| input.configurePointer(p.dev, d);
     }
@@ -904,7 +907,10 @@ pub const Server = struct {
         if (s.cursor_mode == .passthrough and !s.interact.active() and s.workspaces.clipAxis(ev)) return;
         const xb = pointer_mod.wheelButton(ev);
         if (xb != 0 and !s.pointerGrabbed() and s.wheel(ev.time_msec, xb)) return;
-        c.wlr_seat_pointer_notify_axis(s.seat, ev.time_msec, ev.orientation, ev.delta, ev.delta_discrete, ev.source, ev.relative_direction);
+        // MouseScrollSpeed and TouchpadScrollSpeed scale what clients get.
+        const f = input.scrollFactor(if (ev.pointer) |p| &p.*.base else null, &s.settings.defaults);
+        const discrete: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(ev.delta_discrete)) * f));
+        c.wlr_seat_pointer_notify_axis(s.seat, ev.time_msec, ev.orientation, ev.delta * f, discrete, ev.source, ev.relative_direction);
     }
 
     fn onCursorFrame(s: *Server, _: ?*anyopaque) void {

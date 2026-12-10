@@ -19,12 +19,13 @@ const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.input);
 
 /// The options that change keyboards and pointers, for reloads.
-pub const keyboard_options = [_][]const u8{ "KeyboardLayouts", "KeyboardModel", "KeyboardOptions", "KeyRepeat", "KeyRepeatDelay", "KeyRepeatRate" };
+pub const keyboard_options = [_][]const u8{ "KeyboardLayouts", "KeyboardModel", "KeyboardOptions", "KeyRepeat", "KeyRepeatDelay", "KeyRepeatRate", "NumLock" };
 pub const pointer_options = [_][]const u8{
     "LeftHanded",           "MouseSpeed",                 "MouseAcceleration",     "MouseNaturalScroll",
     "MouseMiddleEmulation", "Touchpad",                   "TouchpadSpeed",         "TouchpadTapToClick",
     "TouchpadTapAndDrag",   "TouchpadDragLock",           "TouchpadNaturalScroll", "TouchpadScrollMethod",
-    "TouchpadClickMethod",  "TouchpadDisableWhileTyping",
+    "TouchpadClickMethod",  "TouchpadDisableWhileTyping", "TouchpadAcceleration",  "TouchpadMiddleEmulation",
+    "TouchpadTapButtons",
 };
 
 pub fn anyChanged(ch: config.Changes, comptime keys: []const []const u8) bool {
@@ -99,9 +100,31 @@ fn keymapFor(ctx: *c.struct_xkb_context, d: *const config.Defaults) ?*c.struct_x
     return c.xkb_keymap_new_from_names(ctx, &rules, c.XKB_KEYMAP_COMPILE_NO_FLAGS);
 }
 
-/// Gives a keyboard the options' keymap and key repeat. A keymap XKB
-/// cannot compile is reported and replaced by the default one.
+/// The modifier mask of Num Lock in `kb`'s keymap, 0 when it has none.
+fn numLockMask(kb: *c.struct_wlr_keyboard) u32 {
+    const km = kb.keymap orelse return 0;
+    const i = c.xkb_keymap_mod_get_index(km, "Mod2");
+    return if (i == c.XKB_MOD_INVALID) 0 else @as(u32, 1) << @intCast(i);
+}
+
+/// Gives a keyboard the options' keymap, key repeat and Num Lock. A
+/// keymap XKB cannot compile is reported and replaced by the default
+/// one. NumLock = Unchanged keeps Num Lock as it was, off on a new
+/// keyboard.
 pub fn configureKeyboard(kb: *c.struct_wlr_keyboard, d: *const config.Defaults) !void {
+    const was_num = kb.modifiers.locked & numLockMask(kb) != 0;
+    defer {
+        const num = switch (d.enumeration("NumLock", u8)) {
+            1 => true,
+            2 => false,
+            else => was_num,
+        };
+        const mask = numLockMask(kb);
+        const m = kb.modifiers;
+        const locked = if (num) m.locked | mask else m.locked & ~mask;
+        // Also sets the LEDs, which a new keymap leaves as they were.
+        c.wlr_keyboard_notify_modifiers(kb, m.depressed, m.latched, locked, m.group);
+    }
     const ctx = c.xkb_context_new(c.XKB_CONTEXT_NO_FLAGS) orelse return error.XkbFailed;
     defer c.xkb_context_unref(ctx);
     const keymap = keymapFor(ctx, d) orelse blk: {
@@ -171,15 +194,13 @@ pub fn configurePointer(dev: *c.struct_wlr_input_device, d: *const config.Defaul
     if (c.libinput_device_config_scroll_has_natural_scroll(li) != 0)
         _ = c.libinput_device_config_scroll_set_natural_scroll_enabled(li, @intFromBool(if (touchpad) d.boolean("TouchpadNaturalScroll") else d.boolean("MouseNaturalScroll")));
 
-    if (!touchpad) {
-        const flat = d.enumeration("MouseAcceleration", u8) == 1;
-        const profile: c_uint = if (flat) c.LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT else c.LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE;
-        if (c.libinput_device_config_accel_get_profiles(li) & profile != 0)
-            _ = c.libinput_device_config_accel_set_profile(li, profile);
-        if (c.libinput_device_config_middle_emulation_is_available(li) != 0)
-            _ = c.libinput_device_config_middle_emulation_set_enabled(li, onOff(d.boolean("MouseMiddleEmulation")));
-        return;
-    }
+    const flat = (if (touchpad) d.enumeration("TouchpadAcceleration", u8) else d.enumeration("MouseAcceleration", u8)) == 1;
+    const profile: c_uint = if (flat) c.LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT else c.LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE;
+    if (c.libinput_device_config_accel_get_profiles(li) & profile != 0)
+        _ = c.libinput_device_config_accel_set_profile(li, profile);
+    if (c.libinput_device_config_middle_emulation_is_available(li) != 0)
+        _ = c.libinput_device_config_middle_emulation_set_enabled(li, onOff(if (touchpad) d.boolean("TouchpadMiddleEmulation") else d.boolean("MouseMiddleEmulation")));
+    if (!touchpad) return;
 
     const modes = c.libinput_device_config_send_events_get_modes(li);
     const mode: c_uint = switch (d.enumeration("Touchpad", u8)) {
@@ -190,6 +211,7 @@ pub fn configurePointer(dev: *c.struct_wlr_input_device, d: *const config.Defaul
     _ = c.libinput_device_config_send_events_set_mode(li, if (mode == 0 or modes & mode != 0) mode else c.LIBINPUT_CONFIG_SEND_EVENTS_ENABLED);
 
     _ = c.libinput_device_config_tap_set_enabled(li, onOff(d.boolean("TouchpadTapToClick")));
+    _ = c.libinput_device_config_tap_set_button_map(li, if (d.enumeration("TouchpadTapButtons", u8) == 1) c.LIBINPUT_CONFIG_TAP_MAP_LMR else c.LIBINPUT_CONFIG_TAP_MAP_LRM);
     _ = c.libinput_device_config_tap_set_drag_enabled(li, onOff(d.boolean("TouchpadTapAndDrag")));
     _ = c.libinput_device_config_tap_set_drag_lock_enabled(li, if (d.boolean("TouchpadDragLock")) c.LIBINPUT_CONFIG_DRAG_LOCK_ENABLED else c.LIBINPUT_CONFIG_DRAG_LOCK_DISABLED);
     if (c.libinput_device_config_dwt_is_available(li) != 0)
@@ -210,6 +232,18 @@ pub fn configurePointer(dev: *c.struct_wlr_input_device, d: *const config.Defaul
     };
     if (click == 0 or c.libinput_device_config_click_get_methods(li) & click != 0)
         _ = c.libinput_device_config_click_set_method(li, click);
+}
+
+/// How much scrolling from `dev` is scaled: MouseScrollSpeed or
+/// TouchpadScrollSpeed, a percentage from 10 to 1000. A scroll with no
+/// device (the control socket's wheel) counts as a mouse's.
+pub fn scrollFactor(device: ?*c.struct_wlr_input_device, d: *const config.Defaults) f64 {
+    const touchpad = if (device) |dev| c.wlr_input_device_is_libinput(dev) and blk: {
+        const li = c.wlr_libinput_get_device_handle(dev) orelse break :blk false;
+        break :blk c.libinput_device_config_tap_get_finger_count(li) > 0;
+    } else false;
+    const pct = if (touchpad) d.int("TouchpadScrollSpeed") else d.int("MouseScrollSpeed");
+    return @as(f64, @floatFromInt(std.math.clamp(pct, 10, 1000))) / 100;
 }
 
 test "layout names split the variants out" {
