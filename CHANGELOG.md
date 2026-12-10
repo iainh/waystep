@@ -49,6 +49,11 @@ Window Maker and now changes where Wayland calls for it.
 - The new OutputLayout option keeps each monitor's mode, position, scale
   and whether it is used, by make, model and serial number, so the
   setting follows the monitor to another connector.
+- Keyboard layouts, model, XKB options and key repeat from the new
+  KeyboardLayouts, KeyboardModel, KeyboardOptions and KeyRepeat options,
+  and libinput settings for mice and touchpads from the new LeftHanded,
+  Mouse* and Touchpad* options, applied to every device when it is plugged
+  in and when the options change.
 - Text in menus, title bars, dialogs, the pager and the workspace name,
   and the menu arrows, check marks and diamonds, the close and miniaturize
   buttons, the Clip's arrows and the default button's return arrow, drawn

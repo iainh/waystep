@@ -41,6 +41,7 @@ const anim_mod = @import("anim.zig");
 const outputscale = @import("wm/outputscale.zig");
 const outputlayout = @import("wm/outputlayout.zig");
 const cursortheme = @import("cursortheme.zig");
+const input = @import("input.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 
 const gpa = @import("alloc.zig").gpa;
@@ -185,12 +186,7 @@ pub const Keyboard = struct {
 
     fn init(kb: *Keyboard, server: *Server, wlr_keyboard: *c.struct_wlr_keyboard) !void {
         kb.* = .{ .server = server, .wlr_keyboard = wlr_keyboard };
-        const ctx = c.xkb_context_new(c.XKB_CONTEXT_NO_FLAGS) orelse return error.XkbFailed;
-        defer c.xkb_context_unref(ctx);
-        const keymap = c.xkb_keymap_new_from_names(ctx, null, c.XKB_KEYMAP_COMPILE_NO_FLAGS) orelse return error.XkbFailed;
-        defer c.xkb_keymap_unref(keymap);
-        _ = c.wlr_keyboard_set_keymap(wlr_keyboard, keymap);
-        c.wlr_keyboard_set_repeat_info(wlr_keyboard, 25, 600);
+        try input.configureKeyboard(wlr_keyboard, &server.settings.defaults);
         wl.connect(&wlr_keyboard.events.modifiers, Keyboard, "modifiers", kb, onModifiers);
         wl.connect(&wlr_keyboard.events.key, Keyboard, "key", kb, onKey);
         wl.connect(&wlr_keyboard.base.events.destroy, Keyboard, "destroy", kb, onDestroy);
@@ -307,6 +303,8 @@ pub const Server = struct {
 
     outputs: std.ArrayList(*Output) = .empty,
     keyboards: std.ArrayList(*Keyboard) = .empty,
+    /// Pointer devices, configured from the defaults (input.zig).
+    pointers: std.ArrayList(*input.Pointer) = .empty,
     /// A keyboard without a device: clients always get wl_keyboard, and the
     /// control socket's `key` command types on it.
     vkbd: c.struct_wlr_keyboard = .{},
@@ -653,6 +651,7 @@ pub const Server = struct {
         s.views.deinit(gpa);
         s.outputs.deinit(gpa);
         s.keyboards.deinit(gpa);
+        input.Pointer.removeAll(&s.pointers);
         s.capture_waiters.deinit(gpa);
         wm_session.deinit();
         gpa.destroy(s);
@@ -829,6 +828,16 @@ pub const Server = struct {
 
     // ---- input ----
 
+    /// Applies changed keyboard and pointer options to every device.
+    pub fn applyInputSettings(s: *Server, ch: config.Changes) void {
+        const d = &s.settings.defaults;
+        if (input.anyChanged(ch, &input.keyboard_options)) {
+            for (s.keyboards.items) |kb| input.configureKeyboard(kb.wlr_keyboard, d) catch |e| log.err("cannot set the keyboard layout: {t}", .{e});
+            input.configureKeyboard(&s.vkbd, d) catch |e| log.err("cannot set the keyboard layout: {t}", .{e});
+        }
+        if (input.anyChanged(ch, &input.pointer_options)) for (s.pointers.items) |p| input.configurePointer(p.dev, d);
+    }
+
     pub fn onNewInput(s: *Server, data: ?*anyopaque) void {
         const dev: *c.struct_wlr_input_device = @ptrCast(@alignCast(data));
         switch (dev.type) {
@@ -841,7 +850,10 @@ pub const Server = struct {
                 };
                 s.keyboards.appendAssumeCapacity(kb);
             },
-            c.WLR_INPUT_DEVICE_POINTER => c.wlr_cursor_attach_input_device(s.cursor, dev),
+            c.WLR_INPUT_DEVICE_POINTER => {
+                input.Pointer.add(&s.pointers, dev, &s.settings.defaults);
+                c.wlr_cursor_attach_input_device(s.cursor, dev);
+            },
             else => {},
         }
     }

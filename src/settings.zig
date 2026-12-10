@@ -460,6 +460,7 @@ pub fn apply(srv: *Server, ch: Changed) void {
             // A Notch entry can change with nothing else.
             srv.notches.rebuild();
         }
+        srv.applyInputSettings(ch_wm);
         // Clients started from now on get the new XCURSOR_THEME and size.
         if (config.changed(ch_wm, "CursorTheme") or config.changed(ch_wm, "CursorSize")) srv.loadCursorTheme();
         // updateUsableArea: wScreenUpdateUsableArea rearranges the icons.

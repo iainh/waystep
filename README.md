@@ -259,6 +259,11 @@ depend on them, so your Window Maker files carry over:
   name. The pointer uses the cursor theme and size from `CursorTheme` and
   `CursorSize`, the environment or the desktop settings, and programs are
   told the same. See [docs/session.md](docs/session.md).
+- Keyboard layouts, XKB options and key repeat, and the mouse and
+  touchpad settings GNOME and KDE offer (speed, acceleration, natural
+  scrolling, tap to click, scroll and click methods, left-handed buttons),
+  come from new WindowMaker options and apply to every device at once.
+  See [docs/session.md](docs/session.md).
 - Scaled outputs: the frames, menus, panels, icons, Dock and Clip are
   drawn at the highest output scale with the same logical layout, and text
   is drawn at device pixels. An icon looks for a bigger copy in a `128` or

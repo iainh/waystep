@@ -302,6 +302,42 @@ Xwayland, and pointer shapes that programs ask for with cursor-shape come
 from the same theme. A running WayStep shows a new theme at once;
 programs already running keep the cursor they loaded.
 
+### Keyboards, mice and touchpads
+
+Every keyboard, including ones plugged in later, gets its keymap and key
+repeat from the WindowMaker domain. Every mouse and touchpad gets the
+libinput settings below; a setting a device does not support is left
+alone on it. A running WayStep applies a change at once. The WayStep
+Control Centre's Keyboard and Mouse & Touchpad pages write these options.
+
+| Option | Value | Default |
+| --- | --- | --- |
+| `KeyboardLayouts` | Up to four XKB layouts, a variant in brackets: `(us, "us(dvorak)")` | `()`: `XKB_DEFAULT_LAYOUT`, else `us` |
+| `KeyboardModel` | An XKB model such as `pc105` | `""`: `XKB_DEFAULT_MODEL` or XKB's |
+| `KeyboardOptions` | XKB options: `("grp:alt_shift_toggle", "ctrl:nocaps")` | `()`: `XKB_DEFAULT_OPTIONS` |
+| `KeyRepeat` | `YES` or `NO` | `YES` |
+| `KeyRepeatDelay` | Milliseconds before a held key repeats, 100 to 2000 | `600` |
+| `KeyRepeatRate` | Repeats a second, 1 to 100 | `25` |
+| `LeftHanded` | `YES` swaps the primary and secondary buttons | `NO` |
+| `MouseSpeed`, `TouchpadSpeed` | -100 (slow) to 100 (fast) | `0` |
+| `MouseAcceleration` | `Adaptive` or `Flat` | `Adaptive` |
+| `MouseNaturalScroll`, `TouchpadNaturalScroll` | `YES` scrolls the content with the fingers | `NO`, `YES` |
+| `MouseMiddleEmulation` | `YES`: pressing both buttons is a middle click | `NO` |
+| `Touchpad` | `Enabled`, `Disabled` or `DisabledWithMouse` | `Enabled` |
+| `TouchpadTapToClick`, `TouchpadTapAndDrag`, `TouchpadDragLock` | `YES` or `NO` | `YES`, `YES`, `NO` |
+| `TouchpadScrollMethod` | `TwoFinger`, `Edge` or `None` | `TwoFinger` |
+| `TouchpadClickMethod` | `Default`, `Fingers` (two fingers right-click) or `Areas` (the bottom right corner) | `Default`: the touchpad's own |
+| `TouchpadDisableWhileTyping` | `YES` or `NO` | `YES` |
+
+```sh
+waystep-wdwrite WindowMaker KeyboardLayouts '(us, fr)'
+waystep-wdwrite WindowMaker KeyboardOptions '(grp:alt_shift_toggle)'
+waystep-wdwrite WindowMaker TouchpadTapToClick NO
+```
+
+A layout list XKB cannot compile is logged and replaced by the default
+keymap. A device counts as a touchpad when libinput says it can tap.
+
 ### Window shadows
 
 Framed windows cast a soft drop shadow, a size smaller than KDE Breeze's

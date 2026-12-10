@@ -13,6 +13,7 @@ const system_libs = [_][]const u8{
     "libjpeg",
     "xcb",
     "xcb-icccm",
+    "libinput",
 };
 
 pub fn build(b: *std.Build) void {

@@ -12,6 +12,7 @@ test {
     _ = @import("wm/outputlayout.zig");
     _ = @import("wm/notch.zig");
     _ = @import("cursortheme.zig");
+    _ = @import("input.zig");
     _ = @import("wm/client.zig");
     _ = @import("config/proplist.zig");
     _ = @import("config/gnustep_paths.zig");
