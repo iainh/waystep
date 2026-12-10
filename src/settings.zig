@@ -455,7 +455,11 @@ pub fn apply(srv: *Server, ch: Changed) void {
         // updateDock: wDockSwap puts the Dock back on its side's edge.
         if (config.changed(ch_wm, "KeepDockOnPrimaryHead")) if (srv.icons.dock) |d| @import("docks.zig").swap(&srv.icons, d);
         if (config.changed(ch_wm, "OutputScales")) srv.applyOutputScales();
-        if (config.changed(ch_wm, "OutputLayout")) srv.applyOutputLayout();
+        if (config.changed(ch_wm, "OutputLayout")) {
+            srv.applyOutputLayout();
+            // A Notch entry can change with nothing else.
+            srv.notches.rebuild();
+        }
         // Clients started from now on get the new XCURSOR_THEME and size.
         if (config.changed(ch_wm, "CursorTheme") or config.changed(ch_wm, "CursorSize")) srv.loadCursorTheme();
         // updateUsableArea: wScreenUpdateUsableArea rearranges the icons.
@@ -492,7 +496,6 @@ pub fn retheme(srv: *Server) !void {
     old_title.release();
     old_clip.release();
     srv.redrawDock();
-    srv.notch_bar.rebuild();
 }
 
 fn putString(dict: *PropList, key: []const u8, value: []const u8) !void {

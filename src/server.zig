@@ -19,7 +19,7 @@ const pointer_mod = @import("pointer.zig");
 const cursors = @import("cursors.zig");
 const shortcuts_mod = @import("shortcuts.zig");
 const Protocols = @import("protocols.zig").Protocols;
-const NotchBars = @import("notchbar.zig").NotchBars;
+const Notches = @import("notches.zig").Notches;
 const toplevelicon = @import("toplevelicon.zig");
 const textinput = @import("textinput.zig");
 const bell_mod = @import("bell.zig");
@@ -323,8 +323,8 @@ pub const Server = struct {
     /// The logind or seatd session on a DRM backend, for VT switching.
     session: ?*c.struct_wlr_session = null,
     protocols: Protocols = undefined,
-    /// The strips beside camera notches and the bars in them.
-    notch_bar: NotchBars = undefined,
+    /// The strips beside camera notches.
+    notches: Notches = undefined,
     /// text-input-v3 and input-method-v2.
     text_input: textinput.Relay = undefined,
     /// xdg-system-bell-v1.
@@ -472,7 +472,7 @@ pub const Server = struct {
 
         try s.loadLook();
         s.loadCursorTheme();
-        s.notch_bar.init(s);
+        s.notches.init(s);
         s.ui = try Ui.create(s);
         s.interact = try Interact.init(s);
         s.anim.init(s);
@@ -623,7 +623,7 @@ pub const Server = struct {
         s.bell.deinit();
         s.toplevel_icons.deinit();
         s.icons.deinit();
-        s.notch_bar.deinit();
+        s.notches.deinit();
         s.interact.deinit();
         s.pager.deinit();
         s.workspaces.deinit();
@@ -727,7 +727,7 @@ pub const Server = struct {
         if (s.tiles == null) {
             s.redrawDock();
             s.icons.screenReady(box.width, box.height);
-            s.notch_bar.rebuild();
+            s.notches.rebuild();
         }
     }
 
@@ -793,9 +793,9 @@ pub const Server = struct {
                 strut = .{ .x1 = u.x, .y1 = u.y, .x2 = u.x + u.width, .y2 = u.y + u.height };
             }
             // A panel in the strip shares it rather than adding to it.
-            if (s.notch_bar.stripOf(out)) |st| {
+            if (s.notches.stripOf(out)) |h| {
                 var a = strut orelse xinerama.Area{ .x1 = r.x, .y1 = r.y, .x2 = r.x + r.w, .y2 = r.y + r.h };
-                a.y1 = @max(a.y1, r.y + st.height);
+                a.y1 = @max(a.y1, r.y + h);
                 strut = a;
             }
         }
@@ -889,7 +889,7 @@ pub const Server = struct {
 
     fn handleAxis(s: *Server, ev: *c.struct_wlr_pointer_axis_event) void {
         if (s.pager.handleAxis(ev)) return;
-        if (s.cursor_mode == .passthrough and !s.interact.active() and (s.workspaces.clipAxis(ev) or s.notch_bar.axis(ev))) return;
+        if (s.cursor_mode == .passthrough and !s.interact.active() and s.workspaces.clipAxis(ev)) return;
         const xb = pointer_mod.wheelButton(ev);
         if (xb != 0 and !s.pointerGrabbed() and s.wheel(ev.time_msec, xb)) return;
         c.wlr_seat_pointer_notify_axis(s.seat, ev.time_msec, ev.orientation, ev.delta, ev.delta_discrete, ev.source, ev.relative_direction);
@@ -1084,9 +1084,6 @@ pub const Server = struct {
             s.protocols.surfaceClicked(hit.surface.?);
         } else if (s.protocols.locked) {
             // The lock covers the Clip and the root window.
-        } else if (s.notch_bar.press(xb, mods)) {
-            forward = false;
-            s.saveClick(time, xb, &s.notch_bar);
         } else if (s.workspaces.clipPress(button, mods)) {
             // handleClipChangeWorkspace until the release.
             forward = false;
@@ -1404,7 +1401,6 @@ pub const Server = struct {
             s.views.append(gpa, v) catch {};
             s.focused = v;
             s.icons.focusChanged(v);
-            s.notch_bar.refresh();
         }
         // An xdg-activation request has been answered.
         if (v.urgent and v.shell == .xdg) {
@@ -1433,7 +1429,6 @@ pub const Server = struct {
         if (s.focused) |old| focus.windowUnfocus(old);
         s.focused = null;
         s.icons.focusChanged(null);
-        s.notch_bar.refresh();
         c.wlr_seat_keyboard_clear_focus(s.seat);
         s.protocols.focusChanged();
     }
@@ -1455,7 +1450,6 @@ pub const Server = struct {
             if (v.isVisible()) return s.focusView(v);
         }
         s.icons.focusChanged(null);
-        s.notch_bar.refresh();
         c.wlr_seat_keyboard_clear_focus(s.seat);
     }
 
@@ -2067,7 +2061,7 @@ pub const Server = struct {
     /// scale): the screen size, the backdrop and the Dock's side follow.
     pub fn layoutChanged(s: *Server) void {
         if (s.adding_outputs or s.tiles == null) return;
-        defer s.notch_bar.rebuild();
+        defer s.notches.rebuild();
         s.updateScale();
         var box: c.struct_wlr_box = undefined;
         c.wlr_output_layout_get_box(s.output_layout, null, &box);

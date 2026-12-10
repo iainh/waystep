@@ -1,6 +1,6 @@
 //! A display's camera notch: the strip along the top of a MacBook's panel
-//! on either side of the camera, which windows keep out of and the notch
-//! bar (notchbar.zig) fills. Sizes are in the display's pixels.
+//! on either side of the camera, which windows keep out of (notches.zig).
+//! Sizes are in the display's pixels.
 //!
 //! Asahi Linux shows the strip when the boot loader sets
 //! /chosen/asahi,show-notch, and the display controller's node gives its
@@ -54,16 +54,10 @@ pub fn fromDeviceTree(io: Io, base: Io.Dir) ?Notch {
     return null;
 }
 
-/// Where the notch falls on an output `width` logical pixels wide at
-/// `scale`, in logical pixels: the strip's height and where the left
-/// ear ends and the right one starts, rounded to cover the notch.
-pub const Strip = struct { height: i32, left: i32, right: i32 };
-
-pub fn strip(n: Notch, scale: f32, width: i32) Strip {
-    const h: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(n.height)) / scale));
-    const nw: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(n.width)) / scale));
-    const left = @max(0, @divFloor(width - nw, 2));
-    return .{ .height = h, .left = left, .right = width - left };
+/// The strip's height on an output at `scale`, in logical pixels, rounded
+/// up to cover the notch.
+pub fn stripHeight(n: Notch, scale: f32) i32 {
+    return @intFromFloat(@ceil(@as(f32, @floatFromInt(n.height)) / scale));
 }
 
 const testing = std.testing;
@@ -95,10 +89,8 @@ test "the device tree's notch, only when the boot loader shows it" {
 }
 
 test "the strip in logical pixels covers the notch" {
-    // A 16-inch MacBook Pro at scale 2: 3456 pixels, 1728 logical.
-    try testing.expectEqual(Strip{ .height = 37, .left = 764, .right = 964 }, strip(.{ .width = 400, .height = 74 }, 2, 1728));
-    // 74 / 1.75 = 42.3 rows and 400 / 1.75 = 228.6 columns round up.
-    try testing.expectEqual(Strip{ .height = 43, .left = 873, .right = 1102 }, strip(.{ .width = 400, .height = 74 }, 1.75, 1975));
-    // A notch wider than the output leaves no ears.
-    try testing.expectEqual(Strip{ .height = 10, .left = 0, .right = 100 }, strip(.{ .width = 500, .height = 10 }, 1, 100));
+    // A 16-inch MacBook Pro at scale 2.
+    try testing.expectEqual(@as(i32, 37), stripHeight(.{ .width = 400, .height = 74 }, 2));
+    // 74 / 1.75 = 42.3 rows round up.
+    try testing.expectEqual(@as(i32, 43), stripHeight(.{ .width = 400, .height = 74 }, 1.75));
 }

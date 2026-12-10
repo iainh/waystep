@@ -1,5 +1,5 @@
 #!/bin/sh
-# Checks the strip beside a camera notch and the notch bar, headless.
+# Checks that windows keep out of the strip beside a camera notch, headless.
 #
 # Usage: scripts/notch-test.sh
 #
@@ -72,7 +72,7 @@ check "placed below the strip" yes "$([ "$(top)" -ge 37 ] && echo yes || echo "n
 "$CTL" wm action maximize >/dev/null
 sleep 0.3
 check "maximized below the strip" 37 "$(top)"
-capture bar
+capture strip
 
 # 2. A layer-shell panel in the strip shares it; a taller one wins.
 "$T/wlproto" panel top 30 cc3333 >"$TMP/panel" 2>&1 &
@@ -89,15 +89,7 @@ check "50-pixel panel is taller" 50 "$(top)"
 kill "$P"
 sleep 0.3
 
-# 3. NotchBar = NO keeps the strip empty but still reserved.
-wd NotchBar NO
-sleep 1
-remax
-check "no bar: strip kept" 37 "$(top)"
-capture nobar
-wd NotchBar YES
-
-# 4. Notch = None gives the strip back.
+# 3. Notch = None gives the strip back.
 wd OutputLayout '{ "HEADLESS-1" = { Notch = None; }; }'
 sleep 1
 remax

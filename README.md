@@ -271,11 +271,7 @@ depend on them, so your Window Maker files carry over:
   where they were, which can leave them off screen.
 - On a MacBook whose boot loader shows the camera notch (Asahi's
   `show-notch`), windows keep out of the strip beside the notch, whose
-  height the device tree gives. The notch bar fills the strip with the
-  theme's title bars: the workspace and the focused window's title on the
-  left, the battery and the time on the right. A press on the workspace
-  opens the workspace menu, a press on the title the window menu, and the
-  wheel changes workspace. `NotchBar = NO` leaves the strip empty; an
+  height the device tree gives, and the strip stays empty. An
   `OutputLayout` entry's `Notch = "WxH"` sets the notch's size in the
   display's pixels (the firmware gives no width; 400 is assumed), and
   `Notch = None` gives the strip back to windows. A layer-shell panel in

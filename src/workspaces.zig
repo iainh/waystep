@@ -449,8 +449,6 @@ pub const Workspaces = struct {
     // ---- the Clip (dock.c) ----
 
     pub fn paintClip(self: *Workspaces) void {
-        // The notch bar shows the workspace's name too.
-        self.server.notch_bar.refresh();
         if (self.server.icons.mergedClipTile()) |ai| self.server.icons.paintAppIcon(ai);
         const t = if (self.server.tiles) |*t| t else return;
         t.paintClip(self.clipState());
