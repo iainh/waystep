@@ -476,6 +476,7 @@ pub const XView = struct {
     map_request: c.struct_wl_listener = .{},
     request_configure: c.struct_wl_listener = .{},
     request_activate: c.struct_wl_listener = .{},
+    request_minimize: c.struct_wl_listener = .{},
     request_close: c.struct_wl_listener = .{},
     set_title: c.struct_wl_listener = .{},
     set_geometry: c.struct_wl_listener = .{},
@@ -496,6 +497,7 @@ pub const XView = struct {
         wl.connect(&e.map_request, XView, "map_request", self, onMapRequest);
         wl.connect(&e.request_configure, XView, "request_configure", self, onRequestConfigure);
         wl.connect(&e.request_activate, XView, "request_activate", self, onRequestActivate);
+        wl.connect(&e.request_minimize, XView, "request_minimize", self, onRequestMinimize);
         wl.connect(&e.request_close, XView, "request_close", self, onRequestClose);
         wl.connect(&e.set_title, XView, "set_title", self, onSetTitle);
         wl.connect(&e.set_geometry, XView, "set_geometry", self, onSetGeometry);
@@ -521,7 +523,7 @@ pub const XView = struct {
         self.unmanage();
         dockapps.destroyed(self);
         _ = self.dropUnmanaged();
-        inline for (.{ "destroy_l", "associate", "dissociate", "map_request", "request_configure", "request_activate", "request_close", "set_title", "set_geometry", "set_hints", "set_icon", "surface_map", "surface_unmap" }) |f|
+        inline for (.{ "destroy_l", "associate", "dissociate", "map_request", "request_configure", "request_activate", "request_minimize", "request_close", "set_title", "set_geometry", "set_hints", "set_icon", "surface_map", "surface_unmap" }) |f|
             wl.disconnect(&@field(self, f));
         const list = &self.xw.xviews;
         for (list.items, 0..) |x, i| if (x == self) {
@@ -874,6 +876,16 @@ pub const XView = struct {
         if (!v.mapped or v.hidden) return;
         v.raise();
         self.server().focusView(v);
+    }
+
+    /// WM_CHANGE_STATE to IconicState, or _NET_WM_STATE_HIDDEN set or
+    /// cleared.
+    fn onRequestMinimize(self: *XView, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_xwayland_minimize_event = @ptrCast(@alignCast(data));
+        const v = self.view orelse return;
+        if (!ev.minimize) {
+            self.server().icons.deiconify(v);
+        } else if (v.miniaturizable()) v.iconify();
     }
 
     /// _NET_CLOSE_WINDOW.

@@ -4,6 +4,7 @@
  *
  * Usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT]
  *                [-i normal|iconic] [-a APP_ID] [-k] [-T WxH] [-I SIZES] [-A]
+ *                [-M MARGIN] [-C] [-m]
  *
  * Asks for server-side decorations. The position and -i are accepted for
  * compatibility with xsolid and ignored (xdg-shell cannot express them).
@@ -18,6 +19,8 @@
  * window geometry to the inside, as clients that draw their own shadows
  * do; sizes stay window geometry sizes. -C does not ask for server-side
  * decorations (the client leaves the choice to the compositor).
+ * With -m, a button press asks for the window to be minimized
+ * (xdg_toplevel.set_minimized), as a client-side minimize button does.
  * Runs until the compositor closes every window.
  */
 #define _GNU_SOURCE
@@ -56,11 +59,13 @@ static uint32_t colour = 0xffffffff;
 static int open_count;
 /* -M: the margin around the window geometry. */
 static int margin;
+/* -m: a press minimizes the window instead of inverting it. */
+static int minimize_on_press;
 
 static void usage(void)
 {
 	fprintf(stderr, "usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a APP_ID] [-k]\n"
-			"               [-T WxH] [-I SIZES] [-A] [-M MARGIN] [-C]\n");
+			"               [-T WxH] [-I SIZES] [-A] [-M MARGIN] [-C] [-m]\n");
 	exit(2);
 }
 
@@ -238,6 +243,10 @@ static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, ui
 	struct win *win = pointer_win;
 	if (state != WL_POINTER_BUTTON_STATE_PRESSED || !win || !win->open)
 		return;
+	if (minimize_on_press) {
+		xdg_toplevel_set_minimized(win->toplevel);
+		return;
+	}
 	win->colour ^= 0x00ffffff;
 	if (win->buffer)
 		wl_buffer_destroy(win->buffer);
@@ -293,6 +302,10 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-k")) {
 			clicks = 1;
+			continue;
+		}
+		if (!strcmp(argv[i], "-m")) {
+			clicks = minimize_on_press = 1;
 			continue;
 		}
 		if (!strcmp(argv[i], "-C")) {

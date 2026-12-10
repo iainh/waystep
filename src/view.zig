@@ -116,6 +116,7 @@ pub const View = struct {
     request_move: c.struct_wl_listener = .{},
     request_resize: c.struct_wl_listener = .{},
     request_maximize: c.struct_wl_listener = .{},
+    request_minimize: c.struct_wl_listener = .{},
     request_fullscreen: c.struct_wl_listener = .{},
     set_title: c.struct_wl_listener = .{},
     deco_request_mode: c.struct_wl_listener = .{},
@@ -158,6 +159,7 @@ pub const View = struct {
         wl.connect(&toplevel.events.request_move, View, "request_move", v, onRequestMove);
         wl.connect(&toplevel.events.request_resize, View, "request_resize", v, onRequestResize);
         wl.connect(&toplevel.events.request_maximize, View, "request_maximize", v, onRequestMaximize);
+        wl.connect(&toplevel.events.request_minimize, View, "request_minimize", v, onRequestMinimize);
         wl.connect(&toplevel.events.request_fullscreen, View, "request_fullscreen", v, onRequestFullscreen);
         wl.connect(&toplevel.events.set_title, View, "set_title", v, onSetTitle);
         return v;
@@ -372,7 +374,7 @@ pub const View = struct {
     }
 
     fn onDestroy(v: *View, _: ?*anyopaque) void {
-        inline for (.{ "map", "unmap", "commit", "destroy", "request_move", "request_resize", "request_maximize", "request_fullscreen", "set_title", "deco_request_mode", "deco_destroy" }) |f|
+        inline for (.{ "map", "unmap", "commit", "destroy", "request_move", "request_resize", "request_maximize", "request_minimize", "request_fullscreen", "set_title", "deco_request_mode", "deco_destroy" }) |f|
             wl.disconnect(&@field(v, f));
         v.server.toplevel_icons.forget(v.shell.xdg);
         v.destroyView();
@@ -414,6 +416,18 @@ pub const View = struct {
             } else v.unmaximize();
         }
         _ = c.wlr_xdg_surface_schedule_configure(v.shell.xdg.base);
+    }
+
+    /// xdg_toplevel.set_minimized, such as a client-side minimize button.
+    /// The protocol has no way to ask for the window back.
+    fn onRequestMinimize(v: *View, _: ?*anyopaque) void {
+        if (v.miniaturizable()) v.iconify();
+    }
+
+    /// A client's request to miniaturize may be honoured: not by a
+    /// transient or a window with the NoMiniaturizable attribute.
+    pub fn miniaturizable(v: *const View) bool {
+        return !v.flags.no_miniaturizable and !v.attributes.contains(.no_miniaturizable);
     }
 
     fn onRequestFullscreen(v: *View, _: ?*anyopaque) void {

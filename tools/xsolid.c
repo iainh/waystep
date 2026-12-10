@@ -22,6 +22,8 @@
  *   -y TYPE  _NET_WM_WINDOW_TYPE_TYPE, e.g. DIALOG, TOOLBAR or SPLASH
  *   -k       each button press a window gets inverts its colour, to show
  *            which clicks reach the client
+ *   -m       a button press asks for the window to be iconified
+ *            (WM_CHANGE_STATE), as a client-drawn minimize button does
  *   -U MS    set the WM_HINTS UrgencyHint MS milliseconds after mapping
  * For the icon tests:
  *   -I SIZES _NET_WM_ICON with one icon per comma-separated WxH (or N for
@@ -46,7 +48,7 @@
 static void usage(void)
 {
 	fprintf(stderr, "usage: xsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a NAME]\n"
-			"              [-P] [-D] [-f] [-T WxH] [-M HEX] [-y TYPE] [-k] [-U MS] [-I SIZES] [-X WxH]\n"
+			"              [-P] [-D] [-f] [-T WxH] [-M HEX] [-y TYPE] [-k] [-m] [-U MS] [-I SIZES] [-X WxH]\n"
 			"              [-Y WxH] [-J MS] [-A]\n");
 	exit(2);
 }
@@ -137,7 +139,7 @@ int main(int argc, char **argv)
 {
 	unsigned w = 300, h = 200;
 	int x = 0, y = 0, positioned = 0, iconic = 0, count = 1;
-	int program_pos = 0, no_delete = 0, fixed = 0, motif = -1, clicks = 0;
+	int program_pos = 0, no_delete = 0, fixed = 0, motif = -1, clicks = 0, minimize = 0;
 	unsigned tw = 0, th = 0;
 	const char *title = "xsolid", *app = NULL, *type = NULL;
 	unsigned long rgb = 0xffffff;
@@ -158,6 +160,9 @@ int main(int argc, char **argv)
 			continue;
 		} else if (!strcmp(argv[i], "-k")) {
 			clicks = 1;
+			continue;
+		} else if (!strcmp(argv[i], "-m")) {
+			clicks = minimize = 1;
 			continue;
 		} else if (!strcmp(argv[i], "-A")) {
 			continue;
@@ -376,6 +381,11 @@ int main(int argc, char **argv)
 			for (int n = 0; n < count; n++) {
 				if (wins[n] != ev.xbutton.window)
 					continue;
+				if (minimize) {
+					XIconifyWindow(dpy, wins[n], DefaultScreen(dpy));
+					XFlush(dpy);
+					continue;
+				}
 				inverted[n] = !inverted[n];
 				XSetWindowBackground(dpy, wins[n], inverted[n] ? inv.pixel : col.pixel);
 				XClearWindow(dpy, wins[n]);

@@ -226,3 +226,15 @@ click $(($1 + 100)) $(($2 + 3))
 capture csd-click
 check "csd: no titlebar" differs "$(same csd csd-click "$1,$2,200,120")"
 kill "$P"
+sleep 0.3
+
+# 12. A client's own minimize button (xdg_toplevel.set_minimized)
+#     miniaturizes its window, which then has no focus.
+"$T/wlsolid" -g 200x120 -C -t minimize -c ffffff -m >/dev/null 2>&1 &
+P=$!
+sleep 0.5
+set -- $("$CTL" wm geometry)
+click $(($1 + 100)) $(($2 + 60))
+sleep 1
+check "csd: minimize button" "error: no focused window" "$("$CTL" wm geometry)"
+kill "$P"
