@@ -11,11 +11,14 @@
 //! connector's name; an entry under the connector's name also applies to a
 //! monitor with a serial. Every setting is optional: Mode is WxH or
 //! WxH@HZ (the closest rate of that size is used), Position is X,Y in
-//! logical pixels, Scale a number from 0.25 to 8, and Enabled YES or NO.
+//! logical pixels, Scale a number from 0.25 to 8, Enabled YES or NO, and
+//! Notch the camera notch's WxH in the display's pixels or None
+//! (wm/notch.zig).
 
 const std = @import("std");
 const PropList = @import("../config/proplist.zig").PropList;
 const outputscale = @import("outputscale.zig");
+const notch = @import("notch.zig");
 
 pub const Mode = struct {
     width: i32,
@@ -29,6 +32,7 @@ pub const Entry = struct {
     position: ?[2]i32 = null,
     scale: ?f32 = null,
     enabled: bool = true,
+    notch: ?notch.Setting = null,
 };
 
 /// "WxH" or "WxH@HZ", such as "2560x1440@143.97".
@@ -98,6 +102,11 @@ pub fn lookup(dict: ?*const PropList, id: []const u8, name: []const u8, warn: *c
             e.enabled = false;
         } else warnBad(warn, key, "Enabled", text);
     }
+    if (v.getStr("Notch")) |n| {
+        const text = n.getString() orelse "(not a string)";
+        e.notch = notch.parseSetting(text);
+        if (e.notch == null) warnBad(warn, key, "Notch", text);
+    }
     return e;
 }
 
@@ -160,8 +169,9 @@ test "the entry under the identity beats the one under the connector" {
     const dict = try proplist.parse(testing.allocator,
         \\{
         \\  "Dell Inc.|DELL U2720Q|5KC0J33" = { Mode = "3840x2160@60"; Position = "-3840,0"; Scale = 1.5; };
-        \\  "DP-1" = { Scale = 2; };
-        \\  "eDP-1" = { Enabled = NO; Mode = "huge"; Scale = 9; };
+        \\  "DP-1" = { Scale = 2; Notch = None; };
+        \\  "eDP-1" = { Enabled = NO; Mode = "huge"; Scale = 9; Notch = "400x74"; };
+        \\  "eDP-2" = { Notch = "tall"; };
         \\  "HDMI-A-1" = 1.5;
         \\}
     , null);
@@ -176,15 +186,20 @@ test "the entry under the identity beats the one under the connector" {
     const other = lookup(dict, "LG|27UK850|X1", "DP-1", countWarning).?;
     try testing.expectEqual(@as(f32, 2), other.scale.?);
     try testing.expectEqual(@as(?Mode, null), other.mode);
+    try testing.expectEqual(notch.Setting.off, other.notch.?);
+    try testing.expectEqual(@as(?notch.Setting, null), dell.notch);
     try testing.expectEqual(@as(usize, 0), warned);
-    // Bad settings are left out with a warning; the good one stays.
+    // Bad settings are left out with a warning; the good ones stay.
     const edp = lookup(dict, "eDP-1", "eDP-1", countWarning).?;
     try testing.expect(!edp.enabled);
     try testing.expectEqual(@as(?Mode, null), edp.mode);
     try testing.expectEqual(@as(?f32, null), edp.scale);
+    try testing.expectEqual(notch.Setting{ .size = .{ .width = 400, .height = 74 } }, edp.notch.?);
     try testing.expectEqual(@as(usize, 2), warned);
-    try testing.expectEqual(@as(?Entry, null), lookup(dict, "HDMI-A-1", "HDMI-A-1", countWarning));
+    try testing.expectEqual(@as(?notch.Setting, null), lookup(dict, "eDP-2", "eDP-2", countWarning).?.notch);
     try testing.expectEqual(@as(usize, 3), warned);
+    try testing.expectEqual(@as(?Entry, null), lookup(dict, "HDMI-A-1", "HDMI-A-1", countWarning));
+    try testing.expectEqual(@as(usize, 4), warned);
     try testing.expectEqual(@as(?Entry, null), lookup(dict, "DP-2", "DP-2", countWarning));
 }
 

@@ -25,6 +25,10 @@ Window Maker and now changes where Wayland calls for it.
   GTK windows with a header bar, get no frame unless their
   IgnoreDecorationChanges attribute is set. Their own minimize buttons,
   and X programs' requests to iconify, miniaturize the window.
+- On MacBooks with a camera notch, windows keep out of the strip beside
+  it, and a notch bar in the theme's colours shows the workspace, the
+  focused window's title, the battery and the time on either side of the
+  camera (`NotchBar`, and `Notch` in `OutputLayout`).
 - Framed windows cast a soft drop shadow like KDE's Breeze decoration, a
   size smaller; the focused window's is larger and darker.
 - What a Wayland session needs from its compositor: layer shell panels,

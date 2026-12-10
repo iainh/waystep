@@ -492,6 +492,7 @@ pub fn retheme(srv: *Server) !void {
     old_title.release();
     old_clip.release();
     srv.redrawDock();
+    srv.notch_bar.rebuild();
 }
 
 fn putString(dict: *PropList, key: []const u8, value: []const u8) !void {

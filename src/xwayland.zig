@@ -618,6 +618,7 @@ pub const XView = struct {
             v.server.protocols.syncView(v);
             v.server.menus.viewTitleChanged(v);
             v.server.icons.titleChanged(v);
+            v.server.notch_bar.refresh();
         }
     }
 

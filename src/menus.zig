@@ -1154,6 +1154,19 @@ pub const Menus = struct {
         m.sync();
     }
 
+    /// A press on the window's title in the notch bar: the window menu
+    /// centred under the pointer at `y`, below the bar, gets the press.
+    pub fn notchBarMenu(m: *Menus, v: *View, y: i32, xb: u32, mods: u32) void {
+        defer m.sync();
+        const wm = m.windowMenuCore(v) orelse return;
+        const p = m.pointer();
+        var nx = p.x - @divTrunc(wm.width, 2);
+        var ny = y;
+        m.prepareMenuPosition(wm, &nx, &ny);
+        wm.mapAt(nx, ny, false);
+        menu.track(&m.ctx, wm, .{ .button = xb, .state = mods, .x = p.x, .y = p.y, .synthetic = true });
+    }
+
     /// updateMenuForWindow, with updateOptionsMenu, updateMaximizeMenu and
     /// updateMakeShortcutMenu.
     fn updateMenuForWindow(m: *Menus, wm: *Menu, v: *View) void {
