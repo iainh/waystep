@@ -172,7 +172,7 @@ freedesktop way instead of a fixed program:
 
 | Command | Runs |
 | --- | --- |
-| `waystep-default terminal [-e] [COMMAND...]` | `xdg-terminal-exec` when it is installed (it follows `xdg-terminals.list`), else `$TERMINAL`, else the first of foot, alacritty, kitty, gnome-terminal, konsole and xfce4-terminal on `PATH`, else xterm |
+| `waystep-default terminal [-e] [COMMAND...]` | `xdg-terminal-exec` when it is installed, else the first installed terminal `xdg-terminals.list` names (read as `xdg-terminal-exec` reads it, with the entry's `X-TerminalArgExec` before a command), else `$TERMINAL`, else the first of foot, alacritty, kitty, gnome-terminal, konsole and xfce4-terminal on `PATH`, else xterm |
 | `waystep-default browser [URL]` | The default application for `x-scheme-handler/https` (then `http`, then `text/html`) |
 | `waystep-default files [DIRECTORY]` | The default application for `inode/directory` |
 | `waystep-default mail [ADDRESS]` | The default application for `x-scheme-handler/mailto` |
