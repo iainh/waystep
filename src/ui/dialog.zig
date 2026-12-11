@@ -34,6 +34,10 @@ pub const Answer = struct {
 
 pub const Callback = *const fn (ctx: ?*anyopaque, answer: Answer) void;
 
+/// The room a default button keeps beside its text, as WINGs kept for
+/// its return arrow, so the dialogs keep their layout.
+const default_room = 18;
+
 /// CURSOR_BLINK_ON_DELAY and CURSOR_BLINK_OFF_DELAY.
 const blink_on_ms = 600;
 const blink_off_ms = 300;
@@ -553,16 +557,13 @@ pub fn inputPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, default_text: [
 
     const aw = wings.textWidth(scr.normal_font, "Cancel");
     const dw = wings.textWidth(scr.normal_font, "OK");
-    var w = dw + @as(i32, @intCast(scr.button_arrow.width));
+    var w = dw + default_room;
     if (aw > w) w = aw;
     w += sx(scr, 30);
     var x = sx(scr, 310);
     x -= w + sx(scr, 10);
     var ok = wings.Button.command(.{ .x = x, .y = scr.scaleY(124), .w = w, .h = scr.scaleY(24) }, "OK");
-    ok.push_change = true;
-    ok.image = &scr.button_arrow;
-    ok.alt_image = &scr.pushed_button_arrow;
-    ok.image_position = .right;
+    ok.default = true;
     try d.addButton(ok, .default);
     x -= w + sx(scr, 10);
     try d.addButton(wings.Button.command(.{ .x = x, .y = scr.scaleY(124), .w = w, .h = scr.scaleY(24) }, "Cancel"), .alternate);
@@ -631,11 +632,10 @@ pub fn alertPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, def: ?[]const u
 
     // The buttons, from the right edge, then the session switch.
     const bb = vr[n - 1];
-    const arrow: i32 = @intCast(scr.button_arrow.width);
     var ow = if (oth) |s| wings.textWidth(scr.normal_font, s) else 0;
     var aw = if (alt) |s| wings.textWidth(scr.normal_font, s) else 0;
     var dw = if (def) |s| wings.textWidth(scr.normal_font, s) else 0;
-    dw += arrow;
+    dw += default_room;
     aw += scr.scaleX(30);
     ow += scr.scaleX(30);
     dw += scr.scaleX(30);
@@ -680,9 +680,7 @@ pub fn alertPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, def: ?[]const u
         switch (k) {
             'd' => {
                 var b = wings.Button.command(r, d.dupe(def.?));
-                b.image = &scr.button_arrow;
-                b.alt_image = &scr.pushed_button_arrow;
-                b.image_position = .right;
+                b.default = true;
                 try d.addButton(b, .default);
             },
             'a' => try d.addButton(wings.Button.command(r, d.dupe(alt.?)), .alternate),
@@ -918,7 +916,7 @@ pub fn showInfoPanel(ui: *Ui) !*Dialog {
         .alignment = .right,
     });
 
-    try d.frames.append(gpa, .{ .rect = box, .relief = .groove, .title = "Session", .font = scr.normal_font });
+    try d.frames.append(gpa, .{ .rect = box, .relief = .groove, .title = "Session", .font = scr.bold_font });
     var key_w: i32 = 0;
     var keys = std.mem.splitScalar(u8, facts.keys.items, '\n');
     while (keys.next()) |k| key_w = @max(key_w, wings.textWidth(small, k));

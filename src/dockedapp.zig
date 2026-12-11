@@ -139,7 +139,7 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
     const notes = [_]?[]const u8{ null, "%s will be replaced with current selection", "%d will be replaced with the file name", null };
     for (titles, 0..) |t, i| {
         const fr = vr[2 + i];
-        try d.frames.append(gpa, .{ .rect = fr, .title = t, .font = scr.normal_font });
+        try d.frames.append(gpa, .{ .rect = fr, .title = t, .font = scr.bold_font });
         const fw = if (i == fld_icon) sx.x(180) else sx.x(260);
         var tf = wings.TextField.init(scr.normal_font, .{ .x = fr.x + sx.x(10), .y = fr.y + sx.y(20), .w = fw, .h = sx.y(20) });
         tf.setText(texts[i]);
@@ -163,7 +163,9 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
         r.x += hb.x;
         r.y += hb.y;
     }
-    try d.addButton(wings.Button.command(hr[0], "OK"), .default);
+    var ok = wings.Button.command(hr[0], "OK");
+    ok.default = true;
+    try d.addButton(ok, .default);
     try d.addButton(wings.Button.command(hr[1], "Cancel"), .alternate);
 
     updateIcon(d);

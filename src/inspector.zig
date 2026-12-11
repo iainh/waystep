@@ -243,6 +243,8 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     const inst = instance(v);
     const cls = class(v);
     const nf = scr.normal_font;
+    // Group titles are bold.
+    const bf = scr.bold_font;
 
     // The command buttons.
     const bw = (pwidth - 2 * 15 - 2 * 10) / 3;
@@ -263,7 +265,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     // Window Specification.
     const fw = pwidth - 2 * 15;
     p.frm_spec = d.frames.items.len;
-    try d.frames.append(gpa, .{ .rect = .{ .x = 15, .y = 65, .w = fw, .h = 145 }, .title = "Window Specification", .font = nf });
+    try d.frames.append(gpa, .{ .rect = .{ .x = 15, .y = 65, .w = fw, .h = 145 }, .title = "Window Specification", .font = bf });
     const sx = 15;
     const sy = 65;
     p.default_rb = d.buttons.items.len;
@@ -295,7 +297,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
 
     // Window Attributes.
     p.frm_attr = d.frames.items.len;
-    try d.frames.append(gpa, .{ .rect = .{ .x = 15, .y = 45, .w = fw, .h = 250 }, .title = "Attributes", .font = nf });
+    try d.frames.append(gpa, .{ .rect = .{ .x = 15, .y = 45, .w = fw, .h = 250 }, .title = "Attributes", .font = bf });
     p.attr0 = d.buttons.items.len;
     for (window_attribute, 0..) |a, i_| {
         const i: i32 = @intCast(i_);
@@ -307,7 +309,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
 
     // Advanced Options.
     p.frm_more = d.frames.items.len;
-    try d.frames.append(gpa, .{ .rect = .{ .x = 15, .y = 45, .w = fw, .h = 265 }, .title = "Advanced", .font = nf });
+    try d.frames.append(gpa, .{ .rect = .{ .x = 15, .y = 45, .w = fw, .h = 265 }, .title = "Advanced", .font = bf });
     p.more0 = d.buttons.items.len;
     for (advanced_option, 0..) |a, i_| {
         const i: i32 = @intCast(i_);
@@ -321,7 +323,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     const ix = 15;
     const iy = 50;
     p.frm_icon = d.frames.items.len;
-    try d.frames.append(gpa, .{ .rect = .{ .x = ix, .y = iy, .w = pwidth - 2 * 15, .h = 170 }, .title = "Miniwindow Image", .font = nf });
+    try d.frames.append(gpa, .{ .rect = .{ .x = ix, .y = iy, .w = pwidth - 2 * 15, .h = 170 }, .title = "Miniwindow Image", .font = bf });
     p.icon_lbl = d.labels.items.len;
     try d.labels.append(gpa, .{ .rect = .{ .x = ix + pwidth - 2 * 15 - 22 - 64, .y = iy + 20, .w = 64, .h = 64 }, .relief = .groove, .image_position = .image_only });
     p.browse = d.buttons.items.len;
@@ -337,7 +339,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     try d.addButton(alw, .other);
 
     p.frm_ws = d.frames.items.len;
-    try d.frames.append(gpa, .{ .rect = .{ .x = 15, .y = 225, .w = pwidth - 2 * 15, .h = 70 }, .title = "Initial Workspace", .font = nf, .balloon = "The workspace to place the window when it's first shown." });
+    try d.frames.append(gpa, .{ .rect = .{ .x = 15, .y = 225, .w = pwidth - 2 * 15, .h = 70 }, .title = "Initial Workspace", .font = bf, .balloon = "The workspace to place the window when it's first shown." });
     var wsp: wings.PopUpButton = .{ .rect = .{ .x = 15 + 20, .y = 225 + 30, .w = pwidth - 2 * 15 - 2 * 20, .h = 20 } };
     wsp.add("Nowhere in particular");
     const wss = v.server.workspaces.list.items;
@@ -352,7 +354,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
         const app = v.iconic.app.?;
         const desc = app.leader orelse v;
         p.frm_app = d.frames.items.len;
-        try d.frames.append(gpa, .{ .rect = .{ .x = 15, .y = 50, .w = fw, .h = 240 }, .title = "Application Attributes", .font = nf });
+        try d.frames.append(gpa, .{ .rect = .{ .x = 15, .y = 50, .w = fw, .h = 240 }, .title = "Application Attributes", .font = bf });
         p.app0 = d.buttons.items.len;
         for (application_attr, 0..) |a, i_| {
             const i: i32 = @intCast(i_);

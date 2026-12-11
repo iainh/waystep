@@ -18,6 +18,10 @@ const session = @import("../session.zig");
 
 const gpa = @import("../alloc.zig").gpa;
 
+/// The band behind the selected window's title: dark, so white text
+/// reads on it.
+const title_back: wings.Rgb = .{ .r = 0x50, .g = 0x50, .b = 0x50 };
+
 /// SCREEN_BORDER_SPACING.
 const screen_border_spacing = 2 * 20;
 /// ICON_BORDER.
@@ -455,7 +459,7 @@ pub const Panel = struct {
         if (p.bg == null) {
             // The label below the icons.
             const r: wings.Rect = .{ .x = p.border_space, .y = p.border_space + p.tile_size + 5, .w = p.width - 2 * p.border_space, .h = p.label_height };
-            const l: wings.Label = .{ .rect = r, .text = ntitle, .font = f, .text_color = wings.white, .relief = .simple, .back = wings.dark_gray };
+            const l: wings.Label = .{ .rect = r, .text = ntitle, .font = f, .text_color = wings.white, .relief = .simple, .back = title_back };
             l.paint(&p.ui.scr, cv);
             return;
         }

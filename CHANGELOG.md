@@ -66,8 +66,16 @@ Window Maker and now changes where Wayland calls for it.
   (LockOnSuspend) and on `loginctl lock-session`.
 - Text in menus, title bars, dialogs, the pager and the workspace name,
   and the menu arrows, check marks and diamonds, the close and miniaturize
-  buttons, the Clip's arrows and the default button's return arrow, drawn
-  at the monitor's resolution, so they stay sharp on scaled monitors.
+  buttons, the Clip's arrows and the marks in panels' controls, drawn at
+  the monitor's resolution, so they stay sharp on scaled monitors.
+- Panels and WayStep's own programs drawn in a look borrowed from Haiku,
+  with square frames to match the title bars: a lighter neutral gray,
+  gradient buttons, a ring around the default button and the focused text
+  field, slightly rounded buttons, pop-up buttons and text fields, check
+  boxes with check marks, sliders filled up to the thumb, white lists and
+  fields with a light blue selection, and scrollers with an arrow at each
+  end. Menus are flat by default, with a gray highlight, solid submenu
+  arrows and, with WindowShadows, a shadow.
 - Configuration in the XDG directories (`~/.config/waystep` and the like),
   imported from `~/GNUstep` on the first start, or else set up from the
   installed defaults as `wmaker.inst` does.

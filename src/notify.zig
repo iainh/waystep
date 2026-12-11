@@ -454,15 +454,12 @@ pub const Notifications = struct {
         const pct_w = wings.textWidth(bold, pct);
         wings.drawString(cv, bold, wings.black, tx, top, note.summary[0..lineLength(bold, note.summary, tw - pct_w - 8)]);
         wings.drawString(cv, bold, wings.black, tx + tw - pct_w, top, pct);
-        // The bar: a sunken trough, filled to the level with a raised
-        // white strip.
+        // The bar: a white well filled to the level in the accent colour.
         const by = top + bold_h + 6;
-        wings.fill(cv, tx, by, tw, bar_h, wings.dark_gray);
-        wings.drawRelief(cv, tx, by, tw, bar_h, .sunken);
+        wings.fill(cv, tx, by, tw, bar_h, wings.white);
         const fw = @divTrunc((tw - 4) * value, 100);
-        if (fw > 0) {
-            wings.fill(cv, tx + 2, by + 2, fw, bar_h - 4, wings.white);
-        }
+        if (fw > 0) wings.gradient(cv, tx + 2, by + 2, fw, bar_h - 4, wings.accent_top, wings.accent_bottom, false);
+        wings.well(cv, tx, by, tw, bar_h, false);
         if (note.node == null) note.node = c.wlr_scene_buffer_create(n.server.level(.popup), null);
         if (note.node) |b| pb.present(b);
     }

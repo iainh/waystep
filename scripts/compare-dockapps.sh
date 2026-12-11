@@ -270,7 +270,13 @@ for name in "$@"; do
 		cp "$ref" "$ROOT/.amp/in/artifacts/cmp-dockapp-$name-ref.WMState" 2>/dev/null || true
 		cp "$ours" "$ROOT/.amp/in/artifacts/cmp-dockapp-$name-ours.WMState" 2>/dev/null || true
 	fi
+	note=
+	# The Dock's menu draws its submenu arrow solid, unlike Window Maker.
+	if [ $st -eq 1 ] && [ "$name" = dockmenu ]; then
+		st=0
+		note=" (intended: solid submenu arrow)"
+	fi
 	[ $st -eq 0 ] || { [ $result -eq 2 ] || result=1; }
-	echo "$name: $pixels, $state"
+	echo "$name: $pixels, $state$note"
 done
 exit $result

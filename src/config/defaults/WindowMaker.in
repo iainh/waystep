@@ -101,7 +101,7 @@
 	MiniPreviewSize = 128;
 	IgnoreGtkHints = NO;
 	KeepDockOnPrimaryHead = NO;
-	MenuStyle = normal;
+	MenuStyle = flat;
 	WidgetColor = (solid, gray);
 	WorkspaceSpecificBack = ();
 	WorkspaceBack =  (solid, "rgb:50/50/75");
@@ -122,7 +122,7 @@
 	ClipTitleFont = "Sans:bold:pixelsize=10";
 	ShowClipTitle = YES;
 	LargeDisplayFont = "Sans:pixelsize=24";
-	HighlightColor = white;
+	HighlightColor = "rgb:b4/b4/b4";
 	HighlightTextColor = black;
 	ClipTitleColor = black;
 	CClipTitleColor = "rgb:61/61/61";
@@ -137,7 +137,7 @@
 	MenuTextColor = black;
 	MenuDisabledColor = gray50;
 	MenuTitleBack = (solid, black);
-	MenuTextBack = (solid, "rgb:aa/aa/aa");
+	MenuTextBack = (vgradient, "rgb:ee/ee/ee", "rgb:dc/dc/dc");
 	IconTitleColor = white;
 	IconTitleBack = black;
 	SwitchPanelImages = (swtile.png, swback.png, 30, 40);

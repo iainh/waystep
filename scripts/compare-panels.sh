@@ -194,14 +194,17 @@ masks() {
 # Scenarios whose whole panel differs from Window Maker on purpose: the
 # Info panel shows WayStep's Wayland session and its copyright, the Legal
 # panel states WayStep's licence and credits Window Maker, and both are
-# taller to fit. They report their differing pixels but do not fail.
-INTENDED="info legal"
+# taller to fit. The panels drawn with the toolkit's widgets have its
+# Haiku-style look: a lighter gray, gradient buttons, a ringed default
+# button. They report their differing pixels but do not fail.
+INTENDED="switch run exit info legal kill"
 
 # intended NAME: why that scenario differs.
 intended() {
 	case $1 in
 	info) echo "WayStep's session facts and copyright" ;;
 	legal) echo "WayStep's Legal text" ;;
+	*) echo "the toolkit's Haiku-style look" ;;
 	esac
 }
 

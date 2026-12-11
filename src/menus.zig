@@ -13,6 +13,7 @@ const menucmd = @import("wm/menucmd.zig");
 const texture = @import("wm/texture.zig");
 const font = @import("render/font.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const Shadow = @import("shadow.zig").Shadow;
 const config = @import("config/defaults.zig");
 const gnustep_paths = @import("config/gnustep_paths.zig");
 const build_options = @import("build_options");
@@ -42,10 +43,13 @@ const def_window_title = "Untitled";
 /// MC_WORKSPACE1 in workspace.c: New, Destroy Last, Last Used come first.
 const mc_workspace1 = 3;
 
-/// A menu's scene buffer.
+/// A menu's scene nodes: its buffer over its shadow, in a tree of their
+/// own.
 const Node = struct {
     menu: *Menu,
+    tree: *c.struct_wlr_scene_tree,
     buffer: *c.struct_wlr_scene_buffer,
+    shadow: Shadow,
     painted: bool = false,
     version: u32 = 0,
     width: i32 = 0,
@@ -172,7 +176,7 @@ pub const Menus = struct {
             _ = c.wl_event_source_remove(src);
         };
         for (m.nodes.items) |n| {
-            c.wlr_scene_node_destroy(&n.buffer.node);
+            c.wlr_scene_node_destroy(&n.tree.node);
             gpa.destroy(n);
         }
         m.nodes.deinit(gpa);
@@ -348,15 +352,21 @@ pub const Menus = struct {
     fn ensureNode(m: *Menus, mm: *Menu) ?*Node {
         if (m.nodeOf(mm)) |n| return n;
         const n = gpa.create(Node) catch return null;
-        const tree = m.server.level(if (mm.main_menu) .main_menu else .submenu);
-        const buffer = c.wlr_scene_buffer_create(tree, null) orelse {
+        const tree = c.wlr_scene_tree_create(m.server.level(if (mm.main_menu) .main_menu else .submenu)) orelse {
             gpa.destroy(n);
             return null;
         };
-        c.wlr_scene_node_set_enabled(&buffer.*.node, false);
-        n.* = .{ .menu = mm, .buffer = buffer };
+        const shadow = Shadow.init(tree) catch null;
+        const buffer = if (shadow != null) c.wlr_scene_buffer_create(tree, null) else null;
+        if (buffer == null) {
+            c.wlr_scene_node_destroy(&tree.*.node);
+            gpa.destroy(n);
+            return null;
+        }
+        c.wlr_scene_node_set_enabled(&tree.*.node, false);
+        n.* = .{ .menu = mm, .tree = tree, .buffer = buffer.?, .shadow = shadow.? };
         m.nodes.append(gpa, n) catch {
-            c.wlr_scene_node_destroy(&buffer.*.node);
+            c.wlr_scene_node_destroy(&tree.*.node);
             gpa.destroy(n);
             return null;
         };
@@ -376,21 +386,21 @@ pub const Menus = struct {
         const m = self(ctx);
         const n = m.ensureNode(mm) orelse return;
         m.moveNode(n, true);
-        c.wlr_scene_node_raise_to_top(&n.buffer.node);
+        c.wlr_scene_node_raise_to_top(&n.tree.node);
     }
 
     fn lowerHook(ctx: *anyopaque, mm: *Menu) void {
         const m = self(ctx);
         const n = m.ensureNode(mm) orelse return;
         m.moveNode(n, false);
-        c.wlr_scene_node_lower_to_bottom(&n.buffer.node);
+        c.wlr_scene_node_lower_to_bottom(&n.tree.node);
     }
 
     fn setLevelHook(ctx: *anyopaque, mm: *Menu, lowered: bool) void {
         const m = self(ctx);
         const n = m.ensureNode(mm) orelse return;
         n.lowered = lowered;
-        c.wlr_scene_node_reparent(&n.buffer.node, m.server.level(m.levelOf(n)));
+        c.wlr_scene_node_reparent(&n.tree.node, m.server.level(m.levelOf(n)));
     }
 
     fn timerCallback(comptime t: menu.Timer) *const fn (?*anyopaque) callconv(.c) c_int {
@@ -428,7 +438,7 @@ pub const Menus = struct {
                 _ = m.nodes.orderedRemove(i);
                 break;
             };
-            c.wlr_scene_node_destroy(&n.buffer.node);
+            c.wlr_scene_node_destroy(&n.tree.node);
             gpa.destroy(n);
             mm.node = null;
         }
@@ -448,7 +458,7 @@ pub const Menus = struct {
         for (m.nodes.items) |n| {
             const mm = n.menu;
             if (!mm.mapped) {
-                c.wlr_scene_node_set_enabled(&n.buffer.node, false);
+                c.wlr_scene_node_set_enabled(&n.tree.node, false);
                 continue;
             }
             const w = mm.outerWidth();
@@ -465,8 +475,11 @@ pub const Menus = struct {
                 n.width = w;
                 n.height = h;
             }
-            c.wlr_scene_node_set_position(&n.buffer.node, mm.frame_x, mm.frame_y);
-            c.wlr_scene_node_set_enabled(&n.buffer.node, true);
+            // Menus cast the smaller shadow of windows without the focus.
+            n.shadow.setEnabled(m.server.theme.window_shadows);
+            n.shadow.update(w, h, false);
+            c.wlr_scene_node_set_position(&n.tree.node, mm.frame_x, mm.frame_y);
+            c.wlr_scene_node_set_enabled(&n.tree.node, true);
         }
     }
 

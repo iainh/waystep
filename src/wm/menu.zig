@@ -1080,6 +1080,17 @@ const Win = struct {
         w.cv.clipped(w.cx0, w.cy0, w.cx1, w.cy1).line(ox + x0, oy + y0, ox + x1, oy + y1, width, .round, .{ col.red, col.green, col.blue });
     }
 
+    /// An antialiased filled triangle with corners at logical points of
+    /// the window, drawn at device pixels.
+    fn triangle(w: Win, p: [3][2]f32, col: Color) void {
+        if (w.cx1 <= w.cx0 or w.cy1 <= w.cy0) return;
+        const ox: f32 = @floatFromInt(w.ox);
+        const oy: f32 = @floatFromInt(w.oy);
+        var q = p;
+        for (&q) |*v| v.* = .{ v[0] + ox, v[1] + oy };
+        w.cv.clipped(w.cx0, w.cy0, w.cx1, w.cy1).triangle(q, .{ col.red, col.green, col.blue });
+    }
+
     fn text(w: Win, fnt: *font.WMFont, col: defaults.Color, x: i32, y: i32, s: []const u8) void {
         // The glyphs are clipped like the X window clips them.
         if (w.cx1 <= w.cx0 or w.cy1 <= w.cy0) return;
@@ -1324,7 +1335,6 @@ fn paintEntry(m: *Menu, win: Win, index: i32, selected: bool) void {
     const h = m.entry_height;
     const w = m.width;
     const y = index * h;
-    const aux = &s.aux_texture;
     const solid = s.item_texture.isSolid();
     const t: FrameType = if (s.menu_style == .flat and m.count() > 1)
         (if (index == 0) .top else if (index == m.count() - 1) .bottom else .none)
@@ -1348,22 +1358,10 @@ fn paintEntry(m: *Menu, win: Win, index: i32, selected: bool) void {
     win.text(s.entry_font, color, x, 3 + y + s.text_clearance, e.text);
 
     if (e.cascade >= 0) {
-        const mid = y + @divTrunc(h, 2) - 1;
-        const edges = [_]struct { i32, i32, i32, i32, Color }{
-            .{ w - 11, y + 6, w - 6, mid, aux.dim },
-            .{ w - 11, y + h - 8, w - 6, mid, aux.light },
-            .{ w - 12, y + 6, w - 12, y + h - 8, aux.dark },
-        };
-        // On scaled chrome the edges are drawn at device pixels, through
-        // the pixels' centres.
-        for (edges) |l| if (win.cv.log != null) {
-            const f = struct {
-                fn c(v: i32) f32 {
-                    return @as(f32, @floatFromInt(v)) + 0.5;
-                }
-            }.c;
-            win.stroke(f(l[0]), f(l[1]), f(l[2]), f(l[3]), 1, l[4]);
-        } else win.line(l[0], l[1], l[2], l[3], l[4]);
+        // A solid arrow in the entry's text colour.
+        const ax: f32 = @floatFromInt(w - 12);
+        const ay = @as(f32, @floatFromInt(y)) + @as(f32, @floatFromInt(h - 1)) / 2;
+        win.triangle(.{ .{ ax, ay - 4 }, .{ ax, ay + 4 }, .{ ax + 5, ay } }, pixel(color));
     }
 
     if (e.indicator and e.indicator_on) if (e.indicator_type.bitmap()) |bm| {

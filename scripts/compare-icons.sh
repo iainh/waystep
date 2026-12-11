@@ -676,7 +676,16 @@ for name in "$@"; do
 			[ $result -eq 2 ] || result=1
 		fi
 	done
+	note=
+	# Menus draw their submenu arrows solid, and panels have the
+	# toolkit's Haiku-style look, unlike Window Maker.
+	if [ $st -eq 1 ]; then
+		case $name in
+		menu-* | no-drawers) st=0 note=" (intended: solid submenu arrow)" ;;
+		ws-in-use) st=0 note=" (intended: the toolkit's Haiku-style look)" ;;
+		esac
+	fi
 	[ $st -eq 0 ] || { [ $result -eq 2 ] || result=1; }
-	echo "$name: $pixels, $state"
+	echo "$name: $pixels, $state$note"
 done
 exit $result
