@@ -1764,11 +1764,32 @@ pub const Server = struct {
             s.capture_pixels = gpa.alloc(u32, @intCast(s.capture_w * s.capture_h)) catch &.{};
             @memset(s.capture_pixels, 0);
         }
-        var ptr: ?*anyopaque = null;
-        var format: u32 = 0;
-        var stride: usize = 0;
-        if (s.capture_pixels.len > 0 and c.wlr_buffer_begin_data_ptr_access(state.buffer, c.WLR_BUFFER_DATA_PTR_ACCESS_READ, &ptr, &format, &stride)) {
-            if (format == c.DRM_FORMAT_XRGB8888 or format == c.DRM_FORMAT_ARGB8888) {
+        // In a block of its own, so the buffer is let go before the commit.
+        if (s.capture_pixels.len > 0) {
+            var ptr: ?*anyopaque = null;
+            var format: u32 = 0;
+            var stride: usize = 0;
+            // A GPU renderer's buffers cannot be mapped: they are read back
+            // through a texture instead.
+            const mapped = c.wlr_buffer_begin_data_ptr_access(state.buffer, c.WLR_BUFFER_DATA_PTR_ACCESS_READ, &ptr, &format, &stride);
+            defer if (mapped) c.wlr_buffer_end_data_ptr_access(state.buffer);
+            var read_back: []u32 = &.{};
+            defer gpa.free(read_back);
+            if (!mapped) if (c.wlr_texture_from_buffer(s.renderer, state.buffer)) |tex| {
+                defer c.wlr_texture_destroy(tex);
+                const bw: usize = @intCast(state.buffer.*.width);
+                read_back = gpa.alloc(u32, bw * @as(usize, @intCast(state.buffer.*.height))) catch &.{};
+                var opts = std.mem.zeroes(c.struct_wlr_texture_read_pixels_options);
+                opts.data = read_back.ptr;
+                opts.format = c.DRM_FORMAT_XRGB8888;
+                opts.stride = @intCast(bw * 4);
+                if (read_back.len > 0 and c.wlr_texture_read_pixels(tex, &opts)) {
+                    ptr = read_back.ptr;
+                    format = opts.format;
+                    stride = opts.stride;
+                }
+            };
+            if (ptr != null and (format == c.DRM_FORMAT_XRGB8888 or format == c.DRM_FORMAT_ARGB8888)) {
                 const ox: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(o.scene_output.x - layout.x)) * scale));
                 const oy: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(o.scene_output.y - layout.y)) * scale));
                 const src: [*]const u8 = @ptrCast(ptr);
@@ -1791,7 +1812,6 @@ pub const Server = struct {
                     }
                 }
             }
-            c.wlr_buffer_end_data_ptr_access(state.buffer);
         }
         _ = c.wlr_output_commit_state(o.wlr_output, &state);
     }
