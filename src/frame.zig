@@ -90,6 +90,11 @@ pub const Frame = struct {
     lbutton_dont_fit: bool = false,
     rbutton_dont_fit: bool = false,
     resizebar_corner_width: i32 = RESIZEBAR_CORNER_WIDTH,
+    /// The size the resizebar is shown at (0 x 0 for its own size), or
+    /// null when it shows nothing. Its scene buffer cannot tell: once a
+    /// GPU renderer has uploaded it, wlroots lets the buffer go and
+    /// clears it.
+    resizebar_dest: ?[2]i32 = null,
     title: ?[:0]u8 = null,
     /// The title did not fit and was shortened (flags.incomplete_title).
     incomplete_title: bool = false,
@@ -243,7 +248,7 @@ pub const Frame = struct {
         c.wlr_scene_rect_set_size(f.border, f.width + 2 * bw, height + 2 * bw);
         f.paintShadow(height);
         const rows = @min(bar_y + RESIZEBAR_HEIGHT, height) - bar_y;
-        const on = f.decorations.resizebar and rows > 0 and f.resizebar.buffer != null;
+        const on = f.decorations.resizebar and rows > 0 and f.resizebar_dest != null;
         c.wlr_scene_node_set_enabled(&f.resizebar.node, on);
         if (!on) return;
         c.wlr_scene_node_set_position(&f.resizebar.node, bw, bw + bar_y);
@@ -257,10 +262,7 @@ pub const Frame = struct {
     /// Undoes `animResize`'s clipping of the resizebar.
     pub fn animEnd(f: *Frame) void {
         c.wlr_scene_buffer_set_source_box(f.resizebar, null);
-        // At a scale the bar is shown at its logical size (PixelBuffer.showOn).
-        const sc = @import("render/buffer.zig").chrome_scale;
-        if (sc == 1) c.wlr_scene_buffer_set_dest_size(f.resizebar, 0, 0) else if (f.resizebar.buffer) |b|
-            c.wlr_scene_buffer_set_dest_size(f.resizebar, @intFromFloat(@round(@as(f32, @floatFromInt(b.*.width)) / sc)), @intFromFloat(@round(@as(f32, @floatFromInt(b.*.height)) / sc)));
+        if (f.resizebar_dest) |d| c.wlr_scene_buffer_set_dest_size(f.resizebar, d[0], d[1]);
         c.wlr_scene_node_set_enabled(&f.resizebar.node, true);
     }
 
@@ -563,6 +565,7 @@ pub const Frame = struct {
         const r = f.resizebarRect();
         if (r.w <= 0 or !f.decorations.resizebar) {
             c.wlr_scene_buffer_set_buffer(f.resizebar, null);
+            f.resizebar_dest = null;
             return;
         }
         const tex = &f.style.theme.resizebar_texture;
@@ -596,6 +599,9 @@ pub const Frame = struct {
             fill(cv, 0, 0, w, h, tex.normal);
         }
         f.show(f.resizebar, pb, r, null);
+        // Read before anything renders, while the scene still holds the buffer.
+        const sb = f.resizebar;
+        f.resizebar_dest = if (sb.buffer != null) .{ sb.dst_width, sb.dst_height } else null;
     }
 };
 
