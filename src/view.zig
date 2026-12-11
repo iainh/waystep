@@ -12,6 +12,7 @@ const frame_mod = @import("frame.zig");
 const Frame = frame_mod.Frame;
 const placement = @import("wm/placement.zig");
 const maximize_mod = @import("wm/maximize.zig");
+const morph = @import("morph.zig");
 const moveres = @import("wm/moveres.zig");
 const wattr = @import("config/defaults.zig").window_attributes;
 const Level = @import("server.zig").Level;
@@ -786,12 +787,14 @@ pub const View = struct {
             .maximize => maximize_mod.maximize(&w, env, others, dirs, env.win_head),
             .unmaximize => maximize_mod.unmaximize(&w, env),
         }
+        const m = if (w.configured) morph.begin(v) else null;
         if (v.shaded and !w.shaded) {
             v.skip_next_animation = true;
             v.unshade();
         }
         v.max = w.st;
         if (w.configured) v.configure(w.frame_x, w.frame_y, w.client_w, w.client_h);
+        morph.run(m);
         const full = Max.horizontal | Max.vertical;
         switch (v.shell) {
             .xdg => |t| _ = c.wlr_xdg_toplevel_set_maximized(t, v.max.maximized & full == full),
@@ -865,6 +868,8 @@ pub const View = struct {
     pub fn setFullscreen(v: *View, on: bool) void {
         if (v.fullscreen == on) return;
         const s = v.server;
+        const m = morph.begin(v);
+        defer morph.run(m);
         v.fullscreen = on;
         switch (v.shell) {
             .xdg => |t| _ = c.wlr_xdg_toplevel_set_fullscreen(t, on),

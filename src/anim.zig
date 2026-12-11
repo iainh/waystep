@@ -229,13 +229,16 @@ const Resize = struct {
     }
 };
 
-/// animateResize from `from` to `to` with `style`, then `done`. Without
-/// frames (style none) `done` runs at once.
-pub fn animateResize(s: *Server, style: iconyard.Style, from: iconyard.Rect, to: iconyard.Rect, done: Done, ctx: ?*anyopaque) void {
+/// animateResize of `v` from `from` to `to` with `style`, then `done`.
+/// Without frames (style none) `done` runs at once. Genie scales the window
+/// itself on the GPU (morph.zig).
+pub fn animateResize(v: *View, style: iconyard.Style, from: iconyard.Rect, to: iconyard.Rect, done: Done, ctx: ?*anyopaque) void {
+    const s = v.server;
     s.anim.finishNow();
     var st = style;
     // WIS_RANDOM: rand() % 3.
     if (st == .random) st = @fromBackingInt(@intCast(@as(u8, @intCast(@mod(c.rand(), 3)))));
+    if (st == .genie) return @import("morph.zig").genie(v, from, to, done, ctx);
     const res = iconyard.animate(gpa, st, from, to) catch return done(ctx);
     if (res.frames.len == 0) {
         gpa.free(res.frames);

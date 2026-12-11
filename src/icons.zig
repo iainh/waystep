@@ -1573,7 +1573,7 @@ pub const Icons = struct {
         setShown(v, false);
         const present = v.workspace == ic.server.workspaces.current;
         if (present) if (ic.animationGeometry(v)) |to|
-            return anim.animateResize(ic.server, ic.prefs.iconification_style, frameRect(v), to, iconifyDone, v);
+            return anim.animateResize(v, ic.prefs.iconification_style, frameRect(v), to, iconifyDone, v);
         iconifyDone(v);
     }
 
@@ -1676,7 +1676,7 @@ pub const Icons = struct {
         st.miniaturized = false;
         if (st.mini) |m| setMiniMapped(m, false);
         if (ic.animationGeometry(v)) |from|
-            return anim.animateResize(ic.server, ic.prefs.iconification_style, from, frameRect(v), deiconifyDone, v);
+            return anim.animateResize(v, ic.prefs.iconification_style, from, frameRect(v), deiconifyDone, v);
         deiconifyDone(v);
     }
 
@@ -1758,7 +1758,7 @@ pub const Icons = struct {
         st.hidden = true;
         setShown(v, false);
         if (ic.ready and !ic.prefs.no_animations and !st.skip_next_animation and animate)
-            anim.animateResize(ic.server, ic.prefs.iconification_style, frameRect(v), ai.icon.rect(ic.prefs.icon_size), noop, null);
+            anim.animateResize(v, ic.prefs.iconification_style, frameRect(v), ai.icon.rect(ic.prefs.icon_size), noop, null);
         st.skip_next_animation = false;
     }
 
@@ -1881,7 +1881,7 @@ pub const Icons = struct {
                 // unhideWindow: the animation from the application icon,
                 // then the window maps.
                 if (a.app_icon != null and ic.ready and !ic.prefs.no_animations and wk.animate) {
-                    anim.animateResize(s, ic.prefs.iconification_style, a.app_icon.?.icon.rect(ic.prefs.icon_size), frameRect(w), unhideDone, w);
+                    anim.animateResize(w, ic.prefs.iconification_style, a.app_icon.?.icon.rect(ic.prefs.icon_size), frameRect(w), unhideDone, w);
                 } else unhideDone(w);
                 wk.animate = false;
             } else {

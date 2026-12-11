@@ -12,7 +12,7 @@
 	DisableMiniwindows = NO;
 	EnableWorkspacePager = NO;
 	IconPosition = blh;
-	IconificationStyle = Zoom;
+	IconificationStyle = Genie;
 	DisableWSMouseActions = NO;
 	MouseLeftButtonAction = SelectWindows;
 	MouseMiddleButtonAction = OpenWindowListMenu;

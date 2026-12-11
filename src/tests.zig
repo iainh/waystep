@@ -35,6 +35,7 @@ test {
     _ = @import("ui/complete.zig");
     _ = @import("ui/dialog.zig");
     _ = @import("session.zig");
+    _ = @import("morph.zig");
     _ = @import("wmaker_inst.zig");
     _ = @import("wm/menucmd.zig");
     _ = @import("wm/menuparser.zig");

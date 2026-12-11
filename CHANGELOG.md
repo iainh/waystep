@@ -76,6 +76,12 @@ Window Maker and now changes where Wayland calls for it.
   fields with a light blue selection, and scrollers with an arrow at each
   end. Menus are flat by default, with a gray highlight, solid submenu
   arrows and, with WindowShadows, a shadow.
+- A Genie IconificationStyle, now the default: miniaturizing, hiding and
+  restoring bend the window's contents down a funnel into its icon, with
+  smooth edges, drawn by the GPU. Maximizing, unmaximizing and
+  fullscreen stretch the window to its new size with a slight overshoot,
+  keeping its title bar and borders their size, and fade into it once
+  the program has redrawn. DisableAnimations turns both off.
 - Configuration in the XDG directories (`~/.config/waystep` and the like),
   imported from `~/GNUstep` on the first start, or else set up from the
   installed defaults as `wmaker.inst` does.
