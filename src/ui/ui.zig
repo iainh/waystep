@@ -13,6 +13,7 @@ const config = @import("../config/defaults.zig");
 const PropList = @import("../config/proplist.zig").PropList;
 const gnustep_paths = @import("../config/gnustep_paths.zig");
 const xdg_paths = @import("../config/xdg_paths.zig");
+const gtk_settings = @import("../config/gtk_settings.zig");
 const dock = @import("../dock.zig");
 const keybind = @import("../keybind.zig");
 const session = @import("../session.zig");
@@ -67,11 +68,14 @@ pub const Prefs = struct {
     }
 };
 
-/// WINGs' fonts: SystemFont, BoldSystemFont and DefaultFontSize from the
-/// application's domain, then WMGLOBAL (W_ReadConfigurations).
+/// WINGs' fonts: the desktop's font from GTK's settings, as GTK and Qt
+/// programs draw with; else SystemFont, BoldSystemFont and
+/// DefaultFontSize from the application's domain, then WMGLOBAL
+/// (W_ReadConfigurations).
 fn fontConfig(s: *Server, arena: std.mem.Allocator) wings.FontConfig {
-    var cfg: wings.FontConfig = .{};
     const home = gnustep_paths.homeDir(s.opts.env);
+    if (gtk_settings.fontConfig(arena, s.opts.io, s.opts.env, home)) |g| return g;
+    var cfg: wings.FontConfig = .{};
     var global: ?*PropList = null;
     if (xdg_paths.userDefaultsPath(arena, s.opts.env, home, "WMGLOBAL")) |path| {
         global = config.readDomainFile(gpa, s.opts.io, path, ignoreWarning) catch null;
@@ -111,8 +115,14 @@ pub const Ui = struct {
     /// The application icon, Logo.WMPanel, blended with the panel colour
     /// (WMCreateApplicationIconBlendedPixmap).
     logo: ?wings.Pixmap = null,
-    /// scr->info_text_font: bold system font at 12.
+    /// scr->info_text_font: bold system font at 12, scaled.
     info_font: *font.WMFont,
+    /// GTK's settings, watched to follow a change to the font.
+    gtk: gtk_settings.Watcher = .{},
+    gtk_source: ?*c.struct_wl_event_source = null,
+    /// Fonts replaced by a change to the font, kept until exit for the
+    /// dialogs and fields still drawing with them.
+    retired: std.ArrayList(*font.WMFont) = .empty,
     prefs: Prefs,
     sw_images: ?switchpanel.Images = null,
     dialogs: std.ArrayList(*Dialog) = .empty,
@@ -161,9 +171,38 @@ pub const Ui = struct {
         errdefer ui.arena.deinit();
         ui.scr = try wings.Screen.init(&s.fonts, fontConfig(s, ui.arena.allocator()));
         errdefer ui.scr.deinit();
-        ui.info_font = try ui.scr.boldSystemFontOfSize(12);
+        ui.info_font = try ui.scr.boldSystemFontOfSize(ui.scr.scaleY(12));
         ui.loadImages();
+        ui.gtk = .init(gpa, s.opts.io, s.opts.env, gnustep_paths.homeDir(s.opts.env));
+        if (ui.gtk.fd >= 0) ui.gtk_source = c.wl_event_loop_add_fd(s.loop, ui.gtk.fd, c.WL_EVENT_READABLE, onGtkSettings, ui);
         return ui;
+    }
+
+    fn onGtkSettings(_: c_int, _: u32, data: ?*anyopaque) callconv(.c) c_int {
+        const ui: *Ui = @ptrCast(@alignCast(data));
+        const env = ui.server.opts.env;
+        if (ui.gtk.changed(gpa, ui.server.opts.io, env, gnustep_paths.homeDir(env))) ui.reloadFonts();
+        return 0;
+    }
+
+    /// The desktop's font changed: the panels use the new one from now on,
+    /// laid out again by it, and the notifications shown are redrawn in it.
+    pub fn reloadFonts(ui: *Ui) void {
+        const s = ui.server;
+        var scr = wings.Screen.init(&s.fonts, fontConfig(s, ui.arena.allocator())) catch return;
+        const info = scr.boldSystemFontOfSize(scr.scaleY(12)) catch {
+            scr.deinit();
+            return;
+        };
+        ui.retired.appendSlice(gpa, &.{ ui.scr.normal_font, ui.scr.bold_font, ui.info_font }) catch {
+            info.release();
+            scr.deinit();
+            return;
+        };
+        ui.scr = scr;
+        ui.info_font = info;
+        s.notifications.reloadFont();
+        log.info("using the desktop font {s} at {d} pixels", .{ scr.config.system_font, scr.config.default_font_size });
     }
 
     /// The images that come from the defaults: the switch panel's and the
@@ -194,6 +233,10 @@ pub const Ui = struct {
         ui.balloon.deinit();
         ui.help.deinit();
         ui.freeImages();
+        if (ui.gtk_source) |src| _ = c.wl_event_source_remove(src);
+        ui.gtk.deinit(gpa);
+        for (ui.retired.items) |f| f.release();
+        ui.retired.deinit(gpa);
         ui.info_font.release();
         ui.scr.deinit();
         ui.arena.deinit();

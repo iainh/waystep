@@ -620,7 +620,7 @@ pub fn alertPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, def: ?[]const u
     if (title) |t| try d.labels.append(gpa, .{
         .rect = .{ .x = hb.x + hr[1].x, .y = hb.y + hr[1].y, .w = hr[1].w, .h = hr[1].h },
         .text = d.dupe(t),
-        .font = try d.keepFont(try scr.boldSystemFontOfSize(24)),
+        .font = try d.keepFont(try scr.boldSystemFontOfSize(scr.scaleY(24))),
     });
     try d.frames.append(gpa, .{ .rect = vr[1], .relief = .groove });
     if (msg) |m| try d.labels.append(gpa, .{

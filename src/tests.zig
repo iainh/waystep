@@ -19,6 +19,7 @@ test {
     _ = @import("config/proplist.zig");
     _ = @import("config/gnustep_paths.zig");
     _ = @import("config/xdg_paths.zig");
+    _ = @import("config/gtk_settings.zig");
     _ = @import("config/defaults.zig");
     _ = @import("config/defaults/window_attributes.zig");
     _ = @import("render/raster.zig");

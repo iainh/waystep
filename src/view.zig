@@ -274,8 +274,14 @@ pub const View = struct {
     fn onCommit(v: *View, _: ?*anyopaque) void {
         const base = v.shell.xdg.base;
         if (base.*.initial_commit) {
-            // Let the client choose its size; force server-side decorations.
+            // Let the client choose its size, within the usable area less
+            // the frame (xdg_toplevel.configure_bounds); force server-side
+            // decorations.
             _ = c.wlr_xdg_toplevel_set_size(v.shell.xdg, 0, 0);
+            const a = v.server.usableArea();
+            const st = &v.server.style;
+            const border = 2 * st.borderWidth();
+            _ = c.wlr_xdg_toplevel_set_bounds(v.shell.xdg, @max(1, a.x2 - a.x1 - border), @max(1, a.y2 - a.y1 - st.titleHeight() - frame_mod.RESIZEBAR_HEIGHT - border));
             v.applyDecorationMode();
             return;
         }
@@ -290,11 +296,29 @@ pub const View = struct {
         const geo = v.geometry();
         if (geo.width != v.client_w or geo.height != v.client_h) {
             // The client resized itself, or acknowledged a size we asked for.
+            const grew = geo.width > v.client_w or geo.height > v.client_h;
             v.client_w = geo.width;
             v.client_h = geo.height;
             v.layoutFrame();
+            if (grew and v.max.maximized == 0 and !v.fullscreen) v.keepOnHead();
         }
         v.positionSurface();
+    }
+
+    /// Moves the window back onto its head's usable area when it has grown
+    /// past it, as far as it fits, such as a program enlarging itself for
+    /// a larger font.
+    fn keepOnHead(v: *View) void {
+        // The border is drawn outside the frame's size.
+        const fw: i32 = @as(i32, @intCast(v.frame.width)) + 2 * v.bw();
+        const fh: i32 = @as(i32, @intCast(v.frame.height)) + 2 * v.bw();
+        const head = v.server.heads().forRect(.{ .x = v.frame_x, .y = v.frame_y, .w = fw, .h = fh });
+        const a = v.server.headUsable(head).windows;
+        var x = v.frame_x;
+        var y = v.frame_y;
+        if (x + fw > a.x2) x = @max(a.x1, a.x2 - fw);
+        if (y + fh > a.y2) y = @max(a.y1, a.y2 - fh);
+        if (x != v.frame_x or y != v.frame_y) v.moveTo(x, y);
     }
 
     fn onMap(v: *View, _: ?*anyopaque) void {

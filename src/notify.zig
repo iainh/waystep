@@ -158,7 +158,7 @@ pub const Notifications = struct {
 
     pub fn init(n: *Notifications, s: *Server) void {
         n.* = .{ .server = s };
-        n.small_font = s.ui.scr.systemFontOfSize(10) catch null;
+        n.small_font = s.ui.scr.systemFontOfSize(s.ui.scr.scaleY(10)) catch null;
         const b = dbus.Bus.open(s.loop, c.DBUS_BUS_SESSION) orelse {
             log.info("no session bus: notifications are not shown", .{});
             return;
@@ -195,6 +195,15 @@ pub const Notifications = struct {
             }
         };
         n.layout();
+    }
+
+    /// The desktop's font changed: redraws the notifications in it.
+    pub fn reloadFont(n: *Notifications) void {
+        const scr = &n.server.ui.scr;
+        const f = scr.systemFontOfSize(scr.scaleY(10)) catch null;
+        if (n.small_font) |old| old.release();
+        n.small_font = f;
+        n.redraw();
     }
 
     /// Redraws every notification, for a new chrome scale.
