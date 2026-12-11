@@ -138,6 +138,10 @@ pub const Workspaces = struct {
 
     // The name display.
     name_node: *c.struct_wlr_scene_buffer = undefined,
+    /// A lock on what `name_node` shows, so its buffer stays set for
+    /// `nameAcceptsInput`: with only the scene's lock, a GPU renderer
+    /// lets it go once it is uploaded and the scene clears it.
+    name_buf: ?*c.struct_wlr_buffer = null,
     name_timer: ?*c.struct_wl_event_source = null,
     name_data: ?NameData = null,
     name_font: *font.WMFont = undefined,
@@ -188,6 +192,8 @@ pub const Workspaces = struct {
         self.list.deinit(gpa);
         if (self.name_data) |*d| d.deinit();
         self.name_data = null;
+        c.wlr_buffer_unlock(self.name_buf);
+        self.name_buf = null;
         self.back.deinit();
     }
 
@@ -618,6 +624,8 @@ pub const Workspaces = struct {
             buf.pixels[i * 4 ..][0..4].* = .{ @truncate(p >> 16), @truncate(p >> 8), @truncate(p), 0xff };
         }
         buf.showOn(self.name_node);
+        c.wlr_buffer_unlock(self.name_buf);
+        self.name_buf = c.wlr_buffer_lock(&buf.base);
     }
 
     fn onNameTimer(data: ?*anyopaque) callconv(.c) c_int {
