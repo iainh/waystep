@@ -134,6 +134,10 @@ fn noInput(_: [*c]c.struct_wlr_scene_buffer, _: [*c]f64, _: [*c]f64) callconv(.c
 /// other parts. Clicks go through it.
 pub const Shadow = struct {
     parts: [8]*c.struct_wlr_scene_buffer,
+    /// The parts `update` gave a piece of the texture. A part's buffer
+    /// cannot tell: once a GPU renderer has uploaded the texture, wlroots
+    /// lets the buffer go and clears it.
+    filled: [8]bool = @splat(false),
     enabled: bool = true,
     /// What it shows now, to skip updates that change nothing.
     shown: ?struct { tex: *PixelBuffer, w: i32, h: i32 } = null,
@@ -149,7 +153,7 @@ pub const Shadow = struct {
 
     pub fn setEnabled(s: *Shadow, on: bool) void {
         s.enabled = on;
-        for (s.parts) |p| c.wlr_scene_node_set_enabled(&p.node, on and p.buffer != null);
+        for (s.parts, s.filled) |p, f| c.wlr_scene_node_set_enabled(&p.node, on and f);
     }
 
     /// Puts the shadow around a frame `w` x `h` with its corner at the
@@ -174,10 +178,12 @@ pub const Shadow = struct {
         for (0..3) |row| for (0..3) |col| {
             if (row == 1 and col == 1) continue;
             const p = s.parts[n];
-            n += 1;
             const dw = xd[col][1];
             const dh = yd[row][1];
-            if (dw <= 0 or dh <= 0) {
+            const filled = dw > 0 and dh > 0;
+            s.filled[n] = filled;
+            n += 1;
+            if (!filled) {
                 c.wlr_scene_buffer_set_buffer(p, null);
                 c.wlr_scene_node_set_enabled(&p.node, false);
                 continue;
