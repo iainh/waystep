@@ -117,7 +117,7 @@ const Copy = struct {
     fn create(v: *View) ?Copy {
         var leaves: std.ArrayList(Leaf) = .empty;
         defer {
-            for (leaves.items) |*l| c.pixman_region32_fini(&l.solid);
+            for (leaves.items) |*l| l.deinit();
             leaves.deinit(gpa);
         }
         collectChildren(&leaves, &v.tree.node, 0, 0);
@@ -179,6 +179,7 @@ const Copy = struct {
         kind: union(enum) {
             rect: [4]f32,
             buffer: struct {
+                /// Locked by the leaf.
                 buf: *c.struct_wlr_buffer,
                 /// The part of the buffer shown, in buffer pixels.
                 src: c.struct_wlr_fbox,
@@ -187,7 +188,29 @@ const Copy = struct {
             },
         },
         solid: c.pixman_region32_t,
+
+        fn deinit(l: *Leaf) void {
+            c.pixman_region32_fini(&l.solid);
+            if (l.kind == .buffer) c.wlr_buffer_unlock(l.kind.buffer.buf);
+        }
     };
+
+    /// What scene buffer `b` shows, locked for the caller. Once a GPU
+    /// renderer has uploaded a buffer only the scene held, wlroots lets
+    /// the buffer go and keeps the texture: its pixels are read back.
+    fn shownBuffer(b: *c.struct_wlr_scene_buffer) ?*c.struct_wlr_buffer {
+        if (b.buffer) |buf| return c.wlr_buffer_lock(buf);
+        const tex = b.WLR_PRIVATE.texture orelse return null;
+        const pb = PixelBuffer.create(tex.*.width, tex.*.height) catch return null;
+        defer pb.drop();
+        if (!b.WLR_PRIVATE.buffer_is_opaque) pb.format = c.DRM_FORMAT_ABGR8888;
+        var opts = std.mem.zeroes(c.struct_wlr_texture_read_pixels_options);
+        opts.data = pb.pixels.ptr;
+        opts.format = pb.format;
+        opts.stride = pb.width * 4;
+        if (!c.wlr_texture_read_pixels(tex, &opts)) return null;
+        return c.wlr_buffer_lock(&pb.base);
+    }
 
     /// Collects the leaves under the tree `node`, even when it is disabled
     /// itself: the window is hidden while it animates.
@@ -215,7 +238,7 @@ const Copy = struct {
             },
             c.WLR_SCENE_NODE_BUFFER => {
                 const b: *c.struct_wlr_scene_buffer = c.wlr_scene_buffer_from_node(node);
-                const buf = b.buffer orelse return;
+                const buf = shownBuffer(b) orelse return;
                 var src: c.struct_wlr_fbox = b.src_box;
                 if (c.wlr_fbox_empty(&src)) src = .{ .x = 0, .y = 0, .width = @floatFromInt(buf.*.width), .height = @floatFromInt(buf.*.height) };
                 // The size it is shown at, as the scene works it out.
@@ -226,7 +249,7 @@ const Copy = struct {
                     l.h = @intFromFloat(@round(src.height));
                     if (b.transform & 1 != 0) std.mem.swap(i32, &l.w, &l.h);
                 }
-                if (l.w <= 0 or l.h <= 0) return;
+                if (l.w <= 0 or l.h <= 0) return c.wlr_buffer_unlock(buf);
                 l.kind = .{ .buffer = .{ .buf = buf, .src = src, .transform = b.transform, .opacity = b.opacity } };
                 if (b.opacity < 1) {
                     c.pixman_region32_init(&l.solid);
@@ -239,7 +262,7 @@ const Copy = struct {
             },
             else => return,
         }
-        leaves.append(gpa, l) catch c.pixman_region32_fini(&l.solid);
+        leaves.append(gpa, l) catch l.deinit();
     }
 
     /// Copies the part `box` of leaf `l`.
@@ -451,7 +474,7 @@ const Snapshot = struct {
         const s = v.server;
         var leaves: std.ArrayList(Copy.Leaf) = .empty;
         defer {
-            for (leaves.items) |*l| c.pixman_region32_fini(&l.solid);
+            for (leaves.items) |*l| l.deinit();
             leaves.deinit(gpa);
         }
         Copy.collectChildren(&leaves, &v.tree.node, 0, 0);
