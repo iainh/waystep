@@ -422,7 +422,7 @@ pub const Notifications = struct {
         if (note.icon) |img| drawImage(cv, img, pad + @divTrunc(icon_size - @as(i32, @intCast(img.width)), 2), top + @divTrunc(icon_size - @as(i32, @intCast(img.height)), 2));
         _ = paintWrapped(cv, bold, tx, top, tw, note.summary);
         if (body_h > 0) {
-            const body = cv.view(tx, top + sum_h + 4, tw, body_h);
+            const body = cv.view(.{ .x = tx, .y = top + sum_h + 4, .w = tw, .h = body_h });
             wings.fill(body, 0, 0, tw, body_h, wings.gray);
             _ = paintWrapped(body, normal, 0, 0, tw, note.body);
         }
