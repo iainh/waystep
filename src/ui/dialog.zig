@@ -166,8 +166,8 @@ pub const Dialog = struct {
         for (d.labels.items) |*l| if (!l.hidden) l.paint(scr, cv);
         for (d.buttons.items) |*b| if (!b.hidden) b.paint(scr, cv);
         const active = d.activeField();
-        if (d.text) |*t| look.textField(cv, t, d.fieldState(t, active));
-        for (d.fields.items) |*t| if (!t.hidden) look.textField(cv, t, d.fieldState(t, active));
+        if (d.text) |*t| look.textField(cv, &.default, t, d.fieldState(t, active));
+        for (d.fields.items) |*t| if (!t.hidden) look.textField(cv, &.default, t, d.fieldState(t, active));
         for (d.popups.items) |*p| if (!p.hidden) p.paint(scr, cv);
         d.win.show(pb);
     }

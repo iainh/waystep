@@ -34,6 +34,7 @@ test {
     _ = @import("ui/wings.zig");
     _ = @import("ui/widgets.zig");
     _ = @import("ui/keys.zig");
+    _ = @import("ui/Theme.zig");
     _ = @import("ui/look.zig");
     _ = @import("ui/public.zig");
     _ = @import("ui/complete.zig");
