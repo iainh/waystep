@@ -428,7 +428,7 @@ pub const Notifications = struct {
         } else |_| {};
         for (0..note.buttonCount()) |i| {
             const label = labelOf(note, i);
-            var btn = wings.Button.command(note.buttonRect(i), label);
+            var btn: wings.Button = .{ .rect = note.buttonRect(i), .text = label };
             btn.paint(scr, cv);
         }
 

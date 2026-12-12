@@ -215,7 +215,7 @@ pub const Dialog = struct {
     /// Ends the panel with `result` (alertPanelOnClick, inputBoxOnClick).
     fn finish(d: *Dialog, result: Result) void {
         var answer: Answer = .{ .result = result };
-        if (d.switch_index) |i| answer.save_session = d.buttons.items[i].selected;
+        if (d.switch_index) |i| answer.save_session = d.buttons.items[i].state.on;
         var text: ?[]u8 = null;
         defer if (text) |t| gpa.free(t);
         if (d.text) |*t| if (result == .default) {
@@ -358,15 +358,17 @@ pub const Dialog = struct {
             }
             const i = d.buttonAt(p[0], p[1]) orelse return;
             const b = &d.buttons.items[i];
-            if (!b.enabled) return;
+            if (!b.state.enabled) return;
             d.pressed = i;
-            d.prev_selected = b.selected;
-            b.pushed = true;
+            d.prev_selected = b.state.on;
+            b.state.pressed = true;
             // handleActionEvents: a radio button is selected at once, a
             // switch changes state while the pointer stays on it.
-            if (b.group > 0) {
-                b.selected = true;
-            } else if (b.state_change) b.selected = !b.selected;
+            switch (b.kind) {
+                .radio => b.state.on = true,
+                .check => b.state.on = !b.state.on,
+                .push => {},
+            }
             d.paint();
             return;
         }
@@ -375,19 +377,19 @@ pub const Dialog = struct {
         const i = d.pressed orelse return;
         d.pressed = null;
         const b = &d.buttons.items[i];
-        b.pushed = false;
+        b.state.pressed = false;
         // A radio button gets the release wherever it is (its implicit
         // grab) and stays selected; the rest of its group is cleared.
-        if (b.group > 0) {
-            for (d.buttons.items, 0..) |*o, j| if (j != i and o.group == b.group) {
-                o.selected = false;
+        if (b.group()) |g| {
+            for (d.buttons.items, 0..) |*o, j| if (j != i and o.group() == g) {
+                o.state.on = false;
             };
             d.paint();
             if (d.on_button) |f| f(d, i);
             return;
         }
         const over = if (pt) |p| d.buttonAt(p[0], p[1]) == i else false;
-        if (!over or b.state_change) return d.paint();
+        if (!over or b.kind == .check) return d.paint();
         if (d.on_button) |f| return f(d, i);
         d.finish(d.results.items[i]);
     }
@@ -421,12 +423,12 @@ pub const Dialog = struct {
         }
         const i = d.pressed orelse return;
         const b = &d.buttons.items[i];
-        if (b.group > 0) return;
+        if (b.kind == .radio) return;
         const over = if (pt) |p| d.buttonAt(p[0], p[1]) == i else false;
-        if (b.pushed != over) {
+        if (b.state.pressed != over) {
             // EnterNotify and LeaveNotify while pressed.
-            b.pushed = over;
-            if (b.state_change) b.selected = if (over) !d.prev_selected else d.prev_selected;
+            b.state.pressed = over;
+            if (b.kind == .check) b.state.on = if (over) !d.prev_selected else d.prev_selected;
             d.paint();
         }
     }
@@ -563,11 +565,11 @@ pub fn inputPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, default_text: [
     w += sx(scr, 30);
     var x = sx(scr, 310);
     x -= w + sx(scr, 10);
-    var ok = wings.Button.command(.{ .x = x, .y = scr.scaleY(124), .w = w, .h = scr.scaleY(24) }, "OK");
-    ok.default = true;
+    var ok: wings.Button = .{ .rect = .{ .x = x, .y = scr.scaleY(124), .w = w, .h = scr.scaleY(24) }, .text = "OK" };
+    ok.state.default = true;
     try d.addButton(ok, .default);
     x -= w + sx(scr, 10);
-    try d.addButton(wings.Button.command(.{ .x = x, .y = scr.scaleY(124), .w = w, .h = scr.scaleY(24) }, "Cancel"), .alternate);
+    try d.addButton(.{ .rect = .{ .x = x, .y = scr.scaleY(124), .w = w, .h = scr.scaleY(24) }, .text = "Cancel" }, .alternate);
 
     if (history_name) |name| d.history = History.load(ui, name);
     try ui.openDialog(d);
@@ -680,15 +682,15 @@ pub fn alertPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, def: ?[]const u
         const r: wings.Rect = .{ .x = bb.x + r_.x, .y = bb.y + r_.y, .w = r_.w, .h = r_.h };
         switch (k) {
             'd' => {
-                var b = wings.Button.command(r, d.dupe(def.?));
-                b.default = true;
+                var b: wings.Button = .{ .rect = r, .text = d.dupe(def.?) };
+                b.state.default = true;
                 try d.addButton(b, .default);
             },
-            'a' => try d.addButton(wings.Button.command(r, d.dupe(alt.?)), .alternate),
-            'o' => try d.addButton(wings.Button.command(r, d.dupe(oth.?)), .other),
+            'a' => try d.addButton(.{ .rect = r, .text = d.dupe(alt.?) }, .alternate),
+            'o' => try d.addButton(.{ .rect = r, .text = d.dupe(oth.?) }, .other),
             else => {
-                var b = wings.Button.switchButton(scr, r, "Save workspace state");
-                b.selected = save_session.?;
+                var b: wings.Button = .{ .rect = r, .text = "Save workspace state", .kind = .check };
+                b.state.on = save_session.?;
                 d.switch_index = d.buttons.items.len;
                 try d.addButton(b, .default);
             },

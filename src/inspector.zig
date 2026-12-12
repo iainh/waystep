@@ -116,7 +116,7 @@ const Inspector = struct {
     }
 
     fn selected(p: *Inspector, i: ?usize) bool {
-        return if (i) |x| p.btn(x).selected else false;
+        return if (i) |x| p.btn(x).state.on else false;
     }
 
     fn server(p: *const Inspector) *Server {
@@ -249,13 +249,13 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     // The command buttons.
     const bw = (pwidth - 2 * 15 - 2 * 10) / 3;
     p.save = d.buttons.items.len;
-    var save = wings.Button.command(.{ .x = 2 * (bw + 10) + 15, .y = pheight - 40, .w = bw, .h = 28 }, "Save");
-    if (session.flags.no_updates or (inst == null and cls == null)) save.enabled = false;
+    var save: wings.Button = .{ .rect = .{ .x = 2 * (bw + 10) + 15, .y = pheight - 40, .w = bw, .h = 28 }, .text = "Save" };
+    if (session.flags.no_updates or (inst == null and cls == null)) save.state.enabled = false;
     try d.addButton(save, .other);
     p.apply = d.buttons.items.len;
-    try d.addButton(wings.Button.command(.{ .x = bw + 10 + 15, .y = pheight - 40, .w = bw, .h = 28 }, "Apply"), .other);
+    try d.addButton(.{ .rect = .{ .x = bw + 10 + 15, .y = pheight - 40, .w = bw, .h = 28 }, .text = "Apply" }, .other);
     p.revert = d.buttons.items.len;
-    try d.addButton(wings.Button.command(.{ .x = 15, .y = pheight - 40, .w = bw, .h = 28 }, "Reload"), .other);
+    try d.addButton(.{ .rect = .{ .x = 15, .y = pheight - 40, .w = bw, .h = 28 }, .text = "Reload" }, .other);
 
     // The page selection.
     var page: wings.PopUpButton = .{ .rect = .{ .x = 25, .y = 15, .w = pwidth - 50, .h = 20 } };
@@ -269,29 +269,21 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     const sx = 15;
     const sy = 65;
     p.default_rb = d.buttons.items.len;
-    var def = wings.Button.radio(scr, .{ .x = sx + 10, .y = sy + 78, .w = fw - 20, .h = 20 }, "Defaults for all windows");
-    def.group = 1;
-    try d.addButton(def, .other);
+    try d.addButton(.{ .rect = .{ .x = sx + 10, .y = sy + 78, .w = fw - 20, .h = 20 }, .text = "Defaults for all windows", .kind = .{ .radio = 1 } }, .other);
     if (inst != null and cls != null) {
         p.both_rb = d.buttons.items.len;
-        var b = wings.Button.radio(scr, .{ .x = sx + 10, .y = sy + 18, .w = fw - 20, .h = 20 }, try std.fmt.allocPrint(d.arena.allocator(), "{s}.{s}", .{ inst.?, cls.? }));
-        b.group = 1;
-        try d.addButton(b, .other);
+        try d.addButton(.{ .rect = .{ .x = sx + 10, .y = sy + 18, .w = fw - 20, .h = 20 }, .text = try std.fmt.allocPrint(d.arena.allocator(), "{s}.{s}", .{ inst.?, cls.? }), .kind = .{ .radio = 1 } }, .other);
     }
     if (inst) |i| {
         p.inst_rb = d.buttons.items.len;
-        var b = wings.Button.radio(scr, .{ .x = sx + 10, .y = sy + 38, .w = fw - 20, .h = 20 }, d.dupe(i));
-        b.group = 1;
-        try d.addButton(b, .other);
+        try d.addButton(.{ .rect = .{ .x = sx + 10, .y = sy + 38, .w = fw - 20, .h = 20 }, .text = d.dupe(i), .kind = .{ .radio = 1 } }, .other);
     }
     if (cls) |cl| {
         p.cls_rb = d.buttons.items.len;
-        var b = wings.Button.radio(scr, .{ .x = sx + 10, .y = sy + 58, .w = fw - 20, .h = 20 }, d.dupe(cl));
-        b.group = 1;
-        try d.addButton(b, .other);
+        try d.addButton(.{ .rect = .{ .x = sx + 10, .y = sy + 58, .w = fw - 20, .h = 20 }, .text = d.dupe(cl), .kind = .{ .radio = 1 } }, .other);
     }
     p.sel_win = d.buttons.items.len;
-    try d.addButton(wings.Button.command(.{ .x = sx + 20, .y = sy + 145 - 24 - 10, .w = fw - 2 * 10 - 20, .h = 24 }, "Select window"), .other);
+    try d.addButton(.{ .rect = .{ .x = sx + 20, .y = sy + 145 - 24 - 10, .w = fw - 2 * 10 - 20, .h = 24 }, .text = "Select window" }, .other);
     p.spec_lbl = d.labels.items.len;
     try d.labels.append(gpa, .{ .rect = .{ .x = 15, .y = 210, .w = fw, .h = 100 }, .text = spec_text, .wrap = true });
 
@@ -301,8 +293,8 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     p.attr0 = d.buttons.items.len;
     for (window_attribute, 0..) |a, i_| {
         const i: i32 = @intCast(i_);
-        var b = wings.Button.switchButton(scr, .{ .x = 15 + 10, .y = 45 + 20 * (i + 1), .w = fw - 15, .h = 20 }, a.caption);
-        b.selected = flagp(v, a.a);
+        var b: wings.Button = .{ .rect = .{ .x = 15 + 10, .y = 45 + 20 * (i + 1), .w = fw - 15, .h = 20 }, .text = a.caption, .kind = .check };
+        b.state.on = flagp(v, a.a);
         b.balloon = a.description;
         try d.addButton(b, .other);
     }
@@ -313,8 +305,8 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     p.more0 = d.buttons.items.len;
     for (advanced_option, 0..) |a, i_| {
         const i: i32 = @intCast(i_);
-        var b = wings.Button.switchButton(scr, .{ .x = 15 + 10, .y = 45 + 20 * (i + 1) - 4, .w = fw - 15, .h = 20 }, a.caption);
-        b.selected = flagp(v, a.a);
+        var b: wings.Button = .{ .rect = .{ .x = 15 + 10, .y = 45 + 20 * (i + 1) - 4, .w = fw - 15, .h = 20 }, .text = a.caption, .kind = .check };
+        b.state.on = flagp(v, a.a);
         b.balloon = a.description;
         try d.addButton(b, .other);
     }
@@ -327,15 +319,15 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     p.icon_lbl = d.labels.items.len;
     try d.labels.append(gpa, .{ .rect = .{ .x = ix + pwidth - 2 * 15 - 22 - 64, .y = iy + 20, .w = 64, .h = 64 }, .relief = .groove, .image_position = .image_only });
     p.browse = d.buttons.items.len;
-    try d.addButton(wings.Button.command(.{ .x = ix + 22, .y = iy + 32, .w = 120, .h = 26 }, "Browse..."), .other);
+    try d.addButton(.{ .rect = .{ .x = ix + 22, .y = iy + 32, .w = 120, .h = 26 }, .text = "Browse..." }, .other);
     p.file_lbl = d.labels.items.len;
     try d.labels.append(gpa, .{ .rect = .{ .x = ix + 20, .y = iy + 85, .w = pwidth - 2 * 15 - 2 * 20, .h = 14 }, .text = "Icon filename:" });
     var tf = wings.TextField.init(nf, .{ .x = ix + 20, .y = iy + 105, .w = pwidth - 2 * 20 - 2 * 15, .h = 20 });
     tf.setText(wattr.iconFile(v.server.settings.attributes, inst, cls, false, ignoreWarning) orelse "");
     try d.fields.append(gpa, tf);
     p.alw = d.buttons.items.len;
-    var alw = wings.Button.switchButton(scr, .{ .x = ix + 20, .y = iy + 130, .w = pwidth - 2 * 15 - 2 * 15, .h = 30 }, "Ignore client supplied icon");
-    alw.selected = flagp(v, .always_user_icon);
+    var alw: wings.Button = .{ .rect = .{ .x = ix + 20, .y = iy + 130, .w = pwidth - 2 * 15 - 2 * 15, .h = 30 }, .text = "Ignore client supplied icon", .kind = .check };
+    alw.state.on = flagp(v, .always_user_icon);
     try d.addButton(alw, .other);
 
     p.frm_ws = d.frames.items.len;
@@ -358,21 +350,21 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
         p.app0 = d.buttons.items.len;
         for (application_attr, 0..) |a, i_| {
             const i: i32 = @intCast(i_);
-            var b = wings.Button.switchButton(scr, .{ .x = 15 + 10, .y = 50 + 20 * (i + 1), .w = 205, .h = 20 }, a.caption);
-            b.selected = flagp(desc, a.a);
+            var b: wings.Button = .{ .rect = .{ .x = 15 + 10, .y = 50 + 20 * (i + 1), .w = 205, .h = 20 }, .text = a.caption, .kind = .check };
+            b.state.on = flagp(desc, a.a);
             b.balloon = a.description;
             try d.addButton(b, .other);
         }
         const emulate = flagp(v, .emulate_appicon);
-        p.btn(p.app0.? + 1).enabled = !emulate;
-        p.btn(more_emulate).enabled = emulate;
+        p.btn(p.app0.? + 1).state.enabled = !emulate;
+        p.btn(more_emulate).state.enabled = emulate;
     } else {
-        p.btn(more_emulate).enabled = v.transientOwner() == null and inst != null and cls != null;
+        p.btn(more_emulate).state.enabled = v.transientOwner() == null and inst != null and cls != null;
         d.popups.items[Inspector.pop_page].items.items[4].enabled = false;
     }
 
     // A transient has no miniaturize button.
-    p.btn(p.attr0 + 3).enabled = v.transientOwner() == null;
+    p.btn(p.attr0 + 3).state.enabled = v.transientOwner() == null;
     if (inst == null and cls == null) d.popups.items[Inspector.pop_page].items.items[0].enabled = false;
 
     d.popups.items[Inspector.pop_page].selected = if (show_select) 0 else 1;
@@ -380,7 +372,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
 
     d.win.moveTo(x, y);
     const sel = p.both_rb orelse p.inst_rb orelse p.cls_rb orelse p.default_rb;
-    p.btn(sel).selected = true;
+    p.btn(sel).state.on = true;
     selectSpecification(p, sel);
     try ui.openDialog(d);
     _ = showIconFor(p, inst, cls, .revert_to_default);
@@ -434,7 +426,7 @@ fn selectSpecification(p: *Inspector, b: usize) void {
     const v = p.view;
     const inst = instance(v);
     const cls = class(v);
-    p.btn(p.apply).enabled = !(b == p.default_rb and (inst != null or cls != null));
+    p.btn(p.apply).state.enabled = !(b == p.default_rb and (inst != null or cls != null));
     var buf: [256]u8 = undefined;
     const t = std.fmt.bufPrintSentinel(&buf, "Inspecting  {s}.{s}", .{ inst orelse "?", cls orelse "?" }, 0) catch return;
     p.d.win.frame.setTitle(t.ptr);
@@ -556,10 +548,10 @@ fn onSelected(ctx: *anyopaque, picked: ?*View) void {
 // ---- Browse ----
 
 fn chooseIcon(p: *Inspector) void {
-    p.btn(p.browse).enabled = false;
+    p.btn(p.browse).state.enabled = false;
     p.chooser = filechooser.open(p.server().loop, "Choose Icon", onIconChosen, p) catch {
         log.warn("no file chooser", .{});
-        p.btn(p.browse).enabled = true;
+        p.btn(p.browse).state.enabled = true;
         return;
     };
 }
@@ -571,7 +563,7 @@ fn onIconChosen(ctx: ?*anyopaque, path: ?[]const u8) void {
         p.d.fields.items[Inspector.fld_file].setText(f);
         _ = showIconFor(p, null, null, .use_text_field);
     }
-    p.btn(p.browse).enabled = true;
+    p.btn(p.browse).state.enabled = true;
     p.d.paint();
 }
 
@@ -583,9 +575,9 @@ fn applySettings(p: *Inspector) void {
     const s = v.server;
     const old_skip = flagp(v, .skip_window_list);
     _ = showIconFor(p, null, null, .use_text_field);
-    for (window_attribute, 0..) |a, i| setUser(&v.user, a.a, p.btn(p.attr0 + i).selected);
-    for (advanced_option, 0..) |a, i| setUser(&v.user, a.a, p.btn(p.more0 + i).selected);
-    setUser(&v.user, .always_user_icon, p.btn(p.alw).selected);
+    for (window_attribute, 0..) |a, i| setUser(&v.user, a.a, p.btn(p.attr0 + i).state.on);
+    for (advanced_option, 0..) |a, i| setUser(&v.user, a.a, p.btn(p.more0 + i).state.on);
+    setUser(&v.user, .always_user_icon, p.btn(p.alw).state.on);
     if (flagp(v, .no_titlebar) and v.shaded) v.unshade();
     syncFlags(v);
 
@@ -598,7 +590,7 @@ fn applySettings(p: *Inspector) void {
 
     const app = v.iconic.app orelse return;
     const desc = app.leader orelse v;
-    for (application_attr, 0..) |a, i| setUser(&desc.user, a.a, p.btn(p.app0.? + i).selected);
+    for (application_attr, 0..) |a, i| setUser(&desc.user, a.a, p.btn(p.app0.? + i).state.on);
     syncFlags(desc);
     s.icons.showAppIcon(app, !flagp(desc, .no_appicon));
     const file = p.fileText();
@@ -606,7 +598,7 @@ fn applySettings(p: *Inspector) void {
         p.d.ui.messageDialog("Warning", "Ignore client supplied icon is set, but icon filename textbox is empty. Using client supplied icon", "OK", null, null, ignoreAnswer, null);
         setUser(&v.user, .always_user_icon, false);
         syncFlags(v);
-        p.btn(p.alw).selected = false;
+        p.btn(p.alw).state.on = false;
     }
     if (flagp(v, .always_user_icon)) {
         if (app.app_icon) |ai| _ = s.icons.changeImageFile(ai, file);
@@ -641,13 +633,13 @@ fn revertSettings(p: *Inspector) void {
     }
     v.user = v.server.settings.userAttributes(instance(v), class(v));
     sanitize(v, false);
-    for (window_attribute, 0..) |a, i| p.btn(p.attr0 + i).selected = flagp(v, a.a);
-    for (advanced_option, 0..) |a, i| p.btn(p.more0 + i).selected = flagp(v, a.a);
+    for (window_attribute, 0..) |a, i| p.btn(p.attr0 + i).state.on = flagp(v, a.a);
+    for (advanced_option, 0..) |a, i| p.btn(p.more0 + i).state.on = flagp(v, a.a);
     if (p.app0) |a0| if (v.iconic.app) |app| {
         const desc = app.leader orelse v;
-        for (application_attr, 0..) |a, i| p.btn(a0 + i).selected = flagp(desc, a.a);
+        for (application_attr, 0..) |a, i| p.btn(a0 + i).state.on = flagp(desc, a.a);
     };
-    p.btn(p.alw).selected = flagp(v, .always_user_icon);
+    p.btn(p.alw).state.on = flagp(v, .always_user_icon);
     _ = showIconFor(p, inst, cls, .revert_to_default);
     const n = startWorkspace(v, inst, cls);
     const wsp = &p.d.popups.items[Inspector.pop_ws];
@@ -698,7 +690,7 @@ fn saveSettings(p: *Inspector) void {
         cls.?
     else if (p.selected(p.both_rb))
         std.fmt.bufPrint(&key_buf, "{s}.{s}", .{ inst.?, cls.? }) catch return
-    else if (p.btn(p.default_rb).selected) blk: {
+    else if (p.btn(p.default_rb).state.on) blk: {
         update_defaults = true;
         break :blk "*";
     } else return;
@@ -719,7 +711,7 @@ fn saveSettings(p: *Inspector) void {
     var different = false;
     var different2 = false;
 
-    different = insertAttribute(dict, win_dic, "AlwaysUserIcon", if (p.btn(p.alw).selected) "Yes" else "No", update_defaults, false) or different;
+    different = insertAttribute(dict, win_dic, "AlwaysUserIcon", if (p.btn(p.alw).state.on) "Yes" else "No", update_defaults, false) or different;
     const icon_file = p.fileText();
     if (icon_file.len > 0) {
         different = insertAttribute(dict, win_dic, "Icon", icon_file, update_defaults, false) or different;
@@ -733,12 +725,12 @@ fn saveSettings(p: *Inspector) void {
     }
 
     for (window_attribute, 0..) |a, i|
-        different = insertAttribute(dict, win_dic, a.a.key(), if (p.btn(p.attr0 + i).selected) "Yes" else "No", update_defaults, true) or different;
+        different = insertAttribute(dict, win_dic, a.a.key(), if (p.btn(p.attr0 + i).state.on) "Yes" else "No", update_defaults, true) or different;
     for (advanced_option, 0..) |a, i|
-        different = insertAttribute(dict, win_dic, a.a.key(), if (p.btn(p.more0 + i).selected) "Yes" else "No", update_defaults, true) or different;
+        different = insertAttribute(dict, win_dic, a.a.key(), if (p.btn(p.more0 + i).state.on) "Yes" else "No", update_defaults, true) or different;
     if (p.app0) |a0| if (v.iconic.app != null) {
         for (application_attr, 0..) |a, i|
-            different2 = insertAttribute(dict, app_dic, a.a.key(), if (p.btn(a0 + i).selected) "Yes" else "No", update_defaults, true) or different2;
+            different2 = insertAttribute(dict, app_dic, a.a.key(), if (p.btn(a0 + i).state.on) "Yes" else "No", update_defaults, true) or different2;
     };
 
     if (v.iconic.app) |app| {

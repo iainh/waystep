@@ -127,11 +127,11 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
     }
     const f = fieldsOf(ic, ai);
 
-    var auto = wings.Button.switchButton(scr, vr[0], "Start when WayStep is started");
-    auto.selected = f.auto_launch;
+    var auto: wings.Button = .{ .rect = vr[0], .text = "Start when WayStep is started", .kind = .check };
+    auto.state.on = f.auto_launch;
     try d.addButton(auto, .default);
-    var lock = wings.Button.switchButton(scr, vr[1], "Lock (prevent accidental removal)");
-    lock.selected = f.lock;
+    var lock: wings.Button = .{ .rect = vr[1], .text = "Lock (prevent accidental removal)", .kind = .check };
+    lock.state.on = f.lock;
     try d.addButton(lock, .default);
 
     const titles = [_][]const u8{ "Application path and arguments", "Command for middle-click launch", "Command for dragged and dropped files", "Icon Image" };
@@ -150,7 +150,7 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
         });
     }
     const ifr = vr[5];
-    try d.addButton(wings.Button.command(.{ .x = ifr.x + sx.x(200), .y = ifr.y + sx.y(18), .w = sx.x(70), .h = sx.y(24) }, "Browse..."), .other);
+    try d.addButton(.{ .rect = .{ .x = ifr.x + sx.x(200), .y = ifr.y + sx.y(18), .w = sx.x(70), .h = sx.y(24) }, .text = "Browse..." }, .other);
 
     // The buttons' box, from its right edge.
     const hb = vr[6];
@@ -163,10 +163,10 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
         r.x += hb.x;
         r.y += hb.y;
     }
-    var ok = wings.Button.command(hr[0], "OK");
-    ok.default = true;
+    var ok: wings.Button = .{ .rect = hr[0], .text = "OK" };
+    ok.state.default = true;
     try d.addButton(ok, .default);
-    try d.addButton(wings.Button.command(hr[1], "Cancel"), .alternate);
+    try d.addButton(.{ .rect = hr[1], .text = "Cancel" }, .alternate);
 
     updateIcon(d);
 
@@ -241,8 +241,8 @@ fn updateIcon(d: *Dialog) void {
 fn fieldsFrom(d: *Dialog) Fields {
     const t = d.fields.items;
     return .{
-        .auto_launch = d.buttons.items[btn_autolaunch].selected,
-        .lock = d.buttons.items[btn_lock].selected,
+        .auto_launch = d.buttons.items[btn_autolaunch].state.on,
+        .lock = d.buttons.items[btn_lock].state.on,
         .command = t[fld_command].text.items,
         .paste_command = t[fld_paste].text.items,
         .drop_command = t[fld_drop].text.items,
