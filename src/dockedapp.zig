@@ -141,9 +141,11 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
         const fr = vr[2 + i];
         try d.frames.append(gpa, .{ .rect = fr, .title = t, .font = scr.bold });
         const fw = if (i == fld_icon) sx.x(180) else sx.x(260);
-        var tf = wings.TextField.init(scr.normal, .{ .x = fr.x + sx.x(10), .y = fr.y + sx.y(20), .w = fw, .h = sx.y(20) });
+        // In the panel before its text is set, so the panel frees it
+        // if setting the text fails.
+        const tf = try d.fields.addOne(gpa);
+        tf.* = wings.TextField.init(scr.normal, .{ .x = fr.x + sx.x(10), .y = fr.y + sx.y(20), .w = fw, .h = sx.y(20) });
         try tf.setText(gpa, texts[i]);
-        try d.fields.append(gpa, tf);
         if (notes[i]) |n| try d.labels.append(gpa, .{
             .rect = .{ .x = fr.x + sx.x(10), .y = fr.y + sx.y(45), .w = sx.x(260), .h = sx.y(18) },
             .text = n,

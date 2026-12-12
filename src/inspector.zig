@@ -258,9 +258,11 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     try d.addButton(.{ .rect = .{ .x = 15, .y = pheight - 40, .w = bw, .h = 28 }, .text = "Reload" }, .other);
 
     // The page selection.
-    var page: wings.PopUpButton = .{ .rect = .{ .x = 25, .y = 15, .w = pwidth - 50, .h = 20 } };
+    // Each widget goes into the panel before it is filled in, so the
+    // panel frees it if filling it in fails.
+    const page = try d.popups.addOne(gpa);
+    page.* = .{ .rect = .{ .x = 25, .y = 15, .w = pwidth - 50, .h = 20 } };
     for (page_names) |n| try page.add(gpa, n);
-    try d.popups.append(gpa, page);
 
     // Window Specification.
     const fw = pwidth - 2 * 15;
@@ -322,9 +324,9 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     try d.addButton(.{ .rect = .{ .x = ix + 22, .y = iy + 32, .w = 120, .h = 26 }, .text = "Browse..." }, .other);
     p.file_lbl = d.labels.items.len;
     try d.labels.append(gpa, .{ .rect = .{ .x = ix + 20, .y = iy + 85, .w = pwidth - 2 * 15 - 2 * 20, .h = 14 }, .text = "Icon filename:" });
-    var tf = wings.TextField.init(nf, .{ .x = ix + 20, .y = iy + 105, .w = pwidth - 2 * 20 - 2 * 15, .h = 20 });
+    const tf = try d.fields.addOne(gpa);
+    tf.* = wings.TextField.init(nf, .{ .x = ix + 20, .y = iy + 105, .w = pwidth - 2 * 20 - 2 * 15, .h = 20 });
     try tf.setText(gpa, wattr.iconFile(v.server.settings.attributes, inst, cls, false, ignoreWarning) orelse "");
-    try d.fields.append(gpa, tf);
     p.alw = d.buttons.items.len;
     var alw: wings.Button = .{ .rect = .{ .x = ix + 20, .y = iy + 130, .w = pwidth - 2 * 15 - 2 * 15, .h = 30 }, .text = "Ignore client supplied icon", .kind = .check };
     alw.state.on = flagp(v, .always_user_icon);
@@ -332,13 +334,13 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
 
     p.frm_ws = d.frames.items.len;
     try d.frames.append(gpa, .{ .rect = .{ .x = 15, .y = 225, .w = pwidth - 2 * 15, .h = 70 }, .title = "Initial Workspace", .font = bf, .balloon = "The workspace to place the window when it's first shown." });
-    var wsp: wings.PopUpButton = .{ .rect = .{ .x = 15 + 20, .y = 225 + 30, .w = pwidth - 2 * 15 - 2 * 20, .h = 20 } };
+    const wsp = try d.popups.addOne(gpa);
+    wsp.* = .{ .rect = .{ .x = 15 + 20, .y = 225 + 30, .w = pwidth - 2 * 15 - 2 * 20, .h = 20 } };
     try wsp.add(gpa, "Nowhere in particular");
     const wss = v.server.workspaces.list.items;
     for (wss) |w| try wsp.add(gpa, d.dupe(w.name));
     const n = startWorkspace(v, inst, cls);
-    wsp.selected = if (n >= 0 and n <= wss.len) @intCast(n + 1) else 0;
-    try d.popups.append(gpa, wsp);
+    wsp.selected = if (n >= 0 and n < wss.len) @intCast(n + 1) else 0;
 
     // Application Specific.
     const more_emulate = p.more0 + 7;
