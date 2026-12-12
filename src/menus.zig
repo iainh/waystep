@@ -536,10 +536,26 @@ pub const Menus = struct {
         const p = m.pointer();
         menu.scrollPressStart(ctx, p.x, p.y);
         defer menu.scrollPressEnd(ctx);
-        const target = m.menuAt(p.x, p.y) orelse return false;
+        const target = m.menuAt(p.x, p.y) orelse {
+            // Unlike Window Maker, a press outside the menus closes them,
+            // and then goes on to what is under the pointer.
+            m.closeUnpinned();
+            return false;
+        };
         const dbl = m.isDoubleClick(time, xb, target);
         menu.press(ctx, target, .{ .button = xb, .state = mods, .x = p.x, .y = p.y, .double_click = dbl });
         return true;
+    }
+
+    /// Closes every menu that is not torn off, and clears the selection of
+    /// those that are, whose submenus close with it.
+    fn closeUnpinned(m: *Menus) void {
+        for (m.nodes.items) |n| if (n.menu.mapped and n.menu.buttoned) n.menu.selectEntry(-1);
+        if (m.window_menu) |wm| if (wm.mapped and !wm.buttoned) m.closeWindowMenu();
+        for (m.nodes.items) |n| if (n.menu.mapped and !n.menu.buttoned) {
+            n.menu.selectEntry(-1);
+            n.menu.unmap();
+        };
     }
 
     /// A press on the root window (executeButtonAction): opens the menu

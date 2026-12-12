@@ -1105,6 +1105,13 @@ pub const Server = struct {
         if (pressed) s.held_buttons |= bit else s.held_buttons &= ~bit;
         // Ending the implicit grab reports the window now under the pointer.
         defer if (!pressed) pointer_mod.crossing(s);
+        // A client's popup grab (a pop-up menu) keeps the pointer focus on
+        // that client's surfaces and clears it elsewhere. A press elsewhere
+        // dismisses the popups, even when the press goes to a frame, the
+        // Dock or the root window and so never reaches the seat.
+        const pointer_state = &s.seat.*.pointer_state;
+        if (pressed and s.seat.*.drag == null and pointer_state.grab != pointer_state.default_grab and pointer_state.focused_surface == null)
+            c.wlr_seat_pointer_end_grab(s.seat);
         if (s.pager.handleButton(button, pressed)) return;
         // Open menus take their clicks before the panels do, and end their
         // grabs; nothing opens while the session is locked.
