@@ -601,10 +601,13 @@ pub const Frame = struct {
             .old => if (pushed) raster.Color.rgb(0x51, 0x55, 0x51) else black,
             .next => black,
         };
+        const ox: f32 = @floatFromInt(x - left);
+        const oy: f32 = @floatFromInt(y);
         const strokes = if (cv.log != null) image.strokes else null;
-        if (strokes) |ls| {
-            const ox: f32 = @floatFromInt(x - left);
-            const oy: f32 = @floatFromInt(y);
+        const shapes = if (cv.log != null and copy) image.shapes else null;
+        if (shapes) |ss| {
+            for (ss) |s| s.draw(cv, ox, oy);
+        } else if (strokes) |ls| {
             const cap: font.Canvas.Cap = if (image.square_caps) .square else .round;
             for (ls) |l| cv.line(ox + l[0], oy + l[1], ox + l[2], oy + l[3], l[4], cap, .{ ink.red, ink.green, ink.blue });
         } else {
