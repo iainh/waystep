@@ -186,8 +186,20 @@ pub const Frame = struct {
         f.paintBorder();
     }
 
+    /// The button size: the titlebar height with NewStyle; the old and NeXT
+    /// styles set smaller buttons into the titlebar.
     fn bsize(f: *const Frame) i32 {
-        return f.top_width;
+        return switch (f.style.theme.title_style) {
+            .new => f.top_width,
+            .old => @max(1, f.top_width - 7),
+            .next => @max(1, f.top_width - 8),
+        };
+    }
+
+    /// The buttons sit inside the titlebar, 3 pixels from its ends,
+    /// rather than at the corners of the frame.
+    fn inset(f: *const Frame) bool {
+        return f.style.theme.title_style != .new;
     }
 
     /// The left or right button is mapped: it exists, is not hidden and fits.
@@ -198,11 +210,15 @@ pub const Frame = struct {
     }
 
     fn leftRect(f: *const Frame) Rect {
-        return .{ .x = 0, .y = 0, .w = f.bsize(), .h = f.bsize() };
+        const bs = f.bsize();
+        if (f.inset()) return .{ .x = 3, .y = @divTrunc(f.top_width - bs, 2), .w = bs, .h = bs };
+        return .{ .x = 0, .y = 0, .w = bs, .h = bs };
     }
 
     fn rightRect(f: *const Frame) Rect {
-        return .{ .x = f.width - f.bsize() + 1, .y = 0, .w = f.bsize(), .h = f.bsize() };
+        const bs = f.bsize();
+        if (f.inset()) return .{ .x = f.width - bs - 3, .y = @divTrunc(f.top_width - bs, 2), .w = bs, .h = bs };
+        return .{ .x = f.width - bs + 1, .y = 0, .w = bs, .h = bs };
     }
 
     fn resizebarRect(f: *const Frame) Rect {
@@ -219,19 +235,21 @@ pub const Frame = struct {
         c.wlr_scene_rect_set_size(f.border, width + 2 * bw, height + 2 * bw);
 
         // Buttons that do not fit are unmapped (k = 4 for the left button
-        // with NewStyle, 2 for the right).
-        f.lbutton_dont_fit = width < f.top_width * 4;
+        // with NewStyle, else 3; 2 for the right).
+        f.lbutton_dont_fit = width < f.top_width * @as(i32, if (f.inset()) 3 else 4);
         f.rbutton_dont_fit = width < f.top_width * 2;
 
         // updateTitlebar: the titlebar spans the core plus one pixel, minus
-        // the buttons that are shown.
+        // the NewStyle buttons that are shown; inset buttons sit on it.
         var x: i32 = 0;
         var w: i32 = width + 1;
-        if (f.buttonShown(.left_button)) {
-            x = f.bsize();
-            w -= f.bsize();
+        if (!f.inset()) {
+            if (f.buttonShown(.left_button)) {
+                x = f.bsize();
+                w -= f.bsize();
+            }
+            if (f.buttonShown(.right_button)) w -= f.bsize();
         }
-        if (f.buttonShown(.right_button)) w -= f.bsize();
         f.title_rect = .{ .x = x, .y = 0, .w = if (f.decorations.titlebar) w else 0, .h = f.top_width };
 
         f.resizebar_corner_width = RESIZEBAR_CORNER_WIDTH;
@@ -393,6 +411,12 @@ pub const Frame = struct {
         const bs: u32 = @intCast(f.bsize());
         const img = f.titleTexture().render(gpa, width, @intCast(f.top_width), .flat) catch return b;
         defer img.release();
+        // Inset buttons draw their own backgrounds over the whole texture.
+        if (f.inset()) {
+            b.title = raster.cloneImage(img) catch null;
+            if (b.title) |t| raster.bevelImage(t, .raised2);
+            return b;
+        }
         var x: u32 = 0;
         var w: u32 = img.width;
         if (f.buttonShown(.left_button)) {
@@ -451,8 +475,15 @@ pub const Frame = struct {
         const theme = f.style.theme;
         const fnt = f.style.title_font;
         const tw = f.title_rect.w;
-        const lofs = 6;
-        const rofs = 6;
+        // The title keeps clear of inset buttons, and is centred between
+        // them unless one is missing.
+        var lofs: i32 = 6;
+        var rofs: i32 = 6;
+        var all_buttons = true;
+        if (f.inset()) {
+            if (f.buttonShown(.left_button)) lofs += f.bsize() + 3 else all_buttons = false;
+            if (f.buttonShown(.right_button)) rofs += f.bsize() + 3 else all_buttons = false;
+        }
         const title = try font.shrinkString(gpa, fnt, title_full, tw - lofs - rofs);
         defer gpa.free(title);
         f.incomplete_title = !std.mem.eql(u8, title, title_full);
@@ -460,8 +491,7 @@ pub const Frame = struct {
         const x: i32 = switch (theme.justify) {
             .left => lofs,
             .right => tw - w - rofs,
-            // NewStyle always has all its buttons here.
-            .center => @divTrunc(tw - w, 2),
+            .center => if (all_buttons) @divTrunc(tw - w, 2) else lofs + @divTrunc(tw - w - lofs - rofs, 2),
         };
         var y: i32 = theme.window_title_clearance + TITLEBAR_EXTEND_SPACE;
         const h = f.style.fontHeight();
@@ -507,11 +537,35 @@ pub const Frame = struct {
         var width: i32 = iw;
         var left: i32 = 0;
         var d: i32 = 0;
+        // An image twice as wide as high holds the pushed picture on its
+        // right.
+        if (iw >= ih * 2) width = @divTrunc(iw, 2);
+        if (pushed and iw >= ih * 2) left = width;
+
+        // XClearWindow, which a pushed NeXT button keeps along its right
+        // and bottom edges. A NewStyle button's background is the pixel of
+        // a solid texture or its slice of the rendered texture; inset
+        // buttons have the widget colour (its dark shade with NeXT) and a
+        // widget bevel.
+        if (!pushed or style == .next) switch (style) {
+            .new => {
+                fill(cv, 0, 0, r.w, r.h, tex.normal);
+                if (tex.isSolid()) {
+                    tex.drawBevel(cv.pixels, cv.width, cv.height, 0, 0, cv.width, cv.height, .raised, style);
+                } else {
+                    const backs = f.renderTitleBacks();
+                    defer backs.deinit();
+                    if (if (part == .left_button) backs.left else backs.right) |img|
+                        raster.toCanvas(img, cv.pixels, cv.width, cv.height, 0, 0);
+                }
+            },
+            .old, .next => {
+                const wt = &theme.widget_texture;
+                fill(cv, 0, 0, r.w, r.h, if (style == .next) wt.dark else wt.normal);
+                wt.drawBevel(cv.pixels, cv.width, cv.height, 0, 0, cv.width, cv.height, .raised, style);
+            },
+        };
         if (pushed) {
-            if (iw >= ih * 2) {
-                width = @divTrunc(iw, 2);
-                left = @divTrunc(iw, 2);
-            }
             switch (style) {
                 .new => {
                     // XFillRectangle w-1 x h-1, then XDrawRectangle's outline.
@@ -528,23 +582,10 @@ pub const Frame = struct {
                     fill(cv, 0, 0, r.w, 1, black);
                     fill(cv, 0, 0, 1, r.h, black);
                 },
-                // Filled and outlined in black, as the canvas starts.
-                .next => {},
+                // XFillRectangle w-3 x h-3 and its outline, in black.
+                .next => fill(cv, 0, 0, r.w - 2, r.h - 2, black),
             }
             d = 1;
-        } else {
-            if (iw >= ih * 2) width = @divTrunc(iw, 2);
-            // XClearWindow: the background is the pixel of a solid texture
-            // or the button's slice of the rendered texture.
-            fill(cv, 0, 0, r.w, r.h, tex.normal);
-            if (tex.isSolid()) {
-                tex.drawBevel(cv.pixels, cv.width, cv.height, 0, 0, cv.width, cv.height, .raised, theme.title_style);
-            } else {
-                const backs = f.renderTitleBacks();
-                defer backs.deinit();
-                if (if (part == .left_button) backs.left else backs.right) |img|
-                    raster.toCanvas(img, cv.pixels, cv.width, cv.height, 0, 0);
-            }
         }
 
         // The image as a clip mask, filled with the title colour (black
