@@ -503,6 +503,7 @@ pub const Frame = struct {
 
         const iw: i32 = @intCast(image.width());
         const ih: i32 = @intCast(image.height());
+        const style = theme.title_style;
         var width: i32 = iw;
         var left: i32 = 0;
         var d: i32 = 0;
@@ -511,12 +512,25 @@ pub const Frame = struct {
                 width = @divTrunc(iw, 2);
                 left = @divTrunc(iw, 2);
             }
-            // XFillRectangle w-1 x h-1, then XDrawRectangle's outline.
-            fill(cv, 0, 0, r.w - 1, r.h - 1, white);
-            fill(cv, 0, 0, r.w, 1, black);
-            fill(cv, 0, r.h - 1, r.w, 1, black);
-            fill(cv, 0, 0, 1, r.h, black);
-            fill(cv, r.w - 1, 0, 1, r.h, black);
+            switch (style) {
+                .new => {
+                    // XFillRectangle w-1 x h-1, then XDrawRectangle's outline.
+                    fill(cv, 0, 0, r.w - 1, r.h - 1, white);
+                    fill(cv, 0, 0, r.w, 1, black);
+                    fill(cv, 0, r.h - 1, r.w, 1, black);
+                    fill(cv, 0, 0, 1, r.h, black);
+                    fill(cv, r.w - 1, 0, 1, r.h, black);
+                },
+                .old => {
+                    // XFillRectangle w x h, then an outline whose right and
+                    // bottom edges fall outside the button.
+                    fill(cv, 0, 0, r.w, r.h, white);
+                    fill(cv, 0, 0, r.w, 1, black);
+                    fill(cv, 0, 0, 1, r.h, black);
+                },
+                // Filled and outlined in black, as the canvas starts.
+                .next => {},
+            }
             d = 1;
         } else {
             if (iw >= ih * 2) width = @divTrunc(iw, 2);
@@ -534,11 +548,18 @@ pub const Frame = struct {
         }
 
         // The image as a clip mask, filled with the title colour (black
-        // when pushed).
+        // when pushed). The old and NeXT styles copy the image's own
+        // colours through it, except that a pushed old-style button fills
+        // it with dark grey; a stroked image is drawn in black.
         const x = @divTrunc(r.w - width, 2) + d;
         const y = @divTrunc(r.h - ih, 2) + d;
         const col = theme.title_colors[@backingInt(f.titleState())];
-        const ink = if (pushed) black else raster.Color.rgb(@intCast(col.red >> 8), @intCast(col.green >> 8), @intCast(col.blue >> 8));
+        const copy = style == .next or (style == .old and !pushed);
+        const ink = switch (style) {
+            .new => if (pushed) black else raster.Color.rgb(@intCast(col.red >> 8), @intCast(col.green >> 8), @intCast(col.blue >> 8)),
+            .old => if (pushed) raster.Color.rgb(0x51, 0x55, 0x51) else black,
+            .next => black,
+        };
         const strokes = if (cv.log != null) image.strokes else null;
         if (strokes) |ls| {
             const ox: f32 = @floatFromInt(x - left);
@@ -554,7 +575,10 @@ pub const Frame = struct {
                 while (px < r.w) : (px += 1) {
                     const mx = px - (x - left);
                     if (mx < 0 or mx >= iw) continue;
-                    if (image.mask[@intCast(my * iw + mx)]) put(cv, px, py, ink);
+                    const i: usize = @intCast(my * iw + mx);
+                    if (!image.mask[i]) continue;
+                    const p = image.image.data[i * 4 ..][0..3];
+                    put(cv, px, py, if (copy) raster.Color.rgb(p[0], p[1], p[2]) else ink);
                 }
             }
         }
