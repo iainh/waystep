@@ -442,6 +442,7 @@ pub const Server = struct {
         } else try nonNull(c.wlr_backend_autocreate(loop, @ptrCast(&session)));
         const renderer = try nonNull(c.wlr_renderer_autocreate(backend));
         _ = c.wlr_renderer_init_wl_display(renderer, display);
+        @import("shadow.zig").renderer = renderer;
         const allocator = try nonNull(c.wlr_allocator_autocreate(backend, renderer));
 
         const compositor = try nonNull(c.wlr_compositor_create(display, 6, renderer));

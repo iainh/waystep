@@ -3,6 +3,11 @@
 //! focus state into a texture with the frame's place cut out, and shown
 //! around each frame by eight scene buffers. The corners come from the
 //! texture's corners and the sides stretch one row or column of it.
+//!
+//! Each texture is uploaded once and shared by every shadow's scene
+//! buffers: they show it as a wlr_client_buffer, whose texture wlroots
+//! keeps for all of them. A plain buffer would be uploaded again by each
+//! scene buffer, and again each time one is set.
 
 const std = @import("std");
 const c = @import("c");
@@ -36,6 +41,9 @@ const inactive: [2]Box = .{
 /// along their length.
 const Texture = struct {
     pb: *PixelBuffer,
+    /// `pb` uploaded, holding one reference; null when the renderer could
+    /// not make its texture, and the scene buffers show `pb` itself.
+    cb: ?*c.struct_wlr_client_buffer = null,
     scale: f32,
     left: i32,
     top: i32,
@@ -46,7 +54,19 @@ const Texture = struct {
     fn side(t: *const Texture) i32 {
         return 2 * t.reach + 1;
     }
+
+    /// The buffer the scene buffers show.
+    fn shown(t: *const Texture) *c.struct_wlr_buffer {
+        return if (t.cb) |cb| &cb.base else &t.pb.base;
+    }
 };
+
+/// The renderer that uploads the textures (Server.create sets it).
+pub var renderer: ?*c.struct_wlr_renderer = null;
+
+// Exported by wlroots 0.20 but declared only in its private
+// types/wlr_buffer.h; wlr_compositor uploads surfaces with it.
+extern fn wlr_client_buffer_create(buffer: *c.struct_wlr_buffer, renderer: *c.struct_wlr_renderer) ?*c.struct_wlr_client_buffer;
 
 /// The textures for inactive and active windows, made again when the
 /// chrome scale changes. Scene buffers keep the ones they show.
@@ -56,10 +76,13 @@ fn texture(is_active: bool) ?*const Texture {
     const slot = &textures[@intFromBool(is_active)];
     if (slot.*) |*t| {
         if (t.scale == buffer.chrome_scale) return t;
+        if (t.cb) |cb| c.wlr_buffer_unlock(&cb.base);
         t.pb.drop();
         slot.* = null;
     }
-    slot.* = render(if (is_active) &active else &inactive, buffer.chrome_scale) catch return null;
+    var t = render(if (is_active) &active else &inactive, buffer.chrome_scale) catch return null;
+    if (renderer) |r| t.cb = wlr_client_buffer_create(&t.pb.base, r);
+    slot.* = t;
     return &slot.*.?;
 }
 
@@ -194,7 +217,7 @@ pub const Shadow = struct {
                 .width = @as(f64, @floatFromInt(xs[col][1])) * t.scale,
                 .height = @as(f64, @floatFromInt(ys[row][1])) * t.scale,
             };
-            c.wlr_scene_buffer_set_buffer(p, &t.pb.base);
+            c.wlr_scene_buffer_set_buffer(p, t.shown());
             c.wlr_scene_buffer_set_source_box(p, &src);
             c.wlr_scene_buffer_set_dest_size(p, dw, dh);
             c.wlr_scene_node_set_position(&p.node, xd[col][0], yd[row][0]);
