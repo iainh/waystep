@@ -56,6 +56,26 @@ fresh() {
 	cp "$GLOBAL/WindowMaker" "$GLOBAL/WMWindowAttributes" "$ODEF/"
 }
 
+# unstyle [KEEP...]: drops the style options (getstyle's list) from both
+# homes' WindowMaker, except KEEP. Intended difference: waystep-setstyle
+# removes the style options a style leaves out, so they return to their
+# defaults, where Window Maker's keeps the old values. From a domain
+# without them both write the same file. Each option is on one line.
+STYLE_OPTIONS="TitleJustify ClipTitleFont WindowTitleFont MenuTitleFont MenuTextFont IconTitleFont
+LargeDisplayFont HighlightColor HighlightTextColor ClipTitleColor CClipTitleColor FTitleColor
+PTitleColor UTitleColor FTitleBack PTitleBack UTitleBack ResizebarBack MenuTitleColor MenuTextColor
+MenuDisabledColor MenuTitleBack MenuTextBack IconBack IconTitleColor IconTitleBack FrameBorderWidth
+FrameBorderColor FrameFocusedBorderColor FrameSelectedBorderColor MenuStyle WindowTitleExtendSpace
+MenuTitleExtendSpace MenuTextExtendSpace"
+unstyle() {
+	re=
+	for o in $STYLE_OPTIONS; do
+		case " $* " in *" $o "*) continue ;; esac
+		re=${re:+$re|}$o
+	done
+	sed -i -E "/^[[:space:]]+($re) = .*;\$/d" "$RDEF/WindowMaker" "$ODEF/WindowMaker"
+}
+
 # ref TOOL ARGS / ours TOOL ARGS: run a tool in its home, from $TMP/cwd,
 # with its output in $TMP/{ref,ours}.out and its status in
 # $TMP/{ref,ours}.status. The program's path in the output becomes PROG.
@@ -146,15 +166,19 @@ cp -r "$TMP/fixtures/Test.themed" "$TMP/Out.themed"
 for f in "$SHARE"/Styles/*.style "$SHARE"/Themes/*.style "$TMP/fixtures/old.style"; do
 	n=$(basename "$f")
 	fresh
+	unstyle
 	both setstyle "$f"
 	same "setstyle $n" "$RDEF/WindowMaker" "$ODEF/WindowMaker"
 done
 
 fresh
+# The ignored options keep their values on both sides.
+unstyle FTitleBack MenuStyle ClipTitleFont WindowTitleFont MenuTitleFont MenuTextFont IconTitleFont LargeDisplayFont
 both setstyle --no-fonts --no-cursors --ignore FTitleBack --ignore=MenuStyle "$SHARE/Themes/OpenStep.style"
 same "setstyle --no-fonts --no-cursors --ignore" "$RDEF/WindowMaker" "$ODEF/WindowMaker"
 
 fresh
+unstyle
 mkdir -p "$R/packs" "$O/packs"
 cp -r "$TMP/fixtures/Test.themed" "$R/packs/"
 cp -r "$TMP/fixtures/Test.themed" "$O/packs/"
@@ -204,7 +228,8 @@ outputs "wdread missing domain"
 mkdir -p "$R/pix" "$O/pix"
 cp "$TMP/fixtures/b.png" "$R/pix/"
 cp "$TMP/fixtures/b.png" "$O/pix/"
-both setstyle "$TMP/fixtures/old.style"
+unstyle IconBack
+both setstyle --ignore IconBack "$TMP/fixtures/old.style"
 same "setstyle before getstyle" "$RDEF/WindowMaker" "$ODEF/WindowMaker"
 both getstyle
 outputs "getstyle"
