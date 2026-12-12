@@ -600,20 +600,20 @@ for name in "$@"; do
 	desktop) setup=$SEED_DESKTOP ;;
 	esac
 	printf '%s\n' "$ATTRS" >"$TMP/attrs"
-	if [ -n "$PREFS" ]; then
-		{
-			echo '#!/bin/sh'
-			echo 'set -eu'
-			echo "'$setup'"
-			set -- $PREFS
-			while [ $# -ge 2 ]; do
-				echo "\"\$WM_WDWRITE\" WindowMaker $1 '$2'"
-				shift 2
-			done
-		} >"$TMP/setup-$name"
-		chmod +x "$TMP/setup-$name"
-		setup=$TMP/setup-$name
-	fi
+	# WayStep enforces icon margins by default and Window Maker does not:
+	# both sides start without them, and the margin scenarios turn them on.
+	{
+		echo '#!/bin/sh'
+		echo 'set -eu'
+		echo "'$setup'"
+		set -- EnforceIconMargin NO $PREFS
+		while [ $# -ge 2 ]; do
+			echo "\"\$WM_WDWRITE\" WindowMaker $1 '$2'"
+			shift 2
+		done
+	} >"$TMP/setup-$name"
+	chmod +x "$TMP/setup-$name"
+	setup=$TMP/setup-$name
 	st=0
 	MASK=$MASK HOME_SETUP=$setup KEEP_HOMES=$homes "$ROOT/scripts/compare-input.sh" $XMODE "icons-$name" 1024x768 \
 		"$CLIENT" "$TMP/$name" >"$TMP/$name.log" 2>&1 || st=$?

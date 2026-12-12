@@ -215,6 +215,7 @@ pub const OpenMenuHook = *const fn (ctx: ?*anyopaque, req: MenuRequest) void;
 
 pub const Prefs = struct {
     icon_size: i32 = 64,
+    enforce_margin: bool = true,
     yard: iconyard.Yard = .{ .vertical = false, .top = false, .right = false },
     auto_arrange: bool = false,
     highlight_active_app: bool = true,
@@ -340,6 +341,7 @@ pub const Icons = struct {
         const d = &s.settings.defaults;
         ic.prefs = .{
             .icon_size = @intCast(s.theme.icon_size),
+            .enforce_margin = d.boolean("EnforceIconMargin"),
             .yard = d.enumeration("IconPosition", config.IconPosition),
             .auto_arrange = d.boolean("AutoArrangeIcons"),
             .highlight_active_app = d.boolean("HighlightActiveApp"),
@@ -689,7 +691,7 @@ pub const Icons = struct {
             return null;
         };
         if (path_out) |p| p.* = gpa.dupe(u8, path) catch null;
-        const res = icon_paint.validateIconSize(img, @intCast(ic.iconSize()));
+        const res = icon_paint.validateIconSize(img, @intCast(ic.iconSize()), ic.prefs.enforce_margin);
         // HiDPI outputs look for bigger files next to it.
         if (res.source == null) res.source = gpa.dupeSentinel(u8, path, 0) catch null;
         return res;
@@ -726,7 +728,7 @@ pub const Icons = struct {
         if (o.wm_hints) |h| if (h.flags & c.XCB_ICCCM_WM_HINT_ICON_PIXMAP != 0) {
             // get_rimage_icon_from_wm_hints: scaled to fit.
             const xw = ic.server.xwayland orelse return ic.userIcon(i);
-            setImage(i, if (xw.hintsImage(h)) |img| icon_paint.validateIconSize(img, @intCast(ic.iconSize())) else null);
+            setImage(i, if (xw.hintsImage(h)) |img| icon_paint.validateIconSize(img, @intCast(ic.iconSize()), ic.prefs.enforce_margin) else null);
             return ic.userIcon(i);
         };
         ic.userIcon(i);

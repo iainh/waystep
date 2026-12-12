@@ -13,12 +13,9 @@ const Image = raster.Image;
 const icon_paint = @import("wm/icon.zig");
 
 /// The size findBestIcon looks for: IconSize, or with EnforceIconMargin
-/// 75% of it rounded down to a multiple of 4, which leaves room for the
-/// miniwindow title.
+/// the smaller size that leaves a margin (icon_paint.marginSize).
 pub fn wantedSize(icon_size: i32, enforce_margin: bool) i32 {
-    if (!enforce_margin) return icon_size;
-    const w: i32 = @intFromFloat(@as(f64, @floatFromInt(icon_size)) * 0.75 + 0.5);
-    return (w >> 2) << 2;
+    return if (enforce_margin) icon_paint.marginSize(icon_size) else icon_size;
 }
 
 /// makeRImageFromARGBData: `data` starts with the width and height.
@@ -89,7 +86,7 @@ pub fn bestIcon(gpa: std.mem.Allocator, data: []const u32, icon_size: i32, enfor
             raster.scaleImage(src, @intFromFloat(wf / sh * sw), @intCast(wanted));
         break :blk scaled catch return null;
     };
-    return icon_paint.validateIconSize(img, @intCast(icon_size));
+    return icon_paint.validateIconSize(img, @intCast(icon_size), enforce_margin);
 }
 
 /// A ZPixmap XImage as XGetImage returns it.

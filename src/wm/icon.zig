@@ -131,8 +131,54 @@ pub fn drawerMakeTile(normal: *const raster.Image, dock_on_right: bool) !*raster
     return t;
 }
 
-/// wIconValidateIconSize.
-pub fn validateIconSize(icon: *raster.Image, max_size: u32) *raster.Image {
+/// The biggest image an icon shows with EnforceIconMargin: 75% of the
+/// icon size rounded down to a multiple of 4, which leaves a margin
+/// around the image and room for the miniwindow title.
+pub fn marginSize(icon_size: i32) i32 {
+    const w: i32 = @intFromFloat(@as(f64, @floatFromInt(icon_size)) * 0.75 + 0.5);
+    return (w >> 2) << 2;
+}
+
+/// The width or height, whichever is bigger, of the image's visible
+/// pixels: those that are not fully transparent.
+fn inkSize(icon: *const raster.Image) u32 {
+    if (!icon.hasAlpha()) return @max(icon.width, icon.height);
+    const px = icon.pixels();
+    var x0: u32 = icon.width;
+    var y0: u32 = icon.height;
+    var x1: u32 = 0;
+    var y1: u32 = 0;
+    for (0..icon.height) |y| for (0..icon.width) |x| {
+        if (px[(y * icon.width + x) * 4 + 3] == 0) continue;
+        x0 = @min(x0, @as(u32, @intCast(x)));
+        y0 = @min(y0, @as(u32, @intCast(y)));
+        x1 = @max(x1, @as(u32, @intCast(x)) + 1);
+        y1 = @max(y1, @as(u32, @intCast(y)) + 1);
+    };
+    if (x1 == 0) return 0;
+    return @max(x1 - x0, y1 - y0);
+}
+
+/// wIconValidateIconSize. With EnforceIconMargin, which Window Maker
+/// applies only to the size of _NET_WM_ICON it picks, an image whose
+/// visible part is bigger than marginSize is smoothly scaled until that
+/// part fits, so full-bleed cached and file icons keep the margin too,
+/// and icons that bring their own transparent margin keep their size.
+/// Either way an image still bigger than the icon is then scaled to fit.
+pub fn validateIconSize(image: *raster.Image, max_size: u32, enforce_margin: bool) *raster.Image {
+    var icon = image;
+    if (enforce_margin) {
+        const fit: u64 = @intCast(marginSize(@intCast(max_size)));
+        const ink: u64 = inkSize(icon);
+        if (ink > fit) {
+            const w: u32 = @intCast(@max(1, icon.width * fit / ink));
+            const h: u32 = @intCast(@max(1, icon.height * fit / ink));
+            if (smoothScaleAlpha(icon, w, h)) |scaled| {
+                icon.release();
+                icon = scaled;
+            } else |_| {}
+        }
+    }
     if (max_size + icon_border < icon.width or max_size + icon_border < icon.height) {
         const scaled = (if (icon.width > icon.height)
             raster.scaleImage(icon, max_size - icon_border, icon.height * (max_size - icon_border) / icon.width)
@@ -520,4 +566,35 @@ test "smooth scaling keeps the alpha channel" {
     try std.testing.expect(out.hasAlpha());
     try std.testing.expect(out.data[(3 * 8 + 0) * 4 + 3] > 200);
     try std.testing.expect(out.data[(3 * 8 + 7) * 4 + 3] < 50);
+}
+
+test "EnforceIconMargin shrinks what reaches the margin, by its visible part" {
+    // size x size with an opaque w x h block at (x, y), the rest clear.
+    const make = struct {
+        fn f(size: u32, x: u32, y: u32, w: u32, h: u32) !*raster.Image {
+            const img = try raster.Image.create(std.testing.allocator, size, size, true);
+            for (y..y + h) |r| for (x..x + w) |col| {
+                img.data[(r * size + col) * 4 + 3] = 255;
+            };
+            return img;
+        }
+    }.f;
+    const Case = struct { size: u32, x: u32, y: u32, w: u32, h: u32, margin: bool, want_w: u32, want_h: u32 };
+    for ([_]Case{
+        // Full bleed: down to 48, the 75% margin size of 64.
+        .{ .size = 64, .x = 0, .y = 0, .w = 64, .h = 64, .margin = true, .want_w = 48, .want_h = 48 },
+        // 40 wide but 56 tall off-centre: scaled by 48/56 as a whole.
+        .{ .size = 64, .x = 0, .y = 8, .w = 40, .h = 56, .margin = true, .want_w = 54, .want_h = 54 },
+        // Its own 8-pixel margin already leaves 48: kept.
+        .{ .size = 64, .x = 8, .y = 8, .w = 48, .h = 48, .margin = true, .want_w = 64, .want_h = 64 },
+        // Too big for the icon even with little to show.
+        .{ .size = 128, .x = 60, .y = 60, .w = 8, .h = 8, .margin = true, .want_w = 61, .want_h = 61 },
+        // Window Maker's sizing without EnforceIconMargin.
+        .{ .size = 64, .x = 0, .y = 0, .w = 64, .h = 64, .margin = false, .want_w = 64, .want_h = 64 },
+    }) |k| {
+        const out = validateIconSize(try make(k.size, k.x, k.y, k.w, k.h), 64, k.margin);
+        defer out.release();
+        try std.testing.expectEqual(k.want_w, out.width);
+        try std.testing.expectEqual(k.want_h, out.height);
+    }
 }
