@@ -14,6 +14,7 @@ const proplist = @import("../config/proplist.zig");
 const gnustep_paths = @import("../config/gnustep_paths.zig");
 const xdg_paths = @import("../config/xdg_paths.zig");
 const wings = @import("wings.zig");
+const look = @import("look.zig");
 const panel = @import("panel.zig");
 const Ui = @import("ui.zig").Ui;
 const complete = @import("complete.zig");
@@ -68,6 +69,9 @@ pub const Dialog = struct {
     /// A panel's text fields and the one that has the keyboard.
     fields: std.ArrayList(wings.TextField) = .empty,
     field_focus: ?usize = null,
+    /// The active field has the keyboard, and its cursor is showing.
+    field_focused: bool = false,
+    cursor_on: bool = true,
     on_button: ?*const fn (d: *Dialog, index: usize) void = null,
     /// Runs when the panel is destroyed, however it was closed.
     on_destroy: ?*const fn (d: *Dialog) void = null,
@@ -160,8 +164,9 @@ pub const Dialog = struct {
         for (d.frames.items) |*f| if (!f.hidden) f.paint(cv);
         for (d.labels.items) |*l| if (!l.hidden) l.paint(scr, cv);
         for (d.buttons.items) |*b| if (!b.hidden) b.paint(scr, cv);
-        if (d.text) |*t| t.paint(cv);
-        for (d.fields.items) |*t| if (!t.hidden) t.paint(cv);
+        const active = d.activeField();
+        if (d.text) |*t| look.textField(cv, t, d.fieldState(t, active));
+        for (d.fields.items) |*t| if (!t.hidden) look.textField(cv, t, d.fieldState(t, active));
         for (d.popups.items) |*p| if (!p.hidden) p.paint(scr, cv);
         d.win.show(pb);
     }
@@ -177,6 +182,10 @@ pub const Dialog = struct {
         return null;
     }
 
+    fn fieldState(d: *const Dialog, t: *const wings.TextField, active: ?*const wings.TextField) look.FieldState {
+        return .{ .focused = d.field_focused and t == active, .cursor_on = d.cursor_on };
+    }
+
     /// The text field that gets keys.
     pub fn activeField(d: *Dialog) ?*wings.TextField {
         if (d.text) |*t| return t;
@@ -186,9 +195,9 @@ pub const Dialog = struct {
 
     pub fn setFocused(d: *Dialog, focused: bool) void {
         d.win.setFocused(focused);
-        if (d.activeField()) |t| {
-            t.focused = focused;
-            t.cursor_on = true;
+        if (d.activeField() != null) {
+            d.field_focused = focused;
+            d.cursor_on = true;
             if (focused) d.startBlink(blink_on_ms) else if (d.blink) |b| {
                 _ = c.wl_event_source_remove(b);
                 d.blink = null;
@@ -204,10 +213,10 @@ pub const Dialog = struct {
 
     fn onBlink(data: ?*anyopaque) callconv(.c) c_int {
         const d: *Dialog = @ptrCast(@alignCast(data));
-        const t = d.activeField() orelse return 0;
+        if (d.activeField() == null) return 0;
         // blinkCursor: an on cursor stays off for the short delay.
-        d.startBlink(if (t.cursor_on) blink_off_ms else blink_on_ms);
-        t.cursor_on = !t.cursor_on;
+        d.startBlink(if (d.cursor_on) blink_off_ms else blink_on_ms);
+        d.cursor_on = !d.cursor_on;
         d.paint();
         return 0;
     }
@@ -265,7 +274,7 @@ pub const Dialog = struct {
                 const t = &d.text.?;
                 if (d.history) |*h| {
                     if (h.key(t, sym)) {
-                        t.cursor_on = true;
+                        d.cursor_on = true;
                         return d.paint();
                     }
                 }
@@ -296,7 +305,7 @@ pub const Dialog = struct {
         const after = t.selection();
         if (after.end > after.start and (after.start != before.start or after.end != before.end))
             d.ui.clipboard.set(.primary, t.selectedText());
-        t.cursor_on = true;
+        d.cursor_on = true;
         d.paint();
     }
 
@@ -305,7 +314,7 @@ pub const Dialog = struct {
         const d: *Dialog = @ptrCast(@alignCast(ctx));
         const t = d.activeField() orelse return;
         t.paste(gpa, text) catch return;
-        t.cursor_on = true;
+        d.cursor_on = true;
         d.paint();
     }
 
@@ -337,9 +346,8 @@ pub const Dialog = struct {
                 // it was clicked and starts a selection; Button2 pastes
                 // the primary selection at the cursor.
                 if (hit.index) |i| {
-                    if (d.field_focus) |old| d.fields.items[old].focused = false;
                     d.field_focus = i;
-                    t.focused = true;
+                    d.field_focused = true;
                 }
                 switch (xb) {
                     1 => {
@@ -352,7 +360,7 @@ pub const Dialog = struct {
                     },
                     else => {},
                 }
-                t.cursor_on = true;
+                d.cursor_on = true;
                 d.startBlink(blink_on_ms);
                 return d.paint();
             }
@@ -418,7 +426,7 @@ pub const Dialog = struct {
             const o = d.origin();
             const x: i32 = @intFromFloat(@floor(d.ui.server.cursor.x));
             t.drag(x - o[0] - t.rect.x);
-            t.cursor_on = true;
+            d.cursor_on = true;
             return d.paint();
         }
         const i = d.pressed orelse return;

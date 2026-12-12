@@ -33,6 +33,7 @@ test {
     _ = @import("wm/wsback.zig");
     _ = @import("ui/wings.zig");
     _ = @import("ui/widgets.zig");
+    _ = @import("ui/look.zig");
     _ = @import("ui/complete.zig");
     _ = @import("ui/dialog.zig");
     _ = @import("session.zig");
