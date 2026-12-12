@@ -38,6 +38,7 @@ test {
     _ = @import("ui/Layout.zig");
     _ = @import("ui/look.zig");
     _ = @import("ui/public.zig");
+    _ = @import("toolkit.zig");
     _ = @import("ui/complete.zig");
     _ = @import("ui/dialog.zig");
     _ = @import("session.zig");
