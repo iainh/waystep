@@ -112,7 +112,7 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
     // The vertical box.
     const vb: wings.Rect = .{ .x = sx.x(10), .y = icon_size + 2 * sx.y(10), .w = pw - 2 * sx.x(10), .h = ph - icon_size - 3 * sx.y(10) };
     var vr: [7]wings.Rect = @splat(.{});
-    wings.boxLayout(vb.w, vb.h, 0, false, &.{
+    wings.boxLayout(vb.w, vb.h, 0, .vertical, &.{
         .{ .min_size = sx.y(20), .space = sx.y(2) },
         .{ .min_size = sx.y(20), .space = sx.y(5) },
         .{ .min_size = sx.y(50), .space = sx.y(5) },
@@ -155,7 +155,7 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
     // The buttons' box, from its right edge.
     const hb = vr[6];
     var hr: [2]wings.Rect = @splat(.{});
-    wings.boxLayout(hb.w, hb.h, 0, true, &.{
+    wings.boxLayout(hb.w, hb.h, 0, .horizontal, &.{
         .{ .min_size = sx.x(80), .end = true },
         .{ .min_size = sx.x(80), .end = true, .space = 5 },
     }, &hr);

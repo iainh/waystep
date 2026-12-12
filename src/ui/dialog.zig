@@ -448,7 +448,7 @@ pub const Dialog = struct {
             .popup = index,
             .node = node,
             .x = o[0] + pb.rect.x,
-            .y = o[1] + pb.rect.y - pb.rect.h * pb.selected,
+            .y = o[1] + pb.rect.y - pb.rect.h * @as(i32, @intCast(pb.selected orelse 0)),
             .highlighted = pb.selected,
             .inside = true,
             .lit = true,
@@ -462,7 +462,7 @@ pub const Dialog = struct {
         const pb = &d.popups.items[m.popup];
         const buf = PixelBuffer.createChrome(@intCast(pb.rect.w), @intCast(pb.menuHeight())) catch return;
         defer buf.drop();
-        pb.paintMenu(&d.ui.scr, buf.canvas(), if (m.lit) m.highlighted else -1);
+        pb.paintMenu(&d.ui.scr, buf.canvas(), if (m.lit) m.highlighted else null);
         buf.present(m.node);
     }
 
@@ -483,17 +483,17 @@ pub const Dialog = struct {
         if (!inside) {
             if (m.inside) {
                 m.inside = false;
-                m.highlighted = -1;
+                m.highlighted = null;
                 m.lit = false;
                 d.paintMenu();
             }
             return;
         }
         m.inside = true;
-        const item = @divTrunc(y - m.y, pb.rect.h);
+        const item: usize = @intCast(@divTrunc(y - m.y, pb.rect.h));
         if (item == m.highlighted) return;
         m.highlighted = item;
-        m.lit = pb.items.items[@intCast(item)].enabled;
+        m.lit = pb.items.items[item].enabled;
         d.paintMenu();
     }
 
@@ -503,9 +503,10 @@ pub const Dialog = struct {
         const m = d.menu.?;
         d.closeMenu();
         const pb = &d.popups.items[m.popup];
-        if (!m.inside or m.highlighted < 0 or m.highlighted >= pb.count()) return;
-        if (!pb.items.items[@intCast(m.highlighted)].enabled) return;
-        pb.selected = m.highlighted;
+        const item = m.highlighted orelse return;
+        if (!m.inside or item >= pb.items.items.len) return;
+        if (!pb.items.items[item].enabled) return;
+        pb.selected = item;
         d.paint();
         if (d.on_popup) |f| f(d, m.popup);
     }
@@ -518,7 +519,7 @@ const PopUpMenu = struct {
     node: *c.struct_wlr_scene_buffer,
     x: i32,
     y: i32,
-    highlighted: i32,
+    highlighted: ?usize,
     inside: bool,
     lit: bool,
 };
@@ -603,12 +604,12 @@ pub fn alertPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, def: ?[]const u
     vitems[n] = .{ .min_size = scr.scaleY(44) };
     n += 1;
     var vr: [4]wings.Rect = @splat(.{});
-    wings.boxLayout(pw, ph, 0, false, vitems[0..n], vr[0..n]);
+    wings.boxLayout(pw, ph, 0, .vertical, vitems[0..n], vr[0..n]);
 
     // The icon and title box.
     const hb = vr[0];
     var hr: [2]wings.Rect = @splat(.{});
-    wings.boxLayout(hb.w, hb.h, scr.scaleX(5), true, &.{
+    wings.boxLayout(hb.w, hb.h, scr.scaleX(5), .horizontal, &.{
         .{ .min_size = 64, .space = 10 },
         .{ .min_size = 64, .expand = true },
     }, &hr);
@@ -674,7 +675,7 @@ pub fn alertPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, def: ?[]const u
         m += 1;
     }
     var br: [4]wings.Rect = @splat(.{});
-    wings.boxLayout(bb.w, bb.h, scr.scaleX(10), true, bitems[0..m], br[0..m]);
+    wings.boxLayout(bb.w, bb.h, scr.scaleX(10), .horizontal, bitems[0..m], br[0..m]);
     for (which[0..m], br[0..m]) |k, r_| {
         const r: wings.Rect = .{ .x = bb.x + r_.x, .y = bb.y + r_.y, .w = r_.w, .h = r_.h };
         switch (k) {

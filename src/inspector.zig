@@ -345,7 +345,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     const wss = v.server.workspaces.list.items;
     for (wss) |w| wsp.add(d.dupe(w.name));
     const n = startWorkspace(v, inst, cls);
-    wsp.selected = if (n >= 0 and n <= wss.len) n + 1 else 0;
+    wsp.selected = if (n >= 0 and n <= wss.len) @intCast(n + 1) else 0;
     try d.popups.append(gpa, wsp);
 
     // Application Specific.
@@ -651,7 +651,7 @@ fn revertSettings(p: *Inspector) void {
     _ = showIconFor(p, inst, cls, .revert_to_default);
     const n = startWorkspace(v, inst, cls);
     const wsp = &p.d.popups.items[Inspector.pop_ws];
-    wsp.selected = if (n >= 0 and n < v.server.workspaces.list.items.len) n + 1 else 0;
+    wsp.selected = if (n >= 0 and n < v.server.workspaces.list.items.len) @intCast(n + 1) else 0;
     applySettings(p);
 }
 
@@ -725,10 +725,12 @@ fn saveSettings(p: *Inspector) void {
         different = insertAttribute(dict, win_dic, "Icon", icon_file, update_defaults, false) or different;
         different2 = insertAttribute(dict, app_dic, "Icon", icon_file, update_defaults, false) or different2;
     }
-    const ws = p.d.popups.items[Inspector.pop_ws].selected - 1;
     const wss = s.workspaces.list.items;
-    if (ws >= 0 and ws < wss.len)
-        different = insertAttribute(dict, win_dic, "StartWorkspace", wss[@intCast(ws)].name, update_defaults, false) or different;
+    // The first item is "Nowhere in particular".
+    if (p.d.popups.items[Inspector.pop_ws].selected) |sel| {
+        if (sel >= 1 and sel - 1 < wss.len)
+            different = insertAttribute(dict, win_dic, "StartWorkspace", wss[sel - 1].name, update_defaults, false) or different;
+    }
 
     for (window_attribute, 0..) |a, i|
         different = insertAttribute(dict, win_dic, a.a.key(), if (p.btn(p.attr0 + i).selected) "Yes" else "No", update_defaults, true) or different;

@@ -467,7 +467,7 @@ pub const Notifications = struct {
         const by = top + bold_h + 6;
         wings.fill(cv, tx, by, tw, bar_h, wings.white);
         const fw = @divTrunc((tw - 4) * value, 100);
-        if (fw > 0) wings.gradient(cv, tx + 2, by + 2, fw, bar_h - 4, wings.accent_top, wings.accent_bottom, false);
+        if (fw > 0) wings.gradient(cv, tx + 2, by + 2, fw, bar_h - 4, wings.accent_top, wings.accent_bottom, .vertical);
         wings.well(cv, tx, by, tw, bar_h, false);
         if (note.node == null) note.node = c.wlr_scene_buffer_create(n.server.level(.popup), null);
         if (note.node) |b| pb.present(b);
