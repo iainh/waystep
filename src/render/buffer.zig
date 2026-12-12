@@ -120,16 +120,28 @@ pub const PixelBuffer = struct {
         const dh: u32 = @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(b.height)) * scale))));
         const d = create(dw, dh) catch return null;
         d.format = b.format;
-        var y: u32 = 0;
-        while (y < dh) : (y += 1) {
+        // The source column of each device column is worked out once, and
+        // a device row from the same source row as the one above is a copy
+        // of it.
+        const cols = gpa.alloc(u32, dw) catch {
+            d.drop();
+            return null;
+        };
+        defer gpa.free(cols);
+        for (cols, 0..) |*col, x| col.* = @min(b.width - 1, @as(u32, @intFromFloat(@as(f32, @floatFromInt(x)) / scale)));
+        const src = std.mem.bytesAsSlice([4]u8, b.pixels);
+        const dst = std.mem.bytesAsSlice([4]u8, d.pixels);
+        var prev_sy: ?u32 = null;
+        for (0..dh) |y| {
             const sy = @min(b.height - 1, @as(u32, @intFromFloat(@as(f32, @floatFromInt(y)) / scale)));
-            var x: u32 = 0;
-            while (x < dw) : (x += 1) {
-                const sx = @min(b.width - 1, @as(u32, @intFromFloat(@as(f32, @floatFromInt(x)) / scale)));
-                const so = (@as(usize, sy) * b.width + sx) * 4;
-                const do_ = (@as(usize, y) * dw + x) * 4;
-                @memcpy(d.pixels[do_..][0..4], b.pixels[so..][0..4]);
+            const row = dst[y * dw ..][0..dw];
+            if (prev_sy == sy) {
+                @memcpy(row, dst[(y - 1) * dw ..][0..dw]);
+                continue;
             }
+            const srow = src[@as(usize, sy) * b.width ..][0..b.width];
+            for (row, cols) |*p, col| p.* = srow[col];
+            prev_sy = sy;
         }
         d.logical_w = b.width;
         d.logical_h = b.height;
