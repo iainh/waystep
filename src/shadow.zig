@@ -156,6 +156,10 @@ fn noInput(_: [*c]c.struct_wlr_scene_buffer, _: [*c]f64, _: [*c]f64) callconv(.c
 /// The shadow of one frame: its corners and sides, below the frame's
 /// other parts. Clicks go through it.
 pub const Shadow = struct {
+    /// The parts' own tree, turned off while `update` changes them: each
+    /// change to a shown node makes wlroots work out the whole scene's
+    /// visibility again, and a node in a disabled tree skips that.
+    tree: *c.struct_wlr_scene_tree,
     parts: [8]*c.struct_wlr_scene_buffer,
     /// The parts `update` gave a piece of the texture. A part's buffer
     /// cannot tell: once a GPU renderer has uploaded the texture, wlroots
@@ -166,9 +170,11 @@ pub const Shadow = struct {
     shown: ?struct { tex: *PixelBuffer, w: i32, h: i32 } = null,
 
     pub fn init(parent: *c.struct_wlr_scene_tree) !Shadow {
-        var s: Shadow = .{ .parts = undefined };
+        const tree = c.wlr_scene_tree_create(parent) orelse return error.OutOfMemory;
+        errdefer c.wlr_scene_node_destroy(&tree.*.node);
+        var s: Shadow = .{ .tree = tree, .parts = undefined };
         for (&s.parts) |*p| {
-            p.* = c.wlr_scene_buffer_create(parent, null) orelse return error.OutOfMemory;
+            p.* = c.wlr_scene_buffer_create(tree, null) orelse return error.OutOfMemory;
             p.*.point_accepts_input = noInput;
         }
         return s;
@@ -185,6 +191,8 @@ pub const Shadow = struct {
         const t = texture(is_active) orelse return;
         if (s.shown) |o| if (o.tex == t.pb and o.w == w and o.h == h) return;
         s.shown = .{ .tex = t.pb, .w = w, .h = h };
+        c.wlr_scene_node_set_enabled(&s.tree.node, false);
+        defer c.wlr_scene_node_set_enabled(&s.tree.node, true);
         // How far each corner reaches into the frame: less on a frame too
         // small for two whole corners.
         const kl = @min(t.reach, @divTrunc(w, 2));
