@@ -15,6 +15,7 @@ const gnustep_paths = @import("../config/gnustep_paths.zig");
 const xdg_paths = @import("../config/xdg_paths.zig");
 const wings = @import("wings.zig");
 const look = @import("look.zig");
+const Key = @import("keys.zig").Key;
 const panel = @import("panel.zig");
 const Ui = @import("ui.zig").Ui;
 const complete = @import("complete.zig");
@@ -246,19 +247,20 @@ pub const Dialog = struct {
     /// A key while the panel has the focus; `mods` are WLR_MODIFIER_*
     /// bits.
     pub fn key(d: *Dialog, sym: u32, mods: u32, utf8: []const u8) void {
+        const k: Key = .fromKeysym(sym, utf8);
         switch (d.kind) {
             .info, .legal => return,
             .panel => {
                 const t = d.activeField() orelse return;
-                if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) {
+                if (k == .enter) {
                     if (d.on_field_return) |f| f(d, d.field_focus.?);
                     return;
                 }
-                d.fieldKey(t, sym, mods, utf8);
+                d.fieldKey(t, k, mods);
             },
-            .alert => switch (sym) {
-                c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => d.click(.default),
-                c.XKB_KEY_Escape => {
+            .alert => switch (k) {
+                .enter => d.click(.default),
+                .escape => {
                     for (d.results.items) |r| if (r == .other) return d.click(.other);
                     for (d.results.items) |r| if (r == .alternate) return d.click(.alternate);
                     d.finish(.default);
@@ -266,29 +268,29 @@ pub const Dialog = struct {
                 else => {},
             },
             .input => {
-                switch (sym) {
-                    c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => return d.click(.default),
-                    c.XKB_KEY_Escape => return d.click(.alternate),
+                switch (k) {
+                    .enter => return d.click(.default),
+                    .escape => return d.click(.alternate),
                     else => {},
                 }
                 const t = &d.text.?;
                 if (d.history) |*h| {
-                    if (h.key(t, sym)) {
+                    if (h.key(t, k)) {
                         d.cursor_on = true;
                         return d.paint();
                     }
                 }
-                d.fieldKey(t, sym, mods, utf8);
+                d.fieldKey(t, k, mods);
             },
         }
     }
 
     /// A key in text field `t`: editing, selecting, and the clipboard. A
     /// new selection becomes the primary selection.
-    fn fieldKey(d: *Dialog, t: *wings.TextField, sym: u32, mods: u32, utf8: []const u8) void {
+    fn fieldKey(d: *Dialog, t: *wings.TextField, k: Key, mods: u32) void {
         const before = t.selection();
         const m: wings.TextField.Mods = .{ .shift = mods & c.WLR_MODIFIER_SHIFT != 0, .ctrl = mods & c.WLR_MODIFIER_CTRL != 0 };
-        switch (t.key(gpa, sym, m, utf8) catch return) {
+        switch (t.key(gpa, k, m) catch return) {
             .ignored => return,
             .handled => {},
             .copy => {
@@ -1086,10 +1088,10 @@ pub const History = struct {
     }
 
     /// handleHistoryKeyPress: Up and Down browse, Tab completes.
-    fn key(h: *History, t: *wings.TextField, sym: u32) bool {
+    fn key(h: *History, t: *wings.TextField, k: Key) bool {
         var used = true;
-        switch (sym) {
-            c.XKB_KEY_Up => if (h.pos + 1 < h.items.items.len) {
+        switch (k) {
+            .up => if (h.pos + 1 < h.items.items.len) {
                 if (h.pos == 0) {
                     if (gpa.dupe(u8, t.text.items)) |cur| {
                         gpa.free(h.items.items[0]);
@@ -1099,11 +1101,11 @@ pub const History = struct {
                 h.pos += 1;
                 t.setText(gpa, h.items.items[h.pos]) catch return true;
             },
-            c.XKB_KEY_Down => if (h.pos > 0) {
+            .down => if (h.pos > 0) {
                 h.pos -= 1;
                 t.setText(gpa, h.items.items[h.pos]) catch return true;
             },
-            c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => {
+            .tab => {
                 if (h.variants == null) {
                     h.prefix = gpa.dupe(u8, t.text.items[0..t.cursor]) catch null;
                     h.suffix = gpa.dupe(u8, t.text.items[t.cursor..]) catch null;
