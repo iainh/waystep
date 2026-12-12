@@ -111,7 +111,7 @@ fn ignoreWarning(_: []const u8) void {}
 pub const Ui = struct {
     server: *Server,
     arena: std.heap.ArenaAllocator,
-    scr: wings.Screen,
+    fonts: wings.Fonts,
     /// The application icon, Logo.WMPanel, blended with the panel colour
     /// (WMCreateApplicationIconBlendedPixmap).
     logo: ?wings.Pixmap = null,
@@ -160,7 +160,7 @@ pub const Ui = struct {
         ui.* = .{
             .server = s,
             .arena = std.heap.ArenaAllocator.init(gpa),
-            .scr = undefined,
+            .fonts = undefined,
             .info_font = undefined,
             .prefs = Prefs.fromDefaults(&s.settings.defaults),
             .cycle = .{ .ui = ui },
@@ -169,9 +169,9 @@ pub const Ui = struct {
             .clipboard = .{ .seat = s.seat, .display = s.display, .loop = s.loop },
         };
         errdefer ui.arena.deinit();
-        ui.scr = try wings.Screen.init(&s.fonts, fontConfig(s, ui.arena.allocator()));
-        errdefer ui.scr.deinit();
-        ui.info_font = try ui.scr.boldSystemFontOfSize(ui.scr.scaleY(12));
+        ui.fonts = try wings.Fonts.init(&s.fonts, fontConfig(s, ui.arena.allocator()));
+        errdefer ui.fonts.deinit();
+        ui.info_font = try ui.fonts.boldOfSize(ui.fonts.scaleY(12));
         ui.loadImages();
         ui.gtk = .init(gpa, s.opts.io, s.opts.env, gnustep_paths.homeDir(s.opts.env));
         if (ui.gtk.fd >= 0) ui.gtk_source = c.wl_event_loop_add_fd(s.loop, ui.gtk.fd, c.WL_EVENT_READABLE, onGtkSettings, ui);
@@ -189,17 +189,17 @@ pub const Ui = struct {
     /// laid out again by it, and the notifications shown are redrawn in it.
     pub fn reloadFonts(ui: *Ui) void {
         const s = ui.server;
-        var scr = wings.Screen.init(&s.fonts, fontConfig(s, ui.arena.allocator())) catch return;
-        const info = scr.boldSystemFontOfSize(scr.scaleY(12)) catch {
+        var scr = wings.Fonts.init(&s.fonts, fontConfig(s, ui.arena.allocator())) catch return;
+        const info = scr.boldOfSize(scr.scaleY(12)) catch {
             scr.deinit();
             return;
         };
-        ui.retired.appendSlice(gpa, &.{ ui.scr.normal_font, ui.scr.bold_font, ui.info_font }) catch {
+        ui.retired.appendSlice(gpa, &.{ ui.fonts.normal, ui.fonts.bold, ui.info_font }) catch {
             info.release();
             scr.deinit();
             return;
         };
-        ui.scr = scr;
+        ui.fonts = scr;
         ui.info_font = info;
         s.notifications.reloadFont();
         log.info("using the desktop font {s} at {d} pixels", .{ scr.config.system_font, scr.config.default_font_size });
@@ -238,7 +238,7 @@ pub const Ui = struct {
         for (ui.retired.items) |f| f.release();
         ui.retired.deinit(gpa);
         ui.info_font.release();
-        ui.scr.deinit();
+        ui.fonts.deinit();
         ui.arena.deinit();
         gpa.destroy(ui);
     }

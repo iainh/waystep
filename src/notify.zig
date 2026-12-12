@@ -158,7 +158,7 @@ pub const Notifications = struct {
 
     pub fn init(n: *Notifications, s: *Server) void {
         n.* = .{ .server = s };
-        n.small_font = s.ui.scr.systemFontOfSize(s.ui.scr.scaleY(10)) catch null;
+        n.small_font = s.ui.fonts.ofSize(s.ui.fonts.scaleY(10)) catch null;
         const b = dbus.Bus.open(s.loop, c.DBUS_BUS_SESSION) orelse {
             log.info("no session bus: notifications are not shown", .{});
             return;
@@ -199,8 +199,8 @@ pub const Notifications = struct {
 
     /// The desktop's font changed: redraws the notifications in it.
     pub fn reloadFont(n: *Notifications) void {
-        const scr = &n.server.ui.scr;
-        const f = scr.systemFontOfSize(scr.scaleY(10)) catch null;
+        const scr = &n.server.ui.fonts;
+        const f = scr.ofSize(scr.scaleY(10)) catch null;
         if (n.small_font) |old| old.release();
         n.small_font = f;
         n.redraw();
@@ -394,9 +394,9 @@ pub const Notifications = struct {
 
     fn paint(n: *Notifications, note: *Note) void {
         if (note.value != null) return n.paintLevel(note);
-        const scr = &n.server.ui.scr;
-        const bold = scr.bold_font;
-        const normal = scr.normal_font;
+        const scr = &n.server.ui.fonts;
+        const bold = scr.bold;
+        const normal = scr.normal;
         const small = n.small_font orelse normal;
         const tx = note.textX();
         const tw = width - tx - pad;
@@ -439,8 +439,8 @@ pub const Notifications = struct {
     /// A level popup: the icon, the summary with the level in percent,
     /// and a bar under them.
     fn paintLevel(n: *Notifications, note: *Note) void {
-        const scr = &n.server.ui.scr;
-        const bold = scr.bold_font;
+        const scr = &n.server.ui.fonts;
+        const bold = scr.bold;
         const value = note.value.?;
         const bold_h: i32 = @intCast(bold.height);
         const block = bold_h + 6 + bar_h;

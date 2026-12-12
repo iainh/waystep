@@ -799,7 +799,7 @@ pub const HelpBalloon = struct {
     fn showBalloon(h: *HelpBalloon) void {
         const ui = h.balloon.ui;
         const r = h.rect;
-        h.balloon.showWith(ui.scr.normal_font, ui.server.icons.scr_width, 0, r.x, r.y, r.h, r.w, h.text);
+        h.balloon.showWith(ui.fonts.normal, ui.server.icons.scr_width, 0, r.x, r.y, r.h, r.w, h.text);
         h.no_delay = true;
     }
 };

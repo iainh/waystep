@@ -1,65 +1,69 @@
-//! A WMScreen's fonts and scale base.
+//! The system font and its bold form at the configured size, other sizes
+//! of them, and the scale base that fixed layouts are sized from.
+//! Ported from WINGs' WMScreen fonts (wfont.c, wmisc.c).
 
 const std = @import("std");
 const c = @import("c");
 const font = @import("../render/font.zig");
 const FontConfig = @import("FontConfig.zig");
 
-const Screen = @This();
+const Fonts = @This();
 
 lib: *font.Library,
 config: FontConfig,
-/// scrPtr->normalFont and boldFont.
-normal_font: *font.WMFont,
-bold_font: *font.WMFont,
-/// WMGetScaleBaseFromSystemFont.
+/// The system font and the bold system font at the default size.
+normal: *font.WMFont,
+bold: *font.WMFont,
+/// The width of the alphabet and the height of a line in `normal`:
+/// what `scaleX` and `scaleY` measure by.
 scale_width: i32,
 scale_height: i32,
 
-pub fn init(lib: *font.Library, config: FontConfig) !Screen {
-    var s: Screen = undefined;
+pub fn init(lib: *font.Library, config: FontConfig) !Fonts {
+    var s: Fonts = undefined;
     s.lib = lib;
     s.config = config;
-    s.normal_font = try s.systemFontOfSize(0);
-    s.bold_font = s.boldSystemFontOfSize(0) catch s.normal_font.retain();
-    s.scale_width = try s.normal_font.widthOfString("abcdefghijklmnopqrstuvwxyz");
-    s.scale_height = @intCast(s.normal_font.height);
+    s.normal = try s.ofSize(0);
+    s.bold = s.boldOfSize(0) catch s.normal.retain();
+    s.scale_width = try s.normal.widthOfString("abcdefghijklmnopqrstuvwxyz");
+    s.scale_height = @intCast(s.normal.height);
     return s;
 }
 
-pub fn deinit(s: *Screen) void {
-    s.normal_font.release();
-    s.bold_font.release();
+pub fn deinit(s: *Fonts) void {
+    s.normal.release();
+    s.bold.release();
 }
 
-/// WMScaleX.
-pub fn scaleX(s: *const Screen, v: i32) i32 {
+/// `v` pixels of a layout drawn for WINGs' 177-pixel alphabet, in this
+/// font's.
+pub fn scaleX(s: *const Fonts, v: i32) i32 {
     return @intFromFloat(@as(f64, @floatFromInt(v)) / 177.0 * @as(f64, @floatFromInt(s.scale_width)) + 0.5);
 }
 
-/// WMScaleY.
-pub fn scaleY(s: *const Screen, v: i32) i32 {
+/// `v` pixels of a layout drawn for WINGs' 15-pixel line, in this font's.
+pub fn scaleY(s: *const Fonts, v: i32) i32 {
     return @intFromFloat(@as(f64, @floatFromInt(v)) / 15.0 * @as(f64, @floatFromInt(s.scale_height)) + 0.5);
 }
 
-/// WMSystemFontOfSize (0: the default size).
-pub fn systemFontOfSize(s: *Screen, size: i32) !*font.WMFont {
+/// The system font at `size` pixels, or at the default size for 0.
+pub fn ofSize(s: *Fonts, size: i32) !*font.WMFont {
     return s.fontOfSize(s.config.system_font, size);
 }
 
-/// WMBoldSystemFontOfSize.
-pub fn boldSystemFontOfSize(s: *Screen, size: i32) !*font.WMFont {
+/// The bold system font at `size` pixels, or at the default size for 0.
+pub fn boldOfSize(s: *Fonts, size: i32) !*font.WMFont {
     return s.fontOfSize(s.config.bold_system_font, size);
 }
 
-/// makeFontOfSize, then WMCreateFont.
-fn fontOfSize(s: *Screen, name: []const u8, size: i32) !*font.WMFont {
+/// The font `name` at `size` pixels, or at the default size for 0.
+fn fontOfSize(s: *Fonts, name: []const u8, size: i32) !*font.WMFont {
     const spec = try makeFontOfSize(s.lib.gpa, name, size, s.config.default_font_size);
     defer c.FcStrFree(spec);
     return (try s.lib.createFont(std.mem.span(spec))) orelse error.NoFont;
 }
 
-pub fn createFont(s: *Screen, name: []const u8) !*font.WMFont {
+pub fn createFont(s: *Fonts, name: []const u8) !*font.WMFont {
     return (try s.lib.createFont(name)) orelse error.NoFont;
 }
 

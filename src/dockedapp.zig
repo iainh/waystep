@@ -68,9 +68,9 @@ pub fn show(ic: *Icons, ai: *AppIcon) void {
 
 fn open(ic: *Icons, ai: *AppIcon) !void {
     const ui = ic.server.ui;
-    const scr = &ui.scr;
+    const scr = &ui.fonts;
     const sx = struct {
-        s: *const wings.Screen,
+        s: *const wings.Fonts,
         fn x(self: @This(), v: i32) i32 {
             return self.s.scaleX(v);
         }
@@ -96,7 +96,7 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
         .rect = .{ .x = sx.x(10), .y = sx.y(10), .w = icon_size, .h = icon_size },
         .image_position = .image_only,
     });
-    const bold = try d.keepFont(try scr.boldSystemFontOfSize(sx.y(14)));
+    const bold = try d.keepFont(try scr.boldOfSize(sx.y(14)));
     const name = if (ai.wm_class != null and std.mem.eql(u8, ai.wm_class.?, "DockApp")) ai.wm_instance else ai.wm_class;
     try d.labels.append(gpa, .{
         .rect = .{
@@ -139,9 +139,9 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
     const notes = [_]?[]const u8{ null, "%s will be replaced with current selection", "%d will be replaced with the file name", null };
     for (titles, 0..) |t, i| {
         const fr = vr[2 + i];
-        try d.frames.append(gpa, .{ .rect = fr, .title = t, .font = scr.bold_font });
+        try d.frames.append(gpa, .{ .rect = fr, .title = t, .font = scr.bold });
         const fw = if (i == fld_icon) sx.x(180) else sx.x(260);
-        var tf = wings.TextField.init(scr.normal_font, .{ .x = fr.x + sx.x(10), .y = fr.y + sx.y(20), .w = fw, .h = sx.y(20) });
+        var tf = wings.TextField.init(scr.normal, .{ .x = fr.x + sx.x(10), .y = fr.y + sx.y(20), .w = fw, .h = sx.y(20) });
         try tf.setText(gpa, texts[i]);
         try d.fields.append(gpa, tf);
         if (notes[i]) |n| try d.labels.append(gpa, .{

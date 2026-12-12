@@ -160,7 +160,7 @@ pub const Dialog = struct {
     pub fn paint(d: *Dialog) void {
         const pb = d.win.begin() catch return;
         const cv = pb.canvas();
-        const scr = &d.ui.scr;
+        const scr = &d.ui.fonts;
         for (d.frames.items) |*f| if (!f.hidden) f.paint(cv);
         for (d.labels.items) |*l| if (!l.hidden) l.paint(scr, cv);
         for (d.buttons.items) |*b| if (!b.hidden) b.paint(scr, cv);
@@ -472,7 +472,7 @@ pub const Dialog = struct {
         const pb = &d.popups.items[m.popup];
         const buf = PixelBuffer.createChrome(@intCast(pb.rect.w), @intCast(pb.menuHeight())) catch return;
         defer buf.drop();
-        pb.paintMenu(&d.ui.scr, buf.canvas(), if (m.lit) m.highlighted else null);
+        pb.paintMenu(&d.ui.fonts, buf.canvas(), if (m.lit) m.highlighted else null);
         buf.present(m.node);
     }
 
@@ -539,9 +539,9 @@ const PopUpMenu = struct {
 /// wInputDialog, or wAdvancedInputDialog when `history_name` is given
 /// (\"\" is the unnamed history).
 pub fn inputPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, default_text: []const u8, history_name: ?[]const u8, cb: Callback, ctx: ?*anyopaque) !*Dialog {
-    const scr = &ui.scr;
+    const scr = &ui.fonts;
     const sx = struct {
-        fn f(s: *const wings.Screen, v: i32) i32 {
+        fn f(s: *const wings.Fonts, v: i32) i32 {
             return s.scaleX(v);
         }
     }.f;
@@ -552,7 +552,7 @@ pub fn inputPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, default_text: [
     d.ctx = ctx;
 
     if (title) |t| {
-        const large = try d.keepFont(try scr.boldSystemFontOfSize(scr.scaleY(24)));
+        const large = try d.keepFont(try scr.boldOfSize(scr.scaleY(24)));
         try d.labels.append(gpa, .{
             .rect = .{ .x = sx(scr, 20), .y = scr.scaleY(16), .w = pw - 2 * sx(scr, 20), .h = @as(i32, @intCast(large.height)) + scr.scaleY(4) },
             .text = d.dupe(t),
@@ -560,14 +560,14 @@ pub fn inputPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, default_text: [
         });
     }
     if (msg) |m| try d.labels.append(gpa, .{
-        .rect = .{ .x = sx(scr, 20), .y = scr.scaleY(50), .w = pw - 2 * sx(scr, 20), .h = @as(i32, @intCast(scr.normal_font.height)) * 2 },
+        .rect = .{ .x = sx(scr, 20), .y = scr.scaleY(50), .w = pw - 2 * sx(scr, 20), .h = @as(i32, @intCast(scr.normal.height)) * 2 },
         .text = d.dupe(m),
     });
-    d.text = wings.TextField.init(scr.normal_font, .{ .x = sx(scr, 20), .y = scr.scaleY(85), .w = pw - 2 * sx(scr, 20), .h = scr.scaleY(20) });
+    d.text = wings.TextField.init(scr.normal, .{ .x = sx(scr, 20), .y = scr.scaleY(85), .w = pw - 2 * sx(scr, 20), .h = scr.scaleY(20) });
     try d.text.?.setText(gpa, default_text);
 
-    const aw = wings.textWidth(scr.normal_font, "Cancel");
-    const dw = wings.textWidth(scr.normal_font, "OK");
+    const aw = wings.textWidth(scr.normal, "Cancel");
+    const dw = wings.textWidth(scr.normal, "OK");
     var w = dw + default_room;
     if (aw > w) w = aw;
     w += sx(scr, 30);
@@ -589,8 +589,8 @@ pub fn inputPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, default_text: [
 /// wMessageDialog, or wExitDialog with `save_session` set to the switch's
 /// initial state.
 pub fn alertPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, def: ?[]const u8, alt: ?[]const u8, oth: ?[]const u8, save_session: ?bool, cb: Callback, ctx: ?*anyopaque) !*Dialog {
-    const scr = &ui.scr;
-    const fh: i32 = @intCast(scr.normal_font.height);
+    const scr = &ui.fonts;
+    const fh: i32 = @intCast(scr.normal.height);
     const pw = scr.scaleX(400);
     var ph = scr.scaleY(5) + 64 + scr.scaleY(5) + 2 + scr.scaleY(5);
     if (msg != null) ph += fh * 4 + scr.scaleY(5);
@@ -631,7 +631,7 @@ pub fn alertPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, def: ?[]const u
     if (title) |t| try d.labels.append(gpa, .{
         .rect = .{ .x = hb.x + hr[1].x, .y = hb.y + hr[1].y, .w = hr[1].w, .h = hr[1].h },
         .text = d.dupe(t),
-        .font = try d.keepFont(try scr.boldSystemFontOfSize(scr.scaleY(24))),
+        .font = try d.keepFont(try scr.boldOfSize(scr.scaleY(24))),
     });
     try d.frames.append(gpa, .{ .rect = vr[1], .relief = .groove });
     if (msg) |m| try d.labels.append(gpa, .{
@@ -643,9 +643,9 @@ pub fn alertPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, def: ?[]const u
 
     // The buttons, from the right edge, then the session switch.
     const bb = vr[n - 1];
-    var ow = if (oth) |s| wings.textWidth(scr.normal_font, s) else 0;
-    var aw = if (alt) |s| wings.textWidth(scr.normal_font, s) else 0;
-    var dw = if (def) |s| wings.textWidth(scr.normal_font, s) else 0;
+    var ow = if (oth) |s| wings.textWidth(scr.normal, s) else 0;
+    var aw = if (alt) |s| wings.textWidth(scr.normal, s) else 0;
+    var dw = if (def) |s| wings.textWidth(scr.normal, s) else 0;
     dw += default_room;
     aw += scr.scaleX(30);
     ow += scr.scaleX(30);
@@ -862,17 +862,17 @@ fn infoCopyright(d: *Dialog) []const u8 {
 /// "Session" box of facts about this compositor, then the copyright
 /// notices. The box has a line per output, so the panel grows with them.
 pub fn showInfoPanel(ui: *Ui) !*Dialog {
-    const scr = &ui.scr;
+    const scr = &ui.fonts;
     const pw = scr.scaleX(382);
     var facts_arena = std.heap.ArenaAllocator.init(gpa);
     defer facts_arena.deinit();
     const facts = try infoFacts(facts_arena.allocator(), ui);
 
-    const small = try scr.systemFontOfSize(scr.scaleY(11));
+    const small = try scr.ofSize(scr.scaleY(11));
     var small_kept = false;
     errdefer if (!small_kept) small.release();
     const lh: i32 = @intCast(small.height);
-    const title_h: i32 = @intCast(scr.normal_font.height);
+    const title_h: i32 = @intCast(scr.normal.height);
     const box: wings.Rect = .{
         .x = scr.scaleX(15),
         .y = scr.scaleY(118),
@@ -927,7 +927,7 @@ pub fn showInfoPanel(ui: *Ui) !*Dialog {
         .alignment = .right,
     });
 
-    try d.frames.append(gpa, .{ .rect = box, .relief = .groove, .title = "Session", .font = scr.bold_font });
+    try d.frames.append(gpa, .{ .rect = box, .relief = .groove, .title = "Session", .font = scr.bold });
     var key_w: i32 = 0;
     var keys = std.mem.splitScalar(u8, facts.keys.items, '\n');
     while (keys.next()) |k| key_w = @max(key_w, wings.textWidth(small, k));
@@ -987,7 +987,7 @@ fn legalText(d: *Dialog) []const u8 {
 
 /// wShowLegalPanel.
 pub fn showLegalPanel(ui: *Ui) !*Dialog {
-    const scr = &ui.scr;
+    const scr = &ui.fonts;
     const pw = scr.scaleX(440);
     const ph = scr.scaleY(330);
     const d = try Dialog.create(ui, .legal, "Legal", true, pw, ph);

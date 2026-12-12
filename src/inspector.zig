@@ -222,7 +222,7 @@ pub fn viewGone(v: *View) void {
 
 fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     const ui = v.server.ui;
-    const scr = &ui.scr;
+    const scr = &ui.fonts;
     const d = try Dialog.create(ui, .panel, "Inspector", true, pwidth, pheight);
     errdefer d.destroy();
     const p = try gpa.create(Inspector);
@@ -242,9 +242,9 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
 
     const inst = instance(v);
     const cls = class(v);
-    const nf = scr.normal_font;
+    const nf = scr.normal;
     // Group titles are bold.
-    const bf = scr.bold_font;
+    const bf = scr.bold;
 
     // The command buttons.
     const bw = (pwidth - 2 * 15 - 2 * 10) / 3;

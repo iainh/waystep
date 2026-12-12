@@ -196,7 +196,7 @@ pub const Panel = struct {
 
     /// wInitSwitchPanel. Null when no window can be switched to.
     pub fn create(ui: *Ui, curwin: *View, class_only: bool) ?*Panel {
-        const scr = &ui.scr;
+        const scr = &ui.fonts;
         const p = gpa.create(Panel) catch return null;
         p.* = .{ .ui = ui };
         p.icon_size = ui.prefs.switch_panel_icon_size;
@@ -239,7 +239,7 @@ pub const Panel = struct {
         const height = p.label_height + p.tile_size;
         p.tile = raster.scaleImage(images.tile, @intCast(p.tile_size), @intCast(p.tile_size)) catch images.tile.retain();
         if (images.back) |*b| p.bg = assemblePuzzle(b, @intCast(width + 2 * p.border_space), @intCast(height + 2 * p.border_space));
-        p.font = scr.boldSystemFontOfSize(scr.scaleY(12)) catch null;
+        p.font = scr.boldOfSize(scr.scaleY(12)) catch null;
         // The panel without a back image has a label below the icons.
         const extra: i32 = if (p.bg == null) 5 else 0;
         p.width = width + 2 * p.border_space;
@@ -460,7 +460,7 @@ pub const Panel = struct {
             // The label below the icons.
             const r: wings.Rect = .{ .x = p.border_space, .y = p.border_space + p.tile_size + 5, .w = p.width - 2 * p.border_space, .h = p.label_height };
             const l: wings.Label = .{ .rect = r, .text = ntitle, .font = f, .text_color = wings.white, .relief = .simple, .back = title_back };
-            l.paint(&p.ui.scr, cv);
+            l.paint(&p.ui.fonts, cv);
             return;
         }
         var x: i32 = undefined;
