@@ -156,7 +156,7 @@ protocols other programs use:
 | --- | --- | --- |
 | Panels, docks, wallpapers, other notification servers | wlr-layer-shell | waybar, swaybg, mako |
 | Taskbars | wlr-foreign-toplevel-management | waybar's taskbar, sfwbar |
-| Screen locking | ext-session-lock-v1 | swaylock, gtklock |
+| Screen locking | ext-session-lock-v1 | waystep-lock, swaylock, gtklock |
 | Idle actions | ext-idle-notify-v1, idle-inhibit | swayidle; video players inhibit |
 | Display layout | wlr-output-management | wlr-randr, kanshi, wdisplays |
 | Focus requests | xdg-activation | launchers, notifications |
@@ -176,7 +176,7 @@ as `_NET_WORKAREA`.
 The session lock covers every screen with black until the locker draws,
 and sends all keys to the locker. If the locker crashes the screen stays
 locked; start it again (for example from another console with
-`WAYLAND_DISPLAY=wayland-0 swaylock`) to unlock.
+`WAYLAND_DISPLAY=wayland-0 waystep-lock`) to unlock.
 
 ### Input methods
 
@@ -393,11 +393,13 @@ After `ScreenBlankDelay` seconds without input WayStep turns the displays
 off, and the next key press, click or pointer motion turns them back on.
 With `ScreenLock`, it locks the screen `ScreenLockDelay` seconds after
 blanking by running `LockCommand`, which must be a locker that uses
-ext-session-lock, such as swaylock. Programs that inhibit idleness, such as
-video players, keep the displays on. With `LockOnSuspend`, WayStep also
-locks before the computer sleeps, holding the sleep back for up to three
-seconds until the lock shows, and `loginctl lock-session` locks it too;
-both go through logind on the system bus.
+ext-session-lock. The default is waystep-lock, WayStep's own locker, a
+separate program from the waystep-lock source tree; swaylock and gtklock
+work too. Programs that inhibit idleness, such as video players, keep the
+displays on. With `LockOnSuspend`, WayStep also locks before the computer
+sleeps, holding the sleep back for up to three seconds until the lock
+shows, and `loginctl lock-session` locks it too; both go through logind on
+the system bus.
 
 | Option | Value | Default |
 | --- | --- | --- |
@@ -405,7 +407,7 @@ both go through logind on the system bus.
 | `ScreenLock` | `YES` or `NO` | `YES` |
 | `ScreenLockDelay` | Seconds after blanking | `0` |
 | `LockOnSuspend` | `YES` or `NO` | `YES` |
-| `LockCommand` | The locker, without a shell | `"swaylock -f"` |
+| `LockCommand` | The locker, without a shell | `"waystep-lock -f"` |
 
 When the locker is not installed, WayStep logs that instead of locking and
 does not hold sleep back.

@@ -1,7 +1,7 @@
 //! Blanking and locking the screen, as GNOME's and KDE's power and lock
 //! settings do. After ScreenBlankDelay seconds without input the outputs
 //! are turned off (and back on at the next input); with ScreenLock,
-//! LockCommand (swaylock -f) locks the session ScreenLockDelay seconds
+//! LockCommand (waystep-lock -f) locks the session ScreenLockDelay seconds
 //! after the blanking. Idle inhibitors, such as video players', hold both
 //! off. Through logind on the system bus, LockOnSuspend locks the screen
 //! before the machine sleeps (with a delay inhibitor, so that sleep waits

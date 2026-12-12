@@ -62,7 +62,7 @@ Window Maker and now changes where Wayland calls for it.
   `waystep-brightness` and show the level in a popup at the bottom of the
   screen.
 - Blanking the screen after ScreenBlankDelay and locking it with
-  LockCommand (swaylock) after ScreenLockDelay, before the computer sleeps
+  LockCommand (waystep-lock) after ScreenLockDelay, before the computer sleeps
   (LockOnSuspend) and on `loginctl lock-session`.
 - Text in menus, title bars, dialogs, the pager and the workspace name,
   and the menu arrows, check marks and diamonds, the close and miniaturize

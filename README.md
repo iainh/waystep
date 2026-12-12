@@ -268,7 +268,8 @@ depend on them, so your Window Maker files carry over:
   See [docs/session.md](docs/session.md).
 - WayStep shows desktop notifications itself, in WINGs-style panels with
   icons and action buttons, blanks the screen when idle, and locks it with
-  swaylock after blanking and before the computer sleeps. See
+  waystep-lock, its own locker (built separately), after blanking and
+  before the computer sleeps. See
   [docs/session.md](docs/session.md).
 - Scaled outputs: the frames, menus, panels, icons, Dock and Clip are
   drawn at the highest output scale with the same logical layout, and text

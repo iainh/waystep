@@ -35,7 +35,7 @@ nothing beyond Xwayland's keymap warnings.
    for WayStep's console (Ctrl+Alt+F3 above, or F1/F7 under a display
    manager). Expect: the other console shows; on return the desktop is
    redrawn as it was and the mouse and keyboard still work.
-2. Lock the screen (`swaylock`), switch away and back. Expect: the
+2. Lock the screen (`waystep-lock`), switch away and back. Expect: the
    switch works while locked, and the screen is still locked on return.
 3. Switch away while dragging a window, then come back. Expect: the drag
    has ended or ends on the next click; nothing is stuck.
