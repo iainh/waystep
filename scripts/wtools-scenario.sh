@@ -392,7 +392,7 @@ pngsame "live setbg matches a fresh start" background cold-both
 
 # ---- the installed menus run the tools ----
 
-# The default root menu, by keyboard: Appearance is its tenth entry, and
+# The default root menu, by keyboard: Appearance is its eleventh entry, and
 # in it Background, Styles, Themes, Icon Sets, Save IconSet and Save
 # Theme. The themes are Blau, Default, OpenStep, Pastel, SteelBlueSilk.
 h=$TMP/menu
@@ -402,7 +402,7 @@ cat >"$TMP/menu.sh" <<EOF
 set -eu
 PATH='$BIN':\$PATH
 k() { for key in "\$@"; do waystepctl key "\$key" >/dev/null; sleep 0.1; done; }
-appearance() { k F12 Down Down Down Down Down Down Down Down Down Down Right; }
+appearance() { k F12 Down Down Down Down Down Down Down Down Down Down Down Right; }
 sleep 1
 appearance; k Down Down Right Down Down Down Return
 sleep 1
