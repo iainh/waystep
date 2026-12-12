@@ -301,7 +301,7 @@ pub fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *
     // On scaled chrome the arrows are drawn at device pixels, their long
     // edge half a pixel out so they cover what the 1x rows cover.
     if (cv.log != null) {
-        const rgb = .{ arrow.red, arrow.green, arrow.blue };
+        const rgb: font.Rgb = .{ .r = arrow.red, .g = arrow.green, .b = arrow.blue };
         const r: f32 = icon_size - 5;
         const n: f32 = @floatFromInt(as);
         cv.triangle(.{ .{ r - n - 0.5, 5 }, .{ r, 5 }, .{ r, 5 + n + 0.5 } }, rgb);
@@ -332,7 +332,7 @@ fn triangle(cv: font.Canvas, p: [3][2]i32, col: raster.Color) void {
     if (cv.log == null) return fillTriangle(cv, p, col);
     var f: [3][2]f32 = undefined;
     for (p, 0..) |v, i| f[i] = .{ @floatFromInt(v[0]), @floatFromInt(v[1]) };
-    cv.triangle(f, .{ col.red, col.green, col.blue });
+    cv.triangle(f, .{ .r = col.red, .g = col.green, .b = col.blue });
 }
 
 fn fillTriangle(cv: font.Canvas, p: [3][2]i32, col: raster.Color) void {

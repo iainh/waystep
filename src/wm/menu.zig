@@ -1077,7 +1077,7 @@ const Win = struct {
         if (w.cx1 <= w.cx0 or w.cy1 <= w.cy0) return;
         const ox: f32 = @floatFromInt(w.ox);
         const oy: f32 = @floatFromInt(w.oy);
-        w.cv.clipped(w.cx0, w.cy0, w.cx1, w.cy1).line(ox + x0, oy + y0, ox + x1, oy + y1, width, .round, .{ col.red, col.green, col.blue });
+        w.cv.clipped(w.cx0, w.cy0, w.cx1, w.cy1).line(ox + x0, oy + y0, ox + x1, oy + y1, width, .round, .{ .r = col.red, .g = col.green, .b = col.blue });
     }
 
     /// An antialiased filled triangle with corners at logical points of
@@ -1088,7 +1088,7 @@ const Win = struct {
         const oy: f32 = @floatFromInt(w.oy);
         var q = p;
         for (&q) |*v| v.* = .{ v[0] + ox, v[1] + oy };
-        w.cv.clipped(w.cx0, w.cy0, w.cx1, w.cy1).triangle(q, .{ col.red, col.green, col.blue });
+        w.cv.clipped(w.cx0, w.cy0, w.cx1, w.cy1).triangle(q, .{ .r = col.red, .g = col.green, .b = col.blue });
     }
 
     fn text(w: Win, fnt: *font.WMFont, col: defaults.Color, x: i32, y: i32, s: []const u8) void {

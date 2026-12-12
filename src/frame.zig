@@ -609,7 +609,7 @@ pub const Frame = struct {
             for (ss) |s| s.draw(cv, ox, oy);
         } else if (strokes) |ls| {
             const cap: font.Canvas.Cap = if (image.square_caps) .square else .round;
-            for (ls) |l| cv.line(ox + l[0], oy + l[1], ox + l[2], oy + l[3], l[4], cap, .{ ink.red, ink.green, ink.blue });
+            for (ls) |l| cv.line(ox + l[0], oy + l[1], ox + l[2], oy + l[3], l[4], cap, .{ .r = ink.red, .g = ink.green, .b = ink.blue });
         } else {
             var py: i32 = 0;
             while (py < r.h) : (py += 1) {

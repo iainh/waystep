@@ -20,7 +20,7 @@ const gpa = @import("../alloc.zig").gpa;
 
 /// The band behind the selected window's title: dark, so white text
 /// reads on it.
-const title_back: wings.Rgb = .{ .r = 0x50, .g = 0x50, .b = 0x50 };
+const title_back: wings.Rgb = .gray(0x50);
 
 /// SCREEN_BORDER_SPACING.
 const screen_border_spacing = 2 * 20;
