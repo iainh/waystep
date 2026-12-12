@@ -20,6 +20,8 @@ const maximize = @import("wm/maximize.zig");
 const xinerama = @import("wm/xinerama.zig");
 const font = @import("render/font.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const look = @import("ui/look.zig");
+const Palette = @import("ui/Palette.zig");
 const defaults = @import("config/defaults.zig");
 
 const gpa = @import("alloc.zig").gpa;
@@ -123,6 +125,10 @@ pub const Interact = struct {
     gview_node: *c.struct_wlr_scene_buffer,
     gview: GView = .{},
     gview_painted: ?GView = null,
+    /// The rubber band from a root window press, drawn as the toolkit
+    /// draws one, and the rectangle last painted on it.
+    band_node: *c.struct_wlr_scene_buffer,
+    band_painted: ?[4]i32 = null,
     /// scr->selected_windows.
     selected: std.ArrayList(*View) = .empty,
     last_motion: u32 = 0,
@@ -137,8 +143,10 @@ pub const Interact = struct {
             .server = s,
             .prefs = moveres.Prefs.fromDefaults(&s.settings.defaults),
             .gview_node = c.wlr_scene_buffer_create(s.level(.overlay), null) orelse return error.OutOfMemory,
+            .band_node = c.wlr_scene_buffer_create(s.level(.overlay), null) orelse return error.OutOfMemory,
         };
         c.wlr_scene_node_set_enabled(&self.gview_node.node, false);
+        c.wlr_scene_node_set_enabled(&self.band_node.node, false);
         // WMSystemFontOfSize(scr, 12).
         if (s.fonts.getFont("sans serif:pixelsize=12")) |f| {
             self.gview_font = f;
@@ -432,8 +440,9 @@ pub const Interact = struct {
                 };
                 moveres.transparentFrame(&self.rects, gpa, style, p.x - @divTrunc(p.client_w, 2), p.y - @divTrunc(p.h, 2), p.client_w, p.height) catch {};
             },
-            .select => |*sl| moveres.drawRectangle(&self.rects, gpa, sl.x, sl.y, sl.w, sl.h) catch {},
+            .select => {},
         }
+        self.syncBand();
         if (!std.mem.eql(u8, std.mem.sliceAsBytes(old.items), std.mem.sliceAsBytes(self.rects.items))) {
             if (self.rects.items.len == 0) self.xor_cleanup = 1;
             self.scheduleFrames();
@@ -450,6 +459,32 @@ pub const Interact = struct {
             c.wlr_scene_node_set_enabled(&self.gview_node.node, true);
         }
         self.gview_painted = g;
+    }
+
+    /// Shows the rubber band while a selection runs: the accent seen
+    /// through, edged in it, with rounded corners, as the file manager's.
+    fn syncBand(self: *Interact) void {
+        const sl = switch (self.session) {
+            .select => |sl| sl,
+            else => {
+                c.wlr_scene_node_set_enabled(&self.band_node.node, false);
+                self.band_painted = null;
+                return;
+            },
+        };
+        // From the press to the pointer, both pixels included, as the
+        // outline was drawn.
+        const r = [4]i32{ sl.x, sl.y, sl.w + 1, sl.h + 1 };
+        if (self.band_painted == null or !std.mem.eql(i32, &self.band_painted.?, &r)) {
+            const pb = PixelBuffer.createChromeAlpha(@intCast(r[2]), @intCast(r[3])) catch return;
+            defer pb.drop();
+            look.selectionBand(pb.canvas(), &Palette.default, .{ .w = r[2], .h = r[3] });
+            pb.present(self.band_node);
+            self.band_painted = r;
+        }
+        c.wlr_scene_node_set_position(&self.band_node.node, r[0], r[1]);
+        c.wlr_scene_node_raise_to_top(&self.band_node.node);
+        c.wlr_scene_node_set_enabled(&self.band_node.node, true);
     }
 
     fn scheduleFrames(self: *Interact) void {
