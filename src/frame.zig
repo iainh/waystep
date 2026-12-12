@@ -503,7 +503,10 @@ pub const Frame = struct {
         const bh: u32 = @intCast(h);
         const buf = try gpa.alloc(u8, @as(usize, bw) * bh * 4);
         defer gpa.free(buf);
-        const bcv: font.Canvas = .{ .width = bw, .height = bh, .pixels = buf, .log = cv.log, .log_x = x - 1, .log_y = y, .clip = .{ .x0 = 0, .y0 = 0, .x1 = @intCast(bw), .y1 = @intCast(bh) } };
+        // Clipped to the titlebar, not the buffer: on a scaled output the
+        // text is drawn again with a bigger font, whose ink can reach past
+        // the buffer's 1x box.
+        const bcv: font.Canvas = .{ .width = bw, .height = bh, .pixels = buf, .log = cv.log, .log_x = x - 1, .log_y = y, .clip = .{ .x0 = 1 - x, .y0 = -y, .x1 = tw + 1 - x, .y1 = f.title_rect.h - y } };
         fill(bcv, 0, 0, @intCast(bw), @intCast(bh), tex.normal);
         if (back) |img| raster.toCanvas(img, buf, bw, bh, -(x - 1), -y);
         const col = theme.title_colors[@backingInt(f.titleState())];
