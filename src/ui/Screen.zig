@@ -3,7 +3,6 @@
 const std = @import("std");
 const c = @import("c");
 const font = @import("../render/font.zig");
-const gpa = @import("../alloc.zig").gpa;
 const FontConfig = @import("FontConfig.zig");
 
 const Screen = @This();
@@ -55,9 +54,9 @@ pub fn boldSystemFontOfSize(s: *Screen, size: i32) !*font.WMFont {
 
 /// makeFontOfSize, then WMCreateFont.
 fn fontOfSize(s: *Screen, name: []const u8, size: i32) !*font.WMFont {
-    const spec = try makeFontOfSize(name, size, s.config.default_font_size);
-    defer gpa.free(spec);
-    return (try s.lib.createFont(spec)) orelse error.NoFont;
+    const spec = try makeFontOfSize(s.lib.gpa, name, size, s.config.default_font_size);
+    defer c.FcStrFree(spec);
+    return (try s.lib.createFont(std.mem.span(spec))) orelse error.NoFont;
 }
 
 pub fn createFont(s: *Screen, name: []const u8) !*font.WMFont {
@@ -65,8 +64,9 @@ pub fn createFont(s: *Screen, name: []const u8) !*font.WMFont {
 }
 
 /// makeFontOfSize (wfont.c): the font name with its pixel size replaced
-/// (size > 0) or defaulted (size 0), unparsed by fontconfig.
-fn makeFontOfSize(name: []const u8, size: i32, default_size: i32) ![:0]u8 {
+/// (size > 0) or defaulted (size 0), unparsed by fontconfig, which the
+/// caller frees with FcStrFree.
+fn makeFontOfSize(gpa: std.mem.Allocator, name: []const u8, size: i32, default_size: i32) ![*:0]u8 {
     const z = try gpa.dupeSentinel(u8, name, 0);
     defer gpa.free(z);
     const pattern = c.FcNameParse(z.ptr) orelse return error.BadFontName;
@@ -81,6 +81,5 @@ fn makeFontOfSize(name: []const u8, size: i32, default_size: i32) ![:0]u8 {
         _ = c.FcPatternAddDouble(pattern, c.FC_PIXEL_SIZE, @floatFromInt(default_size));
     }
     const out = c.FcNameUnparse(pattern) orelse return error.OutOfMemory;
-    defer c.FcStrFree(out);
-    return gpa.dupeSentinel(u8, std.mem.span(@as([*:0]const u8, @ptrCast(out))), 0);
+    return @ptrCast(out);
 }

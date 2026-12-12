@@ -142,7 +142,7 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
         try d.frames.append(gpa, .{ .rect = fr, .title = t, .font = scr.bold_font });
         const fw = if (i == fld_icon) sx.x(180) else sx.x(260);
         var tf = wings.TextField.init(scr.normal_font, .{ .x = fr.x + sx.x(10), .y = fr.y + sx.y(20), .w = fw, .h = sx.y(20) });
-        tf.setText(texts[i]);
+        try tf.setText(gpa, texts[i]);
         try d.fields.append(gpa, tf);
         if (notes[i]) |n| try d.labels.append(gpa, .{
             .rect = .{ .x = fr.x + sx.x(10), .y = fr.y + sx.y(45), .w = sx.x(260), .h = sx.y(18) },
@@ -197,7 +197,7 @@ fn onDestroy(d: *Dialog) void {
         p.ai.panel = null;
         p.ai.editing = false;
     }
-    if (p.icon_pix) |*px| px.deinit();
+    if (p.icon_pix) |*px| px.deinit(gpa);
     gpa.destroy(p);
 }
 
@@ -206,7 +206,7 @@ fn onDestroy(d: *Dialog) void {
 fn updateIcon(d: *Dialog) void {
     const p = panelOf(d);
     const ic = icons_mod.the_icons orelse return;
-    if (p.icon_pix) |*px| px.deinit();
+    if (p.icon_pix) |*px| px.deinit(gpa);
     p.icon_pix = null;
     d.labels.items[0].image = null;
     const file = d.fields.items[fld_icon].text.items;
@@ -234,7 +234,7 @@ fn updateIcon(d: *Dialog) void {
         owned = raster.scaleImage(img, nw, nh) catch return;
         scaled = owned.?;
     }
-    p.icon_pix = wings.Pixmap.blended(scaled, wings.gray) catch return;
+    p.icon_pix = wings.Pixmap.blended(gpa, scaled, wings.gray) catch return;
     d.labels.items[0].image = &p.icon_pix.?;
 }
 
@@ -295,7 +295,7 @@ fn onIconChosen(ctx: ?*anyopaque, path: ?[]const u8) void {
     const ai: *AppIcon = @ptrCast(@alignCast(ctx.?));
     const d = openPanel(ai) orelse return;
     const file = path orelse return;
-    d.fields.items[fld_icon].setText(file);
+    d.fields.items[fld_icon].setText(gpa, file) catch return;
     updateIcon(d);
     d.paint();
 }

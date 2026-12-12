@@ -259,7 +259,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
 
     // The page selection.
     var page: wings.PopUpButton = .{ .rect = .{ .x = 25, .y = 15, .w = pwidth - 50, .h = 20 } };
-    for (page_names) |n| page.add(n);
+    for (page_names) |n| try page.add(gpa, n);
     try d.popups.append(gpa, page);
 
     // Window Specification.
@@ -323,7 +323,7 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     p.file_lbl = d.labels.items.len;
     try d.labels.append(gpa, .{ .rect = .{ .x = ix + 20, .y = iy + 85, .w = pwidth - 2 * 15 - 2 * 20, .h = 14 }, .text = "Icon filename:" });
     var tf = wings.TextField.init(nf, .{ .x = ix + 20, .y = iy + 105, .w = pwidth - 2 * 20 - 2 * 15, .h = 20 });
-    tf.setText(wattr.iconFile(v.server.settings.attributes, inst, cls, false, ignoreWarning) orelse "");
+    try tf.setText(gpa, wattr.iconFile(v.server.settings.attributes, inst, cls, false, ignoreWarning) orelse "");
     try d.fields.append(gpa, tf);
     p.alw = d.buttons.items.len;
     var alw: wings.Button = .{ .rect = .{ .x = ix + 20, .y = iy + 130, .w = pwidth - 2 * 15 - 2 * 15, .h = 30 }, .text = "Ignore client supplied icon", .kind = .check };
@@ -333,9 +333,9 @@ fn create(v: *View, x: i32, y: i32, show_select: bool) !void {
     p.frm_ws = d.frames.items.len;
     try d.frames.append(gpa, .{ .rect = .{ .x = 15, .y = 225, .w = pwidth - 2 * 15, .h = 70 }, .title = "Initial Workspace", .font = bf, .balloon = "The workspace to place the window when it's first shown." });
     var wsp: wings.PopUpButton = .{ .rect = .{ .x = 15 + 20, .y = 225 + 30, .w = pwidth - 2 * 15 - 2 * 20, .h = 20 } };
-    wsp.add("Nowhere in particular");
+    try wsp.add(gpa, "Nowhere in particular");
     const wss = v.server.workspaces.list.items;
-    for (wss) |w| wsp.add(d.dupe(w.name));
+    for (wss) |w| try wsp.add(gpa, d.dupe(w.name));
     const n = startWorkspace(v, inst, cls);
     wsp.selected = if (n >= 0 and n <= wss.len) @intCast(n + 1) else 0;
     try d.popups.append(gpa, wsp);
@@ -458,7 +458,7 @@ fn showIconFor(p: *Inspector, inst: ?[]const u8, cls: ?[]const u8, flags: IconFl
         .revert_to_default => if (wattr.iconFile(p.server().settings.attributes, inst, cls, false, ignoreWarning)) |db| {
             owned = gpa.dupe(u8, db) catch return false;
             file = owned;
-            d.fields.items[Inspector.fld_file].setText(db);
+            d.fields.items[Inspector.fld_file].setText(gpa, db) catch return false;
         },
     }
     var pix: ?wings.Pixmap = null;
@@ -473,9 +473,9 @@ fn showIconFor(p: *Inspector, inst: ?[]const u8, cls: ?[]const u8, flags: IconFl
             return false;
         };
         defer img.release();
-        pix = wings.Pixmap.fromImage(img, 127) catch null;
+        pix = wings.Pixmap.fromImage(gpa, img, 127) catch null;
     }
-    if (p.icon_pix) |*old| old.deinit();
+    if (p.icon_pix) |*old| old.deinit(gpa);
     p.icon_pix = pix;
     d.labels.items[p.icon_lbl].image = if (p.icon_pix) |*x| x else null;
     return true;
@@ -489,7 +489,7 @@ fn onDestroy(d: *Dialog) void {
     };
     d.ui.cancelSelect(p);
     if (p.chooser) |r| filechooser.cancel(r);
-    if (p.icon_pix) |*x| x.deinit();
+    if (p.icon_pix) |*x| x.deinit(gpa);
     gpa.destroy(p);
 }
 
@@ -560,7 +560,7 @@ fn onIconChosen(ctx: ?*anyopaque, path: ?[]const u8) void {
     const p: *Inspector = @ptrCast(@alignCast(ctx.?));
     p.chooser = null;
     if (path) |f| {
-        p.d.fields.items[Inspector.fld_file].setText(f);
+        p.d.fields.items[Inspector.fld_file].setText(gpa, f) catch return;
         _ = showIconFor(p, null, null, .use_text_field);
     }
     p.btn(p.browse).state.enabled = true;

@@ -212,14 +212,14 @@ pub const Ui = struct {
         ui.sw_images = switchpanel.Images.load(ui.server.settings.defaults.get("SwitchPanelImages").proplist, src);
         if (dock.loadIcon(src, "Logo", "WMPanel", 128)) |img| {
             defer img.release();
-            ui.logo = wings.Pixmap.blended(img, wings.gray) catch null;
+            ui.logo = wings.Pixmap.blended(gpa, img, wings.gray) catch null;
         }
     }
 
     fn freeImages(ui: *Ui) void {
         if (ui.sw_images) |*im| im.deinit();
         ui.sw_images = null;
-        if (ui.logo) |*l| l.deinit();
+        if (ui.logo) |*l| l.deinit(gpa);
         ui.logo = null;
     }
 

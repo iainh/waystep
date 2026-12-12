@@ -421,11 +421,11 @@ pub const Notifications = struct {
         const top = pad + small_h + 4;
         if (note.icon) |img| drawImage(cv, img, pad + @divTrunc(icon_size - @as(i32, @intCast(img.width)), 2), top + @divTrunc(icon_size - @as(i32, @intCast(img.height)), 2));
         _ = paintWrapped(cv, bold, tx, top, tw, note.summary);
-        if (body_h > 0) if (wings.Sub.begin(cv, .{ .x = tx, .y = top + sum_h + 4, .w = tw, .h = body_h })) |sub| {
-            wings.fill(sub.cv, 0, 0, tw, body_h, wings.gray);
-            _ = paintWrapped(sub.cv, normal, 0, 0, tw, note.body);
-            sub.commit();
-        } else |_| {};
+        if (body_h > 0) {
+            const body = cv.view(tx, top + sum_h + 4, tw, body_h);
+            wings.fill(body, 0, 0, tw, body_h, wings.gray);
+            _ = paintWrapped(body, normal, 0, 0, tw, note.body);
+        }
         for (0..note.buttonCount()) |i| {
             const label = labelOf(note, i);
             var btn: wings.Button = .{ .rect = note.buttonRect(i), .text = label };

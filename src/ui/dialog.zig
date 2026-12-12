@@ -115,11 +115,11 @@ pub const Dialog = struct {
         if (d.on_destroy) |f| f(d);
         d.ui.clipboard.cancel(d);
         d.closeMenu();
-        for (d.popups.items) |*p| p.deinit();
+        for (d.popups.items) |*p| p.deinit(gpa);
         d.popups.deinit(gpa);
         if (d.blink) |b| _ = c.wl_event_source_remove(b);
-        if (d.text) |*t| t.deinit();
-        for (d.fields.items) |*t| t.deinit();
+        if (d.text) |*t| t.deinit(gpa);
+        for (d.fields.items) |*t| t.deinit(gpa);
         d.fields.deinit(gpa);
         if (d.history) |*h| h.deinit();
         for (d.fonts.items) |f| f.release();
@@ -279,7 +279,7 @@ pub const Dialog = struct {
     fn fieldKey(d: *Dialog, t: *wings.TextField, sym: u32, mods: u32, utf8: []const u8) void {
         const before = t.selection();
         const m: wings.TextField.Mods = .{ .shift = mods & c.WLR_MODIFIER_SHIFT != 0, .ctrl = mods & c.WLR_MODIFIER_CTRL != 0 };
-        switch (t.key(sym, m, utf8)) {
+        switch (t.key(gpa, sym, m, utf8) catch return) {
             .ignored => return,
             .handled => {},
             .copy => {
@@ -289,7 +289,7 @@ pub const Dialog = struct {
             .cut => {
                 if (t.selectedText().len == 0) return;
                 d.ui.clipboard.set(.clipboard, t.selectedText());
-                t.replaceSelection("");
+                t.replaceSelection(gpa, "") catch return;
             },
             .paste => return d.ui.clipboard.paste(.clipboard, d, onPaste),
         }
@@ -304,7 +304,7 @@ pub const Dialog = struct {
     fn onPaste(ctx: *anyopaque, text: []const u8) void {
         const d: *Dialog = @ptrCast(@alignCast(ctx));
         const t = d.activeField() orelse return;
-        t.paste(text);
+        t.paste(gpa, text) catch return;
         t.cursor_on = true;
         d.paint();
     }
@@ -556,7 +556,7 @@ pub fn inputPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, default_text: [
         .text = d.dupe(m),
     });
     d.text = wings.TextField.init(scr.normal_font, .{ .x = sx(scr, 20), .y = scr.scaleY(85), .w = pw - 2 * sx(scr, 20), .h = scr.scaleY(20) });
-    d.text.?.setText(default_text);
+    try d.text.?.setText(gpa, default_text);
 
     const aw = wings.textWidth(scr.normal_font, "Cancel");
     const dw = wings.textWidth(scr.normal_font, "OK");
@@ -1089,11 +1089,11 @@ pub const History = struct {
                     } else |_| {}
                 }
                 h.pos += 1;
-                t.setText(h.items.items[h.pos]);
+                t.setText(gpa, h.items.items[h.pos]) catch return true;
             },
             c.XKB_KEY_Down => if (h.pos > 0) {
                 h.pos -= 1;
-                t.setText(h.items.items[h.pos]);
+                t.setText(gpa, h.items.items[h.pos]) catch return true;
             },
             c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => {
                 if (h.variants == null) {
@@ -1108,7 +1108,7 @@ pub const History = struct {
                     const added = if (h.varpos > 0) v.items[h.varpos - 1] else "";
                     const text = std.mem.concat(gpa, u8, &.{ h.prefix.?, added, h.suffix.? }) catch return true;
                     defer gpa.free(text);
-                    t.setText(text);
+                    t.setText(gpa, text) catch return true;
                     t.setCursor(h.prefix.?.len + added.len);
                 };
                 return true;
