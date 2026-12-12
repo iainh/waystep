@@ -553,7 +553,7 @@ pub const Notifications = struct {
             const px = lx - note.x;
             const py = ly - note.y;
             const key: ?[]const u8 = for (0..note.buttonCount()) |i| {
-                if (note.buttonRect(i).contains(px, py)) break note.buttonKey(i);
+                if (note.buttonRect(i).contains(.{ .x = px, .y = py })) break note.buttonKey(i);
             } else if (note.hasDefault()) "default" else null;
             if (key) |k| n.invoke(note, k);
         }

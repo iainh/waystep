@@ -1,14 +1,15 @@
 //! A rectangle in logical pixels: its top-left corner and its size.
 
 const Rect = @This();
+const Point = @import("Point.zig");
 
 x: i32 = 0,
 y: i32 = 0,
 w: i32 = 0,
 h: i32 = 0,
 
-pub fn contains(r: Rect, x: i32, y: i32) bool {
-    return x >= r.x and y >= r.y and x < r.x + r.w and y < r.y + r.h;
+pub fn contains(r: Rect, p: Point) bool {
+    return p.x >= r.x and p.y >= r.y and p.x < r.x + r.w and p.y < r.y + r.h;
 }
 
 /// The rectangle `n` pixels in from each side.

@@ -169,11 +169,11 @@ pub const Dialog = struct {
     /// The innermost widget at (x, y) in the contents, as the X window
     /// the pointer is in: its address, rectangle and balloon text.
     pub fn widgetAt(d: *const Dialog, x: i32, y: i32) ?Widget {
-        for (d.popups.items) |*p| if (!p.hidden and p.rect.contains(x, y)) return .{ .id = p, .rect = p.rect, .balloon = p.balloon };
-        for (d.buttons.items) |*b| if (!b.hidden and b.rect.contains(x, y)) return .{ .id = b, .rect = b.rect, .balloon = b.balloon };
-        for (d.fields.items) |*t| if (!t.hidden and t.rect.contains(x, y)) return .{ .id = t, .rect = t.rect, .balloon = null };
-        for (d.labels.items) |*l| if (!l.hidden and l.rect.contains(x, y)) return .{ .id = l, .rect = l.rect, .balloon = null };
-        for (d.frames.items) |*f| if (!f.hidden and f.rect.contains(x, y)) return .{ .id = f, .rect = f.rect, .balloon = f.balloon };
+        for (d.popups.items) |*p| if (!p.hidden and p.rect.contains(.{ .x = x, .y = y })) return .{ .id = p, .rect = p.rect, .balloon = p.balloon };
+        for (d.buttons.items) |*b| if (!b.hidden and b.rect.contains(.{ .x = x, .y = y })) return .{ .id = b, .rect = b.rect, .balloon = b.balloon };
+        for (d.fields.items) |*t| if (!t.hidden and t.rect.contains(.{ .x = x, .y = y })) return .{ .id = t, .rect = t.rect, .balloon = null };
+        for (d.labels.items) |*l| if (!l.hidden and l.rect.contains(.{ .x = x, .y = y })) return .{ .id = l, .rect = l.rect, .balloon = null };
+        for (d.frames.items) |*f| if (!f.hidden and f.rect.contains(.{ .x = x, .y = y })) return .{ .id = f, .rect = f.rect, .balloon = f.balloon };
         return null;
     }
 
@@ -312,13 +312,13 @@ pub const Dialog = struct {
     /// The text field at (x, y), and its index among `fields` (null for
     /// an input panel's).
     fn fieldAt(d: *Dialog, x: i32, y: i32) ?struct { t: *wings.TextField, index: ?usize } {
-        if (d.text) |*t| if (t.rect.contains(x, y)) return .{ .t = t, .index = null };
-        for (d.fields.items, 0..) |*t, i| if (!t.hidden and t.rect.contains(x, y)) return .{ .t = t, .index = i };
+        if (d.text) |*t| if (t.rect.contains(.{ .x = x, .y = y })) return .{ .t = t, .index = null };
+        for (d.fields.items, 0..) |*t, i| if (!t.hidden and t.rect.contains(.{ .x = x, .y = y })) return .{ .t = t, .index = i };
         return null;
     }
 
     fn buttonAt(d: *const Dialog, x: i32, y: i32) ?usize {
-        for (d.buttons.items, 0..) |b, i| if (!b.hidden and b.rect.contains(x, y)) return i;
+        for (d.buttons.items, 0..) |b, i| if (!b.hidden and b.rect.contains(.{ .x = x, .y = y })) return i;
         return null;
     }
 
@@ -327,7 +327,7 @@ pub const Dialog = struct {
     pub fn button(d: *Dialog, pt: ?[2]i32, pressed: bool, xb: u32, time: u32) void {
         if (pressed) {
             const p = pt orelse return;
-            for (d.popups.items, 0..) |*pb, i| if (!pb.hidden and pb.rect.contains(p[0], p[1])) {
+            for (d.popups.items, 0..) |*pb, i| if (!pb.hidden and pb.rect.contains(.{ .x = p[0], .y = p[1] })) {
                 if (pb.enabled and pb.count() > 0) d.openMenu(i);
                 return;
             };
