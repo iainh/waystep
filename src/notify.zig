@@ -412,7 +412,7 @@ pub const Notifications = struct {
         defer pb.drop();
         const cv = pb.canvas();
         wings.fill(cv, 0, 0, width, h, wings.gray);
-        wings.drawRelief(cv, 1, 1, width - 2, h - 2, .raised);
+        wings.drawRelief(cv, &.default, 1, 1, width - 2, h - 2, .raised);
         wings.rectangle(cv, 0, 0, width, h, wings.black);
         // A critical one has a red stripe down its left side.
         if (note.critical) wings.fill(cv, 1, 1, 4, h - 2, .{ .r = 0xb0, .g = 0x10, .b = 0x10 });
@@ -429,7 +429,7 @@ pub const Notifications = struct {
         for (0..note.buttonCount()) |i| {
             const label = labelOf(note, i);
             var btn: wings.Button = .{ .rect = note.buttonRect(i), .text = label };
-            btn.paint(scr, cv);
+            btn.paint(scr, &.default, cv);
         }
 
         if (note.node == null) note.node = c.wlr_scene_buffer_create(n.server.level(.popup), null);
@@ -452,7 +452,7 @@ pub const Notifications = struct {
         defer pb.drop();
         const cv = pb.canvas();
         wings.fill(cv, 0, 0, w, h, wings.gray);
-        wings.drawRelief(cv, 1, 1, w - 2, h - 2, .raised);
+        wings.drawRelief(cv, &.default, 1, 1, w - 2, h - 2, .raised);
         wings.rectangle(cv, 0, 0, w, h, wings.black);
         if (note.icon) |img| drawImage(cv, img, pad + @divTrunc(icon_size - @as(i32, @intCast(img.width)), 2), pad + @divTrunc(inner - @as(i32, @intCast(img.height)), 2));
         const tx = note.textX();
@@ -468,7 +468,7 @@ pub const Notifications = struct {
         wings.fill(cv, tx, by, tw, bar_h, wings.white);
         const fw = @divTrunc((tw - 4) * value, 100);
         if (fw > 0) wings.gradient(cv, tx + 2, by + 2, fw, bar_h - 4, wings.accent_top, wings.accent_bottom, .vertical);
-        wings.well(cv, tx, by, tw, bar_h, false);
+        wings.well(cv, &.default, tx, by, tw, bar_h, false);
         if (note.node == null) note.node = c.wlr_scene_buffer_create(n.server.level(.popup), null);
         if (note.node) |b| pb.present(b);
     }

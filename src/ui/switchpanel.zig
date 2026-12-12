@@ -395,7 +395,7 @@ pub const Panel = struct {
             raster.toCanvas(bg, cv.pixels, cv.width, cv.height, 0, 0);
         } else {
             wings.fill(cv, 0, 0, p.width, p.height, wings.gray);
-            wings.drawRelief(cv, 0, 0, p.width, p.height, .simple);
+            wings.drawRelief(cv, &.default, 0, 0, p.width, p.height, .simple);
         }
         var i = p.first_visible;
         while (i < p.first_visible + p.visible_count and i < @as(i32, @intCast(p.windows.items.len))) : (i += 1) p.paintIcon(cv, i);
@@ -460,7 +460,7 @@ pub const Panel = struct {
             // The label below the icons.
             const r: wings.Rect = .{ .x = p.border_space, .y = p.border_space + p.tile_size + 5, .w = p.width - 2 * p.border_space, .h = p.label_height };
             const l: wings.Label = .{ .rect = r, .text = ntitle, .font = f, .text_color = wings.white, .relief = .simple, .back = title_back };
-            l.paint(&p.ui.fonts, cv);
+            l.paint(&p.ui.fonts, &.default, cv);
             return;
         }
         var x: i32 = undefined;
