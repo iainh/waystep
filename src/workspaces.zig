@@ -77,7 +77,8 @@ const Backgrounds = struct {
     helper: bool = false,
     smooth: bool = false,
     shown: ?*PropList = null,
-    cache: std.ArrayList(struct { spec: *PropList, image: *raster.Image }) = .empty,
+    /// The buffers drawn for each texture, which own one reference.
+    cache: std.ArrayList(struct { spec: *PropList, buffer: *PixelBuffer }) = .empty,
 
     fn differ(a: ?*PropList, b: ?*PropList) bool {
         if (a == null or b == null) return a != b;
@@ -90,15 +91,15 @@ const Backgrounds = struct {
         slot.* = new;
     }
 
-    fn cached(b: *Backgrounds, spec: *const PropList) ?*raster.Image {
-        for (b.cache.items) |e| if (e.spec.isEqual(spec)) return e.image;
+    fn cached(b: *Backgrounds, spec: *const PropList) ?*PixelBuffer {
+        for (b.cache.items) |e| if (e.spec.isEqual(spec)) return e.buffer;
         return null;
     }
 
     fn clearCache(b: *Backgrounds) void {
         for (b.cache.items) |e| {
             e.spec.release();
-            e.image.release();
+            e.buffer.drop();
         }
         b.cache.clearRetainingCapacity();
     }
@@ -906,7 +907,7 @@ pub const Workspaces = struct {
             Backgrounds.store(&b.shown, spec);
             return;
         }
-        const img = b.cached(spec) orelse blk: {
+        const buf = b.cached(spec) orelse blk: {
             const srv = self.server;
             var heads: std.ArrayList(wsback.Rect) = .empty;
             defer heads.deinit(gpa);
@@ -922,23 +923,31 @@ pub const Workspaces = struct {
                 .smooth = b.smooth,
                 .loader = srv.settings.imageLoader(),
             }) orelse return;
-            b.cache.append(gpa, .{ .spec = spec.retain(), .image = r }) catch {
+            defer r.release();
+            const nb = backBuffer(r) catch return;
+            b.cache.append(gpa, .{ .spec = spec.retain(), .buffer = nb }) catch {
                 spec.release();
-                r.release();
+                nb.drop();
                 return;
             };
-            break :blk r;
+            break :blk nb;
         };
-        const buf = PixelBuffer.createAlpha(img.width, img.height) catch return;
-        defer buf.drop();
+        c.wlr_scene_buffer_set_buffer(self.back_node, &buf.base);
+        c.wlr_scene_buffer_set_dest_size(self.back_node, box.width, box.height);
+        c.wlr_scene_node_set_position(&self.back_node.node, box.x, box.y);
+        Backgrounds.store(&b.shown, spec);
+    }
+
+    /// wsback's RGB image as a buffer the scene stretches over the
+    /// screen.
+    fn backBuffer(img: *const raster.Image) !*PixelBuffer {
+        const buf = try PixelBuffer.createAlpha(img.width, img.height);
         const n: usize = @as(usize, img.width) * img.height;
         for (0..n) |i| {
             const p = img.data[i * 3 ..][0..3];
             buf.pixels[i * 4 ..][0..4].* = .{ p[0], p[1], p[2], 0xff };
         }
-        c.wlr_scene_buffer_set_buffer(self.back_node, &buf.base);
-        c.wlr_scene_node_set_position(&self.back_node.node, box.x, box.y);
-        Backgrounds.store(&b.shown, spec);
+        return buf;
     }
 
     // ---- the control socket ----
