@@ -119,6 +119,10 @@ pub const Protocols = struct {
         p.layers.deinit(gpa);
         p.usable.deinit(gpa);
         p.lock_surfaces.deinit(gpa);
+        // Left empty, not undefined: the backend destroys the outputs
+        // later, and outputDestroyed looks through these.
+        p.layers = .empty;
+        p.usable = .empty;
     }
 
     // ---- layer-shell and the usable area ----
@@ -159,6 +163,28 @@ pub const Protocols = struct {
                 break;
             }
         } else p.usable.append(gpa, .{ .output = output, .box = usable }) catch {};
+        p.publishWorkarea();
+    }
+
+    /// `output` is going away: its layer surfaces are closed, as the
+    /// protocol asks when an output is removed (wlroots does not track
+    /// their output), and its usable area forgotten, so nothing keeps
+    /// the pointer.
+    pub fn outputDestroyed(p: *Protocols, output: *c.struct_wlr_output) void {
+        var i = p.layers.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (i >= p.layers.items.len) continue;
+            const l = p.layers.items[i];
+            if (l.ls.output != output) continue;
+            // onDestroy would arrange the output being destroyed.
+            l.ls.output = null;
+            c.wlr_layer_surface_v1_destroy(l.ls);
+        }
+        for (p.usable.items, 0..) |u, j| if (u.output == output) {
+            _ = p.usable.swapRemove(j);
+            break;
+        };
         p.publishWorkarea();
     }
 

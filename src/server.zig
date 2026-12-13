@@ -171,6 +171,7 @@ pub const Output = struct {
         wl.disconnect(&o.frame);
         wl.disconnect(&o.request_state);
         wl.disconnect(&o.destroy);
+        o.server.protocols.outputDestroyed(o.wlr_output);
         const list = &o.server.outputs;
         for (list.items, 0..) |x, i| if (x == o) {
             _ = list.orderedRemove(i);
