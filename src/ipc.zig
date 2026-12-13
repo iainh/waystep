@@ -29,6 +29,7 @@ pub const Client = struct {
             return;
         }
         cl.send(msg);
+        if (cl.source) |s| _ = c.wl_event_source_fd_update(s, c.WL_EVENT_READABLE);
         cl.processLines();
     }
 
@@ -65,7 +66,10 @@ pub const Client = struct {
         const cl: *Client = @ptrCast(@alignCast(data));
         _ = fd;
         var hangup = mask & (c.WL_EVENT_HANGUP | c.WL_EVENT_ERROR) != 0;
-        if (mask & c.WL_EVENT_READABLE != 0) {
+        if (mask & c.WL_EVENT_READABLE != 0 and cl.len == cl.buf.len) {
+            // Full of lines waiting for a pending reply: `reply` reads on.
+            if (cl.source) |s| _ = c.wl_event_source_fd_update(s, 0);
+        } else if (mask & c.WL_EVENT_READABLE != 0) {
             const n = c.read(cl.fd, &cl.buf[cl.len], cl.buf.len - cl.len);
             if (n <= 0) {
                 if (n == 0 or c.__errno_location().* != c.EAGAIN) hangup = true;
