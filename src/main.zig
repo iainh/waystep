@@ -190,6 +190,7 @@ pub fn main(init: std.process.Init) u8 {
     session.arguments = all.items;
 
     c.ws_log_init(if (debug) c.WLR_DEBUG else c.WLR_INFO);
+    alloc.init();
     if (!session.flags.no_updates) wmaker_inst.checkDefaults(init.environ_map);
     c.ws_reap_children();
     const server = Server.create(opts) catch |err| {
