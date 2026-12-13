@@ -173,7 +173,7 @@ pub fn validateIconSize(image: *raster.Image, max_size: u32, enforce_margin: boo
         if (ink > fit) {
             const w: u32 = @intCast(@max(1, icon.width * fit / ink));
             const h: u32 = @intCast(@max(1, icon.height * fit / ink));
-            if (smoothScaleAlpha(icon, w, h)) |scaled| {
+            if (raster.smoothScaleImage(icon, w, h, .mitchell)) |scaled| {
                 icon.release();
                 icon = scaled;
             } else |_| {}
@@ -443,26 +443,6 @@ pub fn pickHires(needed: u32, have: [hires_sizes.len]bool) ?usize {
     return best;
 }
 
-/// RSmoothScaleImage on every channel: wrlib's filter on the colour,
-/// and the same filter on the alpha, which RSmoothScaleImage drops.
-pub fn smoothScaleAlpha(src: *const raster.Image, w: u32, h: u32) !*raster.Image {
-    const rgb = try raster.smoothScaleImage(src, w, h, .mitchell);
-    if (!src.hasAlpha()) return rgb;
-    defer rgb.release();
-    const a = try raster.Image.create(src.allocator, src.width, src.height, false);
-    defer a.release();
-    const sp = src.pixels();
-    for (0..@as(usize, src.width) * src.height) |i| @memset(a.data[i * 3 ..][0..3], sp[i * 4 + 3]);
-    const sa = try raster.smoothScaleImage(a, w, h, .mitchell);
-    defer sa.release();
-    const out = try raster.Image.create(src.allocator, w, h, true);
-    for (0..@as(usize, w) * h) |i| {
-        @memcpy(out.data[i * 4 ..][0..3], rgb.data[i * 3 ..][0..3]);
-        out.data[i * 4 + 3] = sa.data[i * 3];
-    }
-    return out;
-}
-
 /// The icon image at `scale`: the hi-res file next to its source when one
 /// exists, else the 1x image smoothly scaled, at the 1x image's size
 /// times the scale. Cached on the image.
@@ -489,7 +469,7 @@ pub fn deviceImage(img: *raster.Image, scale: f32) *raster.Image {
     }
     const base = chosen orelse img.retain();
     defer base.release();
-    const dev = if (base.width == tw and base.height == th) base.retain() else smoothScaleAlpha(base, tw, th) catch return img;
+    const dev = if (base.width == tw and base.height == th) base.retain() else raster.smoothScaleImage(base, tw, th, .mitchell) catch return img;
     if (img.device) |old| old.release();
     img.device = dev;
     img.device_scale = scale;
@@ -553,19 +533,6 @@ test "the smallest hi-res file that is big enough, else the biggest" {
     const p = try hiresPath(std.testing.allocator, "/usr/share/icons/GNUterm.png", 128);
     defer std.testing.allocator.free(p);
     try std.testing.expectEqualStrings("/usr/share/icons/128/GNUterm.png", p);
-}
-
-test "smooth scaling keeps the alpha channel" {
-    const gpa = std.testing.allocator;
-    const src = try raster.Image.create(gpa, 4, 4, true);
-    defer src.release();
-    // Opaque red left half, transparent right half.
-    for (0..16) |i| src.data[i * 4 ..][0..4].* = if (i % 4 < 2) .{ 255, 0, 0, 255 } else .{ 0, 0, 0, 0 };
-    const out = try smoothScaleAlpha(src, 8, 8);
-    defer out.release();
-    try std.testing.expect(out.hasAlpha());
-    try std.testing.expect(out.data[(3 * 8 + 0) * 4 + 3] > 200);
-    try std.testing.expect(out.data[(3 * 8 + 7) * 4 + 3] < 50);
 }
 
 test "EnforceIconMargin shrinks what reaches the margin, by its visible part" {
