@@ -232,7 +232,7 @@ pub const Panel = struct {
         p.visible_count = fit;
         p.flags.appendNTimes(gpa, 0, p.windows.items.len) catch {};
 
-        const images = ui.sw_images orelse {
+        const images = ui.switchImages() orelse {
             p.current = p.indexOf(curwin) orelse 0;
             return p;
         };

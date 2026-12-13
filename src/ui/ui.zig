@@ -124,7 +124,9 @@ pub const Ui = struct {
     /// dialogs and fields still drawing with them.
     retired: std.ArrayList(*font.WMFont) = .empty,
     prefs: Prefs,
+    /// SwitchPanelImages, read when the switch panel first opens.
     sw_images: ?switchpanel.Images = null,
+    sw_images_read: bool = false,
     dialogs: std.ArrayList(*Dialog) = .empty,
     focused_dialog: ?*Dialog = null,
     /// The dialog a pointer button went down on.
@@ -205,20 +207,29 @@ pub const Ui = struct {
         log.info("using the desktop font {s} at {d} pixels", .{ scr.config.system_font, scr.config.default_font_size });
     }
 
-    /// The images that come from the defaults: the switch panel's and the
-    /// application icon.
+    /// The application icon, from the defaults.
     fn loadImages(ui: *Ui) void {
         const src = ui.iconSource();
-        ui.sw_images = switchpanel.Images.load(ui.server.settings.defaults.get("SwitchPanelImages").proplist, src);
         if (dock.loadIcon(src, "Logo", "WMPanel", 128)) |img| {
             defer img.release();
             ui.logo = wings.Pixmap.blended(gpa, img, wings.gray) catch null;
         }
     }
 
+    /// The switch panel's images, read the first time they are asked
+    /// for: many sessions never open the panel.
+    pub fn switchImages(ui: *Ui) ?switchpanel.Images {
+        if (!ui.sw_images_read) {
+            ui.sw_images = switchpanel.Images.load(ui.server.settings.defaults.get("SwitchPanelImages").proplist, ui.iconSource());
+            ui.sw_images_read = true;
+        }
+        return ui.sw_images;
+    }
+
     fn freeImages(ui: *Ui) void {
         if (ui.sw_images) |*im| im.deinit();
         ui.sw_images = null;
+        ui.sw_images_read = false;
         if (ui.logo) |*l| l.deinit(gpa);
         ui.logo = null;
     }
