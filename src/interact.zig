@@ -1173,7 +1173,9 @@ pub const Interact = struct {
             return "ok";
         };
         if (std.mem.eql(u8, key, "EdgeResistance")) {
-            p.edge_resistance = std.fmt.parseInt(i32, val, 10) catch return "error: bad number";
+            const n = std.fmt.parseInt(i32, val, 10) catch return "error: bad number";
+            if (n < 0 or n > 1000) return "error: EdgeResistance is 0 to 1000";
+            p.edge_resistance = n;
         } else if (std.mem.eql(u8, key, "MoveDisplay") or std.mem.eql(u8, key, "ResizeDisplay")) {
             const d: moveres.Display = if (std.ascii.eqlIgnoreCase(val, "line")) .line else if (std.ascii.eqlIgnoreCase(val, "center")) .center else if (std.ascii.eqlIgnoreCase(val, "corner")) .corner else if (std.ascii.eqlIgnoreCase(val, "floating")) .floating else if (std.ascii.eqlIgnoreCase(val, "none")) .none else return "error: bad display";
             if (key[0] == 'M') p.move_display = d else p.size_display = d;

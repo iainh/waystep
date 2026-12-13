@@ -706,7 +706,11 @@ pub const Ui = struct {
             }
             if (!std.mem.eql(u8, what, "show")) return "error: usage: balloon show X Y W H TEXT|hide";
             var n: [4]i32 = undefined;
-            for (&n) |*x| x.* = std.fmt.parseInt(i32, it.next() orelse return "error: usage: balloon show X Y W H TEXT", 10) catch return "error: bad number";
+            for (&n) |*x| {
+                x.* = std.fmt.parseInt(i32, it.next() orelse return "error: usage: balloon show X Y W H TEXT", 10) catch return "error: bad number";
+                // The balloon adds its size to these.
+                if (@abs(x.*) > 1 << 20) return "error: number out of range";
+            }
             const text = std.mem.trimStart(u8, line[@min(it.index, line.len)..], " \t");
             ui.balloon.show(n[0], n[1], n[3], n[2], text);
             return "ok";

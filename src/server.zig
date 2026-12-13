@@ -974,7 +974,8 @@ pub const Server = struct {
         if (xb != 0 and !s.pointerGrabbed() and s.wheel(ev.time_msec, xb)) return;
         // MouseScrollSpeed and TouchpadScrollSpeed scale what clients get.
         const f = input.scrollFactor(if (ev.pointer) |p| &p.*.base else null, &s.settings.defaults);
-        const discrete: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(ev.delta_discrete)) * f));
+        // A virtual pointer can send any discrete step.
+        const discrete: i32 = @intFromFloat(std.math.clamp(@round(@as(f64, @floatFromInt(ev.delta_discrete)) * f), std.math.minInt(i32), std.math.maxInt(i32)));
         c.wlr_seat_pointer_notify_axis(s.seat, ev.time_msec, ev.orientation, ev.delta * f, discrete, ev.source, ev.relative_direction);
     }
 
