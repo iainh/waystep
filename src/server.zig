@@ -211,6 +211,9 @@ pub const Keyboard = struct {
 
     fn onKey(kb: *Keyboard, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_keyboard_key_event = @ptrCast(@alignCast(data));
+        // A virtual keyboard can send any keycode; xkb's is 8 more, and
+        // keymaps end at 255.
+        if (ev.keycode > 0xffff) return;
         c.wlr_seat_set_keyboard(kb.server.seat, kb.wlr_keyboard);
         // The volume and brightness keys, also while the screen is locked.
         if (kb.server.media_keys.handleKey(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED)) {
@@ -2219,6 +2222,8 @@ pub const Server = struct {
         if (std.mem.eql(u8, cmd, "motion")) {
             const x = std.fmt.parseFloat(f64, it.next() orelse return "error: usage: motion X Y") catch return "error: bad X";
             const y = std.fmt.parseFloat(f64, it.next() orelse return "error: usage: motion X Y") catch return "error: bad Y";
+            // wlroots asserts on NaN.
+            if (!std.math.isFinite(x) or !std.math.isFinite(y)) return "error: X and Y must be finite";
             c.wlr_cursor_warp_closest(s.cursor, null, x, y);
             s.processMotion(nowMs());
             c.wlr_seat_pointer_notify_frame(s.seat);

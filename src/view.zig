@@ -40,6 +40,8 @@ pub const MAX_KEYBOARD = Max.keyboard;
 
 /// MIN_WINDOW_SIZE in wconfig.h.
 const MIN_WINDOW_SIZE = 5;
+/// The largest window geometry taken from a client, in logical pixels.
+const max_client_size = 1 << 15;
 
 pub const View = struct {
     server: *Server,
@@ -263,10 +265,17 @@ pub const View = struct {
 
     // ---- surface lifecycle ----
 
-    /// The client's window geometry within its surface.
+    /// The client's window geometry within its surface. An xdg client can claim any size up
+    /// to 2^31 - 1 (with a viewport); it is held to max_client_size so
+    /// the frame's sums do not overflow.
     pub fn geometry(v: *const View) c.struct_wlr_box {
         return switch (v.shell) {
-            .xdg => |t| t.base.*.geometry,
+            .xdg => |t| blk: {
+                var g = t.base.*.geometry;
+                g.width = @min(g.width, max_client_size);
+                g.height = @min(g.height, max_client_size);
+                break :blk g;
+            },
             .xwayland => .{ .x = 0, .y = 0, .width = v.client_w, .height = v.client_h },
         };
     }

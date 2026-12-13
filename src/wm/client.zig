@@ -73,6 +73,14 @@ pub const NormalHints = struct {
 /// ones. `screen_w` and `screen_h` are the screen size.
 pub fn fixNormalHints(h_: NormalHints, screen_w: i32, screen_h: i32) NormalHints {
     var h = h_;
+    // X sizes fit 16 bits; the hints are 32-bit and the size arithmetic
+    // in moveres (aspect products, base-size differences) overflows on
+    // values a client may send.
+    const lim = 32767;
+    inline for (.{ "min_width", "min_height", "max_width", "max_height", "base_width", "base_height", "width_inc", "height_inc" }) |f|
+        @field(h, f) = std.math.clamp(@field(h, f), 0, lim);
+    inline for (.{ "min_aspect_x", "min_aspect_y", "max_aspect_x", "max_aspect_y" }) |f|
+        @field(h, f) = @min(@field(h, f), lim);
     if (h.flags & PWinGravity == 0) h.win_gravity = @backingInt(Gravity.north_west);
     if (h.flags & PMinSize == 0) {
         h.min_width = MIN_WINDOW_SIZE;

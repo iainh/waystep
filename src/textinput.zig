@@ -311,7 +311,12 @@ const Popup = struct {
         const t = r.focused() orelse return c.wlr_scene_node_set_enabled(node, false);
         const surf = t.ti.focused_surface orelse return c.wlr_scene_node_set_enabled(node, false);
         const origin = r.surfaceOrigin(surf) orelse return c.wlr_scene_node_set_enabled(node, false);
-        const rect = t.ti.current.cursor_rectangle;
+        // The client's rectangle, held to where the sums below fit.
+        var rect = t.ti.current.cursor_rectangle;
+        const lim = 1 << 20;
+        rect.x = std.math.clamp(rect.x, -lim, lim);
+        rect.y = std.math.clamp(rect.y, -lim, lim);
+        rect.height = std.math.clamp(rect.height, 0, lim);
         const cx = origin[0] + rect.x;
         const cy = origin[1] + rect.y;
         const pw = p.popup.surface.*.current.width;

@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const xinerama = @import("wm/xinerama.zig");
+const outputscale = @import("wm/outputscale.zig");
 const c = @import("c");
 const wl = @import("wl.zig");
 const server_mod = @import("server.zig");
@@ -495,6 +496,16 @@ pub const Protocols = struct {
         var it = wl.ListIter(c.struct_wlr_output_configuration_head_v1, "link").init(&config.heads);
         while (it.next()) |head| {
             const out = head.state.output;
+            // wlroots only rejects scales of 0 or less; positions it takes
+            // as they come. Hold both to what OutputScales accepts and to
+            // where coordinate sums stay in range.
+            const max_pos = 1 << 20;
+            if (head.state.enabled and (!(head.state.scale >= outputscale.min_scale and head.state.scale <= outputscale.max_scale) or
+                @abs(head.state.x) > max_pos or @abs(head.state.y) > max_pos))
+            {
+                ok = false;
+                continue;
+            }
             var state: c.struct_wlr_output_state = undefined;
             c.wlr_output_state_init(&state);
             defer c.wlr_output_state_finish(&state);

@@ -268,7 +268,8 @@ pub fn appendArgb(gpa: std.mem.Allocator, out: *std.ArrayList(u32), width: u32, 
     try out.append(gpa, width);
     try out.append(gpa, height);
     for (0..height) |y| {
-        const row: [*]const u32 = @ptrCast(@alignCast(data + y * stride));
+        // wl_shm lets a buffer start at any offset in its pool.
+        const row: [*]align(1) const u32 = @ptrCast(data + y * stride);
         for (0..width) |x| {
             const p = row[x];
             const a: u32 = if (opaque_) 0xff else p >> 24;

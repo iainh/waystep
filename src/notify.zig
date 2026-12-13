@@ -697,7 +697,7 @@ fn imageData(v: *c.DBusMessageIter) ?*raster.Image {
     const h = f[1];
     const stride = f[2];
     const channels = f[5];
-    if (w <= 0 or h <= 0 or w > 1024 or h > 1024 or f[4] != 8 or (channels != 3 and channels != 4)) return null;
+    if (w <= 0 or h <= 0 or w > 1024 or h > 1024 or f[4] != 8 or (channels != 3 and channels != 4) or stride < w * channels) return null;
     if (c.dbus_message_iter_get_arg_type(&st) != c.DBUS_TYPE_ARRAY) return null;
     var arr: c.DBusMessageIter = undefined;
     c.dbus_message_iter_recurse(&st, &arr);
