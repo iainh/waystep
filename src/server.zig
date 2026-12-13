@@ -667,6 +667,7 @@ pub const Server = struct {
         c.wlr_keyboard_finish(&s.vkbd);
         if (s.tiles) |*t| t.deinit();
         c.wlr_scene_node_destroy(&s.scene.tree.node);
+        @import("shadow.zig").deinit();
         s.fonts.deinit();
         s.theme.deinit();
         s.settings.destroy();

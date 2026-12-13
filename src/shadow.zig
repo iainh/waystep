@@ -76,14 +76,25 @@ fn texture(is_active: bool) ?*const Texture {
     const slot = &textures[@intFromBool(is_active)];
     if (slot.*) |*t| {
         if (t.scale == buffer.chrome_scale) return t;
-        if (t.cb) |cb| c.wlr_buffer_unlock(&cb.base);
-        t.pb.drop();
-        slot.* = null;
+        release(slot);
     }
     var t = render(if (is_active) &active else &inactive, buffer.chrome_scale) catch return null;
     if (renderer) |r| t.cb = wlr_client_buffer_create(&t.pb.base, r);
     slot.* = t;
     return &slot.*.?;
+}
+
+fn release(slot: *?Texture) void {
+    const t = slot.* orelse return;
+    if (t.cb) |cb| c.wlr_buffer_unlock(&cb.base);
+    t.pb.drop();
+    slot.* = null;
+}
+
+/// Lets the textures go, once the scene no longer shows them and before
+/// the renderer that uploaded them is destroyed.
+pub fn deinit() void {
+    for (&textures) |*slot| release(slot);
 }
 
 /// How far past its edges a box's blur shows: three standard deviations.
