@@ -102,6 +102,8 @@ pub const Loader = struct {
     display: []const u8 = ":0",
     menus: *menu_mod.Context,
     actions: Actions,
+    /// Submenus open around parseCascade, which recurses for each.
+    cascade_depth: u32 = 0,
 
     /// w_global.domain.root_menu: its path, contents and timestamp.
     domain_path: []u8,
@@ -430,6 +432,8 @@ pub const Loader = struct {
         return e;
     }
 
+    const max_cascade_depth = 64;
+
     /// parseCascade.
     fn parseCascade(l: *Loader, menu: *Menu, parser: *menuparser.Parser) anyerror!bool {
         while (try parser.getLine()) |line| {
@@ -441,7 +445,15 @@ pub const Loader = struct {
                 return false;
             }
             if (std.ascii.eqlIgnoreCase(command, "MENU")) {
+                // Each level takes stack; a generated menu could nest
+                // until it overflowed.
+                if (l.cascade_depth == max_cascade_depth) {
+                    parser.err("menus nested too deeply", .{});
+                    return false;
+                }
                 const cascade = try l.newMenu(title, false);
+                l.cascade_depth += 1;
+                defer l.cascade_depth -= 1;
                 if (!try l.parseCascade(cascade, parser)) {
                     cascade.destroy(true);
                 } else {

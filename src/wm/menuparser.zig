@@ -484,8 +484,9 @@ pub const Parser = struct {
             if (std.mem.lastIndexOfScalar(u8, p.file_name, '/')) |slash| {
                 const len = @min(slash + 1, MAXLINE - 1);
                 tmp = try std.mem.concat(gpa, u8, &.{ p.file_name[0..len], req });
-                if (tmp.?.len > MAXLINE - 1) tmp.? = tmp.?[0 .. MAXLINE - 1];
-                full = tmp.?;
+                // Truncated as MAXLINE does; `tmp` keeps the whole
+                // allocation for the free.
+                full = tmp.?[0..@min(tmp.?.len, MAXLINE - 1)];
             }
             data = readFile(gpa, full);
             if (data == null) {
