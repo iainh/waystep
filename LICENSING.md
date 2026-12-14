@@ -66,10 +66,10 @@ Parts of wrlib carry their own origins, which the port keeps:
 - WayStep's own icons, listed in `data/WindowMaker/Icons/README.WayStep`, are new drawings made for WayStep and under its licence: the `.png` files in `data/WindowMaker/Icons/` named there, and everything in its `128/` and `256/` directories. They replace Window Maker's `Ear.png`, `Ftp.png`, `Mouth.png`, `Pen.png`, `Pencil.png`, `Shell.png` and `Speaker.png`.
 - `tile.xpm` and `swtile.png` in `src/render/raster/testdata/` come from Window Maker's `WindowMaker/Pixmaps` under the GPL.
 - The button and menu-indicator images in `src/wm/pixmaps.zig` come from Window Maker's `src/def_pixmaps.h` under the GPL.
-- The other files in `src/render/raster/testdata/` were made for the tests: the PNG and JPEG files by `tools/raster-golden/golden.c`, the PNM and XPM files by hand. They are part of WayStep and under its licence.
+- The other files in `src/render/raster/testdata/` were made for the tests: the PNG and JPEG files by `tools/raster-golden/golden.c`, the TIFF and WebP files with Pillow, and the PNM, XPM and SVG files by hand. They are part of WayStep and under its licence.
 
 ## Libraries WayStep links
 
-WayStep links against wlroots (MIT), libwayland (MIT), xkbcommon (MIT), pixman (MIT), libdrm (MIT), FreeType (FreeType License or GPL-2.0; WayStep uses it under the GPL-2.0), fontconfig (MIT-style), libpng (libpng License), libjpeg-turbo (IJG and BSD-style licences), libxcb and xcb-util (MIT), and the C library. The Zig standard library is under the MIT licence.
+WayStep links against wlroots (MIT), libwayland (MIT), xkbcommon (MIT), pixman (MIT), libdrm (MIT), FreeType (FreeType License or GPL-2.0; WayStep uses it under the GPL-2.0), fontconfig (MIT-style), libpng (libpng License), libjpeg-turbo (IJG and BSD-style licences), libtiff (libtiff License), libwebp (BSD-3-Clause), librsvg with cairo and GLib (LGPL-2.1-or-later), libxcb and xcb-util (MIT), and the C library. The Zig standard library is under the MIT licence.
 
 The test tools in `tools/` also link libX11, libXtst, libXft and, for the golden generators, the reference Window Maker's libwraster (LGPL-2.0-or-later), none of which are part of the WayStep binary.

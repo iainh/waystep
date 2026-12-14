@@ -23,9 +23,9 @@ You need:
 - Zig 0.17.1
 - wlroots 0.20 (headers and library)
 - wayland-server and `wayland-scanner`, xkbcommon, pixman, libdrm,
-  FreeType, fontconfig, libpng, libjpeg (or libjpeg-turbo), libxcb,
-  xcb-util-wm (`xcb-icccm`), libinput, libdbus and libpulse, found with
-  pkg-config
+  FreeType, fontconfig, libpng, libjpeg (or libjpeg-turbo), libtiff,
+  libwebp, librsvg, libxcb, xcb-util-wm (`xcb-icccm`), libinput, libdbus
+  and libpulse, found with pkg-config
 - `sed` and `sh`, which the build uses to fill in installed paths
 
 At run time, Xwayland is optional (for X programs), a seat manager is
@@ -37,7 +37,8 @@ On Arch Linux, for example, with Zig 0.17.1 from
 
 ```sh
 pacman -S wlroots0.20 wayland xorg-xwayland libxkbcommon pixman libdrm \
-    freetype2 fontconfig libpng libjpeg-turbo libxcb xcb-util-wm pkgconf
+    freetype2 fontconfig libpng libjpeg-turbo libtiff libwebp librsvg \
+    libxcb xcb-util-wm pkgconf
 ```
 
 Build and install:
@@ -235,8 +236,10 @@ depend on them, so your Window Maker files carry over:
 - The Info panel shows WayStep's version and facts about the Wayland
   session in place of Window Maker's X server lines; it and the Legal
   panel credit Window Maker and keep its copyright notice.
-- Images: XPM, PNG, JPEG and PNM load; TIFF, GIF and WebP do not yet.
-  The installed defaults name the XPM icons.
+- Images: PNG, JPEG, TIFF, WebP, SVG, XPM and PNM load; GIF does not.
+  SVG, which Window Maker does not read, is drawn at the size it is
+  shown, so applications that ship only a scalable hicolor icon get it.
+  The icon cache saves PNG files, not XPM.
 - Builtin cursors show the xcursor theme's cursor of the same X cursor
   font name (left_ptr, fleur and so on); a theme without one shows its
   default cursor.

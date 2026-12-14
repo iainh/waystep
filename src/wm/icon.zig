@@ -464,8 +464,8 @@ pub fn deviceImage(img: *raster.Image, scale: f32) *raster.Image {
         }
         if (pickHires(@max(tw, th), have)) |i| chosen = loaded[i].?.retain();
         // No hi-res file: the source itself, which may be bigger than
-        // the 1x image made from it.
-        if (chosen == null) chosen = raster.loadImage(gpa, src, .{}) catch null;
+        // the 1x image made from it, and an SVG drawn at the size needed.
+        if (chosen == null) chosen = raster.loadImage(gpa, src, .{ .svg_size = @max(tw, th) }) catch null;
     }
     const base = chosen orelse img.retain();
     defer base.release();

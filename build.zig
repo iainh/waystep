@@ -17,6 +17,10 @@ const system_libs = [_][]const u8{
     "dbus-1",
 };
 
+/// The image decoders' libraries besides libpng and libjpeg, which only
+/// src/render/raster/codec.c uses.
+const codec_libs = [_][]const u8{ "libtiff-4", "libwebp", "librsvg-2.0" };
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -153,7 +157,7 @@ fn appModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget, 
             .{ .name = "build_options", .module = build_options },
         },
     });
-    for (system_libs) |lib| mod.linkSystemLibrary(lib, .{});
+    for (system_libs ++ codec_libs) |lib| mod.linkSystemLibrary(lib, .{});
     mod.addCSourceFile(.{ .file = b.path("src/render/raster/codec.c") });
     return mod;
 }

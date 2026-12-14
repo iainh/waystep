@@ -17,7 +17,8 @@ Window Maker and now changes where Wayland calls for it.
 - Application icons, miniwindows, the Dock, Clips, drawers and X dockapps,
   with their menus, balloons and animations, and the window inspector.
 - Themes, styles, icon sets and workspace backgrounds from Window Maker's
-  files; XPM, PNG, JPEG and PNM images.
+  files; PNG, JPEG, TIFF, WebP, SVG, XPM and PNM images. Docked
+  applications' icons are cached as PNG.
 - X programs through Xwayland, with Window Maker's X hints and XDND drops
   on Dock and Clip tiles.
 - Wayland windows that draw shadows around themselves sit inside their
@@ -134,7 +135,7 @@ Window Maker and now changes where Wayland calls for it.
   which WayStep reads only on its first start.
 - The Dock and Clip keep to the screen's top corners even when a panel
   reserves that edge.
-- TIFF, GIF and WebP images do not load.
+- GIF images do not load.
 - The icon window of an X client that is not a dockapp is not shown.
 - Files dropped on Dock and Clip tiles arrive only from X clients, by
   XDND; Wayland drags are not accepted yet.

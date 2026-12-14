@@ -141,12 +141,17 @@ fn entryIcon(text: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The sizes looked for in the hicolor theme, nearest the 64 pixel tile
-/// first; larger ones are scaled down.
-const theme_sizes = [_]u32{ 64, 48, 72, 96, 128, 256, 512, 32, 24, 22, 16 };
+/// The hicolor theme's directories and their files' extension, nearest
+/// the 64 pixel tile first: larger ones are scaled down, and the scalable
+/// SVG comes before the sizes too small for the tile.
+const theme_dirs = [_]struct { []const u8, []const u8 }{
+    .{ "64x64", "png" },   .{ "48x48", "png" },   .{ "72x72", "png" },   .{ "96x96", "png" },
+    .{ "128x128", "png" }, .{ "256x256", "png" }, .{ "512x512", "png" }, .{ "scalable", "svg" },
+    .{ "32x32", "png" },   .{ "24x24", "png" },   .{ "22x22", "png" },   .{ "16x16", "png" },
+};
 
 /// A theme icon (hicolor, then pixmaps) or an absolute path, in the
-/// formats the image loader reads (not SVG).
+/// formats the image loader reads.
 pub fn themeImage(s: *Server, name: []const u8) ?*raster.Image {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     if (name.len > 0 and name[0] == '/') {
@@ -154,16 +159,16 @@ pub fn themeImage(s: *Server, name: []const u8) ?*raster.Image {
         return fileImage(s, path);
     }
     if (std.mem.indexOfScalar(u8, name, '/') != null) return null;
-    for (theme_sizes) |size| {
+    for (theme_dirs) |td| {
         var dirs = DataDirs.init();
         while (dirs.next()) |dir| {
-            const path = std.fmt.bufPrintSentinel(&buf, "{s}/icons/hicolor/{d}x{d}/apps/{s}.png", .{ dir, size, size, name }, 0) catch continue;
+            const path = std.fmt.bufPrintSentinel(&buf, "{s}/icons/hicolor/{s}/apps/{s}.{s}", .{ dir, td[0], name, td[1] }, 0) catch continue;
             if (fileImage(s, path)) |img| return img;
         }
     }
     var dirs = DataDirs.init();
     while (dirs.next()) |dir| {
-        for ([_][]const u8{ "png", "xpm" }) |ext| {
+        for ([_][]const u8{ "png", "svg", "xpm" }) |ext| {
             const path = std.fmt.bufPrintSentinel(&buf, "{s}/pixmaps/{s}.{s}", .{ dir, name, ext }, 0) catch continue;
             if (fileImage(s, path)) |img| return img;
         }
