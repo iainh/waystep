@@ -142,6 +142,8 @@ pub const Output = struct {
     /// The output's OutputScales entry when its scale was last set from
     /// the defaults (null: none, or Auto).
     configured: ?f32,
+    /// Where the move and resize outline was last drawn on it.
+    xor_drawn: Interact.Drawn = .{},
     frame: c.struct_wl_listener = .{},
     request_state: c.struct_wl_listener = .{},
     destroy: c.struct_wl_listener = .{},
@@ -151,7 +153,7 @@ pub const Output = struct {
         if (s.capture_path != null) {
             s.captureFrame(o);
         } else if (s.interact.overlayActive()) {
-            s.interact.commitFrame(o.wlr_output, o.scene_output);
+            s.interact.commitFrame(o.wlr_output, o.scene_output, &o.xor_drawn);
         } else {
             _ = c.wlr_scene_output_commit(o.scene_output, null);
         }
@@ -172,6 +174,7 @@ pub const Output = struct {
         wl.disconnect(&o.request_state);
         wl.disconnect(&o.destroy);
         o.server.protocols.outputDestroyed(o.wlr_output);
+        o.xor_drawn.deinit();
         const list = &o.server.outputs;
         for (list.items, 0..) |x, i| if (x == o) {
             _ = list.orderedRemove(i);

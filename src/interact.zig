@@ -505,11 +505,39 @@ pub const Interact = struct {
         self.scheduleFrames();
     }
 
-    /// Renders and commits a frame with the outline XORed in. The whole
-    /// output is damaged: buffers from earlier frames hold old outlines
-    /// that damage tracking knows nothing about.
-    pub fn commitFrame(self: *Interact, output: *c.struct_wlr_output, so: *c.struct_wlr_scene_output) void {
-        c.wlr_damage_ring_add_whole(&so.damage_ring);
+    /// Where an output's last frame XORed the outline, in its buffer's
+    /// pixels: the buffers it rendered still hold it there.
+    pub const Drawn = struct {
+        boxes: std.ArrayList(c.struct_wlr_box) = .empty,
+        /// The boxes could not be kept: damage the whole output.
+        whole: bool = false,
+
+        pub fn deinit(d: *Drawn) void {
+            d.boxes.deinit(gpa);
+        }
+    };
+
+    /// Renders and commits a frame with the outline XORed in. Damage
+    /// tracking knows nothing of the outline, so the frame damages where
+    /// the output last drew it and where it draws it now; the damage
+    /// ring carries that to buffers rendered before.
+    pub fn commitFrame(self: *Interact, output: *c.struct_wlr_output, so: *c.struct_wlr_scene_output, drawn: *Drawn) void {
+        const ring = &so.damage_ring;
+        if (drawn.whole) c.wlr_damage_ring_add_whole(ring);
+        for (drawn.boxes.items) |*b| c.wlr_damage_ring_add_box(ring, b);
+        drawn.boxes.clearRetainingCapacity();
+        drawn.whole = false;
+        if (drawn.boxes.ensureUnusedCapacity(gpa, self.rects.items.len + self.anim_rects.items.len)) {
+            for ([_][]const XorRect{ self.rects.items, self.anim_rects.items }) |list| for (list) |r| {
+                const d = moveres.deviceBox(r, output.width, output.height, so.x, so.y, output.scale) orelse continue;
+                const b: c.struct_wlr_box = .{ .x = d.x, .y = d.y, .width = d.w, .height = d.h };
+                drawn.boxes.appendAssumeCapacity(b);
+                c.wlr_damage_ring_add_box(ring, &b);
+            };
+        } else |_| {
+            c.wlr_damage_ring_add_whole(ring);
+            drawn.whole = true;
+        }
         var state: c.struct_wlr_output_state = undefined;
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
