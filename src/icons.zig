@@ -738,8 +738,9 @@ pub const Icons = struct {
     }
 
     /// save_appicon: wIconStore saves a docked icon's client image in the
-    /// icon cache as "instance.class.xpm", unless that file exists, and
-    /// wApplicationSaveIconPathFor names it in WMWindowAttributes.
+    /// icon cache as "instance.class.png" (Window Maker writes XPM), unless
+    /// that file exists, and wApplicationSaveIconPathFor names it in
+    /// WMWindowAttributes.
     pub fn saveAppIcon(ic: *Icons, ai: *AppIcon) void {
         if (!ai.docked or ai.attracted) return;
         const o = appIconOwner(ai) orelse return;
@@ -747,16 +748,16 @@ pub const Icons = struct {
         const dir = s.iconCachePath() orelse return;
         defer gpa.free(dir);
         const name = if (o.instance != null and o.class != null)
-            std.fmt.allocPrint(gpa, "{s}.{s}.xpm", .{ o.instance.?, o.class.? }) catch return
+            std.fmt.allocPrint(gpa, "{s}.{s}.png", .{ o.instance.?, o.class.? }) catch return
         else
-            std.fmt.allocPrint(gpa, "{s}.xpm", .{(o.class orelse o.instance) orelse return}) catch return;
+            std.fmt.allocPrint(gpa, "{s}.png", .{(o.class orelse o.instance) orelse return}) catch return;
         defer gpa.free(name);
         const path = std.fmt.allocPrintSentinel(gpa, "{s}{s}", .{ dir, name }, 0) catch return;
         defer gpa.free(path);
         if (c.access(path.ptr, c.F_OK) != 0) {
             const img = ic.storeImage(o) orelse return;
             defer img.release();
-            if (!clienticon.saveXpm(gpa, img, path)) return;
+            if (!raster.savePng(img, path)) return;
         }
         s.saveIconPathFor(name, ai.wm_instance, ai.wm_class) catch |e|
             log.err("cannot save the icon setting: {t}", .{e});

@@ -91,7 +91,7 @@ absolute path:
 | --- | --- | --- |
 | `$XDG_CONFIG_HOME/waystep` (`~/.config/waystep`) | The defaults domains WindowMaker, WMWindowAttributes, WMRootMenu and WMGLOBAL, menu files, `autostart`, `exitscript` | `~/GNUstep/Defaults`, `~/GNUstep/Library/WindowMaker` |
 | `$XDG_STATE_HOME/waystep` (`~/.local/state/waystep`) | The saved session, WMState, and the Run dialog's history | `~/GNUstep/Defaults/WMState`, `~/GNUstep/.AppInfo/WindowMaker` |
-| `$XDG_CACHE_HOME/waystep` (`~/.cache/waystep`) | `CachedPixmaps`, the icons of docked applications | `~/GNUstep/Library/WindowMaker/CachedPixmaps` |
+| `$XDG_CACHE_HOME/waystep` (`~/.cache/waystep`) | `CachedPixmaps`, the icons of docked applications, saved as PNG (Window Maker saves XPM) | `~/GNUstep/Library/WindowMaker/CachedPixmaps` |
 | `$XDG_DATA_HOME/waystep` (`~/.local/share/waystep`) | Your Icons, Pixmaps, Backgrounds, Themes, Styles and IconSets | `~/GNUstep/Library/Icons`, `~/GNUstep/Library/WindowMaker` |
 
 The domain files keep Window Maker's names and property list format, so

@@ -646,6 +646,19 @@ for name in "$@"; do
 	fi
 	# The icon cache and the WMWindowAttributes that names its files.
 	# The reference keeps them under ~/GNUstep, waystep in its XDG directories.
+	# Window Maker caches icons as NAME.xpm and waystep as NAME.png: such a
+	# pair is an intended difference, and the reference's attributes are
+	# compared with the .png name.
+	refcache=$homes/ref/GNUstep/Library/WindowMaker/CachedPixmaps
+	ourcache=$homes/ours/.cache/waystep/CachedPixmaps
+	renames= note_png=
+	for r in "$refcache"/*.xpm; do
+		[ -f "$r" ] || continue
+		n=$(basename "$r" .xpm)
+		[ ! -f "$ourcache/$n.xpm" ] && [ -f "$ourcache/$n.png" ] || continue
+		renames="$renames s|$n\\.xpm|$n.png|g;"
+		note_png=" (intended: the icon cache writes PNG)"
+	done
 	for f in WMWindowAttributes $(cd "$homes/ref/GNUstep/Library/WindowMaker" 2>/dev/null && ls CachedPixmaps/* 2>/dev/null) \
 		$(cd "$homes/ours/.cache/waystep" 2>/dev/null && ls CachedPixmaps/* 2>/dev/null); do
 		case $f in
@@ -653,6 +666,18 @@ for name in "$@"; do
 		*) r=$homes/ref/GNUstep/Defaults/$f o=$homes/ours/.config/waystep/$f ;;
 		esac
 		[ -f "$r" ] || [ -f "$o" ] || continue
+		case $f in
+		CachedPixmaps/*.xpm | CachedPixmaps/*.png)
+			n=$(basename "$f"); n=${n%.*}
+			case "$renames" in *"s|$n\\.xpm|"*) continue ;; esac
+			;;
+		WMWindowAttributes)
+			if [ -n "$renames" ] && [ -f "$r" ]; then
+				sed "$renames" "$r" >"$TMP/ref.WMWindowAttributes"
+				r=$TMP/ref.WMWindowAttributes
+			fi
+			;;
+		esac
 		if ! cmp -s "$r" "$o"; then
 			state="$state, $(basename "$f") differs"
 			cp "$r" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ref.$(basename "$f")" 2>/dev/null || true
@@ -686,6 +711,6 @@ for name in "$@"; do
 		esac
 	fi
 	[ $st -eq 0 ] || { [ $result -eq 2 ] || result=1; }
-	echo "$name: $pixels, $state$note"
+	echo "$name: $pixels, $state$note_png$note"
 done
 exit $result

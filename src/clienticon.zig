@@ -1,8 +1,7 @@
 //! Icons that clients supply: the best image of a _NET_WM_ICON set
 //! (wmspec.c's findBestIcon, which EnforceIconMargin changes), a WM_HINTS
 //! icon pixmap and mask read back from the X server (wrlib's
-//! RCreateImageFromXImage), the XPM files the icon cache saves them as
-//! (wrlib's RSaveXPM), and, for Wayland windows, which have no
+//! RCreateImageFromXImage), and, for Wayland windows, which have no
 //! equivalent in Window Maker, xdg-toplevel-icon buffers and the icon an
 //! app_id's desktop entry names.
 
@@ -177,88 +176,6 @@ pub fn fromZImage(gpa: std.mem.Allocator, img: *const ZImage, mask: ?*const ZIma
     return out;
 }
 
-/// I2CHAR.
-fn indexChar(i: u32) u8 {
-    return @intCast(if (i < 12) i + '0' else if (i < 38) i + 'A' - 12 else i + 'a' - 38);
-}
-
-/// RSaveXPM: the file, byte for byte as wrlib writes it. Pixels with
-/// alpha 127 or less are transparent ("None").
-pub fn xpmText(gpa: std.mem.Allocator, img: *const Image) ![]u8 {
-    var order: std.ArrayList(u32) = .empty;
-    defer order.deinit(gpa);
-    var index: std.AutoHashMapUnmanaged(u32, u32) = .empty;
-    defer index.deinit(gpa);
-    const alpha = img.hasAlpha();
-    const ch: usize = img.channels();
-    const px = img.pixels();
-    const n = @as(usize, img.width) * img.height;
-    for (0..n) |i| {
-        const p = px[i * ch ..];
-        if (alpha and p[3] <= 127) continue;
-        const rgb = @as(u32, p[0]) << 16 | @as(u32, p[1]) << 8 | p[2];
-        const r = try index.getOrPut(gpa, rgb);
-        if (!r.found_existing) {
-            r.value_ptr.* = @intCast(order.items.len);
-            try order.append(gpa, rgb);
-        }
-    }
-    // The colour list is built newest first.
-    const count: u32 = @intCast(order.items.len + @intFromBool(alpha));
-    var cpp: u5 = 1;
-    while ((@as(u64, 1) << (@as(u6, cpp) * 6)) < count) cpp += 1;
-
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(gpa);
-    const w = struct {
-        fn code(o: *std.ArrayList(u8), a: std.mem.Allocator, idx: u32, len: u5) !void {
-            var v = idx;
-            for (0..len) |_| {
-                try o.append(a, indexChar(v & 63));
-                v >>= 6;
-            }
-        }
-    };
-    try out.print(gpa, "/* XPM */\nstatic char *image[] = {{\n\"{d} {d} {d} {d}\",\n", .{ img.width, img.height, count, cpp });
-    if (alpha) {
-        try out.append(gpa, '"');
-        try out.appendNTimes(gpa, ' ', cpp);
-        try out.appendSlice(gpa, " c None\",\n");
-    }
-    const total: u32 = @intCast(order.items.len);
-    var k = total;
-    while (k > 0) {
-        k -= 1;
-        const rgb = order.items[k];
-        try out.append(gpa, '"');
-        try w.code(&out, gpa, total - 1 - k, cpp);
-        try out.print(gpa, " c #{x:0>2}{x:0>2}{x:0>2}\",\n", .{ rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff });
-    }
-    for (0..img.height) |y| {
-        try out.append(gpa, '"');
-        for (0..img.width) |x| {
-            const p = px[(y * img.width + x) * ch ..];
-            if (alpha and p[3] <= 127) {
-                try out.appendNTimes(gpa, ' ', cpp);
-            } else {
-                const rgb = @as(u32, p[0]) << 16 | @as(u32, p[1]) << 8 | p[2];
-                try w.code(&out, gpa, total - 1 - index.get(rgb).?, cpp);
-            }
-        }
-        try out.appendSlice(gpa, if (y < img.height - 1) "\",\n" else "\"};\n");
-    }
-    return out.toOwnedSlice(gpa);
-}
-
-/// RSaveImage(image, path, "XPM").
-pub fn saveXpm(gpa: std.mem.Allocator, img: *const Image, path: [:0]const u8) bool {
-    const text = xpmText(gpa, img) catch return false;
-    defer gpa.free(text);
-    const f = c.fopen(path.ptr, "wb+") orelse return false;
-    const ok = c.fwrite(text.ptr, 1, text.len, f) == text.len;
-    return c.fclose(f) == 0 and ok;
-}
-
 // ---- Wayland ----
 
 /// The ARGB data of square xdg-toplevel-icon buffers, as _NET_WM_ICON
@@ -311,24 +228,4 @@ test "bestIcon takes the closest size that fits, else scales the largest" {
     defer big.release();
     try std.testing.expectEqual(@as(u32, 48), big.width);
     try std.testing.expectEqual(@as(u8, 70), big.pixels()[0 + 2]);
-}
-
-test "xpmText writes wrlib's colour order and transparent pixels" {
-    const gpa = std.testing.allocator;
-    const img = try Image.create(gpa, 3, 1, true);
-    defer img.release();
-    const px = img.pixels();
-    @memcpy(px, &[_]u8{ 255, 0, 0, 255, 0, 0, 255, 255, 9, 9, 9, 100 });
-    const text = try xpmText(gpa, img);
-    defer gpa.free(text);
-    try std.testing.expectEqualStrings(
-        \\/* XPM */
-        \\static char *image[] = {
-        \\"3 1 3 1",
-        \\"  c None",
-        \\"0 c #0000ff",
-        \\"1 c #ff0000",
-        \\"10 "};
-        \\
-    , text);
 }
