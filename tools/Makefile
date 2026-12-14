@@ -9,6 +9,9 @@ TOPLEVEL_ICON = $(PROTO_DIR)/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml
 TEXT_INPUT = $(PROTO_DIR)/unstable/text-input/text-input-unstable-v3.xml
 SYSTEM_BELL = $(PROTO_DIR)/staging/xdg-system-bell/xdg-system-bell-v1.xml
 INPUT_METHOD = ../protocol/input-method-unstable-v2.xml
+SHORTCUTS_INHIBIT = $(PROTO_DIR)/unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml
+XDG_FOREIGN = $(PROTO_DIR)/unstable/xdg-foreign/xdg-foreign-unstable-v2.xml
+XDG_DIALOG = $(PROTO_DIR)/staging/xdg-dialog/xdg-dialog-v1.xml
 
 PROGS = pngdiff xcapture xsolid xdockapp xtree xdndsend xinput xcursorname wlsolid wlworkspaces xslidecap wlproto wlime
 GENERATED = xdg-shell-client-protocol.h xdg-shell-protocol.c \
@@ -17,12 +20,16 @@ GENERATED = xdg-shell-client-protocol.h xdg-shell-protocol.c \
 	xdg-toplevel-icon-v1-client-protocol.h xdg-toplevel-icon-v1-protocol.c \
 	text-input-unstable-v3-client-protocol.h text-input-unstable-v3-protocol.c \
 	xdg-system-bell-v1-client-protocol.h xdg-system-bell-v1-protocol.c \
-	input-method-unstable-v2-client-protocol.h input-method-unstable-v2-protocol.c
+	input-method-unstable-v2-client-protocol.h input-method-unstable-v2-protocol.c \
+	keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h keyboard-shortcuts-inhibit-unstable-v1-protocol.c \
+	xdg-foreign-unstable-v2-client-protocol.h xdg-foreign-unstable-v2-protocol.c \
+	xdg-dialog-v1-client-protocol.h xdg-dialog-v1-protocol.c
 
 # The protocols wlproto speaks, and each one's XML.
 WLPROTO_NAMES = ext-session-lock-v1 ext-idle-notify-v1 idle-inhibit-unstable-v1 \
 	wlr-layer-shell-unstable-v1 wlr-foreign-toplevel-management-unstable-v1 \
-	wlr-output-management-unstable-v1 wlr-virtual-pointer-unstable-v1
+	wlr-output-management-unstable-v1 wlr-virtual-pointer-unstable-v1 \
+	wlr-output-power-management-unstable-v1 wlr-gamma-control-unstable-v1
 XML_ext-session-lock-v1 = $(PROTO_DIR)/staging/ext-session-lock/ext-session-lock-v1.xml
 XML_ext-idle-notify-v1 = $(PROTO_DIR)/staging/ext-idle-notify/ext-idle-notify-v1.xml
 XML_idle-inhibit-unstable-v1 = $(PROTO_DIR)/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml
@@ -30,6 +37,8 @@ XML_wlr-layer-shell-unstable-v1 = ../protocol/wlr-layer-shell-unstable-v1.xml
 XML_wlr-foreign-toplevel-management-unstable-v1 = ../protocol/wlr-foreign-toplevel-management-unstable-v1.xml
 XML_wlr-output-management-unstable-v1 = ../protocol/wlr-output-management-unstable-v1.xml
 XML_wlr-virtual-pointer-unstable-v1 = ../protocol/wlr-virtual-pointer-unstable-v1.xml
+XML_wlr-output-power-management-unstable-v1 = ../protocol/wlr-output-power-management-unstable-v1.xml
+XML_wlr-gamma-control-unstable-v1 = ../protocol/wlr-gamma-control-unstable-v1.xml
 WLPROTO_GEN = $(foreach n,$(WLPROTO_NAMES),$(n)-client-protocol.h $(n)-protocol.c)
 
 all: $(PROGS) nograb.so slowsleep.so animcap.so fakexinerama.so
@@ -104,6 +113,18 @@ input-method-unstable-v2-client-protocol.h: $(INPUT_METHOD)
 	wayland-scanner client-header $< $@
 input-method-unstable-v2-protocol.c: $(INPUT_METHOD)
 	wayland-scanner private-code $< $@
+keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h: $(SHORTCUTS_INHIBIT)
+	wayland-scanner client-header $< $@
+keyboard-shortcuts-inhibit-unstable-v1-protocol.c: $(SHORTCUTS_INHIBIT)
+	wayland-scanner private-code $< $@
+xdg-foreign-unstable-v2-client-protocol.h: $(XDG_FOREIGN)
+	wayland-scanner client-header $< $@
+xdg-foreign-unstable-v2-protocol.c: $(XDG_FOREIGN)
+	wayland-scanner private-code $< $@
+xdg-dialog-v1-client-protocol.h: $(XDG_DIALOG)
+	wayland-scanner client-header $< $@
+xdg-dialog-v1-protocol.c: $(XDG_DIALOG)
+	wayland-scanner private-code $< $@
 
 wlime: wlime.c $(GENERATED)
 	$(CC) $(CFLAGS) -I. -o $@ wlime.c xdg-shell-protocol.c xdg-decoration-unstable-v1-protocol.c \
@@ -116,7 +137,8 @@ wlworkspaces: wlworkspaces.c ext-workspace-v1-client-protocol.h ext-workspace-v1
 
 wlsolid: wlsolid.c $(GENERATED)
 	$(CC) $(CFLAGS) -I. -o $@ wlsolid.c xdg-shell-protocol.c xdg-decoration-unstable-v1-protocol.c \
-		xdg-toplevel-icon-v1-protocol.c \
+		xdg-toplevel-icon-v1-protocol.c keyboard-shortcuts-inhibit-unstable-v1-protocol.c \
+		xdg-foreign-unstable-v2-protocol.c xdg-dialog-v1-protocol.c \
 		$$(pkg-config --cflags --libs wayland-client)
 
 $(foreach n,$(WLPROTO_NAMES),$(n)-client-protocol.h): %-client-protocol.h:

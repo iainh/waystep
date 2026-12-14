@@ -21,6 +21,12 @@
  * decorations (the client leaves the choice to the compositor).
  * With -m, a button press asks for the window to be minimized
  * (xdg_toplevel.set_minimized), as a client-side minimize button does.
+ * -D makes the -T transient, and the -P windows, modal dialogs
+ * (xdg-dialog-v1). -S inhibits the compositor's shortcuts on each window
+ * and prints "shortcuts active" and "shortcuts inactive" as the
+ * inhibitor changes. -E exports the first window (xdg-foreign-v2) and
+ * prints "handle HANDLE"; -P HANDLE makes the windows children of the
+ * window exported as HANDLE, as a portal's dialogs are.
  * Runs until the compositor closes every window.
  */
 #define _GNU_SOURCE
@@ -32,7 +38,10 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
+#include "xdg-dialog-v1-client-protocol.h"
+#include "xdg-foreign-unstable-v2-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include "xdg-toplevel-icon-v1-client-protocol.h"
 
@@ -51,6 +60,10 @@ static struct wl_shm *shm;
 static struct xdg_wm_base *wm_base;
 static struct zxdg_decoration_manager_v1 *deco_mgr;
 static struct xdg_toplevel_icon_manager_v1 *icon_mgr;
+static struct zwp_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_mgr;
+static struct zxdg_exporter_v2 *exporter;
+static struct zxdg_importer_v2 *importer;
+static struct xdg_wm_dialog_v1 *dialog_mgr;
 static struct wl_seat *seat;
 static struct win *pointer_win;
 static struct win *wins;
@@ -65,7 +78,7 @@ static int minimize_on_press;
 static void usage(void)
 {
 	fprintf(stderr, "usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a APP_ID] [-k]\n"
-			"               [-T WxH] [-I SIZES] [-A] [-M MARGIN] [-C] [-m]\n");
+			"               [-T WxH] [-I SIZES] [-A] [-M MARGIN] [-C] [-m] [-D] [-S] [-E] [-P HANDLE]\n");
 	exit(2);
 }
 
@@ -283,7 +296,54 @@ static void global(void *data, struct wl_registry *reg, uint32_t name, const cha
 		deco_mgr = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
 	else if (!strcmp(iface, xdg_toplevel_icon_manager_v1_interface.name))
 		icon_mgr = wl_registry_bind(reg, name, &xdg_toplevel_icon_manager_v1_interface, 1);
+	else if (!strcmp(iface, zwp_keyboard_shortcuts_inhibit_manager_v1_interface.name))
+		shortcuts_mgr = wl_registry_bind(reg, name, &zwp_keyboard_shortcuts_inhibit_manager_v1_interface, 1);
+	else if (!strcmp(iface, zxdg_exporter_v2_interface.name))
+		exporter = wl_registry_bind(reg, name, &zxdg_exporter_v2_interface, 1);
+	else if (!strcmp(iface, zxdg_importer_v2_interface.name))
+		importer = wl_registry_bind(reg, name, &zxdg_importer_v2_interface, 1);
+	else if (!strcmp(iface, xdg_wm_dialog_v1_interface.name))
+		dialog_mgr = wl_registry_bind(reg, name, &xdg_wm_dialog_v1_interface, 1);
 }
+
+static void say(const char *what, const char *arg)
+{
+	printf("%s%s%s\n", what, arg ? " " : "", arg ? arg : "");
+	fflush(stdout);
+}
+
+static void inhibitor_active(void *data, struct zwp_keyboard_shortcuts_inhibitor_v1 *i)
+{
+	(void)data, (void)i;
+	say("shortcuts active", NULL);
+}
+
+static void inhibitor_inactive(void *data, struct zwp_keyboard_shortcuts_inhibitor_v1 *i)
+{
+	(void)data, (void)i;
+	say("shortcuts inactive", NULL);
+}
+
+static const struct zwp_keyboard_shortcuts_inhibitor_v1_listener inhibitor_listener = {
+	.active = inhibitor_active,
+	.inactive = inhibitor_inactive,
+};
+
+static void exported_handle(void *data, struct zxdg_exported_v2 *e, const char *handle)
+{
+	(void)data, (void)e;
+	say("handle", handle);
+}
+
+static const struct zxdg_exported_v2_listener exported_listener = { .handle = exported_handle };
+
+static void imported_destroyed(void *data, struct zxdg_imported_v2 *i)
+{
+	(void)data, (void)i;
+	say("import destroyed", NULL);
+}
+
+static const struct zxdg_imported_v2_listener imported_listener = { .destroyed = imported_destroyed };
 
 static void global_remove(void *data, struct wl_registry *reg, uint32_t name)
 {
@@ -297,7 +357,8 @@ int main(int argc, char **argv)
 	int w = 300, h = 200, count = 1;
 	const char *title = "xsolid", *app_id = NULL;
 	int clicks = 0, tw = 0, th = 0, desktop_icon = 0, ssd = 1;
-	const char *icon_spec = NULL;
+	int modal = 0, inhibit = 0, export = 0;
+	const char *icon_spec = NULL, *parent_handle = NULL;
 
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-k")) {
@@ -314,6 +375,18 @@ int main(int argc, char **argv)
 		}
 		if (!strcmp(argv[i], "-A")) {
 			desktop_icon = 1;
+			continue;
+		}
+		if (!strcmp(argv[i], "-D")) {
+			modal = 1;
+			continue;
+		}
+		if (!strcmp(argv[i], "-S")) {
+			inhibit = 1;
+			continue;
+		}
+		if (!strcmp(argv[i], "-E")) {
+			export = 1;
 			continue;
 		}
 		if (i + 1 >= argc)
@@ -348,7 +421,9 @@ int main(int argc, char **argv)
 			margin = atoi(argv[++i]);
 			if (margin < 0)
 				usage();
-		} else
+		} else if (!strcmp(argv[i], "-P"))
+			parent_handle = argv[++i];
+		else
 			usage();
 	}
 
@@ -362,6 +437,11 @@ int main(int argc, char **argv)
 	wl_display_roundtrip(dpy);
 	if (!compositor || !shm || !wm_base) {
 		fprintf(stderr, "wlsolid: compositor lacks wl_compositor, wl_shm or xdg_wm_base\n");
+		return 1;
+	}
+	if ((modal && !dialog_mgr) || (inhibit && (!shortcuts_mgr || !seat)) || (export && !exporter) ||
+	    (parent_handle && !importer)) {
+		fprintf(stderr, "wlsolid: compositor lacks a protocol -D, -S, -E or -P needs\n");
 		return 1;
 	}
 
@@ -390,6 +470,21 @@ int main(int argc, char **argv)
 		xdg_toplevel_set_title(win->toplevel, tr ? "Transient" : title);
 		if (tr)
 			xdg_toplevel_set_parent(win->toplevel, wins[0].toplevel);
+		if (parent_handle && importer) {
+			struct zxdg_imported_v2 *imp = zxdg_importer_v2_import_toplevel(importer, parent_handle);
+			zxdg_imported_v2_add_listener(imp, &imported_listener, NULL);
+			zxdg_imported_v2_set_parent_of(imp, win->surface);
+		}
+		if (modal && dialog_mgr && (tr || parent_handle))
+			xdg_dialog_v1_set_modal(xdg_wm_dialog_v1_get_xdg_dialog(dialog_mgr, win->toplevel));
+		if (inhibit && shortcuts_mgr && seat) {
+			struct zwp_keyboard_shortcuts_inhibitor_v1 *inh =
+				zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(shortcuts_mgr, win->surface, seat);
+			zwp_keyboard_shortcuts_inhibitor_v1_add_listener(inh, &inhibitor_listener, NULL);
+		}
+		if (export && exporter && n == 0)
+			zxdg_exported_v2_add_listener(zxdg_exporter_v2_export_toplevel(exporter, win->surface),
+						      &exported_listener, NULL);
 		if (app_id)
 			xdg_toplevel_set_app_id(win->toplevel, app_id);
 		if (icon_spec && !desktop_icon && icon_mgr) {

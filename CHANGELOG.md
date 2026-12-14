@@ -30,9 +30,11 @@ Window Maker and now changes where Wayland calls for it.
 - Framed windows cast a soft drop shadow like KDE's Breeze decoration, a
   size smaller; the focused window's is larger and darker.
 - What a Wayland session needs from its compositor: layer shell panels,
-  session locking, idle notification and inhibition, output management,
-  foreign toplevels, activation, virtual input, pointer constraints and
-  cursor shapes. See [docs/session.md](docs/session.md).
+  session locking, idle notification and inhibition, output management
+  and power, gamma control, foreign toplevels, activation, virtual input,
+  pointer constraints, cursor shapes, keyboard shortcut inhibition,
+  xdg-foreign and modal dialogs (xdg-dialog-v1). See
+  [docs/session.md](docs/session.md).
 - Input methods (IBus, fcitx5) through text-input-v3 and input-method-v2,
   with the candidate list at the text cursor, and the system bell
   (xdg-system-bell-v1), which flashes the window's title bar or, with the

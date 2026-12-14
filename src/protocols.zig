@@ -2,8 +2,9 @@
 //! backgrounds, with the usable area they leave, as wNETWMGetUsableArea
 //! does with struts), foreign-toplevel management, xdg-activation, idle
 //! notify and inhibit, session lock, cursor-shape, pointer constraints and
-//! relative pointer, virtual keyboard and pointer, output management, and
-//! VT switching on a DRM session.
+//! relative pointer, virtual keyboard and pointer, output management and
+//! power, gamma control, keyboard shortcuts inhibit, xdg-foreign and
+//! xdg-dialog, and VT switching on a DRM session.
 
 const std = @import("std");
 const xinerama = @import("wm/xinerama.zig");
@@ -42,6 +43,9 @@ pub const Protocols = struct {
     vkbd_mgr: *c.struct_wlr_virtual_keyboard_manager_v1,
     vptr_mgr: *c.struct_wlr_virtual_pointer_manager_v1,
     output_mgr: *c.struct_wlr_output_manager_v1,
+    power_mgr: *c.struct_wlr_output_power_manager_v1,
+    gamma_mgr: *c.struct_wlr_gamma_control_manager_v1,
+    shortcuts_inhibit: *c.struct_wlr_keyboard_shortcuts_inhibit_manager_v1,
 
     layers: std.ArrayList(*LayerSurface) = .empty,
     /// The usable area of each output once layer surfaces took theirs.
@@ -69,6 +73,10 @@ pub const Protocols = struct {
     new_vptr: c.struct_wl_listener = .{},
     output_apply: c.struct_wl_listener = .{},
     output_test: c.struct_wl_listener = .{},
+    power_set_mode: c.struct_wl_listener = .{},
+    set_gamma: c.struct_wl_listener = .{},
+    new_shortcuts_inhibitor: c.struct_wl_listener = .{},
+    keyboard_focus: c.struct_wl_listener = .{},
     layout_change: c.struct_wl_listener = .{},
     ws_created: c.struct_wl_listener = .{},
     ws_destroyed: c.struct_wl_listener = .{},
@@ -92,7 +100,17 @@ pub const Protocols = struct {
             .vkbd_mgr = c.wlr_virtual_keyboard_manager_v1_create(d) orelse return error.WlrootsFailed,
             .vptr_mgr = c.wlr_virtual_pointer_manager_v1_create(d) orelse return error.WlrootsFailed,
             .output_mgr = c.wlr_output_manager_v1_create(d) orelse return error.WlrootsFailed,
+            .power_mgr = c.wlr_output_power_manager_v1_create(d) orelse return error.WlrootsFailed,
+            .gamma_mgr = c.wlr_gamma_control_manager_v1_create(d) orelse return error.WlrootsFailed,
+            .shortcuts_inhibit = c.wlr_keyboard_shortcuts_inhibit_v1_create(d) orelse return error.WlrootsFailed,
         };
+        // Portals parent their dialogs to other programs' windows through
+        // xdg-foreign; wlroots sets the parent, which transientOwner reads.
+        const registry = c.wlr_xdg_foreign_registry_create(d) orelse return error.WlrootsFailed;
+        if (c.wlr_xdg_foreign_v1_create(d, registry) == null) return error.WlrootsFailed;
+        if (c.wlr_xdg_foreign_v2_create(d, registry) == null) return error.WlrootsFailed;
+        // Modal dialogs, which focusView reads from the toplevel.
+        if (c.wlr_xdg_wm_dialog_v1_create(d, 1) == null) return error.WlrootsFailed;
         wl.connect(&p.layer_shell.events.new_surface, Protocols, "new_layer", p, onNewLayer);
         wl.connect(&p.idle_inhibit.events.new_inhibitor, Protocols, "new_inhibitor", p, onNewInhibitor);
         wl.connect(&p.lock_mgr.events.new_lock, Protocols, "new_lock", p, onNewLock);
@@ -103,6 +121,10 @@ pub const Protocols = struct {
         wl.connect(&p.vptr_mgr.events.new_virtual_pointer, Protocols, "new_vptr", p, onNewVirtualPointer);
         wl.connect(&p.output_mgr.events.apply, Protocols, "output_apply", p, onOutputApply);
         wl.connect(&p.output_mgr.events.@"test", Protocols, "output_test", p, onOutputTest);
+        wl.connect(&p.power_mgr.events.set_mode, Protocols, "power_set_mode", p, onPowerSetMode);
+        wl.connect(&p.gamma_mgr.events.set_gamma, Protocols, "set_gamma", p, onSetGamma);
+        wl.connect(&p.shortcuts_inhibit.events.new_inhibitor, Protocols, "new_shortcuts_inhibitor", p, onNewShortcutsInhibitor);
+        wl.connect(&s.seat.keyboard_state.events.focus_change, Protocols, "keyboard_focus", p, onKeyboardFocus);
         wl.connect(&s.output_layout.events.change, Protocols, "layout_change", p, onLayoutChange);
         // _NET_WORKAREA repeats the area for each workspace.
         wl.connect(&s.workspaces.events.created, Protocols, "ws_created", p, onWorkspaceCount);
@@ -114,7 +136,7 @@ pub const Protocols = struct {
     }
 
     pub fn deinit(p: *Protocols) void {
-        inline for (.{ "new_layer", "new_inhibitor", "new_lock", "lock_new_surface", "lock_unlock", "lock_destroy", "request_activate", "request_shape", "new_constraint", "new_vkbd", "new_vptr", "output_apply", "output_test", "layout_change", "ws_created", "ws_destroyed", "cursor_button", "cursor_axis", "cursor_motion_absolute" }) |f|
+        inline for (.{ "new_layer", "new_inhibitor", "new_lock", "lock_new_surface", "lock_unlock", "lock_destroy", "request_activate", "request_shape", "new_constraint", "new_vkbd", "new_vptr", "output_apply", "output_test", "power_set_mode", "set_gamma", "new_shortcuts_inhibitor", "keyboard_focus", "layout_change", "ws_created", "ws_destroyed", "cursor_button", "cursor_axis", "cursor_motion_absolute" }) |f|
             wl.disconnect(&@field(p, f));
         p.layers.deinit(gpa);
         p.usable.deinit(gpa);
@@ -415,6 +437,53 @@ pub const Protocols = struct {
         if (!p.locked) return false;
         c.wlr_seat_keyboard_notify_key(s.seat, time, keycode, if (pressed) c.WL_KEYBOARD_KEY_STATE_PRESSED else c.WL_KEYBOARD_KEY_STATE_RELEASED);
         return true;
+    }
+
+    // ---- output power, gamma, keyboard shortcuts inhibit ----
+
+    /// swayidle and wlopm turn displays off and on, as blanking does.
+    fn onPowerSetMode(p: *Protocols, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_output_power_v1_set_mode_event = @ptrCast(@alignCast(data));
+        p.server.idle.setPower(ev.output, ev.mode == c.ZWLR_OUTPUT_POWER_V1_MODE_ON);
+    }
+
+    /// Night-light programs (wlsunset, gammastep) set the gamma ramps; a
+    /// null control puts the output's own back.
+    fn onSetGamma(_: *Protocols, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_gamma_control_manager_v1_set_gamma_event = @ptrCast(@alignCast(data));
+        var state: c.struct_wlr_output_state = undefined;
+        c.wlr_output_state_init(&state);
+        defer c.wlr_output_state_finish(&state);
+        if (!c.wlr_gamma_control_v1_apply(ev.control, &state) or !c.wlr_output_test_state(ev.output, &state)) {
+            if (ev.control) |ctl| c.wlr_gamma_control_v1_send_failed_and_destroy(ctl);
+            return;
+        }
+        _ = c.wlr_output_commit_state(ev.output, &state);
+        c.wlr_output_schedule_frame(ev.output);
+    }
+
+    /// Whether the surface with the keyboard holds WayStep's key bindings
+    /// off, as remote desktop and virtual machine viewers do.
+    pub fn shortcutsInhibited(p: *const Protocols) bool {
+        var it = wl.ListIter(c.struct_wlr_keyboard_shortcuts_inhibitor_v1, "link").init(&p.shortcuts_inhibit.inhibitors);
+        while (it.next()) |inh| if (inh.active) return true;
+        return false;
+    }
+
+    /// An inhibitor is active while its surface has the keyboard.
+    fn syncInhibitor(p: *Protocols, inh: *c.struct_wlr_keyboard_shortcuts_inhibitor_v1) void {
+        const want = inh.seat == p.server.seat and inh.surface == p.server.seat.keyboard_state.focused_surface;
+        if (want == inh.active) return;
+        if (want) c.wlr_keyboard_shortcuts_inhibitor_v1_activate(inh) else c.wlr_keyboard_shortcuts_inhibitor_v1_deactivate(inh);
+    }
+
+    fn onNewShortcutsInhibitor(p: *Protocols, data: ?*anyopaque) void {
+        p.syncInhibitor(@ptrCast(@alignCast(data)));
+    }
+
+    fn onKeyboardFocus(p: *Protocols, _: ?*anyopaque) void {
+        var it = wl.ListIter(c.struct_wlr_keyboard_shortcuts_inhibitor_v1, "link").init(&p.shortcuts_inhibit.inhibitors);
+        while (it.next()) |inh| p.syncInhibitor(inh);
     }
 
     // ---- cursor shape, pointer constraints, relative pointer ----

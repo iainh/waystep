@@ -39,6 +39,7 @@ pub fn build(b: *std.Build) void {
     inline for (.{
         .{ "protocol/xdg-shell.xml", "xdg-shell-protocol.h" },
         .{ "protocol/wlr-layer-shell-unstable-v1.xml", "wlr-layer-shell-unstable-v1-protocol.h" },
+        .{ "protocol/wlr-output-power-management-unstable-v1.xml", "wlr-output-power-management-unstable-v1-protocol.h" },
     }) |p| {
         const scanner = b.addSystemCommand(&.{ "wayland-scanner", "server-header" });
         scanner.addFileArg(b.path(p[0]));

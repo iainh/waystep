@@ -19,6 +19,11 @@
  *       SCALE also sets its scale
  *   wlproto pointer DX DY
  *       moves a virtual pointer by DX DY
+ *   wlproto power on|off
+ *       turns the first output on or off and prints the mode it reports
+ *   wlproto gamma
+ *       sets identity gamma ramps on the first output; prints "set", or
+ *       "failed" when the output has none
  *
  * Long-running commands print "ready" once set up and run until killed.
  */
@@ -37,7 +42,9 @@
 #include "idle-inhibit-unstable-v1-client-protocol.h"
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "wlr-gamma-control-unstable-v1-client-protocol.h"
 #include "wlr-output-management-unstable-v1-client-protocol.h"
+#include "wlr-output-power-management-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 
 static struct wl_display *display;
@@ -53,6 +60,8 @@ static struct zwp_idle_inhibit_manager_v1 *inhibit_mgr;
 static struct zwlr_foreign_toplevel_manager_v1 *toplevel_mgr;
 static struct zwlr_output_manager_v1 *output_mgr;
 static struct zwlr_virtual_pointer_manager_v1 *vptr_mgr;
+static struct zwlr_output_power_manager_v1 *power_mgr;
+static struct zwlr_gamma_control_manager_v1 *gamma_mgr;
 
 static void die(const char *msg)
 {
@@ -62,7 +71,7 @@ static void die(const char *msg)
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: wlproto panel|lock|idle|inhibit|toplevels|outputs|pointer ... (see wlproto.c)\n");
+	fprintf(stderr, "usage: wlproto panel|lock|idle|inhibit|toplevels|outputs|pointer|power|gamma ... (see wlproto.c)\n");
 	exit(2);
 }
 
@@ -116,6 +125,10 @@ static void global(void *data, struct wl_registry *r, uint32_t name, const char 
 		output_mgr = wl_registry_bind(r, name, &zwlr_output_manager_v1_interface, 1);
 	else if (!strcmp(iface, zwlr_virtual_pointer_manager_v1_interface.name))
 		vptr_mgr = wl_registry_bind(r, name, &zwlr_virtual_pointer_manager_v1_interface, 1);
+	else if (!strcmp(iface, zwlr_output_power_manager_v1_interface.name))
+		power_mgr = wl_registry_bind(r, name, &zwlr_output_power_manager_v1_interface, 1);
+	else if (!strcmp(iface, zwlr_gamma_control_manager_v1_interface.name))
+		gamma_mgr = wl_registry_bind(r, name, &zwlr_gamma_control_manager_v1_interface, 1);
 }
 
 static void global_remove(void *data, struct wl_registry *r, uint32_t name)
@@ -611,6 +624,88 @@ static void cmd_pointer(int argc, char **argv)
 	exit(0);
 }
 
+/* ---- output power and gamma ---- */
+
+/* The last mode reported, or -1 for failed. */
+static int power_mode = -2;
+
+static void power_mode_event(void *data, struct zwlr_output_power_v1 *p, uint32_t mode)
+{
+	(void)data;
+	(void)p;
+	power_mode = mode;
+}
+
+static void power_failed(void *data, struct zwlr_output_power_v1 *p)
+{
+	(void)data;
+	(void)p;
+	power_mode = -1;
+}
+
+static const struct zwlr_output_power_v1_listener power_listener = { power_mode_event, power_failed };
+
+static void cmd_power(int argc, char **argv)
+{
+	if (argc < 1 || (strcmp(argv[0], "on") && strcmp(argv[0], "off")))
+		usage();
+	if (!power_mgr || n_outputs == 0)
+		die("no output power manager");
+	struct zwlr_output_power_v1 *p = zwlr_output_power_manager_v1_get_output_power(power_mgr, outputs[0]);
+	zwlr_output_power_v1_add_listener(p, &power_listener, NULL);
+	wl_display_roundtrip(display);
+	zwlr_output_power_v1_set_mode(p, strcmp(argv[0], "on") ? ZWLR_OUTPUT_POWER_V1_MODE_OFF : ZWLR_OUTPUT_POWER_V1_MODE_ON);
+	wl_display_roundtrip(display);
+	printf("%s\n", power_mode == ZWLR_OUTPUT_POWER_V1_MODE_ON ? "on" : power_mode == ZWLR_OUTPUT_POWER_V1_MODE_OFF ? "off" : "failed");
+	exit(0);
+}
+
+static uint32_t gamma_size;
+static int gamma_failed;
+
+static void gamma_size_event(void *data, struct zwlr_gamma_control_v1 *g, uint32_t size)
+{
+	(void)data;
+	(void)g;
+	gamma_size = size;
+}
+
+static void gamma_failed_event(void *data, struct zwlr_gamma_control_v1 *g)
+{
+	(void)data;
+	(void)g;
+	gamma_failed = 1;
+}
+
+static const struct zwlr_gamma_control_v1_listener gamma_listener = { gamma_size_event, gamma_failed_event };
+
+static void cmd_gamma(void)
+{
+	if (!gamma_mgr || n_outputs == 0)
+		die("no gamma control manager");
+	struct zwlr_gamma_control_v1 *g = zwlr_gamma_control_manager_v1_get_gamma_control(gamma_mgr, outputs[0]);
+	zwlr_gamma_control_v1_add_listener(g, &gamma_listener, NULL);
+	wl_display_roundtrip(display);
+	if (!gamma_failed && gamma_size > 0) {
+		size_t size = 3 * gamma_size * sizeof(uint16_t);
+		int fd = memfd_create("wlproto-gamma", MFD_CLOEXEC);
+		if (fd < 0 || ftruncate(fd, size) < 0)
+			die("memfd");
+		uint16_t *ramp = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		if (ramp == MAP_FAILED)
+			die("mmap");
+		for (uint32_t c = 0; c < 3; c++)
+			for (uint32_t i = 0; i < gamma_size; i++)
+				ramp[c * gamma_size + i] = gamma_size > 1 ? i * 0xffff / (gamma_size - 1) : 0xffff;
+		munmap(ramp, size);
+		zwlr_gamma_control_v1_set_gamma(g, fd);
+		close(fd);
+		wl_display_roundtrip(display);
+	}
+	printf("%s\n", gamma_failed || gamma_size == 0 ? "failed" : "set");
+	exit(0);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2)
@@ -640,5 +735,9 @@ int main(int argc, char **argv)
 		cmd_outputs(argc, argv);
 	else if (!strcmp(cmd, "pointer"))
 		cmd_pointer(argc, argv);
+	else if (!strcmp(cmd, "power"))
+		cmd_power(argc, argv);
+	else if (!strcmp(cmd, "gamma"))
+		cmd_gamma();
 	usage();
 }

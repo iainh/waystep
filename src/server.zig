@@ -1515,8 +1515,11 @@ pub const Server = struct {
         };
     }
 
-    /// wSetFocusTo.
-    pub fn focusView(s: *Server, v: *View) void {
+    /// wSetFocusTo. A window with a modal dialog open passes the focus on
+    /// to it.
+    pub fn focusView(s: *Server, view: *View) void {
+        var v = view;
+        while (s.modalDialog(v)) |d| v = d;
         // Windows that take no input lose the keyboard and keep their look.
         if (v.flags.no_focusable) return c.wlr_seat_keyboard_clear_focus(s.seat);
         const old = s.focused;
@@ -1534,6 +1537,20 @@ pub const Server = struct {
         focus.windowFocus(v, old);
         if (v.surface()) |surface| s.keyboardEnter(surface);
         s.protocols.focusChanged();
+    }
+
+    /// The shown transient of `owner` that xdg-dialog-v1 marks modal.
+    fn modalDialog(s: *Server, owner: *View) ?*View {
+        for (s.views.items) |d| {
+            if (d == owner or !d.isVisible() or d.transientOwner() != owner) continue;
+            const t = switch (d.shell) {
+                .xdg => |t| t,
+                .xwayland => continue,
+            };
+            const dialog = c.wlr_xdg_dialog_v1_try_from_wlr_xdg_toplevel(t) orelse continue;
+            if (dialog.*.modal) return d;
+        }
+        return null;
     }
 
     /// Gives `surface` the keyboard.

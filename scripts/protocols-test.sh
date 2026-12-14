@@ -238,3 +238,72 @@ click $(($1 + 100)) $(($2 + 60))
 sleep 1
 check "csd: minimize button" "error: no focused window" "$("$CTL" wm geometry)"
 kill "$P"
+
+# 13. Output power management turns the display off; input leaves it off
+#     until the program turns it back on.
+check "power off" "off" "$("$T/wlproto" power off)"
+check "power off: output" " off" "$("$CTL" output | grep -o ' off')"
+"$CTL" key Shift_L >/dev/null
+sleep 0.2
+check "power off: input leaves it off" " off" "$("$CTL" output | grep -o ' off')"
+check "power on" "on" "$("$T/wlproto" power on)"
+check "power on: output" "" "$("$CTL" output | grep -o ' off' || true)"
+
+# 14. Gamma control: a headless output has no gamma ramps, so the control
+#     fails, and WayStep carries on.
+check "gamma: none headless" "failed" "$("$T/wlproto" gamma)"
+check "gamma: still running" "ok: not bound" "$("$CTL" key Shift_L)"
+
+# 15. A window that inhibits shortcuts gets the bound keys while it has
+#     the focus, and only then.
+state() { # state TITLE: the window's taskbar states
+	"$T/wlproto" toplevels | grep "^$1|" | cut -d'|' -f3
+}
+"$T/wlsolid" -g 200x120 -t inhibit -S >"$TMP/shortcuts" 2>&1 &
+P=$!
+wait_for "$TMP/shortcuts" "shortcuts active"
+check "shortcuts inhibited" "ok: the focused window inhibits key bindings" "$("$CTL" key F11)"
+"$T/wlsolid" -g 200x120 -t other >/dev/null 2>&1 &
+Q=$!
+wait_for "$TMP/shortcuts" "shortcuts inactive"
+check "shortcuts back with another window" "ok" "$("$CTL" key F11)"
+"$CTL" key Escape >/dev/null
+"$T/wlproto" toplevels activate inhibit >/dev/null
+sleep 0.2
+check "shortcuts inhibited again" "ok: the focused window inhibits key bindings" "$("$CTL" key F11)"
+kill "$P" "$Q"
+sleep 0.3
+
+# 16. Focusing a window with a modal dialog (xdg-dialog-v1) focuses the
+#     dialog; a transient that is not modal leaves the focus alone.
+"$T/wlsolid" -g 300x200 -t owner -T 120x80 >/dev/null 2>&1 &
+P=$!
+sleep 0.6
+"$T/wlproto" toplevels activate owner >/dev/null
+check "transient: owner focused" "activated|" "$(state owner)|$(state Transient)"
+kill "$P"
+sleep 0.3
+"$T/wlsolid" -g 300x200 -t owner -T 120x80 -D >/dev/null 2>&1 &
+P=$!
+sleep 0.6
+"$T/wlproto" toplevels activate owner >/dev/null
+check "modal dialog: takes the owner's focus" "|activated" "$(state owner)|$(state Transient)"
+kill "$P"
+sleep 0.3
+
+# 17. xdg-foreign: another program's window becomes a child of the
+#     exported one, as a portal's file chooser does, and as a modal
+#     dialog takes its focus.
+"$T/wlsolid" -g 300x200 -t exporter -E >"$TMP/export" 2>&1 &
+P=$!
+wait_for "$TMP/export" handle
+H=$(sed -n 's/^handle //p' "$TMP/export")
+"$T/wlsolid" -g 120x80 -t imported -P "$H" -D >"$TMP/import" 2>&1 &
+Q=$!
+sleep 0.6
+"$T/wlproto" toplevels activate exporter >/dev/null
+check "foreign: child dialog takes the focus" "|activated" "$(state exporter)|$(state imported)"
+kill "$P"
+wait_for "$TMP/import" "import destroyed"
+check "foreign: export gone" "import destroyed" "$(cat "$TMP/import")"
+kill "$Q"

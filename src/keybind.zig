@@ -159,12 +159,14 @@ pub const Outcome = enum {
     ran,
     unbound,
     bindings_off,
+    inhibited,
 
     pub fn reply(o: Outcome) []const u8 {
         return switch (o) {
             .ran => "ok",
             .none, .unbound => "ok: not bound",
             .bindings_off => "ok: key bindings are off for the focused window",
+            .inhibited => "ok: the focused window inhibits key bindings",
         };
     }
 };
@@ -215,6 +217,12 @@ pub fn handleKey(s: *Server, kb: *c.struct_wlr_keyboard, ev: *const c.struct_wlr
         st.outcome = .bindings_off;
         return false;
     };
+    // Remote desktops and virtual machines take every key
+    // (keyboard-shortcuts-inhibit).
+    if (s.protocols.shortcutsInhibited()) {
+        st.outcome = .inhibited;
+        return false;
+    }
     const keymap = kb.keymap orelse return false;
     const mods = (c.wlr_keyboard_get_modifiers(kb) | s.ipc_mods) & modifiers_mask;
     const action = lookup(&s.settings.defaults, keymap, code + 8, mods) orelse {

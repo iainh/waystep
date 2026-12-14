@@ -57,7 +57,7 @@ Parts of wrlib carry their own origins, which the port keeps:
   >
   > Except as contained in this notice, the name of The Open Group shall not be used in advertising or otherwise to promote the sale, use or other dealings in this Software without prior written authorization from The Open Group.
 
-- `protocol/xdg-shell.xml` (Copyright 2008-2013 Kristian Høgsberg, 2013 Rafael Antognolli, 2013 Jasper St. Pierre, 2010-2013 Intel Corporation) and `protocol/wlr-layer-shell-unstable-v1.xml` (Copyright 2017 Drew DeVault) are under the MIT-style licences stated in each file.
+- `protocol/xdg-shell.xml` (Copyright 2008-2013 Kristian Høgsberg, 2013 Rafael Antognolli, 2013 Jasper St. Pierre, 2010-2013 Intel Corporation), `protocol/wlr-layer-shell-unstable-v1.xml` (Copyright 2017 Drew DeVault), `protocol/wlr-output-power-management-unstable-v1.xml` (Copyright 2019 Purism SPC) and `protocol/wlr-gamma-control-unstable-v1.xml` (Copyright 2015 Giulio Camuffo, 2018 Simon Ser) are under the MIT-style licences stated in each file.
 
 ## Images
 

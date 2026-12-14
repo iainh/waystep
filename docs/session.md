@@ -159,6 +159,11 @@ protocols other programs use:
 | Screen locking | ext-session-lock-v1 | waystep-lock, swaylock, gtklock |
 | Idle actions | ext-idle-notify-v1, idle-inhibit | swayidle; video players inhibit |
 | Display layout | wlr-output-management | wlr-randr, kanshi, wdisplays |
+| Turning displays off | wlr-output-power-management | swayidle with wlopm |
+| Night light | wlr-gamma-control | wlsunset, gammastep |
+| Remote desktops and virtual machines | keyboard-shortcuts-inhibit | Remmina, virt-manager, GNOME Boxes |
+| Dialogs for another program's window | xdg-foreign (v1 and v2) | desktop portals' file choosers |
+| Modal dialogs | xdg-dialog-v1 | GTK 4 |
 | Focus requests | xdg-activation | launchers, notifications |
 | Remote and scripted input | virtual keyboard and pointer | wtype, wayvnc |
 | Games and 3D programs | pointer constraints, relative pointer | most SDL programs |
@@ -172,6 +177,22 @@ surfaces on the Dock level, and overlay surfaces on the screen-saver
 level. A panel's exclusive zone shrinks the usable area, so window
 placement and maximize keep clear of it, and X programs see the same area
 as `_NET_WORKAREA`.
+
+A display that a program turns off stays off through input and blanking
+until a program turns it back on. Night-light programs need a display
+with gamma ramps, which DRM outputs have and nested or headless ones do
+not.
+
+While a window that inhibits shortcuts has the focus, WayStep's key
+bindings and root menu shortcuts go to it instead, so a remote desktop or
+virtual machine gets Alt+Tab and the like. The volume, brightness and
+console switching keys still work, and focusing another window with the
+mouse gives the bindings back.
+
+A window with a modal dialog open passes the focus on to the dialog: a
+click on the window or its taskbar entry focuses the dialog. Through
+xdg-foreign, a portal's dialog becomes a transient of the program's
+window that opened it, as it would in that program.
 
 The session lock covers every screen with black until the locker draws,
 and sends all keys to the locker. If the locker crashes the screen stays
@@ -429,9 +450,9 @@ WayStep with `tools/wlproto` (build it with `make -C tools`), and
 `tools/wlime`. `scripts/output-scale-test.sh` checks `OutputScales`,
 scales set through output management, and the cursor theme and size
 programs see. They do not
-cover the DRM session, VT switching, cursor-shape, pointer constraints or
-virtual keyboards, which need real hardware or a client that the tests do
-not have yet.
+cover the DRM session, VT switching, cursor-shape, pointer constraints,
+virtual keyboards or setting gamma ramps, which need real hardware or a
+client that the tests do not have yet.
 
 `scripts/robustness-test.sh PREFIX` runs a headless WayStep through broken
 and missing configuration, a missing install, Xwayland failing to start,

@@ -43,6 +43,8 @@ pub const Idle = struct {
     last: i64 = 0,
     stage: enum { active, blanked, lock_pending } = .active,
     blanked: std.ArrayList(Blanked) = .empty,
+    /// Outputs turned off through wlr-output-power-management.
+    powered_off: std.ArrayList(Blanked) = .empty,
 
     login: ?*dbus.Bus = null,
     session_path: ?[:0]u8 = null,
@@ -63,6 +65,8 @@ pub const Idle = struct {
     pub fn deinit(i: *Idle) void {
         i.unblankOutputs();
         i.blanked.deinit(gpa);
+        for (i.powered_off.items) |b| i.turnOn(b);
+        i.powered_off.deinit(gpa);
         if (i.timer) |t| _ = c.wl_event_source_remove(t);
         if (i.sleep_wait) |t| _ = c.wl_event_source_remove(t);
         i.releaseInhibitor();
@@ -132,37 +136,62 @@ pub const Idle = struct {
 
     fn blankOutputs(i: *Idle) void {
         for (i.server.outputs.items) |o| {
-            const out = o.wlr_output;
-            if (!out.enabled) continue;
-            const saved: Blanked = .{ .out = out, .mode = out.current_mode, .width = out.width, .height = out.height, .refresh = out.refresh };
-            var state: c.struct_wlr_output_state = undefined;
-            c.wlr_output_state_init(&state);
-            defer c.wlr_output_state_finish(&state);
-            c.wlr_output_state_set_enabled(&state, false);
-            if (!c.wlr_output_commit_state(out, &state)) {
-                log.err("{s} could not be turned off", .{std.mem.span(out.name)});
-                continue;
-            }
-            i.blanked.append(gpa, saved) catch {};
+            if (!o.wlr_output.enabled) continue;
+            i.blanked.ensureUnusedCapacity(gpa, 1) catch return;
+            if (turnOff(o.wlr_output)) |b| i.blanked.appendAssumeCapacity(b);
         }
     }
 
     fn unblankOutputs(i: *Idle) void {
-        defer i.blanked.clearRetainingCapacity();
-        for (i.blanked.items) |b| {
-            // It may have been unplugged meanwhile.
-            const there = for (i.server.outputs.items) |o| {
-                if (o.wlr_output == b.out) break true;
-            } else false;
-            if (!there or b.out.enabled) continue;
-            var state: c.struct_wlr_output_state = undefined;
-            c.wlr_output_state_init(&state);
-            defer c.wlr_output_state_finish(&state);
-            c.wlr_output_state_set_enabled(&state, true);
-            if (b.mode) |m| c.wlr_output_state_set_mode(&state, m) else c.wlr_output_state_set_custom_mode(&state, b.width, b.height, b.refresh);
-            if (!c.wlr_output_commit_state(b.out, &state)) log.err("{s} could not be turned back on", .{std.mem.span(b.out.name)});
-            c.wlr_output_schedule_frame(b.out);
+        for (i.blanked.items) |b| i.turnOn(b);
+        i.blanked.clearRetainingCapacity();
+    }
+
+    /// wlr-output-power-management: an output a program turns off stays
+    /// off, through input and blanking, until a program turns it on.
+    pub fn setPower(i: *Idle, out: *c.struct_wlr_output, on: bool) void {
+        const off = take(&i.powered_off, out) orelse take(&i.blanked, out);
+        if (on) {
+            if (off) |b| i.turnOn(b);
+            return;
         }
+        // Off already, by blanking or a program, or turned off now.
+        const b = off orelse (if (out.enabled) turnOff(out) else null) orelse return;
+        i.powered_off.append(gpa, b) catch i.turnOn(b);
+    }
+
+    /// Removes `out`'s entry from `list` and returns it.
+    fn take(list: *std.ArrayList(Blanked), out: *c.struct_wlr_output) ?Blanked {
+        for (list.items, 0..) |b, n| if (b.out == out) return list.swapRemove(n);
+        return null;
+    }
+
+    fn turnOff(out: *c.struct_wlr_output) ?Blanked {
+        const saved: Blanked = .{ .out = out, .mode = out.current_mode, .width = out.width, .height = out.height, .refresh = out.refresh };
+        var state: c.struct_wlr_output_state = undefined;
+        c.wlr_output_state_init(&state);
+        defer c.wlr_output_state_finish(&state);
+        c.wlr_output_state_set_enabled(&state, false);
+        if (!c.wlr_output_commit_state(out, &state)) {
+            log.err("{s} could not be turned off", .{std.mem.span(out.name)});
+            return null;
+        }
+        return saved;
+    }
+
+    fn turnOn(i: *Idle, b: Blanked) void {
+        // It may have been unplugged, or turned on by output management.
+        const there = for (i.server.outputs.items) |o| {
+            if (o.wlr_output == b.out) break true;
+        } else false;
+        if (!there or b.out.enabled) return;
+        var state: c.struct_wlr_output_state = undefined;
+        c.wlr_output_state_init(&state);
+        defer c.wlr_output_state_finish(&state);
+        c.wlr_output_state_set_enabled(&state, true);
+        if (b.mode) |m| c.wlr_output_state_set_mode(&state, m) else c.wlr_output_state_set_custom_mode(&state, b.width, b.height, b.refresh);
+        if (!c.wlr_output_commit_state(b.out, &state)) log.err("{s} could not be turned back on", .{std.mem.span(b.out.name)});
+        c.wlr_output_schedule_frame(b.out);
     }
 
     // ---- locking ----
