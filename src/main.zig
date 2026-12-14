@@ -1,4 +1,4 @@
-//! waystep: a Wayland compositor that reimplements Window Maker 0.96.0.
+//! waystep: a Wayland compositor with a NeXT-style desktop.
 
 const std = @import("std");
 const c = @import("c");
@@ -40,7 +40,7 @@ fn logToWlroots(comptime level: std.log.Level, comptime scope: @EnumLiteral(), c
 }
 
 /// print_help, with waystep's own options after Window Maker's.
-const help = "WayStep, a Wayland compositor based on Window Maker\n\n" ++
+const help = "WayStep, a Wayland compositor\n\n" ++
     " --no-dock\t\tdo not open the application Dock\n" ++
     " --no-clip\t\tdo not open the workspace Clip\n" ++
     " --no-autolaunch\tdo not autolaunch applications\n" ++
@@ -160,7 +160,7 @@ pub fn main(init: std.process.Init) u8 {
         } else if (is(arg, &.{ "-nodrawer", "--no-drawer" })) {
             session.flags.no_drawer = true;
         } else if (is(arg, &.{ "-version", "--version" })) {
-            out("WayStep " ++ build_options.version ++ " (based on Window Maker 0.96.0)\n");
+            out("WayStep " ++ build_options.version ++ "\n");
             return 0;
         } else if (is(arg, &.{"--global_defaults_path"})) {
             printOut("{s}\n", .{session.pkgconfdir(init.environ_map)});

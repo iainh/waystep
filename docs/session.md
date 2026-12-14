@@ -49,7 +49,7 @@ session file. `zig build install` puts it in
 ```ini
 [Desktop Entry]
 Name=WayStep
-Comment=A Wayland compositor based on Window Maker
+Comment=A Wayland compositor with a NeXT-style desktop
 Exec=waystep
 TryExec=waystep
 Type=Application

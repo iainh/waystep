@@ -1,16 +1,16 @@
 # WayStep
 
-WayStep is a Wayland compositor based on Window Maker 0.96.0. It began as
-a pixel-exact reimplementation of Window Maker and now goes its own way
-where Wayland calls for it. It keeps its configuration in the XDG
-directories (`~/.config/waystep` and the like) and imports an existing
-Window Maker setup from `~/GNUstep` on its first start: themes, styles,
-menus, the Dock and Clip, workspaces, key bindings and window attributes.
-X programs run through Xwayland.
+WayStep is a Wayland compositor with a NeXT-style desktop: framed
+windows, a Dock and Clip, miniwindows, workspaces and a root menu. It
+keeps its configuration in the XDG directories (`~/.config/waystep` and
+the like). X programs run through Xwayland. Its code derives from Window
+Maker 0.96.0, and on its first start it imports an existing Window Maker
+setup from `~/GNUstep`: themes, styles, menus, the Dock and Clip,
+workspaces, key bindings and window attributes.
 
 The program is `waystep`, `waystepctl` controls a running session, and
 `waystep-setstyle` and the other `waystep-` tools change its
-configuration from the command line, as Window Maker's tools do.
+configuration from the command line.
 
 It is written in Zig on wlroots 0.20 and is free software under the GNU
 General Public License, version 2 or later, like Window Maker. See

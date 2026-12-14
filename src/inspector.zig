@@ -53,7 +53,7 @@ const advanced_option = [_]Spec{
     .{ .a = .no_focusable, .caption = "Do not let it take focus", .description = "Do not let the window take keyboard focus when you\nclick on it." },
     .{ .a = .dont_move_off, .caption = "Keep inside screen", .description = "Do not allow the window to move itself completely\noutside the screen. For bug compatibility.\n" },
     .{ .a = .no_hide_others, .caption = "Ignore 'Hide Others'", .description = "Do not hide the window when issuing the\n`HideOthers' command." },
-    .{ .a = .dont_save_session, .caption = "Ignore 'Save Session'", .description = "Do not save the associated application in the\nsession's state, so that it won't be restarted\ntogether with other applications when Window Maker\nstarts." },
+    .{ .a = .dont_save_session, .caption = "Ignore 'Save Session'", .description = "Do not save the associated application in the\nsession's state, so that it won't be restarted\ntogether with other applications when WayStep\nstarts." },
     .{ .a = .emulate_appicon, .caption = "Emulate application icon", .description = "Make this window act as an application that provides\nenough information to WayStep for a dockable\napplication icon to be created." },
     .{ .a = .focus_across_wksp, .caption = "Focus across workspaces", .description = "Allow WayStep to switch workspace to satisfy\na focus request (annoying)." },
     .{ .a = .no_miniaturizable, .caption = "Do not let it be minimized", .description = "Do not let the window of this application be\nminimized.\n" },
