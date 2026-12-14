@@ -83,7 +83,9 @@ Window Maker and now changes where Wayland calls for it.
   smooth edges, drawn by the GPU. Maximizing, unmaximizing and
   fullscreen stretch the window to its new size with a slight overshoot,
   keeping its title bar and borders their size, and fade into it once
-  the program has redrawn. DisableAnimations turns both off.
+  the program has redrawn. Opening a window fades it in as it grows from
+  90% of its size, and closing one fades it out as it shrinks, as GNOME,
+  KDE, macOS and Windows do. DisableAnimations turns them all off.
 - Configuration in the XDG directories (`~/.config/waystep` and the like),
   imported from `~/GNUstep` on the first start, or else set up from the
   installed defaults as `wmaker.inst` does.

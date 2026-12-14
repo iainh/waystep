@@ -266,9 +266,20 @@ run() {
 			echo "  $b: $(tail -n 1 "$d/diff.txt")"
 		fi
 	done
-	echo "$name: $nr reference frames, $no ours, $bad differing"
-	[ "$nr" -eq "$no" ] && [ $bad -eq 0 ]
+	note=
+	if [ "$nr" -ne "$no" ] || [ $bad -ne 0 ]; then
+		case " $INTENDED " in
+		*" $name "*) note=" (intended: the new window fades in as it opens)" ;;
+		esac
+	fi
+	echo "$name: $nr reference frames, $no ours, $bad differing$note"
+	[ -n "$note" ] || { [ "$nr" -eq "$no" ] && [ $bad -eq 0 ]; }
 }
+
+# Scenarios in which a window opens while the animation is captured:
+# WayStep fades it in, which Window Maker does not, so they report their
+# differing frames but do not fail.
+INTENDED="launch bounce bounce-raise"
 
 [ $# -gt 0 ] || set -- zoom twist flip none disabled shade shade-slow hide arrange launch \
 	bounce bounce-raise bounce-none urgent

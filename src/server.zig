@@ -38,6 +38,7 @@ const Ui = @import("ui/ui.zig").Ui;
 const wm_session = @import("session.zig");
 const Menus = @import("menus.zig").Menus;
 const anim_mod = @import("anim.zig");
+const morph = @import("morph.zig");
 const outputscale = @import("wm/outputscale.zig");
 const outputlayout = @import("wm/outputlayout.zig");
 const cursortheme = @import("cursortheme.zig");
@@ -1618,6 +1619,8 @@ pub const Server = struct {
         const owner_focused = if (v.transientOwner()) |o| o.focused else false;
         if ((owner_focused or s.settings.defaults.boolean("AutoFocus")) and !v.flags.no_focusable) s.focusView(v);
         s.menus.viewMapped(v);
+        // Fades in as it will look, focused or not.
+        morph.open(v);
         s.processMotion(nowMs());
     }
 

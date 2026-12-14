@@ -54,6 +54,9 @@ pub const Animator = struct {
     /// The window being shaded or unshaded.
     shade_view: ?*View = null,
     delay_ms: ?u32 = null,
+    /// Animations that run beside the current one, on timers of their
+    /// own, and outlive what they show (`runDetached`).
+    detached: std.ArrayList(*Detached) = .empty,
 
     pub fn init(a: *Animator, s: *Server) void {
         a.* = .{ .server = s };
@@ -62,9 +65,26 @@ pub const Animator = struct {
 
     pub fn deinit(a: *Animator) void {
         a.finishNow();
+        while (a.detached.items.len > 0) a.detached.items[0].end();
+        a.detached.deinit(gpa);
         if (a.timer) |t| _ = c.wl_event_source_remove(t);
         if (a.capture_dir) |d| gpa.free(d);
         a.after.deinit(gpa);
+    }
+
+    /// Starts `p` beside the other animations: `finishNow` leaves it
+    /// running, so it must not show anything another animation or the
+    /// end of a window would free. Several run at once.
+    pub fn runDetached(a: *Animator, p: Player) void {
+        a.detached.ensureUnusedCapacity(gpa, 1) catch return p.finish(p.ctx);
+        const d = gpa.create(Detached) catch return p.finish(p.ctx);
+        const timer = c.wl_event_loop_add_timer(a.server.loop, Detached.onTimer, d) orelse {
+            gpa.destroy(d);
+            return p.finish(p.ctx);
+        };
+        d.* = .{ .a = a, .p = p, .timer = timer };
+        a.detached.appendAssumeCapacity(d);
+        d.advance();
     }
 
     pub fn running(a: *const Animator) bool {
@@ -182,6 +202,36 @@ pub const Animator = struct {
             return "ok";
         }
         return "error: usage: anim capture DIR [sleep|move|both]|off | delay MS|default";
+    }
+};
+
+const Detached = struct {
+    a: *Animator,
+    p: Player,
+    timer: *c.struct_wl_event_source,
+
+    fn advance(d: *Detached) void {
+        const us = d.p.step(d.p.ctx) orelse return d.end();
+        d.a.captureExternal();
+        const ms: u32 = d.a.delay_ms orelse @max(1, (us + 999) / 1000);
+        _ = c.wl_event_source_timer_update(d.timer, @intCast(ms));
+    }
+
+    fn onTimer(data: ?*anyopaque) callconv(.c) c_int {
+        const d: *Detached = @ptrCast(@alignCast(data));
+        d.advance();
+        return 0;
+    }
+
+    fn end(d: *Detached) void {
+        const list = &d.a.detached;
+        for (list.items, 0..) |x, i| if (x == d) {
+            _ = list.swapRemove(i);
+            break;
+        };
+        _ = c.wl_event_source_remove(d.timer);
+        d.p.finish(d.p.ctx);
+        gpa.destroy(d);
     }
 };
 

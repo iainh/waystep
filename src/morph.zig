@@ -17,8 +17,14 @@
 //! their size, then fades into the window once its client has drawn at
 //! the new size.
 //!
-//! Both run on the Animator, so `anim capture` and `anim delay` record and
-//! slow them: they then take a fixed number of steps.
+//! open and close: a window shown for the first time fades in from a
+//! little smaller, and one that goes away fades out, shrinking a little.
+//! Each is a copy, as the morph's, scaled about the window's centre.
+//!
+//! They run on the Animator, so `anim capture` and `anim delay` record and
+//! slow them: they then take a fixed number of steps. The close fade
+//! outlives its window, so it runs detached, beside the others; `anim
+//! capture DIR move` records it.
 
 const std = @import("std");
 const c = @import("c");
@@ -349,8 +355,8 @@ const Clock = struct {
     fixed: bool,
     ended: bool = false,
 
-    fn init(v: *View, ms: u32) Clock {
-        const a = &v.server.anim;
+    fn init(s: *Server, ms: u32) Clock {
+        const a = &s.anim;
         return .{ .start = nowUs(), .ms = ms, .fixed = a.capture_dir != null or a.delay_ms != null };
     }
 
@@ -379,10 +385,19 @@ const Clock = struct {
     }
 };
 
+/// A hidden surface gets no frame callbacks from the scene, and clients
+/// wait for one to draw again.
+fn frameDone(v: *View) void {
+    const s = v.surface() orelse return;
+    var ts: c.struct_timespec = undefined;
+    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
+    c.wlr_surface_send_frame_done(s, &ts);
+}
+
 /// The time to the next step: a little under the first output's frame, so
 /// no frame is missed.
-fn stepUs(v: *View) u32 {
-    const outs = v.server.outputs.items;
+fn stepUs(s: *Server) u32 {
+    const outs = s.outputs.items;
     const mhz: i64 = if (outs.len > 0) outs[0].wlr_output.refresh else 0;
     const frame: i64 = if (mhz > 0) @divTrunc(1_000_000_000, mhz) else 16_667;
     return @intCast(@max(4000, @divTrunc(frame * 3, 4)));
@@ -582,7 +597,7 @@ const Genie = struct {
         // The way from the window to the icon; restoring runs it backwards.
         const u = if (g.shrink) t else 1 - t;
         g.draw(&GenieShape.at(RectF.of(g.win), RectF.of(g.icon), u), 1 - 0.5 * u * u * u);
-        return stepUs(g.v);
+        return stepUs(g.v.server);
     }
 
     /// Draws the window bent to `shape` into the next buffer, one device
@@ -731,7 +746,7 @@ pub fn genie(v: *View, from: Rect, to: Rect, done: anim.Done, ctx: ?*anyopaque) 
         .win = win,
         .icon = icon,
         .shrink = shrink,
-        .clock = Clock.init(v, genie_ms),
+        .clock = Clock.init(v.server, genie_ms),
         .scale = scale,
         .area = area,
         .chain = chain,
@@ -789,18 +804,12 @@ pub const Morph = struct {
     fn step(p: *anyopaque) ?u32 {
         const m: *Morph = @ptrCast(@alignCast(p));
         const v = m.v;
-        // A hidden surface gets no frame callbacks from the scene, and
-        // clients wait for one to draw at their new size.
-        if (!m.shown) if (v.surface()) |s| {
-            var ts: c.struct_timespec = undefined;
-            _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
-            c.wlr_surface_send_frame_done(s, &ts);
-        };
+        if (!m.shown) frameDone(v);
         if (m.phase == .move) {
             if (m.clock.next()) |t| {
                 m.stretch.r = RectF.lerp(RectF.of(m.copy.base), RectF.of(m.to), easeOutBack(t));
                 m.copy.place(&m.stretch, 1);
-                return stepUs(v);
+                return stepUs(v.server);
             }
             // The window, at its new size, goes under the copy.
             m.showWindow();
@@ -811,14 +820,14 @@ pub const Morph = struct {
             // show its old contents in the new frame.
             if (v.pending_serial != null and m.waited < morph_max_wait) {
                 m.waited += 1;
-                return stepUs(v);
+                return stepUs(v.server);
             }
             m.phase = .fade;
-            m.clock = Clock.init(v, morph_fade_ms);
+            m.clock = Clock.init(v.server, morph_fade_ms);
         }
         const t = m.clock.next() orelse return null;
         m.copy.place(&m.stretch, 1 - easeOutCubic(t));
-        return stepUs(v);
+        return stepUs(v.server);
     }
 
     fn showWindow(m: *Morph) void {
@@ -860,8 +869,120 @@ pub fn run(morph: ?*Morph) void {
     // The window may have changed stacking level meanwhile.
     c.wlr_scene_node_reparent(&m.copy.tree.node, v.tree.node.parent);
     c.wlr_scene_node_place_above(&m.copy.tree.node, &v.tree.node);
-    m.clock = Clock.init(v, morph_move_ms);
+    m.clock = Clock.init(v.server, morph_move_ms);
     v.server.anim.run(.{ .ctx = m, .step = Morph.step, .finish = Morph.finish });
+}
+
+// ---- opening and closing ----
+
+/// A window opening grows from `zoom_from` of its size as it fades in; a
+/// window closing shrinks to it as it fades out, as GNOME, KDE, macOS and
+/// Windows do.
+const open_ms = 180;
+const close_ms = 150;
+const zoom_from = 0.9;
+
+/// Scales the copy by `k` about its centre.
+const Zoom = struct {
+    base: RectF,
+    k: f32 = 1,
+
+    fn box(z: *const Zoom, p: *const Piece) [4]f32 {
+        const cx = z.base.x + z.base.w / 2;
+        const cy = z.base.y + z.base.h / 2;
+        return .{
+            cx + (z.base.x + p.x - cx) * z.k,
+            cy + (z.base.y + p.y - cy) * z.k,
+            cx + (z.base.x + p.x + p.w - cx) * z.k,
+            cy + (z.base.y + p.y + p.h - cy) * z.k,
+        };
+    }
+};
+
+const Fade = struct {
+    copy: Copy,
+    server: *Server,
+    /// The window opening, shown at the end; null when it closed.
+    opening: ?*View,
+    zoom: Zoom,
+    clock: Clock,
+
+    fn create(v: *View, opening: bool) ?*Fade {
+        var copy = Copy.create(v) orelse return null;
+        const f = gpa.create(Fade) catch {
+            copy.destroy();
+            return null;
+        };
+        f.* = .{
+            .copy = copy,
+            .server = v.server,
+            .opening = if (opening) v else null,
+            .zoom = .{ .base = RectF.of(copy.base) },
+            .clock = Clock.init(v.server, if (opening) open_ms else close_ms),
+        };
+        return f;
+    }
+
+    fn step(p: *anyopaque) ?u32 {
+        const f: *Fade = @ptrCast(@alignCast(p));
+        const t = f.clock.next() orelse return null;
+        const e = easeOutCubic(t);
+        // How much of the window shows: all of it once it has opened.
+        const u = if (f.opening != null) e else 1 - e;
+        f.zoom.k = mix(zoom_from, 1, u);
+        f.copy.place(&f.zoom, u);
+        if (f.opening) |v| frameDone(v);
+        return stepUs(f.server);
+    }
+
+    fn finish(p: *anyopaque) void {
+        const f: *Fade = @ptrCast(@alignCast(p));
+        if (f.opening) |v| c.wlr_scene_node_set_enabled(&v.tree.node, v.isVisible());
+        f.copy.destroy();
+        gpa.destroy(f);
+    }
+};
+
+fn fades(v: *View) bool {
+    const s = v.server;
+    return !anim.disabled(s) and v.isVisible() and s.icons.ready;
+}
+
+/// Fades the newly shown `v` in. It stays hidden until the fade ends.
+pub fn open(v: *View) void {
+    if (!fades(v)) return;
+    const s = v.server;
+    s.anim.finishNow();
+    const f = Fade.create(v, true) orelse return;
+    c.wlr_scene_node_set_enabled(&v.tree.node, false);
+    s.anim.run(.{ .ctx = f, .step = Fade.step, .finish = Fade.finish });
+}
+
+/// Fades out a copy of `v` where it was, before it unmaps. The copy
+/// outlives the window, so the fade runs beside the other animations.
+pub fn close(v: *View) void {
+    if (!fades(v)) return;
+    const s = v.server;
+    // An opening fade of the window shows it first.
+    s.anim.finishNow();
+    // wlroots hid the client's surfaces as they unmapped, before this
+    // runs: they are shown for the copy. A shaded window's stay hidden.
+    var hidden: [8]*c.struct_wlr_scene_node = undefined;
+    var n: usize = 0;
+    if (!v.shaded) {
+        var link = v.surface_tree.children.next;
+        while (link != &v.surface_tree.children and n < hidden.len) : (link = link.*.next) {
+            const child: *c.struct_wlr_scene_node = @fieldParentPtr("link", @as(*c.struct_wl_list, @ptrCast(link)));
+            if (child.enabled) continue;
+            hidden[n] = child;
+            n += 1;
+        }
+    }
+    for (hidden[0..n]) |node| c.wlr_scene_node_set_enabled(node, true);
+    const fade = Fade.create(v, false);
+    for (hidden[0..n]) |node| c.wlr_scene_node_set_enabled(node, false);
+    const f = fade orelse return;
+    s.anim.runDetached(.{ .ctx = f, .step = Fade.step, .finish = Fade.finish });
 }
 
 // ---- tests ----

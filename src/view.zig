@@ -402,6 +402,7 @@ pub const View = struct {
     }
 
     pub fn unmapped(v: *View) void {
+        morph.close(v);
         v.mapped = false;
         c.wlr_scene_node_set_enabled(&v.tree.node, false);
         v.server.viewUnmapped(v);
