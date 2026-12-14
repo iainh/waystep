@@ -728,7 +728,20 @@ pub const Server = struct {
         const scale = s.rememberedScale(wlr_output) orelse configured orelse
             headless_scale orelse s.automaticScale(wlr_output, w, h);
         c.wlr_output_state_set_scale(&state, scale);
-        _ = c.wlr_output_commit_state(wlr_output, &state);
+        // A display that already has the size it is about to get, such as
+        // one still showing the login screen, is lit with the scene's
+        // first frame, so it goes from that picture straight to the
+        // desktop. Lit without a picture, wlroots shows black until the
+        // next frame. The layout, the background and the Dock size
+        // themselves from the scale, which wlroots sets only on the
+        // commit, so it is set here first; the commit finds it unchanged.
+        const early = w > 0 and h > 0 and w == wlr_output.width and h == wlr_output.height;
+        if (early) wlr_output.scale = scale else _ = c.wlr_output_commit_state(wlr_output, &state);
+        // Lit on the way out, with the first frame when there is one.
+        var unlit = early;
+        defer if (unlit) {
+            _ = c.wlr_output_commit_state(wlr_output, &state);
+        };
 
         s.outputs.ensureUnusedCapacity(gpa, 1) catch |e| return log.err("cannot add an output: {t}", .{e});
         const o = gpa.create(Output) catch |e| return log.err("cannot add an output: {t}", .{e});
@@ -752,7 +765,10 @@ pub const Server = struct {
         // OutputLayout turns the display off, unless it would be the only
         // one: it is then taken out of the layout as output management
         // does.
-        if (entry) |e| if (!e.enabled and c.wl_list_length(&s.output_layout.outputs) > 1) s.disableOutput(wlr_output);
+        if (entry) |e| if (!e.enabled and c.wl_list_length(&s.output_layout.outputs) > 1) {
+            unlit = false;
+            s.disableOutput(wlr_output);
+        };
 
         var box: c.struct_wlr_box = undefined;
         c.wlr_output_layout_get_box(s.output_layout, null, &box);
@@ -760,6 +776,8 @@ pub const Server = struct {
         c.wlr_scene_rect_set_size(s.background, box.width, box.height);
 
         if (!s.adding_outputs) s.screenReady();
+        if (unlit and !c.wlr_scene_output_build_state(scene_output, &state, null))
+            log.warn("{s}: no first frame to light it with", .{std.mem.span(wlr_output.name)});
     }
 
     /// The screen's size follows the layout; the Dock and Clip come with
