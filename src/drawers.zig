@@ -1,7 +1,7 @@
 //! Drawers (the drawer parts of dock.c): a row of docked icons that opens
 //! sideways from a Dock slot. Adding and removing them, their tile and
 //! arrow, sliding icons over to fill gaps, snapping icons into them,
-//! moving them along the Dock, and their WMState entry. A drawer is a
+//! moving them along the Dock, and their State entry. A drawer is a
 //! docks.Dock of kind .drawer kept in Icons.drawers in creation order.
 //!
 //! Entry points for other areas: `add` (the Dock menu's "Add a drawer"),
@@ -155,7 +155,7 @@ pub fn remove(ic: *Icons, drawer: *Dock) void {
     gpa.destroy(drawer);
 }
 
-/// wDefaultPurgeInfo: forgets the drawer's WMWindowAttributes entry,
+/// wDefaultPurgeInfo: forgets the drawer's WindowAttributes entry,
 /// saving the domain only when there was one.
 fn purgeInfo(ic: *Icons, instance: ?[]const u8, class: ?[]const u8) void {
     const st = ic.server.settings;
@@ -167,7 +167,7 @@ fn purgeInfo(ic: *Icons, instance: ?[]const u8, class: ?[]const u8) void {
         instance orelse class orelse return;
     if (dict.getStr(key) == null) return;
     dict.removeStr(key);
-    st.writeUserWindowAttributes() catch |e| log.info("could not save WMWindowAttributes: {s}", .{@errorName(e)});
+    st.writeUserWindowAttributes() catch |e| log.info("could not save WindowAttributes: {s}", .{@errorName(e)});
 }
 
 // ---- sliding icons ----
@@ -268,7 +268,7 @@ pub fn moveRelease(ic: *Icons, d: *Dock, shad: [2]i32) void {
     docks.moveDock(ic, d, shad[0], shad[1]);
 }
 
-// ---- WMState ----
+// ---- State ----
 
 fn yes(v: ?*PropList) bool {
     const s = (v orelse return false).getString() orelse return false;

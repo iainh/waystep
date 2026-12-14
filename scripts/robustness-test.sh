@@ -173,7 +173,7 @@ done_home() {
 }
 seed_config() {
 	mkdir -p "$CFG"
-	cp "$PREFIX/etc/waystep/WindowMaker" "$CFG/WindowMaker"
+	cp "$PREFIX/etc/waystep/Settings" "$CFG/Settings"
 }
 mkdir -p "$ROOT/.amp/in"
 trap 'if [ -n "${TMP:-}" ] && [ -d "$TMP" ]; then chmod -R u+rwx "$TMP"; rm -rf "$TMP"; fi' EXIT
@@ -202,25 +202,25 @@ done_home
 
 new_home
 seed_config
-chmod 000 "$CFG/WindowMaker"
+chmod 000 "$CFG/Settings"
 check unreadable-config 640x480
 done_home
 
 new_home
 seed_config
-printf '{ Broken = (\n' >"$CFG/WindowMaker"
-printf '(not a dictionary)\n' >"$CFG/WMWindowAttributes"
-printf '("Menu", ("X", EXEC' >"$CFG/WMRootMenu"
+printf '{ Broken = (\n' >"$CFG/Settings"
+printf '(not a dictionary)\n' >"$CFG/WindowAttributes"
+printf '("Menu", ("X", EXEC' >"$CFG/RootMenu"
 mkdir -p "$H/.local/state/waystep"
 printf '{Dock = {Applications = (1, {Command = 3;}); Position = "a,b";}; Workspaces = 7; Clip = ();}\n' \
-	>"$H/.local/state/waystep/WMState"
+	>"$H/.local/state/waystep/State"
 check malformed-domains 640x480
 done_home
 
 new_home
 seed_config
-rm "$CFG/WindowMaker"
-mkdir "$CFG/WindowMaker"
+rm "$CFG/Settings"
+mkdir "$CFG/Settings"
 check config-is-a-directory 640x480
 done_home
 
@@ -228,7 +228,7 @@ new_home
 seed_config
 for kv in 'FTitleBack=(tpixmap, /nonexistent.xpm, black)' 'WorkspaceBack=(spixmap, /nonexistent.png, black)' \
 	'IconBack=(cpixmap, nothing.png, red)' 'MenuStyle=bogus' 'WindowTitleFont="No Such Font:size=0"'; do
-	HOME=$H "$PREFIX/bin/waystep-wdwrite" WindowMaker "${kv%%=*}" "${kv#*=}"
+	HOME=$H "$PREFIX/bin/waystep-wdwrite" Settings "${kv%%=*}" "${kv#*=}"
 done
 check missing-images-and-fonts 640x480
 done_home

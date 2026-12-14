@@ -44,8 +44,8 @@ const Dirs = struct {
 const data_subdirs = [_][]const u8{ "Icons", "Pixmaps", "Backgrounds", "Themes", "Styles", "IconSets" };
 
 /// check_defaults: imports ~/GNUstep when the configuration directory is
-/// new, then installs the defaults when the user's WindowMaker domain
-/// cannot be read.
+/// new, then installs the defaults when the user's Settings domain cannot
+/// be read.
 pub fn checkDefaults(env: *const Env) void {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -57,7 +57,7 @@ pub fn checkDefaults(env: *const Env) void {
         if (hasWindowMaker(a, root)) importGnustep(a, env, home, root, dirs) catch |e|
             log.err("importing {s} failed: {t}", .{ root, e });
     }
-    const path = join(a, &.{ dirs.config, "WindowMaker" }) catch return;
+    const path = join(a, &.{ dirs.config, "Settings" }) catch return;
     if (readable(path)) return;
     log.warn("could not find the user configuration ({s}).", .{path});
     if (install(env)) {
@@ -208,7 +208,8 @@ const Rewriter = struct {
             }
         }.longer);
         const d = dirs;
-        const rules = try a.dupe(Rule, &.{
+        var rules: std.ArrayList(Rule) = .empty;
+        try rules.appendSlice(a, &.{
             .{ .suffix = "/Library/WindowMaker/CachedPixmaps", .target = try join(a, &.{ d.cache, "CachedPixmaps" }) },
             .{ .suffix = "/Library/WindowMaker/Pixmaps", .target = try join(a, &.{ d.data, "Pixmaps" }) },
             .{ .suffix = "/Library/WindowMaker/Backgrounds", .target = try join(a, &.{ d.data, "Backgrounds" }) },
@@ -217,11 +218,16 @@ const Rewriter = struct {
             .{ .suffix = "/Library/WindowMaker/IconSets", .target = try join(a, &.{ d.data, "IconSets" }) },
             .{ .suffix = "/Library/WindowMaker", .target = d.config },
             .{ .suffix = "/Library/Icons", .target = try join(a, &.{ d.data, "Icons" }) },
-            .{ .suffix = "/Defaults/WMState", .target = try join(a, &.{ d.state, "WMState" }) },
+        });
+        for (xdg_paths.renamed_domains) |r| try rules.append(a, .{
+            .suffix = try join(a, &.{ "/Defaults", r.old }),
+            .target = try xdg_paths.userDefaultsPath(a, env, home, r.new),
+        });
+        try rules.appendSlice(a, &.{
             .{ .suffix = "/Defaults", .target = d.config },
             .{ .suffix = "/.AppInfo/WindowMaker", .target = d.state },
         });
-        return .{ .roots = roots.items, .rules = rules };
+        return .{ .roots = roots.items, .rules = rules.items };
     }
 
     fn nameChar(ch: u8) bool {
@@ -335,8 +341,6 @@ fn importItem(rw: *Rewriter, src: []const u8, dst: []const u8) void {
     if (n.skipped > 0) log.info("kept {d} files that were already in {s}", .{ n.skipped, dst });
 }
 
-/// The Window Maker domains imported, and the directory each goes in.
-const imported_domains = [_][]const u8{ "WindowMaker", "WMWindowAttributes", "WMRootMenu", "WMGLOBAL", "WMState" };
 /// The Library/WindowMaker directories imported to the data directory.
 const imported_data = [_][]const u8{ "Pixmaps", "Backgrounds", "Themes", "Styles", "IconSets" };
 
@@ -346,10 +350,8 @@ fn importGnustep(a: Allocator, env: *const Env, home: []const u8, root: []const 
     try makeDirs(dirs.config);
     var rw = try Rewriter.init(a, env, home, root, dirs);
 
-    for (imported_domains) |name| {
-        const dir = if (std.mem.eql(u8, name, "WMState")) dirs.state else dirs.config;
-        importItem(&rw, try join(a, &.{ root, "Defaults", name }), try join(a, &.{ dir, name }));
-    }
+    for (xdg_paths.renamed_domains) |r|
+        importItem(&rw, try join(a, &.{ root, "Defaults", r.old }), try xdg_paths.userDefaultsPath(a, env, home, r.new));
 
     const lib = try join(a, &.{ root, "Library/WindowMaker" });
     if (isDir(lib)) for (try list(a, lib)) |name| {
@@ -396,7 +398,7 @@ pub fn install(env: *const Env) !void {
         log.err("Could not find global data files", .{});
         return error.NoGlobalData;
     }
-    const global_defaults = try xdg_paths.globalDefaultsPath(a, env, session.pkgconfdir(env), "WindowMaker");
+    const global_defaults = try xdg_paths.globalDefaultsPath(a, env, session.pkgconfdir(env), "Settings");
     if (!readable(global_defaults)) {
         log.err("Could not find global configurations files", .{});
         return error.NoGlobalDefaults;
@@ -413,7 +415,7 @@ pub fn install(env: *const Env) !void {
     for (data_subdirs) |sub| try makeDirs(try join(a, &.{ dirs.data, sub }));
 
     log.info("Copying defaults database...", .{});
-    const defaults = try join(a, &.{ dirs.config, "WindowMaker" });
+    const defaults = try join(a, &.{ dirs.config, "Settings" });
     if (!exists(defaults)) try writeNewFile(defaults, try readFile(a, global_defaults), 0o666);
 
     inline for (.{ .{ "autostart", "autostart.sh" }, .{ "exitscript", "exitscript.sh" } }) |s| {
@@ -470,7 +472,7 @@ const Fixture = struct {
         f.root = try a.dupe(u8, buf[0..try f.tmp.dir.realPath(io, &buf)]);
         f.home = try join(a, &.{ f.root, "home" });
         for ([_][]const u8{ "share", "etc", "home" }) |d| try f.tmp.dir.createDirPath(io, d);
-        try f.tmp.dir.writeFile(io, .{ .sub_path = "etc/WindowMaker", .data = "{ IconPath = (\"~/pixmaps\"); }\n" });
+        try f.tmp.dir.writeFile(io, .{ .sub_path = "etc/Settings", .data = "{ IconPath = (\"~/pixmaps\"); }\n" });
         try f.tmp.dir.writeFile(io, .{ .sub_path = "share/autostart.sh", .data = "#!/bin/sh\n" });
         try f.tmp.dir.writeFile(io, .{ .sub_path = "share/exitscript.sh", .data = "#!/bin/sh\n" });
         try f.env.put("HOME", f.home);
@@ -511,7 +513,7 @@ test "the first start without GNUstep installs the defaults into the XDG directo
     defer f.deinit();
     checkDefaults(&f.env);
 
-    try testing.expectEqualStrings("{ IconPath = (\"~/pixmaps\"); }\n", try f.read("home/.config/waystep/WindowMaker"));
+    try testing.expectEqualStrings("{ IconPath = (\"~/pixmaps\"); }\n", try f.read("home/.config/waystep/Settings"));
     const auto = try z(f.arena.allocator(), f.path("home/.config/waystep/autostart"));
     try testing.expect(c.access(auto.ptr, c.X_OK) == 0);
     try testing.expect(exists(f.path("home/.config/waystep/exitscript")));
@@ -521,9 +523,9 @@ test "the first start without GNUstep installs the defaults into the XDG directo
     try testing.expect(!exists(f.path("home/GNUstep")));
 
     // A later start keeps the user's file.
-    try f.put("home/.config/waystep/WindowMaker", "{}\n");
+    try f.put("home/.config/waystep/Settings", "{}\n");
     checkDefaults(&f.env);
-    try testing.expectEqualStrings("{}\n", try f.read("home/.config/waystep/WindowMaker"));
+    try testing.expectEqualStrings("{}\n", try f.read("home/.config/waystep/Settings"));
 }
 
 test "the first start imports ~/GNUstep into the XDG directories and leaves it unchanged" {
@@ -549,7 +551,8 @@ test "the first start imports ~/GNUstep into the XDG directories and leaves it u
     try f.put("home/GNUstep/Defaults/WMState", "{ Workspace = \"1\"; }\n");
     try f.put("home/GNUstep/Defaults/WMRootMenu",
         \\("Root", ("Themes", OPEN_MENU, "-noext $HOME/GNUstep/Library/WindowMaker/Themes WITH setstyle"),
-        \\ ("Menu", OPEN_MENU, "#usergnusteppath#/Library/WindowMaker/menu"))
+        \\ ("Menu", OPEN_MENU, "#usergnusteppath#/Library/WindowMaker/menu"),
+        \\ ("State", EXEC, "cat ~/GNUstep/Defaults/WMState ~/GNUstep/Defaults/WindowMakerX"))
         \\
     );
     try f.put("home/GNUstep/Defaults/OtherApp", "{}\n");
@@ -581,19 +584,20 @@ test "the first start imports ~/GNUstep into the XDG directories and leaves it u
         \\    "@H@/.cache/waystep/CachedPixmaps", "~/GNUstepOther/x", "/usr/share/pixmaps");
         \\  PixmapPath = ("@H@/.local/share/waystep/Backgrounds/"); }
         \\
-    ), try f.read("cfg/waystep/WindowMaker"));
+    ), try f.read("cfg/waystep/Settings"));
     try testing.expectEqualStrings(try f.inHome(
         \\{ xterm.XTerm = {Icon = "@H@/.cache/waystep/CachedPixmaps/xterm.XTerm.xpm";};
         \\  Odd = {Icon = "~/GNUstep/Unknown/a.xpm";}; }
         \\
-    ), try f.read("cfg/waystep/WMWindowAttributes"));
+    ), try f.read("cfg/waystep/WindowAttributes"));
     try testing.expectEqualStrings(try std.mem.replaceOwned(u8, a, try f.inHome(
         \\("Root", ("Themes", OPEN_MENU, "-noext @H@/.local/share/waystep/Themes WITH setstyle"),
-        \\ ("Menu", OPEN_MENU, "CFG/menu"))
+        \\ ("Menu", OPEN_MENU, "CFG/menu"),
+        \\ ("State", EXEC, "cat @H@/.local/state/waystep/State CFG/WindowMakerX"))
         \\
-    ), "CFG", f.path("cfg/waystep")), try f.read("cfg/waystep/WMRootMenu"));
-    try testing.expectEqualStrings("{ Workspace = \"1\"; }\n", try f.read("home/.local/state/waystep/WMState"));
-    try testing.expect(!exists(f.path("cfg/waystep/WMState")));
+    ), "CFG", f.path("cfg/waystep")), try f.read("cfg/waystep/RootMenu"));
+    try testing.expectEqualStrings("{ Workspace = \"1\"; }\n", try f.read("home/.local/state/waystep/State"));
+    try testing.expect(!exists(f.path("cfg/waystep/State")));
     try testing.expect(!exists(f.path("cfg/waystep/OtherApp")));
     try testing.expect(!exists(f.path("cfg/waystep/README")));
     try testing.expect(!exists(f.path("home/.local/share/waystep/WPrefs")));
@@ -610,15 +614,15 @@ test "the first start imports ~/GNUstep into the XDG directories and leaves it u
     try testing.expectEqualStrings(try f.inHome("@H@/.local/share/waystep/Pixmaps/p.xpm"), buf[0..@intCast(len)]);
     try testing.expectEqualStrings("(xterm)\n", try f.read("home/.local/state/waystep/History"));
 
-    // The WindowMaker domain was imported, so no defaults were installed.
+    // The Settings domain was imported, so no defaults were installed.
     try testing.expect(!exists(f.path("cfg/waystep/exitscript")));
 
     // Later starts never read GNUstep again.
     try f.put("home/GNUstep/Defaults/WMRootMenu", "(\"Changed\")\n");
     try f.put("home/GNUstep/Defaults/WMGLOBAL", "{}\n");
     checkDefaults(&f.env);
-    try testing.expect(std.mem.indexOf(u8, try f.read("cfg/waystep/WMRootMenu"), "Changed") == null);
-    try testing.expect(!exists(f.path("cfg/waystep/WMGLOBAL")));
+    try testing.expect(std.mem.indexOf(u8, try f.read("cfg/waystep/RootMenu"), "Changed") == null);
+    try testing.expect(!exists(f.path("cfg/waystep/Global")));
 }
 
 test "a file the import cannot read does not stop the rest of its directory" {
@@ -650,7 +654,7 @@ test "the import finds the GNUstep directory through GNUSTEP_USER_ROOT and insta
     try f.put("home/GNUstep/Defaults/WindowMaker", "{ Ignored = YES; }\n");
     checkDefaults(&f.env);
     try testing.expectEqualStrings("\"M\" MENU\n\"M\" END\n", try f.read("home/.config/waystep/menu"));
-    // It had no WindowMaker domain: the installed one is used.
-    try testing.expectEqualStrings("{ IconPath = (\"~/pixmaps\"); }\n", try f.read("home/.config/waystep/WindowMaker"));
+    // It had no settings to import: the installed ones are used.
+    try testing.expectEqualStrings("{ IconPath = (\"~/pixmaps\"); }\n", try f.read("home/.config/waystep/Settings"));
     try testing.expect(exists(f.path("home/.config/waystep/autostart")));
 }

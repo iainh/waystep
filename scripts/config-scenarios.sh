@@ -31,9 +31,17 @@ setup() {
 		echo 'set -eu'
 		echo 'd=$WM_CONFIG'
 		echo 'mkdir -p "$d"'
-		echo "[ -e \"\$d/WindowMaker\" ] || cp '$GLOBAL/WindowMaker' \"\$d/WindowMaker\""
+		# The reload seed runs while waystep runs, after it renamed the
+		# domains, so it writes waystep's names.
+		echo 'case $d in */waystep) s=Settings a=WindowAttributes ;; *) s=WindowMaker a=WMWindowAttributes ;; esac'
+		echo "[ -e \"\$d/\$s\" ] || cp '$GLOBAL/WindowMaker' \"\$d/\$s\""
 		for file in "$@"; do
-			echo "cp '$DATA/$file' \"\$d/${file#*.}\""
+			case ${file#*.} in
+			WindowMaker) target='$s' ;;
+			WMWindowAttributes) target='$a' ;;
+			*) target=${file#*.} ;;
+			esac
+			echo "cp '$DATA/$file' \"\$d/$target\""
 		done
 	} >"$f"
 	chmod +x "$f"

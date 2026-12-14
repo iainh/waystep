@@ -7,7 +7,10 @@
 #   WM_WDWRITE the wdwrite that writes into WM_CONFIG
 #
 # The reference wmaker keeps all of them under ~/GNUstep; waystep uses the
-# XDG directories under its HOME.
+# XDG directories under its HOME. Seeds write Window Maker's domain names
+# for both sides: waystep and its tools rename those files to Settings,
+# WindowAttributes, RootMenu and State when they start, so a script that
+# reads waystep's files afterwards uses the new names.
 
 # ref_home HOME: the reference's directories, as NAME=VALUE words.
 ref_home() {

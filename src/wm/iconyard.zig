@@ -1,7 +1,7 @@
 //! The icon yard and the other pure pieces of Window Maker's icon code:
 //! PlaceIcon's slot map (placement.c), wArrangeIcons' slot walk
 //! (actions.c), the iconify animation frames (animateResizeZoom, Twist and
-//! Flip), the WM_CLASS escaping that names docked icons in WMState
+//! Flip), the WM_CLASS escaping that names docked icons in State
 //! (EscapeWM_CLASS, UnescapeWM_CLASS) and WINGs' command tokenizer
 //! (wtokensplit, wtokenjoin).
 

@@ -89,7 +89,10 @@ Window Maker and now changes where Wayland calls for it.
   KDE, macOS and Windows do. DisableAnimations turns them all off.
 - Configuration in the XDG directories (`~/.config/waystep` and the like),
   imported from `~/GNUstep` on the first start, or else set up from the
-  installed defaults as `wmaker.inst` does.
+  installed defaults as `wmaker.inst` does. The defaults domains are
+  Settings, WindowAttributes, RootMenu, Global and State; files with
+  Window Maker's names for them are renamed when WayStep or a tool
+  starts, and the tools accept the old names.
 - An Applications menu built from XDG desktop entries.
 - `waystep-default`, which the menus and the default Dock tile use to run
   your default terminal (`xdg-terminal-exec`, `xdg-terminals.list`,

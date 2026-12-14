@@ -37,7 +37,8 @@ unset DISPLAY WAYLAND_DISPLAY XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_
 unset WMAKER_USER_ROOT GNUSTEP_USER_ROOT WAYSTEP_PKGCONFDIR
 export LC_ALL=C
 mkdir -p "$TMP/xdg/waystep" "$TMP/cwd"
-cp "$GLOBAL/WindowMaker" "$GLOBAL/WMWindowAttributes" "$TMP/xdg/waystep/"
+cp "$GLOBAL/WindowMaker" "$TMP/xdg/waystep/Settings"
+cp "$GLOBAL/WMWindowAttributes" "$TMP/xdg/waystep/WindowAttributes"
 export XDG_CONFIG_DIRS=$TMP/xdg
 R=$TMP/ref
 O=$TMP/ours
@@ -47,13 +48,15 @@ ODEF=$O/.config/waystep
 RTHEMES=$R/GNUstep/Library/WindowMaker/Themes
 OTHEMES=$O/.local/share/waystep/Themes
 
-# fresh: new homes whose WindowMaker and WMWindowAttributes are copies of
-# the global ones, as wmaker.inst leaves them.
+# fresh: new homes whose Settings and WindowAttributes (WindowMaker and
+# WMWindowAttributes for the reference) are copies of the global ones, as
+# wmaker.inst leaves them.
 fresh() {
 	rm -rf "${R:?}" "${O:?}"
 	mkdir -p "$RDEF" "$ODEF" "$O/.local/state/waystep"
 	cp "$GLOBAL/WindowMaker" "$GLOBAL/WMWindowAttributes" "$RDEF/"
-	cp "$GLOBAL/WindowMaker" "$GLOBAL/WMWindowAttributes" "$ODEF/"
+	cp "$GLOBAL/WindowMaker" "$ODEF/Settings"
+	cp "$GLOBAL/WMWindowAttributes" "$ODEF/WindowAttributes"
 }
 
 # unstyle [KEEP...]: drops the style options (getstyle's list) from both
@@ -73,7 +76,7 @@ unstyle() {
 		case " $* " in *" $o "*) continue ;; esac
 		re=${re:+$re|}$o
 	done
-	sed -i -E "/^[[:space:]]+($re) = .*;\$/d" "$RDEF/WindowMaker" "$ODEF/WindowMaker"
+	sed -i -E "/^[[:space:]]+($re) = .*;\$/d" "$RDEF/WindowMaker" "$ODEF/Settings"
 }
 
 # ref TOOL ARGS / ours TOOL ARGS: run a tool in its home, from $TMP/cwd,
@@ -168,14 +171,14 @@ for f in "$SHARE"/Styles/*.style "$SHARE"/Themes/*.style "$TMP/fixtures/old.styl
 	fresh
 	unstyle
 	both setstyle "$f"
-	same "setstyle $n" "$RDEF/WindowMaker" "$ODEF/WindowMaker"
+	same "setstyle $n" "$RDEF/WindowMaker" "$ODEF/Settings"
 done
 
 fresh
 # The ignored options keep their values on both sides.
 unstyle FTitleBack MenuStyle ClipTitleFont WindowTitleFont MenuTitleFont MenuTextFont IconTitleFont LargeDisplayFont
 both setstyle --no-fonts --no-cursors --ignore FTitleBack --ignore=MenuStyle "$SHARE/Themes/OpenStep.style"
-same "setstyle --no-fonts --no-cursors --ignore" "$RDEF/WindowMaker" "$ODEF/WindowMaker"
+same "setstyle --no-fonts --no-cursors --ignore" "$RDEF/WindowMaker" "$ODEF/Settings"
 
 fresh
 unstyle
@@ -184,9 +187,9 @@ cp -r "$TMP/fixtures/Test.themed" "$R/packs/"
 cp -r "$TMP/fixtures/Test.themed" "$O/packs/"
 ref setstyle "$R/packs/Test.themed"
 ours setstyle "$O/packs/Test.themed"
-same "setstyle theme pack in HOME" "$RDEF/WindowMaker" "$ODEF/WindowMaker"
+same "setstyle theme pack in HOME" "$RDEF/WindowMaker" "$ODEF/Settings"
 both setstyle --no-cursors "$TMP/Out.themed"
-same "setstyle theme pack outside HOME" "$RDEF/WindowMaker" "$ODEF/WindowMaker"
+same "setstyle theme pack outside HOME" "$RDEF/WindowMaker" "$ODEF/Settings"
 
 both setstyle "$TMP/fixtures/missing.style"
 same "setstyle missing file (status)" "$TMP/ref.status" "$TMP/ours.status"
@@ -202,14 +205,14 @@ both wdwrite WindowMaker PixmapPath '("~/pix", "/usr/share/pixmaps")'
 both wdwrite WindowMaker FTitleBack '(tpixmap, b.png, gray)'
 both wdwrite WindowMaker UTitleBack "(spixmap, \"$TMP/fixtures/abs/a.png\", black)"
 both wdwrite WindowMaker IconBack '(bitmap, "~/pix/b.png", missing.xbm, white, black)'
-same "wdwrite WindowMaker" "$RDEF/WindowMaker" "$ODEF/WindowMaker"
+same "wdwrite WindowMaker" "$RDEF/WindowMaker" "$ODEF/Settings"
 both wdwrite NewDomain Key '{ a = (1, 2); "b c" = <0a0b>; }'
 same "wdwrite new domain" "$RDEF/NewDomain" "$ODEF/NewDomain"
 both wdwrite WMState Workspace 2
-same "wdwrite WMState" "$RDEF/WMState" "$O/.local/state/waystep/WMState"
+same "wdwrite WMState" "$RDEF/WMState" "$O/.local/state/waystep/State"
 both wdwrite WindowMaker Bad '(a,'
 same "wdwrite bad value (status)" "$TMP/ref.status" "$TMP/ours.status"
-same "wdwrite bad value leaves the domain" "$RDEF/WindowMaker" "$ODEF/WindowMaker"
+same "wdwrite bad value leaves the domain" "$RDEF/WindowMaker" "$ODEF/Settings"
 
 both wdread WindowMaker WorkspaceBack
 outputs "wdread WorkspaceBack"
@@ -230,7 +233,7 @@ cp "$TMP/fixtures/b.png" "$R/pix/"
 cp "$TMP/fixtures/b.png" "$O/pix/"
 unstyle IconBack
 both setstyle --ignore IconBack "$TMP/fixtures/old.style"
-same "setstyle before getstyle" "$RDEF/WindowMaker" "$ODEF/WindowMaker"
+same "setstyle before getstyle" "$RDEF/WindowMaker" "$ODEF/Settings"
 both getstyle
 outputs "getstyle"
 both getstyle -t
@@ -270,9 +273,9 @@ outputs "getstyle -p without a name"
 
 fresh
 both seticons "$SHARE/IconSets/Default.iconset"
-same "seticons Default.iconset" "$RDEF/WMWindowAttributes" "$ODEF/WMWindowAttributes"
+same "seticons Default.iconset" "$RDEF/WMWindowAttributes" "$ODEF/WindowAttributes"
 both seticons "$TMP/fixtures/custom.iconset"
-same "seticons custom" "$RDEF/WMWindowAttributes" "$ODEF/WMWindowAttributes"
+same "seticons custom" "$RDEF/WMWindowAttributes" "$ODEF/WindowAttributes"
 both geticonset
 outputs "geticonset"
 ref geticonset "$R/GNUstep/Library/saved.iconset"
@@ -328,12 +331,12 @@ while read -r line; do
 	set +f
 	[ "$(cat "$TMP/ours.status")" = 0 ] || echo "waystep-setbg $line: status $(cat "$TMP/ours.status")"
 done <"$TMP/setbg-cases"
-same "setbg WindowMaker" "$RDEF/WindowMaker" "$ODEF/WindowMaker"
+same "setbg WindowMaker" "$RDEF/WindowMaker" "$ODEF/Settings"
 same "setbg --update-domain" "$RDEF/Other" "$ODEF/Other"
 
 # ---- live: setstyle and setbg in a running waystep ----
 
-# live NAME SETUP STEPS: runs waystep with a fresh HOME (its WindowMaker
+# live NAME SETUP STEPS: runs waystep with a fresh HOME (its Settings
 # the installed default), a window and the shell commands STEPS, after
 # running SETUP in the home first.
 live() {
@@ -341,7 +344,7 @@ live() {
 	h=$TMP/live-$n
 	rm -rf "${h:?}"
 	mkdir -p "$h/.config/waystep"
-	cp "$ROOT/zig-out/etc/waystep/WindowMaker" "$h/.config/waystep/"
+	cp "$ROOT/zig-out/etc/waystep/Settings" "$h/.config/waystep/"
 	(HOME=$h XDG_CONFIG_DIRS=/nonexistent PATH=$BIN:$PATH sh -c "$2")
 	cat >"$TMP/live-$n.sh" <<EOF
 #!/bin/sh
@@ -427,7 +430,7 @@ check() {
 	shift
 	if "$@" >/dev/null 2>&1; then echo "$n: ok"; else echo "$n: FAILED"; fail=1; fi
 }
-read_key() { HOME=$h "$BIN/waystep-wdread" WindowMaker "$1"; }
+read_key() { HOME=$h "$BIN/waystep-wdread" Settings "$1"; }
 PASTEL='(mhgradient, "#182c70", "#182c70", "#4969c7", "#79a2d0", "#a4dad0")'
 check "menu Themes > Pastel" test "$(read_key FTitleBack)" = "$PASTEL"
 check "menu Background > Solid > Black" test "$(read_key WorkspaceBack)" = "(solid, black)"

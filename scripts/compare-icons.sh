@@ -625,7 +625,7 @@ for name in "$@"; do
 		continue
 	fi
 	ref=$homes/ref/GNUstep/Defaults/WMState
-	ours=$homes/ours/.local/state/waystep/WMState
+	ours=$homes/ours/.local/state/waystep/State
 	if [ -n "${KEEP_STATE:-}" ]; then
 		cp "$ref" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ref.WMState" 2>/dev/null || true
 		cp "$ours" "$ROOT/.amp/in/artifacts/cmp-icons-$name-ours.WMState" 2>/dev/null || true
@@ -663,7 +663,7 @@ for name in "$@"; do
 		$(cd "$homes/ours/.cache/waystep" 2>/dev/null && ls CachedPixmaps/* 2>/dev/null); do
 		case $f in
 		CachedPixmaps/*) r=$homes/ref/GNUstep/Library/WindowMaker/$f o=$homes/ours/.cache/waystep/$f ;;
-		*) r=$homes/ref/GNUstep/Defaults/$f o=$homes/ours/.config/waystep/$f ;;
+		*) r=$homes/ref/GNUstep/Defaults/$f o=$homes/ours/.config/waystep/WindowAttributes ;;
 		esac
 		[ -f "$r" ] || [ -f "$o" ] || continue
 		case $f in

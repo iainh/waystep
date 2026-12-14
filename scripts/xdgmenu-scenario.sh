@@ -2,7 +2,7 @@
 # The root menu's Applications submenu generated from desktop entries,
 # headless, with a fresh HOME and XDG_DATA_DIRS pointing at the fixtures
 # in src/wm/xdgmenu-testdata. waystep reads the installed default
-# WMRootMenu (zig-out/etc/waystep), so this also checks that it uses
+# RootMenu (zig-out/etc/waystep), so this also checks that it uses
 # XDG_MENU.
 #
 # Usage: scripts/xdgmenu-scenario.sh

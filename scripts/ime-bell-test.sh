@@ -208,7 +208,7 @@ check "screen flash" differs "$(differs x bell-empty-before bell-empty "0,0,640,
 APP3=$!
 PIDS="$PIDS $APP3"
 wait_for "$TMP/app3" enter || true
-"$WM_WDWRITE" WindowMaker BellMode None
+"$WM_WDWRITE" Settings BellMode None
 sleep 2.5
 capture none-before
 kill -USR1 "$APP3"
@@ -217,7 +217,7 @@ check "BellMode None" same "$(differs x none-before none-rang "0,0,640,480")"
 check "BellMode None is silent" "" "$(cat "$TMP/sound" 2>/dev/null)"
 
 # 12. BellMode = Sound: the sound theme's bell plays, without a flash.
-"$WM_WDWRITE" WindowMaker BellMode Sound
+"$WM_WDWRITE" Settings BellMode Sound
 sleep 2.5
 kill -USR1 "$APP3"
 capture sound-rang

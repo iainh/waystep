@@ -1,7 +1,7 @@
 # WayStep icons
 
 WayStep's own icons, redrawn from Window Maker 0.96.0's. The installed
-WMWindowAttributes uses them for the Dock, the Clip, drawers, the panels'
+WindowAttributes uses them for the Dock, the Clip, drawers, the panels'
 logo and the default application icon; the others replace Window Maker's
 icon of the same name for menus and window attributes that name the `.png`.
 Window Maker's `.tiff` and `.xpm` icons stay beside them, so attributes that

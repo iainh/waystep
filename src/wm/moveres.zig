@@ -74,7 +74,7 @@ pub const Prefs = struct {
     icon_size: i32 = 64,
     resize_increment: i32 = 0,
 
-    /// The preferences as read from WindowMaker defaults.
+    /// The preferences as read from the Settings domain.
     pub fn fromDefaults(d: *const defaults.Defaults) Prefs {
         return .{
             .edge_resistance = d.int("EdgeResistance"),

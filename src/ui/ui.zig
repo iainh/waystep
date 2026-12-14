@@ -70,14 +70,14 @@ pub const Prefs = struct {
 
 /// WINGs' fonts: the desktop's font from GTK's settings, as GTK and Qt
 /// programs draw with; else SystemFont, BoldSystemFont and
-/// DefaultFontSize from the application's domain, then WMGLOBAL
+/// DefaultFontSize from the application's domain, then Global
 /// (W_ReadConfigurations).
 fn fontConfig(s: *Server, arena: std.mem.Allocator) wings.FontConfig {
     const home = gnustep_paths.homeDir(s.opts.env);
     if (gtk_settings.fontConfig(arena, s.opts.io, s.opts.env, home)) |g| return g;
     var cfg: wings.FontConfig = .{};
     var global: ?*PropList = null;
-    if (xdg_paths.userDefaultsPath(arena, s.opts.env, home, "WMGLOBAL")) |path| {
+    if (xdg_paths.userDefaultsPath(arena, s.opts.env, home, "Global")) |path| {
         global = config.readDomainFile(gpa, s.opts.io, path, ignoreWarning) catch null;
     } else |_| {}
     defer if (global) |g| g.release();
@@ -254,7 +254,7 @@ pub const Ui = struct {
         gpa.destroy(ui);
     }
 
-    /// The WindowMaker domain changed: read the preferences again.
+    /// The Settings domain changed: read the preferences again.
     pub fn reload(ui: *Ui) void {
         ui.prefs = Prefs.fromDefaults(&ui.server.settings.defaults);
         if (!ui.cycle.active) {

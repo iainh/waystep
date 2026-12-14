@@ -16,7 +16,7 @@ Window Maker is Copyright (c) 1997-2003 Alfredo K. Kojima, Copyright (c) 1998-20
 | `src/texture.c`, `src/def_pixmaps.h`, `src/pixmap.c` | GPL-2.0-or-later | `src/wm/texture.zig`, `src/wm/pixmaps.zig`, `src/wm/theme.zig` |
 | `wrlib/` (libwraster) | LGPL-2.0-or-later | `src/render/raster.zig`, `src/render/raster/` |
 | `WINGs/` (libWINGs, libWUtil) | LGPL-2.0-or-later | `src/config/`, `src/render/font.zig` (WMFont handling) |
-| `WindowMaker/Defaults/` | GPL-2.0-or-later | `src/config/defaults/WindowMaker.in`, `src/config/defaults/WMWindowAttributes.in`, `src/config/defaults/WMState.in`, `src/config/defaults/WMGLOBAL` |
+| `WindowMaker/Defaults/` | GPL-2.0-or-later | `src/config/defaults/Settings.in`, `src/config/defaults/WindowAttributes.in`, `src/config/defaults/State.in`, `src/config/defaults/Global` |
 | `WindowMaker/` (menus, styles, themes, icons, pixmaps, backgrounds, scripts) | GPL-2.0-or-later, with the exceptions under Images | `data/WindowMaker/`, copied unchanged except that the default menus and the `autostart.sh` and `exitscript.sh` comments name WayStep, and WayStep's own icons replace some of Window Maker's (see Images) |
 
 Section 3 of the GNU Library General Public License version 2 allows LGPL code to be distributed under the GPL, which is how the wrlib and WINGs ports are licensed here.

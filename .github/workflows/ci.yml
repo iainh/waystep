@@ -44,7 +44,7 @@ jobs:
           prefix=$(mktemp -d)
           zig build install --prefix "$prefix"
           "$prefix/bin/waystep" --version
-          test -f "$prefix/etc/waystep/WindowMaker"
+          test -f "$prefix/etc/waystep/Settings"
           test -f "$prefix/share/waystep/Icons/GNUstepGlow.xpm"
           test -f "$prefix/share/wayland-sessions/waystep.desktop"
-          grep -q "$prefix/share/waystep/Icons" "$prefix/etc/waystep/WindowMaker"
+          grep -q "$prefix/share/waystep/Icons" "$prefix/etc/waystep/Settings"

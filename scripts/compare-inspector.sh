@@ -60,7 +60,7 @@ for n in "$@"; do
 	case $n in
 	save-*)
 		a=$homes/ref/GNUstep/Defaults/WMWindowAttributes
-		b=$homes/ours/.config/waystep/WMWindowAttributes
+		b=$homes/ours/.config/waystep/WindowAttributes
 		if [ -f "$a" ] && [ -f "$b" ] && cmp -s "$a" "$b"; then
 			line="$line; WMWindowAttributes identical"
 		else

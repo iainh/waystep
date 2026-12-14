@@ -89,15 +89,19 @@ absolute path:
 
 | Directory | Holds | Window Maker's |
 | --- | --- | --- |
-| `$XDG_CONFIG_HOME/waystep` (`~/.config/waystep`) | The defaults domains WindowMaker, WMWindowAttributes, WMRootMenu and WMGLOBAL, menu files, `autostart`, `exitscript` | `~/GNUstep/Defaults`, `~/GNUstep/Library/WindowMaker` |
-| `$XDG_STATE_HOME/waystep` (`~/.local/state/waystep`) | The saved session, WMState, and the Run dialog's history | `~/GNUstep/Defaults/WMState`, `~/GNUstep/.AppInfo/WindowMaker` |
+| `$XDG_CONFIG_HOME/waystep` (`~/.config/waystep`) | The defaults domains Settings, WindowAttributes, RootMenu and Global, menu files, `autostart`, `exitscript` | `~/GNUstep/Defaults`, `~/GNUstep/Library/WindowMaker` |
+| `$XDG_STATE_HOME/waystep` (`~/.local/state/waystep`) | The saved session, State, and the Run dialog's history | `~/GNUstep/Defaults/WMState`, `~/GNUstep/.AppInfo/WindowMaker` |
 | `$XDG_CACHE_HOME/waystep` (`~/.cache/waystep`) | `CachedPixmaps`, the icons of docked applications, saved as PNG (Window Maker saves XPM) | `~/GNUstep/Library/WindowMaker/CachedPixmaps` |
 | `$XDG_DATA_HOME/waystep` (`~/.local/share/waystep`) | Your Icons, Pixmaps, Backgrounds, Themes, Styles and IconSets | `~/GNUstep/Library/Icons`, `~/GNUstep/Library/WindowMaker` |
 
-The domain files keep Window Maker's names and property list format, so
-you can edit them, by hand or with `waystep-setstyle`, `waystep-wdwrite`
-and the other tools in the [README](../README.md#configuration-tools), and
-WayStep reloads WindowMaker and WMWindowAttributes when they change.
+The domain files keep Window Maker's property list format, so you can
+edit them, by hand or with `waystep-setstyle`, `waystep-wdwrite` and the
+other tools in the [README](../README.md#configuration-tools), and
+WayStep reloads Settings and WindowAttributes when they change. Window
+Maker named them WindowMaker, WMWindowAttributes, WMRootMenu, WMGLOBAL
+and WMState: the tools accept those names too, and WayStep and its tools
+rename files with the old names when they start, unless a file with the
+new name is already there.
 Icons and pixmaps are looked for in the data and cache directories, then
 on IconPath or PixmapPath, then in `waystep/Icons`,
 `waystep/Pixmaps` or `waystep/Backgrounds` under each directory of
@@ -110,7 +114,7 @@ wmaker uses its PKGDATADIR and GLOBAL_DEFAULTS_SUBDIR:
 | Directory | Holds | Window Maker's |
 | --- | --- | --- |
 | `<prefix>/share/waystep` | Icons, Pixmaps, Backgrounds, Styles, Themes, IconSets, menus, `autostart.sh`, `exitscript.sh` | `/usr/share/WindowMaker` |
-| `<prefix>/etc/waystep` | Global defaults: WindowMaker, WMWindowAttributes, WMState, WMRootMenu, WMGLOBAL | `/etc/WindowMaker` |
+| `<prefix>/etc/waystep` | Global defaults: Settings, WindowAttributes, State, RootMenu, Global | `/etc/WindowMaker` |
 
 A global defaults file in `waystep/` under a directory of
 `$XDG_CONFIG_DIRS` (`/etc/xdg`) is read in place of the one in
@@ -122,18 +126,19 @@ installed global defaults directory.
 
 When `$XDG_CONFIG_HOME/waystep` does not exist and `~/GNUstep` (or
 `$WMAKER_USER_ROOT` or `$GNUSTEP_USER_ROOT`) holds Window Maker's files,
-WayStep copies them to the directories above and logs each one. Paths
-inside the copied files that point into `~/GNUstep`, such as IconPath,
-PixmapPath, WMWindowAttributes Icon entries, OPEN_MENU paths and theme
-backgrounds, are changed to the new places. Other programs' domains,
-`WPrefs` and the README files are not copied. WayStep only reads
+WayStep copies them to the directories above, with the domains under
+their new names, and logs each one. Paths inside the copied files that
+point into `~/GNUstep`, such as IconPath, PixmapPath, WMWindowAttributes
+Icon entries, OPEN_MENU paths and theme backgrounds, are changed to the
+new places. Other programs' domains, `WPrefs` and the README files are
+not copied. WayStep only reads
 `~/GNUstep`; it never changes it, and does not read it again once
 `~/.config/waystep` exists. To import again, move `~/.config/waystep`
 aside and restart.
 
-Then, when there is no WindowMaker domain, WayStep does what
+Then, when there is no Settings domain, WayStep does what
 `wmaker.inst --batch` does: it creates the directories and copies the
-installed WindowMaker domain, `autostart.sh` and `exitscript.sh` into
+installed Settings domain, `autostart.sh` and `exitscript.sh` into
 `~/.config/waystep`.
 
 ## Switching consoles
@@ -225,7 +230,7 @@ protocols.
 
 ### The bell
 
-Programs ring the bell with xdg-system-bell-v1. The WindowMaker domain's
+Programs ring the bell with xdg-system-bell-v1. The Settings domain's
 `BellMode` option says what a ring does:
 
 | BellMode | A ring |
@@ -234,7 +239,7 @@ Programs ring the bell with xdg-system-bell-v1. The WindowMaker domain's
 | `Sound` | Plays the sound theme's `bell` with `canberra-gtk-play`, which must be installed. |
 | `None` | Nothing. |
 
-Set it with `waystep-wdwrite WindowMaker BellMode Sound`; a running
+Set it with `waystep-wdwrite Settings BellMode Sound`; a running
 WayStep applies it at once. Xwayland 24.1 does not pass X programs' bells
 on and wlroots 0.20 does not report them, so X programs' bells are not
 heard or seen; an Xwayland built with xdg-system-bell support sends them
@@ -263,12 +268,12 @@ as the size (16x9, 160x90 and the like, which projectors report), or a
 size that works out above 600 dpi starts at scale 1. The log names each
 monitor's size and the scale chosen.
 
-The WindowMaker domain's `OutputScales` option sets a monitor's scale by
+The Settings domain's `OutputScales` option sets a monitor's scale by
 its output name, as `wlr-randr` lists it; `Auto` or no entry keeps the
 automatic choice:
 
 ```sh
-waystep-wdwrite WindowMaker OutputScales '{ "DP-1" = 1.5; "eDP-1" = 2; }'
+waystep-wdwrite Settings OutputScales '{ "DP-1" = 1.5; "eDP-1" = 2; }'
 ```
 
 A running WayStep applies a change at once. Scales set through output
@@ -286,7 +291,7 @@ it is used. The WayStep Control Centre writes it when you keep a change on
 its Displays page; you can also write it by hand:
 
 ```sh
-waystep-wdwrite WindowMaker OutputLayout '{
+waystep-wdwrite Settings OutputLayout '{
   "Dell Inc.|DELL U2720Q|5KC0J33" = { Mode = "3840x2160@60"; Position = "0,0"; Scale = 1.5; };
   "eDP-1" = { Enabled = NO; };
 }'
@@ -312,7 +317,7 @@ do for scales.
 ### The cursor
 
 The pointer uses the xcursor theme and size from the first of these that
-sets them: the WindowMaker domain's `CursorTheme` and `CursorSize`
+sets them: the Settings domain's `CursorTheme` and `CursorSize`
 options, `XCURSOR_THEME` and `XCURSOR_SIZE` in WayStep's environment, the
 GNOME interface settings `cursor-theme` and `cursor-size` (which GTK
 reads and Plasma keeps in step, read with `dconf`), and the theme
@@ -321,8 +326,8 @@ reads and Plasma keeps in step, read with `dconf`), and the theme
 the `default` theme at 24 pixels.
 
 ```sh
-waystep-wdwrite WindowMaker CursorTheme Adwaita
-waystep-wdwrite WindowMaker CursorSize 32
+waystep-wdwrite Settings CursorTheme Adwaita
+waystep-wdwrite Settings CursorSize 32
 ```
 
 The size is in logical pixels: each monitor shows the theme's image for
@@ -335,7 +340,7 @@ programs already running keep the cursor they loaded.
 ### Keyboards, mice and touchpads
 
 Every keyboard, including ones plugged in later, gets its keymap and key
-repeat from the WindowMaker domain. Every mouse and touchpad gets the
+repeat from the Settings domain. Every mouse and touchpad gets the
 libinput settings below; a setting a device does not support is left
 alone on it. A running WayStep applies a change at once. The WayStep
 Control Centre's Keyboard and Mouse & Touchpad pages write these options.
@@ -363,9 +368,9 @@ Control Centre's Keyboard and Mouse & Touchpad pages write these options.
 | `TouchpadDisableWhileTyping` | `YES` or `NO` | `YES` |
 
 ```sh
-waystep-wdwrite WindowMaker KeyboardLayouts '(us, fr)'
-waystep-wdwrite WindowMaker KeyboardOptions '(grp:alt_shift_toggle)'
-waystep-wdwrite WindowMaker TouchpadTapToClick NO
+waystep-wdwrite Settings KeyboardLayouts '(us, fr)'
+waystep-wdwrite Settings KeyboardOptions '(grp:alt_shift_toggle)'
+waystep-wdwrite Settings TouchpadTapToClick NO
 ```
 
 A layout list XKB cannot compile is logged and replaced by the default
@@ -445,7 +450,7 @@ Framed windows cast a soft drop shadow, a size smaller than KDE Breeze's
 default; the focused window's is larger and darker. Windows without a
 frame, such as fullscreen windows and programs that draw their own title
 bar, get none. Turn shadows off with
-`waystep-wdwrite WindowMaker WindowShadows NO`; a running WayStep applies
+`waystep-wdwrite Settings WindowShadows NO`; a running WayStep applies
 it at once.
 
 ## Checking a setup

@@ -239,7 +239,7 @@ for name in "$@"; do
 		continue
 	fi
 	ref=$homes/ref/GNUstep/Defaults/WMState
-	ours=$homes/ours/.local/state/waystep/WMState
+	ours=$homes/ours/.local/state/waystep/State
 	if [ -f "$ref" ] && [ -f "$ours" ] && cmp -s "$ref" "$ours"; then
 		state="WMState identical"
 	else

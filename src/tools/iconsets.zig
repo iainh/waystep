@@ -1,5 +1,5 @@
 //! waystep-seticons and waystep-geticonset (util/seticons.c and
-//! util/geticonset.c): load an icon set into the WMWindowAttributes
+//! util/geticonset.c): load an icon set into the WindowAttributes
 //! domain, and save the Icon attributes of its windows as an icon set.
 //! A user domain that does not exist yet reads as the global one.
 
@@ -37,8 +37,8 @@ fn options(ctx: *Ctx, g: *common.Getopt, operand: []const u8, what: []const u8) 
 }
 
 fn readAttributes(ctx: *Ctx, path: []const u8) ?*PropList {
-    return ctx.readDomain("WMWindowAttributes", path) orelse {
-        ctx.print("{s}: could not load WindowMaker configuration file \"{s}\".\n", .{ ctx.prog, path });
+    return ctx.readDomain("WindowAttributes", path) orelse {
+        ctx.print("{s}: could not load configuration file \"{s}\".\n", .{ ctx.prog, path });
         return null;
     };
 }
@@ -55,7 +55,7 @@ pub fn seticons(ctx: *Ctx, args: []const []const u8) !u8 {
     if (g.operands.items.len != 1) return usage(ctx, "file", set_usage, false, 1);
     const file = g.operands.items[0];
 
-    const path = try ctx.userPath("WMWindowAttributes");
+    const path = try ctx.userPath("WindowAttributes");
     defer ctx.gpa.free(path);
     const all = readAttributes(ctx, path) orelse return 1;
     defer all.release();
@@ -89,7 +89,7 @@ pub fn geticonset(ctx: *Ctx, args: []const []const u8) !u8 {
     defer g.deinit();
     if (try options(ctx, &g, "[file]", get_usage)) |code| return code;
 
-    const path = try ctx.userPath("WMWindowAttributes");
+    const path = try ctx.userPath("WindowAttributes");
     defer ctx.gpa.free(path);
     const all = readAttributes(ctx, path) orelse return 1;
     defer all.release();
@@ -121,12 +121,12 @@ pub fn geticonset(ctx: *Ctx, args: []const []const u8) !u8 {
 
 const testing = std.testing;
 
-test "an icon set round-trips through WMWindowAttributes" {
+test "an icon set round-trips through WindowAttributes" {
     var t: common.TestHome = undefined;
     try t.init();
     defer t.deinit();
     try t.putDir("etc/waystep");
-    try t.put("etc/waystep/WMWindowAttributes", "{ \"*\" = { Icon = def.tiff; }; Logo.WMPanel = { Icon = GNUstep.tiff; }; }");
+    try t.put("etc/waystep/WindowAttributes", "{ \"*\" = { Icon = def.tiff; }; Logo.WMPanel = { Icon = GNUstep.tiff; }; }");
     try t.put("set",
         \\{ xterm.XTerm = { Icon = term.png; }; Logo.WMPanel = { Icon = logo.png; NoTitlebar = YES; };
         \\  bogus = "not a dictionary"; }
@@ -135,7 +135,7 @@ test "an icon set round-trips through WMWindowAttributes" {
     defer testing.allocator.free(set);
     // There is no user file yet: it starts from the global one.
     try testing.expectEqual(0, try seticons(&t.ctx, &.{set}));
-    const attrs = try common.proplist.parseFile(testing.allocator, testing.io, t.tmp.dir, ".config/waystep/WMWindowAttributes", null);
+    const attrs = try common.proplist.parseFile(testing.allocator, testing.io, t.tmp.dir, ".config/waystep/WindowAttributes", null);
     defer attrs.release();
     const want = try common.proplist.parse(testing.allocator,
         \\{ "*" = { Icon = def.tiff; }; Logo.WMPanel = { Icon = logo.png; NoTitlebar = YES; };

@@ -2,7 +2,7 @@
 # The default applications, headless, with a fresh HOME: the installed
 # root menu's Terminal, Web Browser and File Manager entries, a
 # Terminal=true entry of the Applications menu, and the installed
-# WMState's Dock terminal tile must run what the HOME chose, through
+# State's Dock terminal tile must run what the HOME chose, through
 # waystep-default.
 #
 # Usage: scripts/defaults-scenario.sh
@@ -14,10 +14,12 @@
 # Terminal, Web Browser, File Manager, Applications > System > Top, and
 # a double-click on the Dock's terminal tile; then an xdg-terminal-exec
 # stub (which reports the first entry of xdg-terminals.list) is put on
-# PATH and Terminal must run it. Second run: a user WMRootMenu from an
-# old configuration whose Control+t entry runs xterm must still run
-# xterm (after the menu is first opened, which loads its shortcuts). Writes waystep's logs as .amp/in/artifacts/defaults-*.log and a
-# capture of the first run's root menu as defaults-menu.png. Exits 0
+# PATH and Terminal must run it. Second run: a user menu saved as
+# WMRootMenu, its name before the rename to RootMenu, whose Control+t
+# entry runs xterm must be renamed and still run xterm (after the menu
+# is first opened, which loads its shortcuts). Writes waystep's logs as
+# .amp/in/artifacts/defaults-*.log and a capture of the first run's root
+# menu as defaults-menu.png. Exits 0
 # when ~/launched matched each time.
 set -eu
 
@@ -107,10 +109,10 @@ expect() {
 # System (Top first), Other. The Dock's terminal tile is the second,
 # below the logo at the top left.
 home fresh
-# First start does not copy the global WMState, so the installed one is
+# First start does not copy the global State, so the installed one is
 # put in place to get the default Dock.
 mkdir -p "$TMP/fresh/.local/state/waystep"
-cp "$ROOT/zig-out/etc/waystep/WMState" "$TMP/fresh/.local/state/waystep/WMState"
+cp "$ROOT/zig-out/etc/waystep/State" "$TMP/fresh/.local/state/waystep/State"
 cat >"$TMP/fresh.sh" <<EOF
 #!/bin/sh
 set -eu
@@ -151,7 +153,7 @@ expect fresh <<'EOF'
 [xdg-terminal-exec:stub-term.desktop]
 EOF
 
-# An old configuration's menu that names xterm still runs xterm.
+# A menu from before the rename that names xterm still runs xterm.
 home old
 mkdir -p "$TMP/old/.config/waystep"
 cat >"$TMP/old/.config/waystep/WMRootMenu" <<'EOF'
@@ -178,6 +180,10 @@ run old "$TMP/old.sh"
 expect old <<'EOF'
 [xterm][-sb]
 EOF
+if [ -e "$TMP/old/.config/waystep/WMRootMenu" ] || [ ! -f "$TMP/old/.config/waystep/RootMenu" ]; then
+	echo "defaults: WMRootMenu was not renamed to RootMenu" >&2
+	fail=1
+fi
 
 [ $fail -eq 0 ] || exit 1
 echo "defaults: ok"

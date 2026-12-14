@@ -68,7 +68,7 @@ zig build -Doptimize=ReleaseSafe --prefix /usr/local install
 | `bin/waystep-default` | Runs your default terminal, browser, file manager or mail client (see [Default applications](#default-applications)) |
 | `bin/waystep-volume`, `bin/waystep-brightness` | Change the volume and the screen's brightness and show the level; the media keys run them (see `docs/session.md`) |
 | `share/waystep/` | WayStep's icons beside Window Maker's, Window Maker's pixmaps, backgrounds, styles, themes, icon set and menus, and the `autostart.sh` and `exitscript.sh` templates |
-| `etc/waystep/` | Window Maker's global defaults: WindowMaker, WMWindowAttributes, WMState, WMRootMenu and WMGLOBAL |
+| `etc/waystep/` | The global defaults: Settings, WindowAttributes, State, RootMenu and Global |
 | `share/wayland-sessions/waystep.desktop` | The login screen entry |
 
 WayStep finds these through paths compiled in at build time, the way
@@ -124,9 +124,9 @@ into WayStep's XDG directories:
 
 | WayStep | Window Maker | What it does |
 | --- | --- | --- |
-| `waystep-setstyle` | `setstyle` | Loads a style file or a `.themed` theme pack into the WindowMaker domain |
+| `waystep-setstyle` | `setstyle` | Loads a style file or a `.themed` theme pack into the Settings domain |
 | `waystep-getstyle` | `getstyle` | Prints the current style, writes it to a file, or with `-p NAME` makes a theme pack in `~/.local/share/waystep/Themes/NAME.themed` with the images it uses |
-| `waystep-seticons` | `seticons` | Loads an icon set into WMWindowAttributes |
+| `waystep-seticons` | `seticons` | Loads an icon set into WindowAttributes |
 | `waystep-geticonset` | `geticonset` | Prints the windows' icons as an icon set, or writes it to a file |
 | `waystep-wdwrite` | `wdwrite` | Sets one key of a defaults domain |
 | `waystep-wdread` | `wdread` | Prints one key of a defaults domain |
@@ -200,9 +200,11 @@ menu, write `EXEC waystep-default terminal` and the like.
 WayStep keeps Window Maker's names wherever your files or other programs
 depend on them, so your Window Maker files carry over:
 
-- The defaults domains WindowMaker, WMWindowAttributes, WMState,
-  WMRootMenu and WMGLOBAL, with their names and property list format, in
-  `~/.config/waystep` (WMState in `~/.local/state/waystep`).
+- The defaults domains' property list format. Their files are Settings,
+  WindowAttributes, RootMenu and Global in `~/.config/waystep` and State
+  in `~/.local/state/waystep`; WayStep and its tools also accept Window
+  Maker's names for them (WindowMaker, WMWindowAttributes, WMRootMenu,
+  WMGLOBAL and WMState) and rename files that still have them.
 - The library's directory names: Icons, Pixmaps, Backgrounds, Themes,
   Styles and IconSets in `~/.local/share/waystep`, CachedPixmaps in
   `~/.cache/waystep`, and the `autostart` and `exitscript` scripts and
@@ -229,7 +231,7 @@ depend on them, so your Window Maker files carry over:
 - WayStep has its own icons: its mark on the Dock and the panels, and
   redrawn Clip, drawer and default application icons, with 2x and 4x
   copies. Window Maker's icons are installed beside them, and
-  WMWindowAttributes entries that name Window Maker's `.xpm` icons bring
+  WindowAttributes entries that name Window Maker's `.xpm` icons bring
   them back.
 - X-only options (ColormapMode, ColormapSize, UseSaveUnders,
   DisableDithering) are accepted and ignored.
@@ -267,7 +269,7 @@ depend on them, so your Window Maker files carry over:
 - Keyboard layouts, XKB options and key repeat, and the mouse and
   touchpad settings GNOME and KDE offer (speed, acceleration, natural
   scrolling, tap to click, scroll and click methods, left-handed buttons),
-  come from new WindowMaker options and apply to every device at once.
+  come from new Settings options and apply to every device at once.
   See [docs/session.md](docs/session.md).
 - WayStep shows desktop notifications itself, in WINGs-style panels with
   icons and action buttons, blanks the screen when idle, and locks it with

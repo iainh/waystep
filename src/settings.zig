@@ -1,7 +1,7 @@
-//! The WindowMaker and WMWindowAttributes defaults domains (defaults.c,
+//! The Settings and WindowAttributes defaults domains (defaults.c,
 //! wdefaults.c): where they are, loading them at startup, watching the
 //! user files and reloading what changed (wDefaultsCheckDomains), writing
-//! WMWindowAttributes back (UpdateDomainFile), the PixmapPath and IconPath
+//! WindowAttributes back (UpdateDomainFile), the PixmapPath and IconPath
 //! lookups (FindImage), and retheming open windows when the look changes.
 //!
 //! Each domain is the user file (`$XDG_CONFIG_HOME/waystep/<domain>`,
@@ -56,7 +56,7 @@ const Domain = struct {
 
 /// What a check of the domains reloaded.
 pub const Changed = struct {
-    /// The WindowMaker options whose value changed, when it was reloaded.
+    /// The Settings options whose value changed, when it was reloaded.
     window_maker: ?config.Changes = null,
     window_attributes: bool = false,
 
@@ -68,14 +68,14 @@ pub const Changed = struct {
 pub const Settings = struct {
     io: std.Io,
     env: *const std.process.Environ.Map,
-    /// The WindowMaker domain, converted.
+    /// The Settings domain, converted.
     defaults: config.Defaults = undefined,
-    /// The merged WMWindowAttributes domain.
+    /// The merged WindowAttributes domain.
     attributes: ?*PropList = null,
     window_maker: Domain,
     window_attr: Domain,
     /// IconPath and PixmapPath with the XDG data directories around them
-    /// (xdg_paths.searchPath), made again when WindowMaker reloads.
+    /// (xdg_paths.searchPath), made again when Settings reloads.
     icon_path: []u8 = &.{},
     pixmap_path: []u8 = &.{},
 
@@ -93,11 +93,11 @@ pub const Settings = struct {
         s.* = .{
             .io = io,
             .env = env,
-            .window_maker = try domain(env, home_dir, "WindowMaker"),
+            .window_maker = try domain(env, home_dir, "Settings"),
             .window_attr = undefined,
         };
         errdefer s.window_maker.deinit();
-        s.window_attr = try domain(env, home_dir, "WMWindowAttributes");
+        s.window_attr = try domain(env, home_dir, "WindowAttributes");
         errdefer s.window_attr.deinit();
 
         s.window_maker.stamp = s.mtime(s.window_maker.user_path) orelse 0;
@@ -205,7 +205,7 @@ pub const Settings = struct {
         return true;
     }
 
-    /// The WMWindowAttributes a window gets (wDefaultFillAttributes with
+    /// The WindowAttributes a window gets (wDefaultFillAttributes with
     /// the "*" defaults), with WWindow's fix-ups from wManageWindow: a
     /// window kept both on top and at the bottom is only kept on top.
     pub fn windowAttributes(s: *const Settings, instance: ?[]const u8, class: ?[]const u8) wattr.Set {
@@ -296,7 +296,7 @@ pub const Settings = struct {
         return path;
     }
 
-    /// UpdateDomainFile for WMWindowAttributes: writes the domain without
+    /// UpdateDomainFile for WindowAttributes: writes the domain without
     /// the values it shares with the global file. Like Window Maker, the
     /// next check reloads the file it wrote.
     pub fn writeUserWindowAttributes(s: *Settings) !void {
@@ -330,11 +330,11 @@ pub const Settings = struct {
     fn reloadAttributes(s: *Settings) bool {
         const user = config.readDomainFile(gpa, s.io, s.window_attr.user_path, config.logWarning) catch null;
         const dict = user orelse {
-            log.warn("could not load domain {s} from user defaults database", .{"WMWindowAttributes"});
+            log.warn("could not load domain {s} from user defaults database", .{"WindowAttributes"});
             return false;
         };
         if (!dict.isDictionary()) {
-            log.warn("Domain {s} ({s}) of defaults database is corrupted!", .{ "WMWindowAttributes", s.window_attr.user_path });
+            log.warn("Domain {s} ({s}) of defaults database is corrupted!", .{ "WindowAttributes", s.window_attr.user_path });
             dict.release();
             return false;
         }

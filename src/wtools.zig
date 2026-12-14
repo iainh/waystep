@@ -52,6 +52,7 @@ pub fn main(init: std.process.Init) u8 {
         .pkgconfdir = init.environ_map.get("WAYSTEP_PKGCONFDIR") orelse build_options.pkgconfdir,
         .version = build_options.version,
     };
+    common.xdg_paths.renameOldDomains(gpa, ctx.env, ctx.home());
     const code = run(&ctx, if (args.len > 0) args[1..] else &.{}) catch |e| blk: {
         ctx.warn("{t}", .{e});
         break :blk 1;

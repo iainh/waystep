@@ -1,4 +1,4 @@
-//! Keyboards, mice and touchpads as the WindowMaker domain sets them:
+//! Keyboards, mice and touchpads as the Settings domain sets them:
 //! the XKB layouts, model and options and the key repeat of every
 //! keyboard, and the libinput settings of every pointer, as GNOME's and
 //! KDE's input settings set them. Both apply to devices plugged in later

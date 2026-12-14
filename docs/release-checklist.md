@@ -43,7 +43,7 @@ nothing beyond Xwayland's keymap warnings.
 ## Automatic scale and the cursor theme
 
 Start WayStep with no `OutputScales` and no `CursorTheme` in
-`~/.config/waystep/WindowMaker`.
+`~/.config/waystep/Settings`.
 
 1. Find the `automatic scale` line for each monitor in WayStep's log (its
    standard error, or the display manager's session log), and run
@@ -52,7 +52,7 @@ Start WayStep with no `OutputScales` and no `CursorTheme` in
    Note any monitor that lands on a scale that looks wrong, with its size.
 2. Plug in a projector or TV if one is at hand. Expect: a projector that
    reports no size or 16x9 cm starts at 1; a large TV at 4K starts near 2.
-3. `waystep-wdwrite WindowMaker OutputScales '{ "DP-1" = 1.25; }'` with
+3. `waystep-wdwrite Settings OutputScales '{ "DP-1" = 1.25; }'` with
    a real output name. Expect: that monitor changes at once; others keep
    theirs. Set it to `Auto` and expect the automatic scale back.
 4. `wlr-randr --output DP-1 --scale 1.5`, unplug that monitor and plug it
@@ -66,7 +66,7 @@ Start WayStep with no `OutputScales` and no `CursorTheme` in
    $XCURSOR_SIZE`. Expect: the theme and size WayStep logged. Hover a
    link in a GTK 4 or Qt 6 program (cursor-shape) and over an X program's
    window (`xterm`, `xeyes`). Expect: the same theme everywhere.
-7. `waystep-wdwrite WindowMaker CursorSize 48`. Expect: the pointer over
+7. `waystep-wdwrite Settings CursorSize 48`. Expect: the pointer over
    the desktop grows at once; programs started afterwards use 48.
 
 ## Two monitors at mixed scales

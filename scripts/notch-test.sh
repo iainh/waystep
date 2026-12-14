@@ -26,7 +26,7 @@ if [ "${1:-}" != --inner ]; then
 	trap 'rm -rf "${TMP:?}"' EXIT
 	mkdir "$TMP/home"
 	ours_home "$TMP/home"
-	HOME="$TMP/home" "$WM_WDWRITE" WindowMaker OutputLayout '{ "HEADLESS-1" = { Notch = "400x74"; }; }'
+	HOME="$TMP/home" "$WM_WDWRITE" Settings OutputLayout '{ "HEADLESS-1" = { Notch = "400x74"; }; }'
 	env -u DISPLAY HOME="$TMP/home" NOTCH_TMP="$TMP" timeout 120 "$ROOT/zig-out/bin/waystep" --headless 1728x1117@2 \
 		--system-fontconfig --no-xwayland -s "exec sh '$0' --inner" >"$TMP/waystep.log" 2>&1 || true
 	if [ ! -f "$TMP/result" ]; then
@@ -53,7 +53,7 @@ check() { # check NAME EXPECTED ACTUAL
 	fi
 }
 capture() { "$CTL" capture "$ART/notch-$1.png" >/dev/null; }
-wd() { HOME="$TMP/home" "$WM_WDWRITE" WindowMaker "$1" "$2"; }
+wd() { HOME="$TMP/home" "$WM_WDWRITE" Settings "$1" "$2"; }
 # The focused frame's top edge.
 top() { "$CTL" wm geometry | awk '{ print $2 }'; }
 # remax: maximizes the focused window again for the current strip.

@@ -267,21 +267,21 @@ fn installData(b: *std.Build, pkgdatadir: []const u8, pkgconfdir: []const u8, pi
         const out = subst(b, b.path(b.fmt("data/WindowMaker/{s}.in", .{name})), name, replacements);
         install.dependOn(&b.addInstallFileWithDir(out, .{ .custom = pkgdatadir }, name).step);
         if (std.mem.eql(u8, name, "plmenu"))
-            install.dependOn(&b.addInstallFileWithDir(out, .{ .custom = pkgconfdir }, "WMRootMenu").step);
+            install.dependOn(&b.addInstallFileWithDir(out, .{ .custom = pkgconfdir }, "RootMenu").step);
     }
 
-    for ([_][]const u8{ "WindowMaker", "WMWindowAttributes", "WMState" }) |name| {
+    for ([_][]const u8{ "Settings", "WindowAttributes", "State" }) |name| {
         const out = subst(b, b.path(b.fmt("src/config/defaults/{s}.in", .{name})), name, replacements);
         install.dependOn(&b.addInstallFileWithDir(out, .{ .custom = pkgconfdir }, name).step);
-        if (std.mem.eql(u8, name, "WMWindowAttributes")) {
-            // IconSets/Makefile.am: the Icon lines of WMWindowAttributes.
+        if (std.mem.eql(u8, name, "WindowAttributes")) {
+            // IconSets/Makefile.am: the Icon lines of WindowAttributes.
             const iconset = b.addSystemCommand(&.{ "sh", "-c", "echo '{' && grep Icon \"$1\" && echo '}'", "sh" });
             iconset.addFileArg(out);
             const set = iconset.captureStdOut(.{ .basename = "Default.iconset" });
             install.dependOn(&b.addInstallFileWithDir(set, .{ .custom = pkgdatadir }, "IconSets/Default.iconset").step);
         }
     }
-    install.dependOn(&b.addInstallFileWithDir(b.path("src/config/defaults/WMGLOBAL"), .{ .custom = pkgconfdir }, "WMGLOBAL").step);
+    install.dependOn(&b.addInstallFileWithDir(b.path("src/config/defaults/Global"), .{ .custom = pkgconfdir }, "Global").step);
 
     install.dependOn(&b.addInstallFileWithDir(b.path("data/waystep.desktop"), .{ .custom = datadir }, "wayland-sessions/waystep.desktop").step);
     install.dependOn(&b.addInstallFileWithDir(b.path("data/waystep-portals.conf"), .{ .custom = datadir }, "xdg-desktop-portal/waystep-portals.conf").step);

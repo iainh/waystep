@@ -8,6 +8,8 @@ const Options = @import("server.zig").Options;
 const HeadlessOutput = @import("server.zig").HeadlessOutput;
 const session = @import("session.zig");
 const wmaker_inst = @import("wmaker_inst.zig");
+const xdg_paths = @import("config/xdg_paths.zig");
+const gnustep_paths = @import("config/gnustep_paths.zig");
 
 const alloc = @import("alloc.zig");
 const gpa = alloc.gpa;
@@ -194,6 +196,7 @@ pub fn main(init: std.process.Init) u8 {
 
     c.ws_log_init(if (debug) c.WLR_DEBUG else c.WLR_INFO);
     alloc.init();
+    xdg_paths.renameOldDomains(gpa, init.environ_map, gnustep_paths.homeDir(init.environ_map));
     if (!session.flags.no_updates) wmaker_inst.checkDefaults(init.environ_map);
     c.ws_reap_children();
     const server = Server.create(opts) catch |err| {

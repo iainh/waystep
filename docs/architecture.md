@@ -44,9 +44,17 @@ part of the window manager:
 | `anim` | `anim.zig` | Shade, iconify and slide animations |
 | `ui` | `ui/ui.zig` | Panels, the Run dialog, Alt+Tab |
 | `protocols` | `protocols.zig` | Layer shell, foreign toplevel, activation, idle, session lock, pointer constraints, output management, VT switching |
-| `settings` | `settings.zig` | The WindowMaker and WMWindowAttributes domains, reloaded when they change |
+| `settings` | `settings.zig` | The Settings and WindowAttributes domains, reloaded when they change |
 | `keys`, `shortcuts` | `keybind.zig`, `shortcuts.zig` | Key bindings and window shortcuts |
 | `ipc` | `ipc.zig` | The control socket that `waystepctl` (`ctl.zig`) and the tests use |
+
+Everything on screen is a node in one scene graph: trees, solid
+rectangles and buffers, stacked in the server's `levels`, with the trees
+that show client surfaces among them. Modules build and query it only
+through `scene.zig` (`scene.Tree`, `scene.Buffer`, `scene.Output` and the
+rest), never through `wlr_scene`, so the graph underneath can change
+without touching them. A node a click can land on carries a
+`frame.NodeTag` (`scene.Node.setTag`), which the hit test returns.
 
 Modules reach each other through the server: a key binding calls
 `s.workspaces.switchTo(i)`, and a menu entry calls

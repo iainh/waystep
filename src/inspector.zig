@@ -1,6 +1,6 @@
 //! The window inspector (winspector.c): the Inspector panel a window's
 //! Attributes... entry opens, with its five pages, Reload, Apply and Save,
-//! and Select window. It edits the window's WMWindowAttributes the way
+//! and Select window. It edits the window's WindowAttributes the way
 //! Window Maker does and saves them to the user domain. Browse uses the
 //! desktop's file chooser (filechooser.zig) instead of Window Maker's icon
 //! chooser.
@@ -752,5 +752,5 @@ fn saveSettings(p: *Inspector) void {
 
     dict.removeStr(key);
     if (different) dict.putStr(key, win_dic) catch return;
-    settings.writeUserWindowAttributes() catch |e| log.err("could not save WMWindowAttributes: {t}", .{e});
+    settings.writeUserWindowAttributes() catch |e| log.err("could not save WindowAttributes: {t}", .{e});
 }

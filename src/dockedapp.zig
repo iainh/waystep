@@ -320,7 +320,7 @@ pub fn apply(ic: *Icons, ai: *AppIcon, f: Fields) !void {
     // wIconChangeImageFile succeeded (or there was no file): the icon is
     // repainted and the attributes domain records it.
     ic.server.settings.changeIcon(ai.wm_instance, ai.wm_class, file) catch |e|
-        log.info("could not save WMWindowAttributes: {s}", .{@errorName(e)});
+        log.info("could not save WindowAttributes: {s}", .{@errorName(e)});
     applyIgnoringIcon(ic, ai, f);
 }
 

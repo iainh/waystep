@@ -353,7 +353,7 @@ pub const AttributeInput = struct {
     user: UserAttributes = .{},
 };
 
-/// The user's WMWindowAttributes for the window: values and which of them
+/// The user's WindowAttributes for the window: values and which of them
 /// are defined.
 pub const UserAttributes = struct { attr: wattr.Set = .empty, mask: wattr.Set = .empty };
 

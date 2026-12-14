@@ -163,7 +163,7 @@ for name in "$@"; do
 		continue
 	fi
 	ref=$homes/ref/GNUstep/Defaults/WMState
-	ours=$homes/ours/.local/state/waystep/WMState
+	ours=$homes/ours/.local/state/waystep/State
 	if [ -n "${KEEP_STATE:-}" ]; then
 		cp "$ref" "$ROOT/.amp/in/artifacts/cmp-drawers-$name-ref.WMState" 2>/dev/null || true
 		cp "$ours" "$ROOT/.amp/in/artifacts/cmp-drawers-$name-ours.WMState" 2>/dev/null || true

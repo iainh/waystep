@@ -1,5 +1,5 @@
 //! The applications (root) menu: rootmenu.c from Window Maker 0.96.0.
-//! Reads WMRootMenu (a property list, or a string naming a menu file),
+//! Reads RootMenu (a property list, or a string naming a menu file),
 //! old-style menu files through the WINGs menu parser, menu directories
 //! and pipes, the applications from XDG desktop entries (XDG_MENU, see
 //! xdgmenu.zig), and builds the menus. Commands go to the compositor
@@ -91,7 +91,7 @@ pub const Loader = struct {
     /// DEF_CONFIG_PATHS: the user configuration directory, then
     /// PKGDATADIR.
     config_paths: []u8,
-    /// PKGCONFDIR, for the global WMRootMenu and GlobalMenu.pre/post when
+    /// PKGCONFDIR, for the global RootMenu and GlobalMenu.pre/post when
     /// no $XDG_CONFIG_DIRS directory has them.
     pkgconfdir: []const u8,
     /// w_global.locale without its encoding, or null for C and POSIX.
@@ -130,14 +130,14 @@ pub const Loader = struct {
         actions: Actions,
     };
 
-    /// Reads the WMRootMenu domain as wDefaultsInitDomain does, and makes
+    /// Reads the RootMenu domain as wDefaultsInitDomain does, and makes
     /// the loader reachable from the menus' callbacks.
     pub fn init(l: *Loader, o: Options) anyerror!void {
         const config_dir = try xdg_paths.userDir(o.gpa, o.env, o.home, .config);
         defer o.gpa.free(config_dir);
         const paths = try std.mem.concat(o.gpa, u8, &.{ config_dir, ":", o.pkgdatadir });
         errdefer o.gpa.free(paths);
-        const dpath = try xdg_paths.userDefaultsPath(o.gpa, o.env, o.home, "WMRootMenu");
+        const dpath = try xdg_paths.userDefaultsPath(o.gpa, o.env, o.home, "RootMenu");
         l.* = .{
             .gpa = o.gpa,
             .io = o.io,
@@ -180,24 +180,24 @@ pub const Loader = struct {
         return st.mtime.toSeconds();
     }
 
-    /// wDefaultsInitDomain("WMRootMenu", False) and
+    /// wDefaultsInitDomain for RootMenu and
     /// wDefaultsMergeGlobalMenus.
     fn initDomain(l: *Loader) void {
         if (l.mtime(l.domain_path)) |t| {
             if (l.readPropList(l.domain_path)) |d| {
                 l.domain = d;
                 l.domain_timestamp = t;
-            } else l.warn("could not load domain WMRootMenu from user defaults database", .{});
+            } else l.warn("could not load domain RootMenu from user defaults database", .{});
         }
         if (l.domain == null) {
-            const global = xdg_paths.globalDefaultsPath(l.gpa, l.env, l.pkgconfdir, "WMRootMenu") catch return;
+            const global = xdg_paths.globalDefaultsPath(l.gpa, l.env, l.pkgconfdir, "RootMenu") catch return;
             defer l.gpa.free(global);
             l.domain = defaults.readGlobalDomain(l.gpa, l.io, global, false, l.actions.warn) catch null;
         }
         l.mergeGlobalMenus();
     }
 
-    /// The WMRootMenu part of wDefaultsCheckDomains: reread the user file
+    /// The RootMenu part of wDefaultsCheckDomains: reread the user file
     /// when it changed.
     pub fn checkDomain(l: *Loader) void {
         const t = l.mtime(l.domain_path) orelse return;
@@ -205,13 +205,13 @@ pub const Loader = struct {
         if (l.readPropList(l.domain_path)) |dict| {
             if (!dict.isArray() and !dict.isString()) {
                 dict.release();
-                l.warn("Domain WMRootMenu ({s}) of defaults database is corrupted!", .{l.domain_path});
+                l.warn("Domain RootMenu ({s}) of defaults database is corrupted!", .{l.domain_path});
             } else {
                 if (l.domain) |d| d.release();
                 l.domain = dict;
                 l.mergeGlobalMenus();
             }
-        } else l.warn("could not load domain WMRootMenu from user defaults database", .{});
+        } else l.warn("could not load domain RootMenu from user defaults database", .{});
         l.domain_timestamp = t;
     }
 
@@ -776,7 +776,7 @@ pub const Loader = struct {
         return m;
     }
 
-    /// configureMenu: a menu from a WMRootMenu definition.
+    /// configureMenu: a menu from a RootMenu definition.
     pub fn configureMenu(l: *Loader, def: *const PropList) anyerror!?*Menu {
         if (def.isString()) return l.configureMenuFile(def.getString().?);
         if (!def.isArray()) return null;
@@ -822,7 +822,7 @@ pub const Loader = struct {
                 l.formatError(elem);
                 continue;
             }
-            _ = try l.addMenuEntry(menu, ts.?, if (shortcut) |s| s.getString() else null, cs.?, if (params) |p| p.getString() else null, "WMRootMenu");
+            _ = try l.addMenuEntry(menu, ts.?, if (shortcut) |s| s.getString() else null, cs.?, if (params) |p| p.getString() else null, "RootMenu");
         }
         return menu;
     }
@@ -830,7 +830,7 @@ pub const Loader = struct {
     fn formatError(l: *Loader, elem: *const PropList) void {
         const d = elem.description(l.gpa, false) catch return;
         defer l.gpa.free(d);
-        l.warn("WMRootMenu:format error in root menu configuration \"{s}\"", .{d});
+        l.warn("RootMenu:format error in root menu configuration \"{s}\"", .{d});
     }
 
     /// configureMenu for a string: the menu file it names.
@@ -844,17 +844,17 @@ pub const Loader = struct {
             is_default = true;
         }
         const p = path orelse {
-            l.warn("could not find menu file \"{s}\" referenced in WMRootMenu", .{tmp});
+            l.warn("could not find menu file \"{s}\" referenced in RootMenu", .{tmp});
             return null;
         };
         defer l.gpa.free(p);
         const t = l.mtime(p) orelse {
-            l.warn("could not access menu \"{s}\" referenced in WMRootMenu", .{p});
+            l.warn("could not access menu \"{s}\" referenced in RootMenu", .{p});
             return null;
         };
         if (l.root_menu != null and t <= l.root_menu.?.timestamp and l.domain_timestamp <= l.root_menu.?.timestamp)
             return null;
-        if (is_default) l.warn("using default menu file \"{s}\" as the menu referenced in WMRootMenu could not be found ", .{p});
+        if (is_default) l.warn("using default menu file \"{s}\" as the menu referenced in RootMenu could not be found ", .{p});
         var menu: ?*Menu = null;
         if (l.readPropList(p)) |pl| {
             defer pl.release();
@@ -866,7 +866,7 @@ pub const Loader = struct {
         return menu;
     }
 
-    /// OpenRootMenu: rebuilds the menu when WMRootMenu or its file changed,
+    /// OpenRootMenu: rebuilds the menu when RootMenu or its file changed,
     /// then maps it (or unmaps it when it is open and not torn off).
     pub fn open(l: *Loader, x: i32, y: i32, keyboard: bool) void {
         l.added_workspace_menu = false;
@@ -1157,7 +1157,7 @@ const TestActions = struct {
     fn warn(_: []const u8) void {}
 };
 
-test "WMRootMenu with shortcuts, submenus, menu files and directories" {
+test "RootMenu with shortcuts, submenus, menu files and directories" {
     const gpa = testing.allocator;
     const io = testing.io;
     var tmp = testing.tmpDir(.{});
@@ -1176,7 +1176,7 @@ test "WMRootMenu with shortcuts, submenus, menu files and directories" {
         \\ ("Styles", OPEN_MENU, "-noext {s}/styles WITH setstyle"),
         \\ ("Exit", EXIT, QUICK))
     , .{home});
-    try tmp.dir.writeFile(io, .{ .sub_path = ".config/waystep/WMRootMenu", .data = root_def });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".config/waystep/RootMenu", .data = root_def });
     try tmp.dir.writeFile(io, .{ .sub_path = ".config/waystep/text.menu", .data =
         \\"T" MENU
         \\  "One" SHEXEC echo hi
@@ -1266,7 +1266,7 @@ test "XDG_MENU groups desktop entries and rebuilds when they change" {
     const home = home_buf[0..try tmp.dir.realPath(io, &home_buf)];
 
     try tmp.dir.createDirPath(io, ".config/waystep");
-    try tmp.dir.writeFile(io, .{ .sub_path = ".config/waystep/WMRootMenu", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = ".config/waystep/RootMenu", .data =
         \\("Root", ("Programs", XDG_MENU), ("Exit", EXIT))
     });
     try tmp.dir.createDirPath(io, "sys/applications");

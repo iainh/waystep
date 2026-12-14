@@ -1,5 +1,5 @@
 //! The session's lifecycle: the command line flags (wPreferences.flags),
-//! WMState (wScreenRestoreState and wScreenSaveState), the saved
+//! State (wScreenRestoreState and wScreenSaveState), the saved
 //! applications (session.c), the autostart and exitscript scripts
 //! (main.c) and Shutdown and Restart (shutdown.c, main.c).
 
@@ -38,7 +38,7 @@ pub const Flags = struct {
 pub var flags: Flags = .{};
 /// The command line, for Restart.
 pub var arguments: []const [:0]const u8 = &.{};
-/// scr->session_state: the WMState dictionary.
+/// scr->session_state: the State dictionary.
 var session_state: ?*PropList = null;
 /// The applications started by wSessionRestoreState, with the state to
 /// give their windows.
@@ -71,25 +71,25 @@ pub fn commandLineFlags() config.Flags {
     return .{ .nodock = flags.no_dock, .noclip = flags.no_clip, .nodrawer = flags.no_drawer };
 }
 
-/// The WMState dictionary, for the Dock, Clip, workspaces and drawers to
+/// The State dictionary, for the Dock, Clip, workspaces and drawers to
 /// restore and save their keys.
 pub fn state() ?*PropList {
     return session_state;
 }
 
-/// Releases the WMState dictionary, at exit.
+/// Releases the State dictionary, at exit.
 pub fn deinit() void {
     if (session_state) |st| st.release();
     session_state = null;
 }
 
 fn statePath(s: *Server) ![]u8 {
-    return xdg_paths.userDefaultsPath(gpa, s.opts.env, gnustep_paths.homeDir(s.opts.env), "WMState");
+    return xdg_paths.userDefaultsPath(gpa, s.opts.env, gnustep_paths.homeDir(s.opts.env), "State");
 }
 
 // ---- startup ----
 
-/// What StartUp and main do once the screen exists: read WMState,
+/// What StartUp and main do once the screen exists: read State,
 /// restore the session unless restarting, autolaunch, return to the
 /// saved workspace and run the autostart script.
 pub fn startup(s: *Server) void {
@@ -101,7 +101,7 @@ pub fn startup(s: *Server) void {
     execScript(s, "autostart", false);
 }
 
-/// wScreenRestoreState's read of WMState, done once: by the Dock when
+/// wScreenRestoreState's read of State, done once: by the Dock when
 /// the first screen comes before startup, else by startup.
 pub fn loadState(s: *Server) ?*PropList {
     if (session_state == null) restoreState(s);
@@ -512,7 +512,7 @@ fn saveSession(s: *Server, st: *PropList) !void {
 }
 
 /// The root menu's SAVE_SESSION (saveSessionCommand): the session goes
-/// into WMState now, as it would at exit with SaveSessionOnExit.
+/// into State now, as it would at exit with SaveSessionOnExit.
 pub fn saveSessionCommand(s: *Server) void {
     if (!s.ui.prefs.save_session_on_exit) {
         if (session_state == null) session_state = PropList.createDictionary(gpa) catch return;
@@ -532,7 +532,7 @@ pub fn clearSessionCommand(s: *Server) void {
     saveState(s);
 }
 
-/// wScreenSaveState: writes WMState, keeping the keys of the parts that
+/// wScreenSaveState: writes State, keeping the keys of the parts that
 /// are switched off, and the saved session unless SaveSessionOnExit.
 pub fn saveState(s: *Server) void {
     if (flags.no_updates) return;
