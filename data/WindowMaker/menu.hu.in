@@ -109,111 +109,31 @@
 
 "Alkalmazások" MENU
 	"Infó" MENU
-		"Információs panel..." INFO_PANEL
-		"Jogi..." LEGAL_PANEL
-		"Rendszer konzol" EXEC xconsole
-		"Rendszer kihasználtság" SHEXEC xosview || xload
+		"A WayStep névjegye" INFO_PANEL
+		"Jogi" LEGAL_PANEL
 		"Processz lista" EXEC waystep-default terminal top
-		"Kézikönyv böngésző" EXEC xman
 	"Infó" END
 	"Futtatás..." SHEXEC %a(Futtatás,Írd be a futtatni kívánt programot:)
-	"X Terminál" EXEC waystep-default terminal
-	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
-	"Gnome terminál" EXEC gnome-terminal --background black --foreground white --font -misc-fixed-medium-r-normal--20-200-75-75-c-100-iso8859-1
+	"Terminál" EXEC waystep-default terminal
+	"Webböngésző" EXEC waystep-default browser
+	"Fájlkezelő" EXEC waystep-default files
 	"Munkafelületek" WORKSPACE_MENU
-	"Alkalmazások" MENU
-		"Grafika" MENU
-			"Gimp" SHEXEC gimp >/dev/null
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"Grafika" END
-		"File Manager" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"Web Browser" EXEC waystep-default browser
-  		"Ghostview" EXEC ghostview %a(GhostView,Kérem a fájl nevét)
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobat,Kérem a PDF fájl nevét)
-  		"TkDesk" EXEC tkdesk
-	"Alkalmazások" END
-	"Szerkesztők" MENU
-		"XFte" EXEC xfte
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VI" EXEC waystep-default terminal vi
-	"Szerkesztők" END
-	"Egyéb" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"Xplaycd" EXEC xplaycd
-		"Xmixer" EXEC xmixer
-	"Egyéb" END
-	"Kellékek" MENU
-		"Számológép" EXEC xcalc
-		"Ablak jellemzők" SHEXEC xprop | xmessage -center -title 'xprop' -file -
-		"Font kiválasztás" EXEC xfontsel
-		"Terminál emuláció" EXEC xminicom
-		"Képernyőterület másolása" EXEC xmag
-		"Színtérkép" EXEC xcmap
-		"Program kilövése" EXEC xkill
-		"Vágólap" EXEC xclipboard
-	"Kellékek" END
+	"Alkalmazások" XDG_MENU
 
-	"Kijelölés" MENU
-		"Másolás" SHEXEC echo '%s' | wxcopy
-		"Levél írása" EXEC waystep-default mail %s
-		"Web Browser" EXEC waystep-default browser %s
-		"Keresés a Manuálokban" SHEXEC MANUAL_SEARCH(%s)
-	"Kijelölés" END
-
-	"Munkafelület" MENU
+	"Parancsok" MENU
 		"Elrejtés" HIDE_OTHERS
 		"Mindent mutat" SHOW_ALL
 		"Ikonok elrendezése" ARRANGE_ICONS
 		"Frissítés" REFRESH
-		"Zárolás" EXEC xlock -allowroot -usefirst
-		"Session mentése" SAVE_SESSION
-		"Elmentett Session törlése" CLEAR_SESSION
-	"Munkafelület" END
+		"Zárolás" EXEC waystep-lock
+	"Parancsok" END
 
-	"Megjelenés" MENU
-		"Témák" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
-		"Stílusok" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
-		"Ikonok" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
-		"Háttér" MENU
-			"Szolíd" MENU
-                        	"Fekete" WS_BACK '(solid, black)'
-                        	"Kék"  WS_BACK '(solid, "#505075")'
-				"Indigó" WS_BACK '(solid, "#243e6c")'
-				"Sötétkék" WS_BACK '(solid, "#180090")'
-                        	"Lila" WS_BACK '(solid, "#554466")'
-                        	"Búza"  WS_BACK '(solid, "wheat4")'
-                        	"Sötétszürke"  WS_BACK '(solid, "#333340")'
-                        	"Vörös" WS_BACK '(solid, "#400020")'
-			"Szolíd" END
-			"Gradiens" MENU
-				"Naplemente" WS_BACK '(mvgradient, deepskyblue4, black, deepskyblue4, tomato4)'
-				"Égkék" WS_BACK '(vgradient, blue4, white)'
-				"Indigós" WS_BACK '(vgradient, "#746ebc", "#242e4c")'
-    				"Búza színű" WS_BACK '(vgradient, "#a09060", "#302010")'
-    				"Lilás" WS_BACK '(vgradient, "#636380", "#131318")'
-    				"Vöröses" WS_BACK '(vgradient, "#600040", "#180010")'
-			"Gradiens" END
-			"Képek" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
-		"Háttér" END
-		"Téma mentése" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Téma neve,Add meg a téma fájl nevét:)"
-		"Ikonbeállítások mentése" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(Ikonbeállítások mentése,Add meg a fájl nevét:)"
-		"Konfiguráló program" EXEC #wprefs#
-	"Megjelenés" END
+	"Megjelenés" OPEN_MENU "appearance.menu"
 
-	"Kilépés"	MENU
-		"Újraindítás" RESTART
-		"BlackBox indítása" RESTART blackbox
-		"kwm indítása" RESTART kwm
-		"IceWM indítása" RESTART icewm
-		"Kilépés..."  EXIT
-	"Kilépés" END
+	"Munkamenet" MENU
+		"Munkamenet mentése" SAVE_SESSION
+		"Munkamenet törlése" CLEAR_SESSION
+		"WayStep újraindítása" RESTART
+		"Kilépés" EXIT
+	"Munkamenet" END
 "Alkalmazások" END
-
-

@@ -1,76 +1,27 @@
 ("Programma's",
  ("Info",
-  ("Infopaneel", INFO_PANEL),
+  ("Over WayStep", INFO_PANEL),
   ("Juridische info", LEGAL_PANEL),
-  ("Systeemconsole", EXEC, "xconsole"),
-  ("Systeembelasting", SHEXEC, "xosview || xload"),
-  ("Proceslijst", EXEC, "waystep-default terminal top"),
-  ("Handleidingbrowser", EXEC, "xman")
+  ("Proceslijst", EXEC, "waystep-default terminal top")
  ),
  ("Uitvoeren...", SHEXEC, "%a(Uitvoeren,Typ uit te voeren commando:)"),
  ("Terminal", EXEC, "waystep-default terminal"),
- ("Web Browser", EXEC, "waystep-default browser"),
+ ("Webbrowser", EXEC, "waystep-default browser"),
+ ("Bestandsbeheer", EXEC, "waystep-default files"),
  ("Werkruimten", WORKSPACE_MENU),
- ("Programma's",
-  ("Gimp", SHEXEC, "gimp >/dev/null"),
-  ("Ghostview", EXEC, "ghostview %a(Voer te bekijken bestand in)"),
-  ("Xpdf", EXEC, "xpdf %a(Voer te bekijken PDF in)"),
-  ("Abiword", EXEC, "abiword"),
-  ("Dia", EXEC, "dia"),
-  ("OpenOffice.org",
-   ("OpenOffice.org", EXEC, "ooffice"),
-   ("Writer", EXEC, "oowriter"),
-   ("Rekenblad", EXEC, "oocalc"),
-   ("Draw", EXEC, "oodraw"),
-   ("Impress", EXEC, "ooimpress")
-  ),
-  ("Tekstbewerkers",
-   ("XEmacs", EXEC, "xemacs"),
-   ("Emacs", EXEC, "emacs"),
-   ("XJed", EXEC, "xjed"),
-   ("VI", EXEC, "waystep-default terminal vi"),
-   ("GVIM", EXEC, "gvim"),
-   ("NEdit", EXEC, "nedit"),
-   ("Xedit", EXEC, "xedit")
-  ),
-  ("Multimedia",
-   ("XMMS",
-    ("XMMS", EXEC, "xmms"),
-    ("XMMS afspelen/pauzeren", EXEC, "xmms -t"),
-    ("XMMS stoppen", EXEC, "xmms -s")
-   ),
-   ("Xine videospeler", EXEC, "xine"),
-   ("MPlayer", EXEC, "mplayer")
-  )
- ),
- ("Hulpmiddelen",
-  ("Rekenmachine", EXEC, "xcalc"),
-  ("Venstereigenschappen", SHEXEC, "xprop | xmessage -center -title 'xprop' -file -"),
-  ("Lettertypekiezer", EXEC, "xfontsel"),
-  ("Vergroten", EXEC, "wmagnify"),
-  ("Kleurenkaart", EXEC, "xcmap"),
-  ("X-programma doden", EXEC, "xkill")
- ),
- ("Selectie",
-  ("Kopiëren", SHEXEC, "echo '%s' | wxcopy"),
-  ("E-mailen naar", EXEC, "waystep-default mail %s"),
-  ("Navigeren", EXEC, "waystep-default browser %s"),
-  ("Zoeken in handleiding", EXEC, "MANUAL_SEARCH(%s)")
- ),
+ ("Programma's", XDG_MENU),
  ("Commando's",
   ("Andere verbergen", HIDE_OTHERS),
   ("Alles tonen", SHOW_ALL),
   ("Iconen schikken", ARRANGE_ICONS),
   ("Vernieuwen", REFRESH),
-  ("Vergrendelen", EXEC, "xlock -allowroot -usefirst")
+  ("Vergrendelen", EXEC, "waystep-lock")
  ),
  ("Uiterlijk", OPEN_MENU, "appearance.menu.nl"),
-   ("Sessie",
-    ("Sessie opslaan", SAVE_SESSION),
-    ("Sessie wissen", CLEAR_SESSION),
-	("WayStep herstarten", RESTART),
-	("BlackBox starten", RESTART, blackbox),
-	("IceWM starten", RESTART, icewm),
-	("Afsluiten", EXIT)
-   )
+ ("Sessie",
+  ("Sessie opslaan", SAVE_SESSION),
+  ("Sessie wissen", CLEAR_SESSION),
+  ("WayStep herstarten", RESTART),
+  ("Afsluiten", EXIT)
+ )
 )

@@ -120,111 +120,31 @@
 
 "Aplikácie" MENU
 	"Informácie" MENU
-		"Panel Info" INFO_PANEL
-		"Panel Legal" LEGAL_PANEL
-		"Systémová konzola" EXEC xconsole
-		"Zaťaženie systému" SHEXEC xosview || xload
+		"O WayStep" INFO_PANEL
+		"Právne informácie" LEGAL_PANEL
 		"Zoznam procesov" EXEC waystep-default terminal top
-		"Prehliadač manuálov" EXEC xman
 	"Informácie" END
 	"Spustiť..." SHEXEC %a(Spustiť,Zadajte príkaz:)
-	"Terminal" EXEC waystep-default terminal
-	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
+	"Terminál" EXEC waystep-default terminal
+	"Webový prehliadač" EXEC waystep-default browser
+	"Správca súborov" EXEC waystep-default files
 	"Pracovné plochy" WORKSPACE_MENU
-	"Aplikácie" MENU
-		"Grafika" MENU
-			"Gimp" SHEXEC gimp >/dev/null
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"Grafika" END
-		"Správca súborov Xfm" EXEC waystep-default files
-		"Správca súborov OffiX" EXEC files
-		"LyX" EXEC lyx
-		"Web Browser" EXEC waystep-default browser
-  		"Ghostview" EXEC ghostview %a(GhostView,Zadajte meno súboru)
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobar,Zadajte meno PDF súboru)
-  		"TkDesk" EXEC tkdesk
-	"Aplikácie" END
-	"Editory" MENU
-		"XFte" EXEC xfte
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VIM" EXEC waystep-default terminal vim
-	"Editory" END
-	"Rôzne" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"CD prehrávač" EXEC xplaycd
-		"Mixer" EXEC xmixer
-	"Rôzne" END
-	"Nástroje" MENU
-		"Kalkulačka" EXEC xcalc
-		"Vlastnosti okien" SHEXEC xprop | xmessage -center -title 'xprop' -file -
-		"Výber fontu" EXEC xfontsel
-		"Emulátor terminálu" EXEC xminicom
-		"Lupa" EXEC xmag
-		"Paleta" EXEC xcmap
-		"Zabiť okno" EXEC xkill
-		"Nástenka" EXEC xclipboard
-	"Nástroje" END
+	"Aplikácie" XDG_MENU
 
-	"Výber" MENU
-		"Kopírovať" SHEXEC echo '%s' | wxcopy
-		"Poslať poštu" EXEC waystep-default mail %s
-		"Prehliadať web" EXEC waystep-default browser %s
-		"Hľadať v manuáli" SHEXEC MANUAL_SEARCH(%s)
-	"Výber" END
-
-	"Pracovná plocha" MENU
+	"Príkazy" MENU
 		"Skryť ostatné" HIDE_OTHERS
 		"Zobraziť všetky" SHOW_ALL
 		"Vyrovnať ikony" ARRANGE_ICONS
 		"Obnoviť obrazovku" REFRESH
-		"Uzamknúť" EXEC xlock -allowroot -usefirst
+		"Uzamknúť" EXEC waystep-lock
+	"Príkazy" END
+
+	"Vzhľad" OPEN_MENU "appearance.menu"
+
+	"Sedenie" MENU
 		"Uložiť sedenie" SAVE_SESSION
 		"Zmazať sedenie" CLEAR_SESSION
-	"Pracovná plocha" END
-
-	"Vzhľad" MENU
-		"Témy" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
-		"Štýly" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
-		"Sady ikon" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
-		"Pozadie" MENU
-			"Jedna farba" MENU
-                        	"Čierna" WS_BACK '(solid, black)'
-                        	"Modrá"  WS_BACK '(solid, "#505075")'
-				"Indigo" WS_BACK '(solid, "#243e6c")'
-				"Námornícka modrá" WS_BACK '(solid, "#224477")'
-                        	"Fialová" WS_BACK '(solid, "#554466")'
-                        	"Pšeničná"  WS_BACK '(solid, "wheat4")'
-                        	"Tmavosivá"  WS_BACK '(solid, "#333340")'
-                        	"Vínová" WS_BACK '(solid, "#400020")'
-			"Jedna farba" END
-			"Prechod farieb" MENU
-				"Západ slnka" WS_BACK '(mvgradient, deepskyblue4, black, deepskyblue4, tomato4)'
-				"Obloha" WS_BACK '(vgradient, blue4, white)'
-    				"Odtiene modrej" WS_BACK '(vgradient, "#7080a5", "#101020")'
-				"Odtiene indiga" WS_BACK '(vgradient, "#746ebc", "#242e4c")'
-			    	"Odtiene fialovej" WS_BACK '(vgradient, "#654c66", "#151426")'
-    				"Odtiene pšeničnej" WS_BACK '(vgradient, "#a09060", "#302010")'
-    				"Odtiene sivej" WS_BACK '(vgradient, "#636380", "#131318")'
-    				"Odtiene vínovej" WS_BACK '(vgradient, "#600040", "#180010")'
-			"Prechod farieb" END
-			"Obrázky" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
-		"Pozadie" END
-		"Uložiť tému" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Meno témy,Zadajte názov súboru:)"
-		"Uložiť sadu ikon" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(Meno sady ikon,Zadajte názov súboru:)"
-		"Konfiguračný nástroj" EXEC #wprefs#
-	"Vzhľad" END
-
-	"Koniec" MENU
-		"Reštartovať" RESTART
-		"Spustiť BlackBox" RESTART blackbox
-		"Spustiť kwm" RESTART kwm
-		"Spustiť IceWM" RESTART icewm
-		"Koniec"  EXIT
-	"Koniec" END
+		"Reštartovať WayStep" RESTART
+		"Koniec" EXIT
+	"Sedenie" END
 "Aplikácie" END
-

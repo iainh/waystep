@@ -1,172 +1,27 @@
-("WayStep",
-	("Informacja",
-		("Informacja o WMaker...", INFO_PANEL),
-		("Legalność...",           LEGAL_PANEL),
-		("Konsola Systemu",        EXEC, "xconsole"),
-		("Obciążenie Systemu",     EXEC, "xosview || xload"),
-		("Lista Procesów",         EXEC, "waystep-default terminal top"),
-		("Przeglądarka Manuali",   EXEC, "xman")
-	),
-
-	("Konfiguracja",
-		("Edycja menu",       EXEC, "waystep-default terminal vi $HOME/GNUstep/Library/WindowMaker/menu"),
-		("Ustawienie fontów", EXEC, "waystep-default terminal vi $HOME/GNUstep/Defaults/WMGLOBAL"),
-		("Konfiguracja",      EXEC, "waystep-default terminal vi $HOME/GNUstep/Defaults/WindowMaker")
-	),
-
-	("Uruchom...", EXEC, "%a(Uruchom,Wpisz komende do uruchomienia:)"),
-	("Terminal",   EXEC, "waystep-default terminal"),
-	("Edytor",     EXEC, "waystep-default terminal vi %a(Edytor,Podaj plik do edycji:)"),
-	("Pulpity",    WORKSPACE_MENU),
-
-	("Aplikacje",
-		("Grafika",
-			("Gimp",        EXEC, "gimp > /dev/null"),
-			("XV",          EXEC, "xv"),
-			("XFig",        EXEC, "xfig"),
-			("XPaint",      EXEC, "xpaint"),
-			("Gnuplot",     EXEC, "waystep-default terminal gnuplot"),
-			("Edytor ikon", EXEC, "bitmap")
-		),
-		("Tekst",
-			("LyX",                 EXEC, "lyx"),
-  			("Ghostview",           EXEC, "gv %a(Gv,Wprowadz nazwe pliku *.ps *.pdf *.no:)"),
-  			("XDvi",                EXEC, "xdvi %a(Xdvi,Wprowadz nazwe pliku *.dvi:)"),
-			("Acrobat",             EXEC, "/usr/local/Acrobat3/bin/acroread %a(Acrobat,Wprowadz nazwe pliku *.pdf:)"),
-			("Xpdf",                EXEC, "xpdf %a(Xpdf,Wprowadz nazwe pliku *.pdf:)"),
-			("Arkusz kalkulacyjny", EXEC, "xspread")
-		),
-		("File Manager",     EXEC, "waystep-default files"),
-		("OffiX Files",        EXEC, "files"),
-		("TkDesk",             EXEC, "tkdesk"),
-		("Midnight Commander", EXEC, "waystep-default terminal mc"),
-		("X Gnu debbuger",     EXEC, "xxgdb"),
-		("Xwpe",               EXEC, "xwpe")
-	),
-
-	("Internet",
-		("Przeglądarki",
-			("Web Browser", EXEC, "waystep-default browser"),
-			("Arena",    EXEC, "arena"),
-			("Lynx",     EXEC, "waystep-default terminal lynx %a(Lynx,Podaj URL:)")
-		),
-		("Programy pocztowe",
-			("Pine", EXEC, "waystep-default terminal pine"),
-			("Elm",  EXEC, "waystep-default terminal elm"),
-			("Xmh",  EXEC, "xmh")
-		),
-		("Emulator terminala",
-			("Minicom", EXEC, "xminicom"),
-			("Seyon",   EXEC, "seyon")
-		),
-		("Telnet",     EXEC, "waystep-default terminal telnet %a(Telnet,Podaj nazwe hosta:)"),
-		("Ssh",        EXEC, "waystep-default terminal ssh %a(SSH,Podaj nazwe hosta:)"),
-		("Ftp",        EXEC, "waystep-default terminal ftp %a(FTP,Podaj nazwe hosta:)"),
-		("Irc",        EXEC, "waystep-default terminal irc %a(IRC,Podaj swoj pseudonim:)"),
-		("Ping",       EXEC, "waystep-default terminal ping %a(Ping,Podaj nazwe hosta:)"),
-		("Talk",       EXEC, "waystep-default terminal talk %a(Talk,Podaj nazwe uzytkownika, z ktorym chcesz nawiazac polaczenie:)")
-	),
-
-	("Editory",
-		("XFte",    EXEC, "xfte"),
-		("XEmacs",  EXEC, "xemacs || emacs"),
-		("XJed",    EXEC, "xjed "),
-		("NEdit",   EXEC, "nedit"),
-		("Xedit",   EXEC, "xedit"),
-		("Editres", EXEC, "editres"),
-		("VI",      EXEC, "waystep-default terminal vi")
-	),
-
-	("Dźwięk",
-		("Xmcd",    EXEC, "xmcd 2> /dev/null"),
-		("Xplaycd", EXEC, "xplaycd"),
-		("Xmixer",  EXEC, "xmixer")
-	),
-
-    ("Gry",
-    	("Maze",      EXEC, "maze"),
-    	("Karty",     EXEC, "spider"),
-    	("Londownik", EXEC, "xlander"),
-    	("Szachy",    EXEC, "xboard"),
-    	("Xeyes",     EXEC, "xeyes -geometry 51x23"),
-    	("Xmahjongg", EXEC, "xmahjongg"),
-    	("Xlogo",     EXEC, "xlogo"),
-    	("Xroach",    EXEC, "xroach"),
-    	("Xtetris",   EXEC, "xtetris -color"),
-    	("Xvier",     EXEC, "xvier"),
-    	("Xgas",      EXEC, "xgas"),
-    	("Xkobo",     EXEC, "xkobo"),
-    	("xboing",    EXEC, "xboing -sound"),
-    	("XBill",     EXEC, "xbill")
-    ),
-
-	("Użytki",
-		("Kalkulator",          EXEC, "xcalc"),
-		("Zegarek",             EXEC, "xclock"),
-		("Opcje Okna",          EXEC, "xprop | xmessage -center -title 'xprop' -file -"),
-		("Przeglądarka Fontów", EXEC, "xfontsel"),
-		("Szkło Powiększające", EXEC, "xmag"),
-		("Mapa Kolorów",        EXEC, "xcmap"),
-		("XKill",               EXEC, "xkill"),
-		("Clipboard",           EXEC, "xclipboard")
-	),
-
-	("Selekcyjne",
-		("Kopia",                  EXEC, "echo '%s' | wxcopy"),
-		("Poczta do ...",          EXEC, "waystep-default mail %s"),
-		("Serfuj do ...",          EXEC, "waystep-default browser %s"),
-		("Pobierz Manual ...",     EXEC, "MANUAL_SEARCH(%s)"),
-		("Połącz się z ...",       EXEC, "telnet %s"),
-		("Pobierz plik z FTP ...", EXEC, "ftp %s")
-	),
-
-	("Ekran",
-		("Ukryj Pozostałe",         HIDE_OTHERS),
-		("Pokaż wszystko",          SHOW_ALL),
-		("Uporządkowanie icon",     ARRANGE_ICONS),
-		("Odswież",                 REFRESH),
-		("Zablokuj",                EXEC, "xlock -allowroot -usefirst"),
-		("Zachowaj Sesje",          SAVE_SESSION),
-		("Wyczyść zachowaną sesje", CLEAR_SESSION)
-	),
-
-	("Wygląd",
-		("Tematy",          OPEN_MENU, "-noext #wmdatadir#/Themes #userdatadir#/Themes WITH waystep-setstyle"),
-		("Style",           OPEN_MENU, "-noext #wmdatadir#/Styles #userdatadir#/Styles WITH waystep-setstyle"),
-		("Ustawienia ikon", OPEN_MENU, "-noext #wmdatadir#/IconSets #userdatadir#/IconSets WITH waystep-seticons"),
-		("Tło",
-			("Jednolite",
-               	("Czarny",            EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(solid, black)'"),
-               	("Niebieski",         EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(solid, '#505075')'"),
-				("Indigo",            EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(solid, '#243e6c')'"),
-				("Głęboko Niebieski", EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(solid, '#224477')'"),
-               	("Fioletowy",         EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(solid, '#554466')'"),
-               	("Pszeniczny",        EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(solid, 'wheat4')'"),
-               	("Ciemno Szary",      EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(solid, '#333340')'"),
-               	("Winny",             EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(solid, '#400020')'")
-			),
-			("Cieniowane",
-				("Zachód Słońca",         EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(mvgradient, deepskyblue4, black, deepskyblue4, tomato4)'"),
-				("Niebo",                 EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(vgradient, blue4, white)'"),
-    			("Cieniowany Niebieski",  EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(vgradient, '#7080a5', '#101020')'"),
-				("Cieniowane Indigo",     EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(vgradient, '#746ebc', '#242e4c')'"),
-			   	("Cieniowany Fioletowy",  EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(vgradient, '#654c66', '#151426')'"),
-    			("Cieniowany Pszeniczny", EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(vgradient, '#a09060', '#302010')'"),
-    			("Cieniowany Szary",      EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(vgradient, '#636380', '#131318')'"),
-    			("Cieniowany Winnny",     EXEC, "waystep-wdwrite WindowMaker WorkspaceBack '(vgradient, '#600040', '#180010')'")
-			),
-			("Obrazki", OPEN_MENU, "-noext #wmdatadir#/Backgrounds #userdatadir#/Backgrounds WITH waystep-setbg -u -t)")
-		),
-		("Zaoamiętanie Tematu",        EXEC, "waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/'%a(Nazwa tematu,Wpisz nazwe pliku:)'"),
-		("Zapamiętanie Ustawień Ikon", EXEC, "waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/'%a(Ustawienia ikon,Wpisz nazwe pliku:)'")
-	),
-
-	("Wyjście",
-		("Przeładowanie",    RESTART),
-		("Start BlackBox",   RESTART, blackbox),
-		("Start kwm",        RESTART, kwm),
-		("Start IceWM",      RESTART, icewm),
-		("Wyjście...",       EXIT),
-		("Zabicie sesji...", SHUTDOWN)
-	)
+("Aplikacje",
+ ("Informacja",
+  ("O WayStep", INFO_PANEL),
+  ("Informacje prawne", LEGAL_PANEL),
+  ("Lista Procesów", EXEC, "waystep-default terminal top")
+ ),
+ ("Uruchom...", SHEXEC, "%a(Uruchom,Wpisz komendę do uruchomienia:)"),
+ ("Terminal", EXEC, "waystep-default terminal"),
+ ("Przeglądarka WWW", EXEC, "waystep-default browser"),
+ ("Menedżer plików", EXEC, "waystep-default files"),
+ ("Pulpity", WORKSPACE_MENU),
+ ("Aplikacje", XDG_MENU),
+ ("Polecenia",
+  ("Ukryj pozostałe", HIDE_OTHERS),
+  ("Pokaż wszystko", SHOW_ALL),
+  ("Uporządkuj ikony", ARRANGE_ICONS),
+  ("Odśwież", REFRESH),
+  ("Zablokuj", EXEC, "waystep-lock")
+ ),
+ ("Wygląd", OPEN_MENU, "appearance.menu"),
+ ("Sesja",
+  ("Zachowaj sesję", SAVE_SESSION),
+  ("Wyczyść zachowaną sesję", CLEAR_SESSION),
+  ("Uruchom ponownie WayStep", RESTART),
+  ("Wyjście", EXIT)
+ )
 )

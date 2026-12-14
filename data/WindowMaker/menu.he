@@ -95,103 +95,31 @@
 
 "םימושי" MENU
 	"עדימ" MENU
-		"Info Panel..." INFO_PANEL
-		"Legal" LEGAL_PANEL
-		"System Load" SHEXEC xosview || xload
-		"Process List" EXEC waystep-default terminal top
-		"Manual Browser" EXEC xman
+		"WayStep תודוא" INFO_PANEL
+		"יטפשמ" LEGAL_PANEL
+		"םיכילהת תמישר" EXEC waystep-default terminal top
 	"עדימ" END
-	"Terminal" EXEC waystep-default terminal
-	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
+	"...ץרה" SHEXEC %a(הצרה,:הצרהל הדוקפ דלקה)
+	"ףוסמ" EXEC waystep-default terminal
+	"ןפדפד" EXEC waystep-default browser
+	"םיצבק להנמ" EXEC waystep-default files
 	"הדובע יבחרמ" WORKSPACE_MENU
-	"םימושי" MENU
-		"הקיפרג" MENU
-			"Gimp" SHEXEC gimp >/dev/null
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"הקיפרג" END
-		"File Manager" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"פייקסטנ" EXEC waystep-default browser
-  		"Ghostview" EXEC ghostview %a(Enter file to view)
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Enter PDF to view)
-  		"TkDesk" EXEC tkdesk
-	"םימושי" END
-	"םיכרוע" MENU
-		"XFte" EXEC xfte
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VI" EXEC waystep-default terminal vi
-	"םיכרוע" END
-	"יללכ" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"Xplaycd" EXEC xplaycd
-		"Xmixer" EXEC xmixer
-	"יללכ" END
-	"םילכ" MENU
-		"Calculator" EXEC xcalc
-		"Window Properties" SHEXEC xprop | xmessage -center -title 'xprop' -file -
-		"Font Chooser" EXEC xfontsel
-		"Terminal Emulator" EXEC xminicom
-		"Magnify" EXEC xmag
-		"Colormap" EXEC xcmap
-		"XKill" EXEC xkill
-		"ASClock" EXEC asclock -shape
-		"Clipboard" EXEC xclipboard
-	"םילכ" END
+	"םימושי" XDG_MENU
 
-	"הריחב" MENU
-		"קתעה" SHEXEC echo '%s' | wxcopy
-		"...ל ראודה חלש" EXEC waystep-default mail %s
-		"Navigate" EXEC waystep-default browser %s
-		"Search in Manual" SHEXEC MANUAL_SEARCH(%s)
-	"הריחב" END
-
-	"הדובע בחרמ" MENU
+	"תודוקפ" MENU
 		"םירחא אבחה" HIDE_OTHERS
 		"םלוכ הארה" SHOW_ALL
 		"םינוקייא רדס" ARRANGE_ICONS
 		"ןנער" REFRESH
-		"לענ" EXEC xlock -allowroot -usefirst
-		"Save Session" SAVE_SESSION
-		"Clear Saved Session" CLEAR_SESSION
-	"הדובע בחרמ" END
+		"לענ" EXEC waystep-lock
+	"תודוקפ" END
 
-	"הארמ" MENU
-		"Themes" OPEN_MENU -noext  THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
-		"תונונגס" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
-		"םינוקייא טס" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
-		"עקר" MENU
-			"Solid" MENU
-                        	"רוחש" WS_BACK '(solid, black)'
-                        	"לוחכ"  WS_BACK '(solid, "#505075")'
-				"Indigo" WS_BACK '(solid, "#243e6c")'
-				"קומע לוחכ" WS_BACK '(solid, "#224477")'
-                        	"לוגס" WS_BACK '(solid, "#554466")'
-                        	"הטיח"  WS_BACK '(solid, "wheat4")'
-                        	"רופא רוחש"  WS_BACK '(solid, "#333340")'
-                        	"ןיי" WS_BACK '(solid, "#400020")'
-			"Solid" END
-			"Gradient" MENU
-				"Flag" WS_BACK '(vdgradient, blue, white, blue)'
-				"Sky" WS_BACK '(vgradient, blue4, white)'
-			"Gradient" END
-			"Images" OPEN_MENU -noext  BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
-		"עקר" END
-		"Save Theme" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Theme name)"
-		"Save IconSet" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(IconSet name)"
-	"הארמ" END
+	"הארמ" OPEN_MENU "appearance.menu"
 
-	"האיצי"	MENU
-		"לוחתיא" RESTART
-		"AfterStepל רובע " RESTART afterstep
-		"...אצ"  EXIT
-		"...לוכה רוגסו אצ" SHUTDOWN
-	"האיצי" END
+	"הלעפה" MENU
+		"הלעפה רומש" SAVE_SESSION
+		"הלעפה הקנ" CLEAR_SESSION
+		"WayStep לוחתיא" RESTART
+		"אצ" EXIT
+	"הלעפה" END
 "םימושי" END
-
-

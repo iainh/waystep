@@ -39,90 +39,35 @@
 // Vedere esempio:
 
 
-#include <wmmacros>
+#include "wmmacros"
 
 "Applicazioni" MENU
 	"Informazioni" MENU
-		"Info Panel..." INFO_PANEL
-		"Legal" LEGAL_PANEL
-		"Carico del Sistema" SHEXEC xosview || xload
+		"Informazioni su WayStep" INFO_PANEL
+		"Note legali" LEGAL_PANEL
 		"Lista dei Processi" EXEC waystep-default terminal top
-		"Ricerca Manuali" EXEC xman
 	"Informazioni" END
-	"Terminal" EXEC waystep-default terminal
-	"XJed"	EXEC xjed
-	"Area di lavoro" WORKSPACE_MENU
-	"Applicazioni" MENU
-		"Grafica" MENU
-			"Gimp" EXEC gimp
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"Grafica" END
-		"File Manager" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"Web Browser" EXEC waystep-default browser
-  		"Ghostview" EXEC ghostview %a(Ghostview)
-                "XDvi" EXEC xdvi %a(XDvi)
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobat)
-  		"TkDesk" EXEC tkdesk
-	"Applicazioni" END
-	"Editori" MENU
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VI" EXEC waystep-default terminal vi
-	"Editori" END
-	"Varie" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"Xplaycd" EXEC xplaycd
-		"Xmixer" EXEC xmixer
-	"Varie" END
-	"Utilita'" MENU
-		"Calcolatore" EXEC xcalc
-		"Selezione Font" EXEC xfontsel
-		"Lente" EXEC xmag
-		"Mappa Colori" EXEC xcmap
-		"Assassinio X" EXEC xkill
-		"ASClock" EXEC asclock -shape
-		"Clipboard" EXEC xclipboard
-	"Utilita'" END
+	"Esegui..." SHEXEC %a(Esegui,Scrivi il comando da eseguire:)
+	"Terminale" EXEC waystep-default terminal
+	"Browser web" EXEC waystep-default browser
+	"Gestore file" EXEC waystep-default files
+	"Aree di lavoro" WORKSPACE_MENU
+	"Applicazioni" XDG_MENU
 
-	"Selezione" MENU
-		"Invio posta a.." EXEC waystep-default mail %s
-	        "Navigare" EXEC waystep-default browser %s
-		"Ricerca nei Manuali" SHEXEC MANUAL_SEARCH(%s)
-	"Selezione" END
-
-	"Area di lavoro" MENU
-		"Nascondi Altri" HIDE_OTHERS
+	"Comandi" MENU
+		"Nascondi gli altri" HIDE_OTHERS
 		"Mostra Tutti" SHOW_ALL
 		"Riordina Icone" ARRANGE_ICONS
-		"Refresh" REFRESH
-		"Lock" EXEC xlock -allowroot -usefirst
-		"Sfondo" MENU
-			"Nessuno" EXEC CLEARROOT
-			"Nero" WS_BACK '(solid, black)'
-			"Blu"  WS_BACK '(solid, "#505075")'
-			"Rosso"  WS_BACK '(solid, "#554466")'
-			"Beige"  WS_BACK '(solid, wheat4)'
-			"Grigio scuro"  WS_BACK '(solid, "#333340")'
-			"Vinaccia"  WS_BACK '(solid, "#400020")'
-		"Sfondo" END
-#if (DEPTH>8)
-// Setup some gradient schemes for newbies and lazy people
-// E' necessario rieiniziare dopo avere selezionato il gradiente.
-#include <gradients.menu>
-#endif
-		"Salva area di lavoro" EXEC SAVE_WORKSPACE
-	"Area di lavoro" END
+		"Aggiorna" REFRESH
+		"Blocca" EXEC waystep-lock
+	"Comandi" END
 
-	"Uscire"	MENU
-		"Restart" RESTART
-		"Avviare AfterStep" RESTART afterstep
-		"Uscire..."  EXIT
-		"Uscire dalla sessione..." SHUTDOWN
-	"Uscire" END
+	"Visualizzazione" OPEN_MENU "appearance.menu"
+
+	"Sessione" MENU
+		"Salva Sessione" SAVE_SESSION
+		"Cancella Sessione salvata" CLEAR_SESSION
+		"Riavvia WayStep" RESTART
+		"Esci" EXIT
+	"Sessione" END
 "Applicazioni" END

@@ -114,74 +114,23 @@
 
 "Programma's" MENU
 	"Ynfo" MENU
-		"Ynfopaniel" INFO_PANEL
+		"Oer WayStep" INFO_PANEL
 		"Juridyske ynfo" LEGAL_PANEL
-		"Systeemconsole" EXEC xconsole
-		"Systeembelêsting" SHEXEC xosview || xload
 		"Proseslist" EXEC waystep-default terminal top
-		"Hantliedingblêder" EXEC xman
 	"Ynfo" END
 	"Utfiere..." SHEXEC %a(Utfiere,Typ út te fieren kommando:)
 	"Terminal" EXEC waystep-default terminal
-	"Web Browser" EXEC waystep-default browser
+	"Webblêder" EXEC waystep-default browser
+	"Bestânsbehearder" EXEC waystep-default files
 	"Wurkromten" WORKSPACE_MENU
-	"Programma's" MENU
-		"Gimp" SHEXEC gimp >/dev/null
-  		"Ghostview" EXEC ghostview %a(GhostView,Fier te besjen bestân yn)
-		"Xpdf" EXEC xpdf %a(Xpdf,Fier te besjen PDF yn)
-		"Abiword" EXEC abiword
-		"Dia" EXEC dia
-		"OpenOffice.org" MENU
-			"OpenOffice.org" EXEC ooffice
-			"Writer" EXEC oowriter
-			"Rekkenblêd" EXEC oocalc
-			"Draw" EXEC oodraw
-			"Impress" EXEC ooimpress
-		"OpenOffice.org" END
-
-		"Tekstbewurkers" MENU
-			"XEmacs" EXEC xemacs
-			"Emacs" EXEC emacs
-			"XJed" EXEC xjed
-			"VI" EXEC waystep-default terminal vi
-			"GVIM" EXEC gvim
-			"NEdit" EXEC nedit
-			"Xedit" EXEC xedit
-		"Tekstbewurkers" END
-
-		"Multymedia" MENU
-			"XMMS" MENU
-				"XMMS" EXEC xmms
-				"XMMS ôfspylje/skoftsje" EXEC xmms -t
-				"XMMS stopje" EXEC xmms -s
-			"XMMS" END
-			"Xine fideospiler" EXEC xine
-			"MPlayer" EXEC mplayer
-		"Multymedia" END
-	"Programma's" END
-
-	"Helpmiddels" MENU
-		"Rekkenmasine" EXEC xcalc
-		"Finstereigenskippen" SHEXEC xprop | xmessage -center -title 'xprop' -file -
-		"Lettertypekiezer" EXEC xfontsel
-		"Fergrutsje" EXEC wmagnify
-		"Kleurekaart" EXEC xcmap
-		"X-programma deadzje" EXEC xkill
-	"Helpmiddels" END
-
-	"Seleksje" MENU
-		"Kopiearje" SHEXEC echo '%s' | wxcopy
-		"E-maile nei" EXEC waystep-default mail %s
-		"Navigearje" EXEC waystep-default browser %s
-		"Sykje yn hantlieding" SHEXEC MANUAL_SEARCH(%s)
-	"Seleksje" END
+	"Programma's" XDG_MENU
 
 	"Kommando's" MENU
 		"Oare ferbergje" HIDE_OTHERS
 		"Alles toane" SHOW_ALL
 		"Ikoanen skikke" ARRANGE_ICONS
 		"Fernije" REFRESH
-		"Beskoattelje" EXEC xlock -allowroot -usefirst
+		"Beskoattelje" EXEC waystep-lock
 	"Kommando's" END
 
 	"Uterlik" OPEN_MENU "appearance.menu.fy"
@@ -190,10 +139,6 @@
 		"Sesje bewarje" SAVE_SESSION
 		"Sesje wiskje" CLEAR_SESSION
 		"WayStep werstarte" RESTART
-		"BlackBox starte" RESTART blackbox
-		"IceWM starte" RESTART icewm
-		"Ofslute"  EXIT
+		"Ofslute" EXIT
 	"Sesje" END
 "Programma's" END
-
-

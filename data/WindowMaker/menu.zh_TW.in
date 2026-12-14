@@ -104,110 +104,31 @@
 
 "應用程式" MENU
 	"資訊" MENU
-		"資訊面板..." INFO_PANEL
-		"法律..." LEGAL_PANEL
-		"系統主控台" EXEC xconsole
-		"系統負載" SHEXEC xosview || xload
+		"關於 WayStep" INFO_PANEL
+		"法律聲明" LEGAL_PANEL
 		"行程清單" EXEC waystep-default terminal top
-		"手冊瀏覽器" EXEC xman
 	"資訊" END
-	"執行..." EXEC %a (執行，輸入執行的命令：)
+	"執行..." SHEXEC %a(執行,輸入執行的命令：)
 	"終端機" EXEC waystep-default terminal
+	"網頁瀏覽器" EXEC waystep-default browser
+	"檔案管理員" EXEC waystep-default files
 	"工作區" WORKSPACE_MENU
-	"應用程式" MENU
-		"影像處理" MENU
-			"Gimp" SHEXEC gimp >/dev/null
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"影像處理" END
-		"X 檔案管理員" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"Web Browser" EXEC waystep-default browser
-  		"Ghostview" EXEC ghostview %a(GhostView,輸入要檢視的檔案)
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(輸入要檢視的 PDF)
-  		"TkDesk" EXEC tkdesk
-	"應用程式" END
-	"編輯器" MENU
-		"XFte" EXEC xfte
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VI" EXEC waystep-default terminal vi
-	"編輯器" END
-	"雜項" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"Xplaycd" EXEC xplaycd
-		"Xmixer" EXEC xmixer
-	"雜項" END
-	"公用程式" MENU
-		"計算機" EXEC xcalc
-		"Window Properties" SHEXEC xprop | xmessage -center -title 'xprop' -file -
-		"Font Chooser" EXEC xfontsel
-		"終端機模擬器" EXEC xminicom
-		"Magnify" EXEC xmag
-		"Colormap" EXEC xcmap
-		"XKill" EXEC xkill
-		"Clipboard" EXEC xclipboard
-	"公用程式" END
+	"應用程式" XDG_MENU
 
-	"選取" MENU
-		"複製" SHEXEC echo '%s' | wxcopy
-		"郵寄至" EXEC waystep-default mail %s
-		"Navigate" EXEC waystep-default browser %s
-		"在手冊中搜尋" SHEXEC MANUAL_SEARCH(%s)
-	"選取" END
-
-	"工作區" MENU
+	"命令" MENU
 		"隱藏其他" HIDE_OTHERS
 		"全部顯示" SHOW_ALL
 		"排列圖示" ARRANGE_ICONS
 		"更新畫面" REFRESH
-		"鎖定" EXEC xlock -allowroot -usefirst
+		"鎖定" EXEC waystep-lock
+	"命令" END
+
+	"外觀" OPEN_MENU "appearance.menu"
+
+	"工作階段" MENU
 		"儲存階段狀態" SAVE_SESSION
 		"清除階段狀態" CLEAR_SESSION
-	"工作區" END
-
-	"外觀" MENU
-		"主題" OPEN_MENU THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
-		"風格" OPEN_MENU STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
-		"圖示集" OPEN_MENU ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
-		"背景" MENU
-			"實體色" MENU
-                        	"Black" WS_BACK '(solid, black)'
-                        	"Blue"  WS_BACK '(solid, "#505075")'
-				"Indigo" WS_BACK '(solid, "#243e6c")'
-				"Bleumarine" WS_BACK '(solid, "#224477")'
-                        	"Purple" WS_BACK '(solid, "#554466")'
-                        	"Wheat"  WS_BACK '(solid, "wheat4")'
-                        	"Dark Gray"  WS_BACK '(solid, "#333340")'
-                        	"Wine" WS_BACK '(solid, "#400020")'
-			"實體色" END
-			"漸層色" MENU
-				"Sunset" WS_BACK '(mvgradient, deepskyblue4, black, deepskyblue4, tomato4)'
-				"Sky" WS_BACK '(vgradient, blue4, white)'
-    				"Blue Shades" WS_BACK '(vgradient, "#7080a5", "#101020")'
-				"Indigo Shades" WS_BACK '(vgradient, "#746ebc", "#242e4c")'
-			    	"Purple Shades" WS_BACK '(vgradient, "#654c66", "#151426")'
-    				"Wheat Shades" WS_BACK '(vgradient, "#a09060", "#302010")'
-    				"Grey Shades" WS_BACK '(vgradient, "#636380", "#131318")'
-    				"Wine Shades" WS_BACK '(vgradient, "#600040", "#180010")'
-			"漸層色" END
-			"圖片" OPEN_MENU BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
-		"背景" END
-		"儲存主題" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(主題名稱)"
-		"儲存圖示集" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(圖示集名稱)"
-		"偏好設定公用程式" EXEC #wprefs#
-	"外觀" END
-
-	"離開"	MENU
-		"重新啟動" RESTART
-		"啟動 BlackBox" RESTART blackbox
-		"啟動 kwm" RESTART kwm
-		"啟動 IceWM" RESTART icewm
-		"離開..."  EXIT
-	"離開" END
+		"重新啟動 WayStep" RESTART
+		"離開" EXIT
+	"工作階段" END
 "應用程式" END
-

@@ -111,112 +111,33 @@
 
 #include "wmmacros"
 
-"Applications" MENU
+"Приложения" MENU
 	"Инфо" MENU
-		"Информационен панел..." INFO_PANEL
-		"Лицензионен панел..." LEGAL_PANEL
-		"Системна конзола" EXEC xconsole
-		"Натоварване на системата" SHEXEC xosview || xload
-		"Списък процеси" EXEC waystep-default terminal top
-		"Ръководства" EXEC xman
+		"За WayStep" INFO_PANEL
+		"Лицензионен панел" LEGAL_PANEL
+		"Списък на процесите" EXEC waystep-default terminal top
 	"Инфо" END
-	"Стартирай..." SHEXEC %a(Run,Въведете команда, която да се стартира:)
-	"Terminal" EXEC waystep-default terminal
-	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
+	"Стартирай..." SHEXEC %a(Стартиране,Въведете команда за стартиране:)
+	"Терминал" EXEC waystep-default terminal
+	"Уеб браузър" EXEC waystep-default browser
+	"Файлов мениджър" EXEC waystep-default files
 	"Работни места" WORKSPACE_MENU
-	"Приложения" MENU
-		"Графични" MENU
-			"Gimp" SHEXEC gimp >/dev/null
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"Графични" END
-		"File Manager" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"Web Browser" EXEC waystep-default browser
-		"Ghostview" EXEC ghostview %a(GhostView,Enter file to view)
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobar,Enter PDF to view)
-		"TkDesk" EXEC tkdesk
-	"Приложения" END
-	"Редактори" MENU
-		"XFte" EXEC xfte
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VI" EXEC waystep-default terminal vi
-	"Редактори" END
-	"Разни" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"Xplaycd" EXEC xplaycd
-		"Xmixer" EXEC xmixer
-	"Разни" END
-	"Инструменти" MENU
-		"Калкукатор" EXEC xcalc
-		"Свойства на прозореца" SHEXEC xprop | xmessage -center -title 'xprop' -file -
-		"Избор на шрифт" EXEC xfontsel
-		"Емулатор на терминал" EXEC xminicom
-		"Лупа" EXEC xmag
-		"Цветова палитра" EXEC xcmap
-		"XKill" EXEC xkill
-		"Clipboard" EXEC xclipboard
-	"Инструменти" END
+	"Приложения" XDG_MENU
 
-	"Избор" MENU
-		"Copy" SHEXEC echo '%s' | wxcopy
-		"Mail To" EXEC waystep-default mail %s
-		"Navigate" EXEC waystep-default browser %s
-		"Search in Manual" SHEXEC MANUAL_SEARCH(%s)
-	"Избор" END
-
-	"Работно място" MENU
+	"Команди" MENU
 		"Скрий другите" HIDE_OTHERS
 		"Покажи всички" SHOW_ALL
 		"Подреди иконките" ARRANGE_ICONS
 		"Опресни" REFRESH
-		"Заключи" EXEC xlock -allowroot -usefirst
+		"Заключи" EXEC waystep-lock
+	"Команди" END
+
+	"Изглед" OPEN_MENU "appearance.menu"
+
+	"Сесия" MENU
 		"Запази сесията" SAVE_SESSION
 		"Изчисти запазената сесия" CLEAR_SESSION
-	"Работни места" END
-
-	"Изглед" MENU
-		"Теми" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
-		"Стилове" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
-		"Колекции иконки" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
-		"Фон" MENU
-			"Плътен" MENU
-				"Черен" WS_BACK '(solid, black)'
-				"Син"  WS_BACK '(solid, "#505075")'
-				"Тъмно виолетово" WS_BACK '(solid, "#243e6c")'
-				"Силно синьо" WS_BACK '(solid, "#180090")'
-				"Мораво" WS_BACK '(solid, "#554466")'
-				"Пшеничен"  WS_BACK '(solid, "wheat4")'
-				"Тъмно сив"  WS_BACK '(solid, "#333340")'
-				"Винен" WS_BACK '(solid, "#400020")'
-			"Плътен" END
-			"Градиент" MENU
-				"Слънце" WS_BACK '(mvgradient, deepskyblue4, black, deepskyblue4, tomato4)'
-				"Небе" WS_BACK '(vgradient, blue4, white)'
-				"Сини сенки" WS_BACK '(vgradient, "#7080a5", "#101020")'
-				"Виолетови сенки" WS_BACK '(vgradient, "#746ebc", "#242e4c")'
-				"Морави сенки" WS_BACK '(vgradient, "#654c66", "#151426")'
-				"Пшенични сенки" WS_BACK '(vgradient, "#a09060", "#302010")'
-				"Сиви сенки" WS_BACK '(vgradient, "#636380", "#131318")'
-				"Винени сенки" WS_BACK '(vgradient, "#600040", "#180010")'
-			"Градиент" END
-			"Images" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
-		"Фон" END
-		"Запази темата" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Theme name,Enter file name:)"
-		"Запази колекцията иконки" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(IconSet name,Enter file name:)"
-		"Пособие за настройки" EXEC #wprefs#
-	"Изглед" END
-
-	"Изход"	MENU
-		"Рестартиране" RESTART
-		"Стартирай BlackBox" RESTART blackbox
-		"Стартирай kwm" RESTART kwm
-		"Стартирай IceWM" RESTART icewm
-		"Изход..."  EXIT
-	"Изход" END
+		"Рестартирай WayStep" RESTART
+		"Изход" EXIT
+	"Сесия" END
 "Приложения" END

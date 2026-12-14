@@ -103,102 +103,31 @@
 
 "Aplikacije" MENU
 	"Informacije" MENU
-		"Informacije o programu..." INFO_PANEL
-		"Licenca..." LEGAL_PANEL
-		"Sistemska konzola" EXEC xconsole
-		"Obremenitev sistema" SHEXEC xosview || xload
+		"O programu WayStep" INFO_PANEL
+		"Licenca" LEGAL_PANEL
 		"Seznam procesov" EXEC waystep-default terminal top
-		"Pomoč (Iskalec man strani)" EXEC xman
 	"Informacije" END
+	"Zaženi..." SHEXEC %a(Zaženi,Vpišite ukaz:)
 	"Terminal" EXEC waystep-default terminal
-	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
+	"Spletni brskalnik" EXEC waystep-default browser
+	"Upravljalnik datotek" EXEC waystep-default files
 	"Delovni prostori" WORKSPACE_MENU
-	"Aplikacije" MENU
-		"Grafika" MENU
-			"Gimp" SHEXEC gimp >/dev/null
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"Grafika" END
-		"File Manager" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"Web Browser" EXEC waystep-default browser
-  		"Ghostview" EXEC ghostview %a(Enter file to view)
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Enter PDF to view)
-  		"TkDesk" EXEC tkdesk
-	"Aplikacije" END
-	"Urejevalniki besedil" MENU
-		"XFte" EXEC xfte
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VI" EXEC waystep-default terminal vi
-	"Urejevalniki besedil" END
-	"Drugo" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"Xplaycd" EXEC xplaycd
-		"Xmixer" EXEC xmixer
-	"Drugo" END
-	"Uporabi programi" MENU
-		"Kalkulator" EXEC xcalc
-		"Lastnosti oken" SHEXEC xprop | xmessage -center -title 'xprop' -file -
-		"Pregled pisav" EXEC xfontsel
-		"Terminal emulator" EXEC xminicom
-		"Povecevalno steklo" EXEC xmag
-		"Barvna lestvica" EXEC xcmap
-		"XKill" EXEC xkill
-		"ASClock" EXEC asclock -shape
-		"Odlagališče (clipboard)" EXEC xclipboard
-	"Uporabni programi" END
+	"Aplikacije" XDG_MENU
 
-	"Izbira" MENU
-		"Kopiraj" SHEXEC echo '%s' | wxcopy
-		"Pošlji po pošti" EXEC waystep-default mail %s
-		"Odpri WEB stran" EXEC waystep-default browser %s
-		"Poišči v navodilih" EXEC MANUAL_SEARCH(%s)
-	"Izbira" END
-
-	"Delovni prostor" MENU
+	"Ukazi" MENU
 		"Skrij druge" HIDE_OTHERS
 		"Pokaži vse" SHOW_ALL
 		"Poravnaj ikone" ARRANGE_ICONS
 		"Obnovi" REFRESH
-		"Zakleni" EXEC xlock -allowroot -usefirst
-		"Shrani session" SAVE_SESSION
-		"Izbriši shranjen session" CLEAR_SESSION
-	"Delovni prostor" END
+		"Zakleni" EXEC waystep-lock
+	"Ukazi" END
 
-	"Izgled" MENU
-		"Teme" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
-		"Stili" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
-		"Zbirke ikon" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
-		"Odzadje" MENU
-			"Barva" MENU
-                        	"Črna" WS_BACK '(solid, black)'
-                        	"Modra"  WS_BACK '(solid, "#505075")'
-				"Indigo" WS_BACK '(solid, "#243e6c")'
-				"Temno modra" WS_BACK '(solid, "#224477")'
-                        	"Violična" WS_BACK '(solid, "#554466")'
-                        	"Pšenična"  WS_BACK '(solid, "wheat4")'
-                        	"Temno siva"  WS_BACK '(solid, "#333340")'
-                        	"Vinsko rdeča" WS_BACK '(solid, "#400020")'
-			"Barva" END
-			"Preliv" MENU
-				"Zastava" WS_BACK '(mdgradient, green, red, white, green)'
-				"Nebo" WS_BACK '(vgradient, blue4, white)'
-			"Preliv" END
-			"Slike" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
-		"Odzadje" END
-		"Shrani temo" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Theme name)"
-		"Shrani zbirko ikon" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(IconSet name)"
-	"Izgled" END
+	"Izgled" OPEN_MENU "appearance.menu"
 
-	"Izhod"	MENU
-		"Ponovno zaženi" RESTART
-		"Poženi AfterStep" RESTART afterstep
-		"Izhod..."  EXIT
-		"Izhod iz session..." SHUTDOWN
-	"Izhod" END
+	"Seja" MENU
+		"Shrani sejo" SAVE_SESSION
+		"Izbriši shranjeno sejo" CLEAR_SESSION
+		"Ponovno zaženi WayStep" RESTART
+		"Izhod" EXIT
+	"Seja" END
 "Aplikacije" END

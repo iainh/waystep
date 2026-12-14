@@ -103,103 +103,31 @@
 
 "Program" MENU
 	"Info" MENU
-		"Informationsruta..." INFO_PANEL
-		"Licens..." LEGAL_PANEL
-		"Systemkonsoll" EXEC xconsole
-		"Systembelastning" SHEXEC xosview || xload
+		"Om WayStep" INFO_PANEL
+		"Licens" LEGAL_PANEL
 		"Processlista" EXEC waystep-default terminal top
-		"Manualläsare" EXEC xman
 	"Info" END
+	"Kör..." SHEXEC %a(Kör,Skriv kommandot som ska köras:)
 	"Terminal" EXEC waystep-default terminal
-	"Rxvt (fixed)" EXEC rxvt -bg black -fg white -fn fixed
-	"Rxvt (9x15)" EXEC rxvt -bg black -fg white -fn 9x15
+	"Webbläsare" EXEC waystep-default browser
+	"Filhanterare" EXEC waystep-default files
 	"Arbetsbord" WORKSPACE_MENU
-	"Program" MENU
-		"Grafik" MENU
-			"Gimp" SHEXEC gimp >/dev/null
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"Grafik" END
-		"X Filhanterare" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"Web Browser" EXEC waystep-default browser
-  		"Ghostview" EXEC ghostview %a(Enter file to view)
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Skriv in PDF-fil som ska visas)
-  		"TkDesk" EXEC tkdesk
-	"Program" END
-	"Textredigerare" MENU
-		"XFte" EXEC xfte
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VI" EXEC waystep-default terminal vi
-	"Textredigerare" END
-	"Diverse" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"Xplaycd" EXEC xplaycd
-		"Xmixer" EXEC xmixer
-	"Diverse" END
-	"Verktyg" MENU
-		"Miniräknare" EXEC xcalc
-		"Window Properties" SHEXEC xprop | xmessage -center -title 'xprop' -file -
-		"Fontväljare" EXEC xfontsel
-		"Terminalemulator" EXEC xminicom
-		"Förstora" EXEC xmag
-		"Färgkarta" EXEC xcmap
-		"XKill" EXEC xkill
-		"ASClock" EXEC asclock -shape
-		"Klipphanterare" EXEC xclipboard
-	"Verktyg" END
+	"Program" XDG_MENU
 
-	"Markering" MENU
-		"Kopiera" SHEXEC echo '%s' | wxcopy
-		"Skicka e-mail" EXEC waystep-default mail %s
-		"Gå till webbsida" EXEC waystep-default browser %s
-		"Sök i manualer" SHEXEC MANUAL_SEARCH(%s)
-	"Markering" END
-
-	"Arbetsbord" MENU
+	"Kommandon" MENU
 		"Göm andra" HIDE_OTHERS
 		"Visa alla" SHOW_ALL
 		"Rada upp ikoner" ARRANGE_ICONS
 		"Uppdatera skärmen" REFRESH
-		"Lås" EXEC xlock -allowroot -usefirst
+		"Lås" EXEC waystep-lock
+	"Kommandon" END
+
+	"Utseende" OPEN_MENU "appearance.menu"
+
+	"Session" MENU
 		"Spara arbetsbord" SAVE_SESSION
 		"Rensa sparat arbetsbord" CLEAR_SESSION
-	"Arbetsbord" END
-
-	"Utseende" MENU
-		"Teman" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
-		"Stilar" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
-		"Ikonuppsättningar" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
-		"Bakgrund" MENU
-			"Enfärgat" MENU
-                        	"Svart" WS_BACK '(solid, black)'
-                        	"Blå"  WS_BACK '(solid, "#505075")'
-				"Indigo" WS_BACK '(solid, "#243e6c")'
-				"Mörkblå" WS_BACK '(solid, "#224477")'
-                        	"Lila" WS_BACK '(solid, "#554466")'
-                        	"Vete"  WS_BACK '(solid, "wheat4")'
-                        	"Mörkgrå"  WS_BACK '(solid, "#333340")'
-                        	"Vin" WS_BACK '(solid, "#400020")'
-			"Enfärgat" END
-			"Toningar" MENU
-				"Flagga" WS_BACK '(mdgradient, green, red, white, green)'
-				"Himmel" WS_BACK '(vgradient, blue4, white)'
-			"Toningar" END
-			"Bilder" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
-		"Bakgrund" END
-		"Spara tema" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Theme name)"
-		"Spara ikonuppsättning" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(IconSet name)"
-	"Utseende" END
-
-	"Avsluta"	MENU
-		"Starta om" RESTART
-		"Starta AfterStep" RESTART afterstep
-		"Avsluta..."  EXIT
-		"Avsluta session..." SHUTDOWN
-	"Avsluta" END
+		"Starta om WayStep" RESTART
+		"Avsluta" EXIT
+	"Session" END
 "Program" END

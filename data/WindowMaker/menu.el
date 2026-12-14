@@ -116,111 +116,31 @@
 
 "Μενού" MENU
 	"Πληροφορίες" MENU
-		"Σχετικά..." INFO_PANEL
-		"Νομικά..." LEGAL_PANEL
-		"Κονσόλα Συστήματος" EXEC xconsole
-		"Εργασία Συστήματος" SHEXEC xosview || xload
+		"Σχετικά με το WayStep" INFO_PANEL
+		"Νομικά" LEGAL_PANEL
 		"Λίστα Εργασιών" EXEC waystep-default terminal top
-		"Βοήθεια" EXEC xman
 	"Πληροφορίες" END
 	"Εκτέλεση..." SHEXEC %a(Εκτέλεση,Γράψε την εντολή προς εκτέλεση:)
-	"Terminal" EXEC waystep-default terminal
-	"Rxvt" EXEC rxvt -bg black -fg white -fn grfixed
+	"Τερματικό" EXEC waystep-default terminal
+	"Φυλλομετρητής Ιστού" EXEC waystep-default browser
+	"Διαχείριση Αρχείων" EXEC waystep-default files
 	"Επιφάνειες" WORKSPACE_MENU
-	"Προγράμματα" MENU
-		"Γραφικά" MENU
-			"Gimp" SHEXEC gimp >/dev/null
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"Γραφικά" END
-		"File Manager" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"Web Browser" EXEC waystep-default browser
-  		"Ghostview" EXEC ghostview %a(Αρχείο προς ανάγνωση)
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobar,Γράψε το PDF προς προβολή)
-  		"TkDesk" EXEC tkdesk
-	"Προγράμματα" END
-	"Κειμενογράφοι" MENU
-		"XFte" EXEC xfte
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VI" EXEC waystep-default terminal vi
-	"Κειμενογράφοι" END
-	"Διάφορα" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"Xplaycd" EXEC xplaycd
-		"Xmixer" EXEC xmixer
-	"Διάφορα" END
-	"Εργαλεία" MENU
-		"Αριθμομηχανή" EXEC xcalc
-		"Ιδιότητες Παραθύρου" SHEXEC xprop | xmessage -center -title 'Ιδιότητες Παραθύρου' -file -
-		"Επιλογή Γραμματοσειράς" EXEC xfontsel
-		"Εξομοιωτής Τερματικού" EXEC xminicom
-		"Μεγέθυνση" EXEC xmag
-		"Χάρτης Χρωμάτων" EXEC xcmap
-		"Θανάτωση Παραθύρου" EXEC xkill
-		"Ρολόι" EXEC asclock -shape
-		"Πρόχειρο" EXEC xclipboard
-	"Εργαλεία" END
+	"Προγράμματα" XDG_MENU
 
-	"Επιλογή" MENU
-		"Αντιγραφή" SHEXEC echo '%s' | wxcopy
-		"Ταχυδρόμηση Προς" EXEC waystep-default mail %s
-		"Εξερεύνηση στο διαδίκτυο" EXEC waystep-default browser %s
-		"Αναζήτηση Βοήθειας" EXEC MANUAL_SEARCH(%s)
-	"Επιλογή" END
-
-	"Επιφάνεια" MENU
+	"Εντολές" MENU
 		"Απόκρυψη των Άλλων" HIDE_OTHERS
 		"Εμφάνιση Όλων" SHOW_ALL
 		"Τακτοποίηση Εικονιδίων" ARRANGE_ICONS
 		"Ανανέωση Προβολής" REFRESH
-		"Κλείδωμα" EXEC xlock -allowroot -usefirst
-		"Σώσιμο Session" SAVE_SESSION
-		"Διαγραφή σωσμένου Session" CLEAR_SESSION
-	"Επιφάνεια" END
+		"Κλείδωμα" EXEC waystep-lock
+	"Εντολές" END
 
-	"Εμφάνιση" MENU
-		"Θέματα" OPEN_MENU -noext  THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
-		"Στυλ" OPEN_MENU -noext  STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
-		"Ομάδα Εικονιδίων" OPEN_MENU -noext  ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
-		"Παρασκήνιο" MENU
-			"Μονόχρωμο" MENU
-                        	"Μαύρο" WS_BACK '(solid, black)'
-                        	"Μπλε"  WS_BACK '(solid, "#505075")'
-				"Λουλακί" WS_BACK '(solid, "#243e6c")'
-				"Σκούρο Μπλε" WS_BACK '(solid, "#224477")'
-                        	"Βυσσινί" WS_BACK '(solid, "#554466")'
-                        	"Σταρένιο"  WS_BACK '(solid, "wheat4")'
-                        	"Σκούρο Γκρι"  WS_BACK '(solid, "#333340")'
-                        	"Κοκκινωπό" WS_BACK '(solid, "#400020")'
-			"Μονόχρωμο" END
-			"Διαβαθμισμένο" MENU
-				"Ηλιοβασίλεμα" WS_BACK '(mvgradient, deepskyblue4, black, deepskyblue4, tomato4)'
-				"Ουρανός" WS_BACK '(vgradient, blue4, white)'
-    				"Μπλε Αποχρώσεις" WS_BACK '(vgradient, "#7080a5", "#101020")'
-				"Λουλακί Αποχρώσεις" WS_BACK '(vgradient, "#746ebc", "#242e4c")'
-			    	"Βυσσινί Αποχρώσεις" WS_BACK '(vgradient, "#654c66", "#151426")'
-    				"Σταρένιες Αποχρώσεις" WS_BACK '(vgradient, "#a09060", "#302010")'
-    				"Γκρίζες Αποχρώσεις" WS_BACK '(vgradient, "#636380", "#131318")'
-    				"Κοκκινωπές Αποχρώσεις" WS_BACK '(vgradient, "#600040", "#180010")'
-			"Διαβαθμισμένο" END
-			"Εικόνες" OPEN_MENU -noext  BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
-		"Παρασκήνιο" END
-		"Αποθήκευση Θέματος" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Όνομα Θέματος,Γράψε το όνομα του αρχείου:)"
-		"Αποθήκευση Ομάδας Εικονιδίων" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(Όνομα Ομάδας,Γράψε το όνομα του αρχείου:)"
-	"Εμφάνιση" END
+	"Εμφάνιση" OPEN_MENU "appearance.menu"
 
-	"Έξοδος" MENU
-		 "Επανεκκίνηση" RESTART
-		 "Εκκίνηση του BlackBox" RESTART blackbox
-		 "Εκκίνηση του kwm" RESTART kwm
-		 "Εκκίνηση του IceWM" RESTART icewm
-		 "Έξοδος..."  EXIT
-	"Έξοδος" END
+	"Συνεδρία" MENU
+		"Αποθήκευση Συνεδρίας" SAVE_SESSION
+		"Διαγραφή Συνεδρίας" CLEAR_SESSION
+		"Επανεκκίνηση του WayStep" RESTART
+		"Έξοδος" EXIT
+	"Συνεδρία" END
 "Μενού" END
-

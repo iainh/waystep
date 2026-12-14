@@ -98,97 +98,31 @@
 
 "Applikasjoner" MENU
 	"Info" MENU
-		"Lisens..." INFO_PANEL
-		"Legal" LEGAL_PANEL
-		"System Belastning" SHEXEC xosview || xload
-		"Prosess Liste" EXEC waystep-default terminal top
-		"Manual leser" EXEC stepman
+		"Om WayStep" INFO_PANEL
+		"Lisens" LEGAL_PANEL
+		"Prosessliste" EXEC waystep-default terminal top
 	"Info" END
+	"Kjør..." SHEXEC %a(Kjør,Skriv kommandoen som skal kjøres:)
 	"Terminal" EXEC waystep-default terminal
-	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
-	"Arbeids-Områder" WORKSPACE_MENU
-	"Applikasjoner" MENU
-		"Grafikk" MENU
-			"Gimp" SHEXEC gimp >/dev/null
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"Grafikk" END
-		"X Fil Behandler" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"Web Browser" EXEC waystep-default browser
-  		"Ghostview" EXEC ghostview %a(Navnet på fila du vil se)
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Skriv inn PDF\'en du ønsker)
-  		"TkDesk" EXEC tkdesk
-	"Applikasjoner" END
-	"Tekst Redigering" MENU
-		"XFte" EXEC xfte
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VI" EXEC waystep-default terminal vi
-	"Tekst Redigering" END
-	"Diverse" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"Xplaycd" EXEC xplaycd
-		"Xmixer" EXEC xmixer
-	"Diverse" END
-	"Verktøy" MENU
-		"Kalkulator" EXEC xcalc
-		"Font Velger" EXEC xfontsel
-		"Forstørrelsesglass" EXEC xmag
-		"Fargekart" EXEC xcmap
-		"XKill" EXEC xkill
-		"ASClock" EXEC asclock -shape
-		"Clipboard" EXEC xclipboard
-	"Verktøy" END
+	"Nettleser" EXEC waystep-default browser
+	"Filbehandler" EXEC waystep-default files
+	"Arbeidsområder" WORKSPACE_MENU
+	"Applikasjoner" XDG_MENU
 
-	"Utvalg" MENU
-		"Kopier" SHEXEC echo '%s' | wxcopy
-		"Send e-mail" EXEC waystep-default mail %s
-		"Gå til (www)" EXEC waystep-default browser %s
-		"Søke i manualer" SHEXEC MANUAL_SEARCH(%s)
-	"UtValg" END
-
-	"Arbeidsområder" MENU
+	"Kommandoer" MENU
 		"Skjule andre" HIDE_OTHERS
 		"Vise alle" SHOW_ALL
 		"Ordne ikoner" ARRANGE_ICONS
 		"Tegn opp igjen" REFRESH
-		"Låse Arbeidsområde" EXEC xlock -allowroot -usefirst
-		"Lagre Arbeidsområder" SAVE_SESSION
-		"Fjern lagret Arbeidsområde" CLEAR_SESSION
-	"Arbeidsområder" END
-	"Utseende" MENU
+		"Lås" EXEC waystep-lock
+	"Kommandoer" END
 
-		"Temaer" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
-		"Stiler" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
-		"Ikon set" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
-		"Bakgrunn" MENU
-			"Ensfarget" MENU
-                        	"Svart" WS_BACK '(solid, black)'
-                        	"Blå"  WS_BACK '(solid, "#505075")'
-                        	"Lilla" WS_BACK '(solid, "#554466")'
-                        	"Hvete" WS_BACK '(solid, "wheat4")'
-                        	"Mørk Grå"  WS_BACK '(solid, "#333340")'
-                        	"Vinrød" WS_BACK '(solid, "#400020")'
-			"Ensfarget" END
-			"Overganger" MENU
-				"Flagg"  WS_BACK '(mgradient, green, red, white, green)'
-				"Himmel" WS_BACK '(vgradient, blue4, white)'
-			"Overganger" END
-		"Bilder" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
-		"Bakgrunn" END
-		"Lagre Tema" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Theme name)"
-		"Lagre Ikonsett" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(IconSet name)"
-	"Utseende" END
+	"Utseende" OPEN_MENU "appearance.menu"
 
-	"Avslutt"	MENU
-		"Restart" RESTART
-		"Start Afterstep" RESTART afterstep
-		"Avslutt WayStep..."  EXIT
-		"Avslutt X11..." SHUTDOWN
-	"Avslutt" END
+	"Økt" MENU
+		"Lagre økt" SAVE_SESSION
+		"Fjern lagret økt" CLEAR_SESSION
+		"Start WayStep på nytt" RESTART
+		"Avslutt" EXIT
+	"Økt" END
 "Applikasjoner" END

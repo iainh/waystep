@@ -124,73 +124,21 @@
 	"Info" MENU
 		"About WayStep" INFO_PANEL
 		"Legal" LEGAL_PANEL
-		"System Console" EXEC xconsole
-		"System Load" SHEXEC xosview || xload
 		"Process List" EXEC waystep-default terminal top
-		"Manual Browser" EXEC xman
 	"Info" END
 	"Run..." SHEXEC %a(Run,Type command to run:)
 	"Terminal" EXEC waystep-default terminal
 	"Web Browser" EXEC waystep-default browser
 	"File Manager" EXEC waystep-default files
 	"Workspaces" WORKSPACE_MENU
-	"Applications" MENU
-		"Gimp" SHEXEC gimp >/dev/null
-  		"Ghostview" EXEC ghostview %a(GhostView,Enter file to view)
-		"Xpdf" EXEC xpdf %a(Xpdf,Enter PDF to view)
-		"Abiword" EXEC abiword
-		"Dia" EXEC dia
-		"OpenOffice.org" MENU
-			"OpenOffice.org" EXEC ooffice
-			"Writer" EXEC oowriter
-			"Spreadsheet" EXEC oocalc
-			"Draw" EXEC oodraw
-			"Impress" EXEC ooimpress
-		"OpenOffice.org" END
-
-		"Editors" MENU
-			"XEmacs" EXEC xemacs
-			"Emacs" EXEC emacs
-			"XJed" EXEC xjed
-			"VI" EXEC waystep-default terminal vi
-			"GVIM" EXEC gvim
-			"NEdit" EXEC nedit
-			"Xedit" EXEC xedit
-		"Editors" END
-
-		"Multimedia" MENU
-			"XMMS" MENU
-				"XMMS" EXEC xmms
-				"XMMS play/pause" EXEC xmms -t
-				"XMMS stop" EXEC xmms -s
-			"XMMS" END
-			"Xine video player" EXEC xine
-			"MPlayer" EXEC mplayer
-		"Multimedia" END
-	"Applications" END
-
-	"Utils" MENU
-		"Calculator" EXEC xcalc
-		"Window Properties" SHEXEC xprop | xmessage -center -title 'xprop' -file -
-		"Font Chooser" EXEC xfontsel
-		"Magnify" EXEC wmagnify
-		"Colormap" EXEC xcmap
-		"Kill X Application" EXEC xkill
-	"Utils" END
-
-	"Selection" MENU
-		"Copy" SHEXEC echo '%s' | wxcopy
-		"Mail To" EXEC waystep-default mail %s
-		"Navigate" EXEC waystep-default browser %s
-		"Search in Manual" SHEXEC MANUAL_SEARCH(%s)
-	"Selection" END
+	"Applications" XDG_MENU
 
 	"Commands" MENU
 		"Hide Others" HIDE_OTHERS
 		"Show All" SHOW_ALL
 		"Arrange Icons" ARRANGE_ICONS
 		"Refresh" REFRESH
-		"Lock" EXEC xlock -allowroot -usefirst
+		"Lock" EXEC waystep-lock
 	"Commands" END
 
 	"Appearance" OPEN_MENU "appearance.menu"
@@ -199,10 +147,6 @@
 		"Save Session" SAVE_SESSION
 		"Clear Session" CLEAR_SESSION
 		"Restart WayStep" RESTART
-		"Start BlackBox" RESTART blackbox
-		"Start IceWM" RESTART icewm
-		"Exit"  EXIT
+		"Exit" EXIT
 	"Session" END
 "Applications" END
-
-

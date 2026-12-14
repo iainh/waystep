@@ -38,86 +38,35 @@
 // Jede MENU Anweisung muss eine passende END Anweisung besitzen.
 // Siehe dieses Beispiel:
 
-#include <wmmacros>
+#include "wmmacros"
 
 "Anwendungen" MENU
 	"Info" MENU
-		"Info Panel..." INFO_PANEL
-		"Legal" LEGAL_PANEL
-  		"Systemauslastung" SHEXEC xosview || xload
-              	"Prozeßtabelle" EXEC waystep-default terminal top
-		"Anleitungen" EXEC xman
+		"Über WayStep" INFO_PANEL
+		"Rechtliches" LEGAL_PANEL
+		"Prozessliste" EXEC waystep-default terminal top
 	"Info" END
+	"Ausführen..." SHEXEC %a(Ausführen,Auszuführender Befehl:)
 	"Terminal" EXEC waystep-default terminal
-	"XJed"	EXEC xjed
-	"Arbeitsfläche" WORKSPACE_MENU
-	"Anwendungen" MENU
-		"Grafik" MENU
-			"Gimp" EXEC gimp
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"Grafik" END
-		"X Dateimanager" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"Web Browser" EXEC waystep-default browser
-               	"Ghostview" EXEC ghostview %a(Ghostview)
-                "XDvi" EXEC xdvi %a(XDvi)
-               	"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Acrobat)
-  		"TkDesk" EXEC tkdesk
-	"Anwendungen" END
-	"Editoren" MENU
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VI" EXEC waystep-default terminal vi
-	"Editoren" END
-	"Sonstiges" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"Xplaycd" EXEC xplaycd
-		"Xmixer" EXEC xmixer
-	"Sonstiges" END
-	"Hilfsmittel" MENU
-		"Taschenrechner" EXEC xcalc
-		"Schriftauswahl" EXEC xfontsel
-		"Lupe" EXEC xmag
-		"Farbtabelle" EXEC xcmap
-		"XKill" EXEC xkill
-		"ASClock" EXEC asclock -shape
-	"Hilfsmittel" END
-        "Markierung" MENU
-                "email an" EXEC waystep-default mail %s
-                "Navigate" EXEC waystep-default browser %s
-                "in Anleitung suchen" SHEXEC MANUAL_SEARCH(%s)
-	"Markierung" END
-        "Arbeitsplatz" MENU
-                "Andere verstecken" HIDE_OTHERS
-                "Alle anzeigen" SHOW_ALL
-                "Icons anordnen" ARRANGE_ICONS
-                "Neuzeichnen" REFRESH
-                "Sperren" EXEC xlock -allowroot -usefirst
-		"Hintergrund" MENU
-			"None" EXEC CLEARROOT
-			"Schwarz" WS_BACK '(solid, black)'
-			"Blau" WS_BACK '(solid, "#505075")'
-			"Purpur" WS_BACK '(solid, "#554466")'
-			"Weizen" WS_BACK '(solid, wheat4)'
-			"Dunkelgrau" WS_BACK '(solid, "#333340")'
-			"Wein" WS_BACK '(solid, "#400020")'
-		"Hintergrund" END
-#if (DEPTH>=8)
-// Einbinden einiger Farbverläufe für Anfänger und Faulpelze.
-// Nach dem Ändern muß 'RESTART' ausgeführt werden
-#include <gradients.menu>
-#endif
-		"Arbeitsplatz sichern" EXEC SAVE_WORKSPACE
-	"Arbeitsplatz" END
-	"Beenden"	MENU
-		"Neustart" RESTART
-		"AfterStep starten" RESTART afterstep
-		"Beenden..."  EXIT
-		"Sitzung beenden..." SHUTDOWN
-	"Beenden" END
+	"Webbrowser" EXEC waystep-default browser
+	"Dateimanager" EXEC waystep-default files
+	"Arbeitsflächen" WORKSPACE_MENU
+	"Anwendungen" XDG_MENU
+
+	"Befehle" MENU
+		"Andere verbergen" HIDE_OTHERS
+		"Alle anzeigen" SHOW_ALL
+		"Icons anordnen" ARRANGE_ICONS
+		"Neuzeichnen" REFRESH
+		"Sperren" EXEC waystep-lock
+	"Befehle" END
+
+	"Erscheinungsbild" OPEN_MENU "appearance.menu"
+
+	"Sitzung" MENU
+		"Sitzung speichern" SAVE_SESSION
+		"Gespeicherte Sitzung löschen" CLEAR_SESSION
+		"WayStep neu starten" RESTART
+		"Beenden" EXIT
+	"Sitzung" END
 "Anwendungen" END

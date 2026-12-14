@@ -107,111 +107,32 @@
 #include "wmmacros"
 
 "Aplicacions" MENU
-        "Informació" MENU
-                "Info Panel..." INFO_PANEL
-                "Legal..." LEGAL_PANEL
-                "Consola del Sistema" EXEC xconsole
-                "Càrrega del Sistema" SHEXEC xosview || xload
-                "Llista de Processos" EXEC waystep-default terminal top
-                "Manual d'instruccions" EXEC xman
-        "Informació" END
-        "Terminal" EXEC waystep-default terminal
-        "Rxvt" EXEC rxvt -bg black -fg white -fn fixed
-        "Escriptoris" WORKSPACE_MENU
-        "Aplicacions" MENU
-                "Gràfics" MENU
-                        "Gimp" SHEXEC gimp >/dev/null
-                        "XV" EXEC xv
-                        "XPaint" EXEC xpaint
-                        "XFig" EXEC xfig
-                "Gràfics" END
-                "File Manager" EXEC waystep-default files
-                "OffiX Files" EXEC files
-                "LyX" EXEC lyx
-                "Web Browser" EXEC waystep-default browser
-                "Ghostview" EXEC ghostview %a(Enter file to view)
-                "Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Enter PDF to view)
-                "TkDesk" EXEC tkdesk
-        "Aplicacions" END
-        "Editors" MENU
-                "XFte" EXEC xfte
-                "XEmacs" SHEXEC xemacs || emacs
-                "XJed" EXEC xjed
-                "NEdit" EXEC nedit
-                "Xedit" EXEC xedit
-                "VI" EXEC waystep-default terminal vi
-        "Editors" END
-        "Miscel·lani" MENU
-                "Xmcd" SHEXEC xmcd 2> /dev/null
-                "Xplaycd" EXEC xplaycd
-                "Xmixer" EXEC xmixer
-        "Miscel·lani" END
-        "Utilitats" MENU
-                "Calculadora" EXEC xcalc
-                "Propietats de la finestra" SHEXEC xprop | xmessage -center -title 'xprop' -file -
-                "Sel·lecciona una Font" EXEC xfontsel
-                "Emulador de Terminal" EXEC xminicom
-                "Lupa" EXEC xmag
-                "Mapa de Color" EXEC xcmap
-                "XKill" EXEC xkill
-                "Portapapers" EXEC xclipboard
-        "Utilitats" END
+	"Informació" MENU
+		"Quant a WayStep" INFO_PANEL
+		"Legal" LEGAL_PANEL
+		"Llista de Processos" EXEC waystep-default terminal top
+	"Informació" END
+	"Executa..." SHEXEC %a(Executa,Escriviu una ordre per executar:)
+	"Terminal" EXEC waystep-default terminal
+	"Navegador web" EXEC waystep-default browser
+	"Gestor de fitxers" EXEC waystep-default files
+	"Escriptoris" WORKSPACE_MENU
+	"Aplicacions" XDG_MENU
 
-        "Sel·lecció" MENU
-                "Copiar" SHEXEC echo '%s' | wxcopy
-                "Enviar a" EXEC waystep-default mail %s
-                "Enviar al Navegador" EXEC waystep-default browser %s
-                "Buscar al Manual" SHEXEC MANUAL_SEARCH(%s)
-        "Sel·lecció" END
+	"Ordres" MENU
+		"Amagar Altres" HIDE_OTHERS
+		"Ensenyar Totes" SHOW_ALL
+		"Alinear Icones" ARRANGE_ICONS
+		"Refrescar" REFRESH
+		"Bloquejar" EXEC waystep-lock
+	"Ordres" END
 
-        "Escriptori" MENU
-                "Amagar Altres" HIDE_OTHERS
-                "Ensenyar Totes" SHOW_ALL
-                "Alinear Icones" ARRANGE_ICONS
-                "Refrescar" REFRESH
-                "Bloquejar" EXEC xlock -allowroot -usefirst
-                "Guardar Sessió" SAVE_SESSION
-                "Borrar Sessió Guardada" CLEAR_SESSION
-        "Escriptori" END
+	"Aparença" OPEN_MENU "appearance.menu"
 
-        "Aparença" MENU
-                "Temes" OPEN_MENU THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
-                "Estils" OPEN_MENU STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
-                "Jocs d'Icones" OPEN_MENU ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
-                "Fons de pantalla" MENU
-                        "Sòlid" MENU
-                                "Negre" WS_BACK '(solid, black)'
-                                "Lila Clar"  WS_BACK '(solid, "#505075")'
-                                "Blau Clar" WS_BACK '(solid, "#243e6c")'
-                                "Blau Lluminós" WS_BACK '(solid, "#224477")'
-                                "Purpura" WS_BACK '(solid, "#554466")'
-                                "Caki"  WS_BACK '(solid, "wheat4")'
-                                "Gris Fosc"  WS_BACK '(solid, "#333340")'
-                                "Lila" WS_BACK '(solid, "#400020")'
-                        "Sòlid" END
-                        "Degradat" MENU
-                                "Posta de Sòl" WS_BACK '(mvgradient, deepskyblue4,black, deepskyblue4, tomato4)'
-                                "Cel" WS_BACK '(vgradient, blue4, white)'
-                                "Degradat Blau" WS_BACK '(vgradient,"#7080a5", "#101020")'
-                                "Degradat Blau Cel" WS_BACK '(vgradient,"#746ebc","#242e4c")'
-                                "Degradat Purpura" WS_BACK '(vgradient,"#654c66","#151426")'
-                                "Degradat d'or" WS_BACK '(vgradient,"#a09060", "#302010")'
-                                "Degradat Gris" WS_BACK '(vgradient,"#636380", "#131318")'
-                                "Degradat Lila" WS_BACK '(vgradient,"#600040", "#180010")'
-                        "Degradat" END
-                        "Imatges" OPEN_MENU BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
-                "Fons de pantalla" END
-                "Guardar Tema" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Theme name)"
-                "Guardar Joc d'Icones" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(IconSet name)"
-        "Aparença" END
-
-        "Sortir"        MENU
-                "Rearrancar" RESTART
-                "Arrancar AfterStep" RESTART afterstep
-                "Sortir..."  EXIT
-                "Matar la Sessió..." SHUTDOWN
-        "Sortir" END
+	"Sessió" MENU
+		"Guardar Sessió" SAVE_SESSION
+		"Borrar Sessió Guardada" CLEAR_SESSION
+		"Rearrancar WayStep" RESTART
+		"Sortir" EXIT
+	"Sessió" END
 "Aplicacions" END
-
-
-

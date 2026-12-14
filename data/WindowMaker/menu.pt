@@ -104,104 +104,31 @@
 
 "Aplicações" MENU
 	"Informações" MENU
-		"Informações..." INFO_PANEL
+		"Sobre o WayStep" INFO_PANEL
 		"Informações Legais" LEGAL_PANEL
-		"Console do Sistema" EXEC xconsole
-		"Carga do Sistema" SHEXEC xosview || xload
 		"Lista de Processos" EXEC waystep-default terminal top
-		"Leitor de Manual" EXEC xman
 	"Informações" END
+	"Executar..." SHEXEC %a(Executar,Digite o comando a executar:)
 	"Terminal" EXEC waystep-default terminal
-	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
+	"Navegador Web" EXEC waystep-default browser
+	"Gerenciador de Arquivos" EXEC waystep-default files
 	"Áreas de Trabalho" WORKSPACE_MENU
-	"Aplicações" MENU
-		"Gráficos" MENU
-			"Gimp" SHEXEC gimp >/dev/null
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"Gráficos" END
-		"File Manager" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"Web Browser" EXEC waystep-default browser
-  		"Ghostview" EXEC ghostview %a(Enter file to view)
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Enter PDF to view)
-  		"TkDesk" EXEC tkdesk
-	"Aplicações" END
-	"Editores" MENU
-		"XFte" EXEC xfte
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VI" EXEC waystep-default terminal vi
-	"Editores" END
-	"Diversos" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"Xplaycd" EXEC xplaycd
-		"Xmixer" EXEC xmixer
-	"Diversos" END
-	"Utilitários" MENU
-		"Calculadora" EXEC xcalc
-		"Propriedades da Janela" SHEXEC xprop | xmessage -center -title 'xprop' -file -
-		"Seletor de Fontes" EXEC xfontsel
-		"Emulador de Terminal" EXEC xminicom
-		"Lente de Aumento" EXEC xmag
-		"Colormap" EXEC xcmap
-		"XKill" EXEC xkill
-		"ASClock" EXEC asclock -shape
-		"Clipboard" EXEC xclipboard
-	"Utilitários" END
+	"Aplicações" XDG_MENU
 
-	"Seleção" MENU
-		"Copiar" SHEXEC echo '%s' | wxcopy
-		"eMail Para" EXEC waystep-default mail %s
-		"Navegar" EXEC waystep-default browser %s
-		"Procurar Manual" SHEXEC MANUAL_SEARCH(%s)
-	"Seleção" END
-
-	"Área de Trabalho" MENU
-		"Hide Outros" HIDE_OTHERS
+	"Comandos" MENU
+		"Ocultar Outros" HIDE_OTHERS
 		"Mostrar Todos" SHOW_ALL
 		"Arrumar Ícones" ARRANGE_ICONS
-		"Refresh" REFRESH
-		"Lock" EXEC xlock -allowroot -usefirst
+		"Atualizar" REFRESH
+		"Bloquear" EXEC waystep-lock
+	"Comandos" END
+
+	"Aparência" OPEN_MENU "appearance.menu"
+
+	"Sessão" MENU
 		"Salvar Sessão" SAVE_SESSION
 		"Apagar Sessão Salvada" CLEAR_SESSION
-	"Área de Trabalho" END
-
-	"Aparência" MENU
-		"Temas" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
-		"Estilos" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
-		"Conjunto de Ícones" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
-		"Papéis de Parede" MENU
-			"Sólido" MENU
-                        	"Preto" WS_BACK '(solid, black)'
-                        	"Azul"  WS_BACK '(solid, "#505075")'
-				"Indigo" WS_BACK '(solid, "#243e6c")'
-				"Azul escuro" WS_BACK '(solid, "#224477")'
-                        	"Roxo" WS_BACK '(solid, "#554466")'
-                        	"Creme"  WS_BACK '(solid, "wheat4")'
-                        	"Cinza Escuro"  WS_BACK '(solid, "#333340")'
-                        	"Vinho" WS_BACK '(solid, "#400020")'
-			"Sólido" END
-			"Degradé" MENU
-				"Bandeira" WS_BACK '(mdgradient, green, green, yellow)'
-				"Céu" WS_BACK '(vgradient, blue4, white)'
-			"Degradé" END
-			"Imagens" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
-		"Papéis de Parede" END
-		"Salvar Tema" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Nome do Tema)"
-		"Salvar Configuração de Ícones" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(Nome do Conjunto de Ícones)"
-	"Appearance" END
-
-	"Sair"	MENU
-		"Reiniciar" RESTART
-		"Iniciar AfterStep" RESTART afterstep
-		"Sair..."  EXIT
-		"Terminar Sessão..." SHUTDOWN
-	"Sair" END
+		"Reiniciar WayStep" RESTART
+		"Sair" EXIT
+	"Sessão" END
 "Aplicações" END
-
-

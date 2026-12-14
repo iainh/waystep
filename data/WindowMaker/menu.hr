@@ -95,103 +95,31 @@
 
 "Programi" MENU
 	"Informacije" MENU
-                "Info Panel..." INFO_PANEL
-                "Legal..." LEGAL_PANEL
-                "Sistemska konzola" EXEC xconsole
-                "Opterećenje sistema" SHEXEC xosview || xload
-                "Lista procesa" EXEC waystep-default terminal top
-                "Pretraživač manuala" EXEC xman
+		"O WayStepu" INFO_PANEL
+		"Pravne napomene" LEGAL_PANEL
+		"Lista procesa" EXEC waystep-default terminal top
 	"Informacije" END
+	"Pokreni..." SHEXEC %a(Pokreni,Upišite naredbu za pokrenuti:)
 	"Terminal" EXEC waystep-default terminal
-	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
-	"Xisp" EXEX xisp
+	"Web preglednik" EXEC waystep-default browser
+	"Upravitelj datoteka" EXEC waystep-default files
 	"Radni prostori" WORKSPACE_MENU
-	"Programi" MENU
-		"Grafika" MENU
-			"Gimp" SHEXEC gimp >/dev/null
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"Grafika" END
-		"File Manager" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"Web Browser" EXEC waystep-default browser
-  		"Ghostview" EXEC ghostview %a(Enter file to view)
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Enter PDF to view)
-  		"TkDesk" EXEC tkdesk
-	"Programi" END
-	"Editori" MENU
-		"XFte" EXEC xfte
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VI" EXEC waystep-default terminal vi
-	"Editori" END
-	"Razno" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"Xplaycd" EXEC xplaycd
-		"Xmixer" EXEC xmixer
-	"Razno" END
-	"Pomoćni programi" MENU
-		"Kalkulator" EXEC xcalc
-		"Informacije o prozoru" SHEXEC xprop | xmessage -center -title 'xprop' -file -
-		"Birač fontova" EXEC xfontsel
-		"Emulator Terminala" EXEC xminicom
-		"Povećalo" EXEC xmag
-		"Colormap" EXEC xcmap
-		"XKill" EXEC xkill
-		"ASClock" EXEC asclock -shape
-		"Clipboard" EXEC xclipboard
-	"Pomoćni programi" END
+	"Programi" XDG_MENU
 
-	"Odabir" MENU
-		"Kopiraj" SHEXEC echo '%s' | wxcopy
-		"Pošalji e-poštu" EXEC waystep-default mail %s
-		"Otvori web-stranicu" EXEC waystep-default browser %s
-		"Potraži u manualu" SHEXEC MANUAL_SEARCH(%s)
-	"Odabir" END
-
-	"Radni prostor" MENU
+	"Naredbe" MENU
 		"Sakrij ostale" HIDE_OTHERS
 		"Pokaži sve" SHOW_ALL
 		"Pospremi ikone" ARRANGE_ICONS
 		"Osvježi" REFRESH
-		"Zaključaj" EXEC xlock -allowroot -usefirst
-		"Snimi session" SAVE_SESSION
-		"Obriši snimljeni session" CLEAR_SESSION
-	"Radni prostor" END
+		"Zaključaj" EXEC waystep-lock
+	"Naredbe" END
 
-	"Izgled" MENU
-		"Teme" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
-		"Stilovi" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
-		"Setovi Ikona" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
-		"Pozadina" MENU
-			"Boja" MENU
-                        	"Crna" WS_BACK '(solid, black)'
-                        	"Plava"  WS_BACK '(solid, "#505075")'
-				"Indigo" WS_BACK '(solid, "#243e6c")'
-				"Tamno plava" WS_BACK '(solid, "#224477")'
-                        	"Ljubičasta" WS_BACK '(solid, "#554466")'
-                        	"Krem"  WS_BACK '(solid, "wheat4")'
-                        	"Tamno siva"  WS_BACK '(solid, "#333340")'
-                        	"Vinska" WS_BACK '(solid, "#400020")'
-			"Boja" END
-			"Preljev" MENU
-				"Zastava" WS_BACK '(mdgradient, green, red, white, green)'
-				"Nebo" WS_BACK '(vgradient, blue4, white)'
-			"Preljev" END
-			"Slike" OPEN_MENU -noext  BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
-		"Pozadina" END
-		"Snimi temu" SHEXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(Theme name)"
-		"Snimi set ikona" SHEXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(IconSet name)"
-	"Izgled" END
+	"Izgled" OPEN_MENU "appearance.menu"
 
-	"Izlaz"	MENU
-		"Ponovo startaj" RESTART
-		"Startaj AfterStep" RESTART afterstep
-		"Izlaz"  EXIT
-		"Izlaz iz sessiona..." SHUTDOWN
-	"Izlaz" END
+	"Sesija" MENU
+		"Snimi sesiju" SAVE_SESSION
+		"Obriši sesiju" CLEAR_SESSION
+		"Ponovo pokreni WayStep" RESTART
+		"Izlaz" EXIT
+	"Sesija" END
 "Programi" END

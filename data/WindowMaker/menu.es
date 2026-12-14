@@ -36,104 +36,35 @@
 // A cada estamento de MENU se debe de corresponder un estamento END al final
 // Observa los ejemplos:
 
-#include <wmmacros>
+#include "wmmacros"
 
-"Menu Principal" MENU
+"Aplicaciones" MENU
+	"Información" MENU
+		"Acerca de WayStep" INFO_PANEL
+		"Legal" LEGAL_PANEL
+		"Lista de procesos" EXEC waystep-default terminal top
+	"Información" END
+	"Ejecutar..." SHEXEC %a(Ejecutar,Escriba la orden a ejecutar:)
+	"Terminal" EXEC waystep-default terminal
+	"Navegador web" EXEC waystep-default browser
+	"Explorador de archivos" EXEC waystep-default files
+	"Áreas de trabajo" WORKSPACE_MENU
+	"Aplicaciones" XDG_MENU
 
-	"Informacion ..." MENU
-		"Copyright..." SHEXEC xmessage -center -font variable -title \
-	'WindowMaker 'WM_VERSION -file ~/GNUstep/Library/WindowMaker/Copyright
-		"Carga del sistema" SHEXEC xosview || xload
-		"Lista de tarifas (top)" EXEC rxvt -ls -fg white -bg black -fn vga -e top
-		"Manual" EXEC xman
-	"Informacion ..." END
-
-        "Emuladores ..." MENU
-	        "Terminal X" EXEC waystep-default terminal
-                "Emulador de Terminal" EXEC rxvt -ls -fg white -bg black -fn vga
-        "Emuladores ..." END
-
-	"Aplicaciones ..." MENU
-
-		"Graficos ..." MENU
-			"Gimp" EXEC gimp
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"Graficos ..." END
-
-                "Editores ..." MENU
-	                "XEmacs" SHEXEC xemacs || emacs
-			"XJed" EXEC xjed
-			"NEdit" EXEC nedit
-			"Xedit" EXEC xedit
-			"VI" EXEC waystep-default terminal vi
-	        "Editores ..." END
-
-		"Multimedia ..." MENU
-	                "Xmcd" SHEXEC xmcd 2> /dev/null
-			"Xplaycd" EXEC xplaycd
-			"Xmixer" EXEC xmixer
-		"Multimedia ..." END
-
-		"Utilidades ..." MENU
-	                "Calculadora" EXEC xcalc
-			"Selector de fuente" EXEC xfontsel
-			"Lupa" EXEC xmag
-			"Mapa de colores" EXEC xcmap
-			"XKill" EXEC xkill
-			"ASClock" EXEC asclock -shape
-			"Portapapeles" EXEC xclipboard
-		"Utilidades ..." END
-
-		"File Manager" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"Ghostview" EXEC ghostview
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread
-		"TkDesk" EXEC tkdesk
-	"Aplicaciones ..." END
-
-	"Internet ..." MENU
-		"Correo" EXEC waystep-default mail %s
-		"Navegar" EXEC waystep-default browser %s
-		"Buscar en el manual" EXEC waystep-default terminal man %s
-	"Internet ..." END
-
-	"Configurar Area de Trabajo ..." MENU
-		"Fondo ..." MENU
-			"Ninguno" EXEC CLEARROOT
-			"Negro" WS_BACK '(solid, black)'
-			"Azul"  WS_BACK '(solid, "#505075")'
-			"Violeta"  WS_BACK '(solid, "#554466")'
-			"Amarillo"  WS_BACK '(solid, wheat4)'
-			"Gris oscuro"  WS_BACK '(solid, "#333340")'
-			"Granate"  WS_BACK '(solid, "#400020")'
-		"Fondo ..." END
-#if (DEPTH>8)
-// Debes de reinicializar para que los cambios se efectúen
-#include <gradients.menu>
-#endif
-		"Cerrar otras" HIDE_OTHERS
+	"Comandos" MENU
+		"Esconder otras" HIDE_OTHERS
 		"Mostrar todas" SHOW_ALL
 		"Alinear iconos" ARRANGE_ICONS
 		"Refrescar" REFRESH
-		"Salvapantallas" EXEC xlock -allowroot -usefirst
-		"Grabar Area de trabajo" EXEC SAVE_WORKSPACE
-	"Configurar Area de Trabajo ..." END
+		"Bloquear" EXEC waystep-lock
+	"Comandos" END
 
-        "Areas de Trabajo ..." WORKSPACE_MENU
+	"Apariencia" OPEN_MENU "appearance.menu"
 
-#if (UID==0)	// Só o ve root ou usuarios con UID=0
-	"Sistema" MENU
-		// Panel de control
-		"Panel de control de RH" EXEC control-panel
-	"Sistema" END
-#endif
-	"Salir ..."	MENU
-		"Reinicializar" RESTART
-		"Iniciar AfterStep" RESTART afterstep
-		"Salir"  EXIT
-		"Salir de la sesion" SHUTDOWN
-	"Salir ..." END
-"Menu Principal" END
+	"Sesión" MENU
+		"Guardar sesión" SAVE_SESSION
+		"Borrar sesión" CLEAR_SESSION
+		"Reiniciar WayStep" RESTART
+		"Salir" EXIT
+	"Sesión" END
+"Aplicaciones" END

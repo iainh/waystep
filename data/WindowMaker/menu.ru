@@ -55,93 +55,31 @@
 
 "Приложения" MENU
 	"Информация" MENU
-		"Info Panel..." INFO_PANEL
-		"Legal" LEGAL_PANEL
-		"Нагрузка Системы" SHEXEC xosview || xload
+		"О WayStep" INFO_PANEL
+		"Правовая информация" LEGAL_PANEL
 		"Список Процессов" EXEC waystep-default terminal top
-		"Просмотр Руководств" EXEC xman
 	"Информация" END
-	"Terminal" EXEC waystep-default terminal
-	"Rxvt" EXEC rxvt -bg black -fg white -fn fixed
-	"XJed"	EXEC xjed
+	"Выполнить..." SHEXEC %a(Выполнить,Введите команду:)
+	"Терминал" EXEC waystep-default terminal
+	"Веб-браузер" EXEC waystep-default browser
+	"Менеджер файлов" EXEC waystep-default files
 	"Рабочие места" WORKSPACE_MENU
-	"Приложения" MENU
-		"Графические" MENU
-			"Gimp" SHEXEC gimp >/dev/null
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"Графические" END
-		"Менеджер файлов X" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"Web Browser" EXEC waystep-default browser
-  		"Ghostview" EXEC ghostview %a(Enter file to view)
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread %a(Enter PDF to view)
-  		"TkDesk" EXEC tkdesk
-	"Приложения" END
-	"Редакторы" MENU
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VI" EXEC waystep-default terminal vi
-	"Редакторы" END
-	"Разное" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"Xplaycd" EXEC xplaycd
-		"Xmixer" EXEC xmixer
-	"Разное" END
-	"Утилиты" MENU
-		"Калькулятор" EXEC xcalc
-		"Выбрать шрифт" EXEC xfontsel
-		"Увеличитель" EXEC xmag
-		"Карта цветов" EXEC xcmap
-		"XKill" EXEC xkill
-		"Часы" EXEC asclock -shape
-		"Буфер обмена" EXEC xclipboard
-	"Утилиты" END
+	"Приложения" XDG_MENU
 
-	"Выделение" MENU
-		"Копировать" SHEXEC echo '%s' | wxcopy
-		"Отправить" EXEC waystep-default mail %s
-		"Искать в Интернет" EXEC waystep-default browser %s
-		"Искать в Руководствах" SHEXEC MANUAL_SEARCH(%s)
-	"Выделение" END
-
-	"Рабочее место" MENU
+	"Команды" MENU
 		"Убрать остальные" HIDE_OTHERS
 		"Показать все" SHOW_ALL
 		"Упорядочить значки" ARRANGE_ICONS
 		"Обновить" REFRESH
-		"Запереть" EXEC xlock -allowroot -usefirst
-		"Сохранить Рабочее место" EXEC SAVE_WORKSPACE
-	"Рабочее место" END
+		"Запереть" EXEC waystep-lock
+	"Команды" END
 
-	"Внешний вид" MENU
-/*		"Темы" OPEN_MENU themes.menu
-*/
-		"Фон" MENU
-			"Однотонный" MENU
-                        	"Черный" WS_BACK '(solid, black)'
-                        	"Синий"  WS_BACK '(solid, "#505075")'
-                        	"Сиреневый" WS_BACK '(solid, "#554466")'
-                        	"Пшеничный"  WS_BACK '(solid, "wheat4")'
-                        	"Темно-серый"  WS_BACK '(solid, "#333340")'
-                        	"Винный" WS_BACK '(solid, "#400020")'
-			"Однотонный" END
-			"Градиент" MENU
-				"Небо" WS_BACK '(mvgradient, blue4, red3, orange3)'
-				"Огонь" WS_BACK '(vgradient, red4, yellow3)'
-			"Градиент" END
-		"Фон" END
-		"Стили" OPEN_MENU styles.menu
-	"Внешний вид" END
+	"Внешний вид" OPEN_MENU "appearance.menu"
 
-	"Выход"	MENU
-		"Перезапустить" RESTART
-		"Запустить Afterstep" RESTART afterstep
-		"Завершить работу..."  EXIT
-		"Завершить сессию..." SHUTDOWN
-	"Выход" END
+	"Сеанс" MENU
+		"Сохранить сеанс" SAVE_SESSION
+		"Очистить сеанс" CLEAR_SESSION
+		"Перезапустить WayStep" RESTART
+		"Завершить работу" EXIT
+	"Сеанс" END
 "Приложения" END

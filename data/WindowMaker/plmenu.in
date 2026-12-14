@@ -2,10 +2,7 @@
  ("Info",
   ("About WayStep", INFO_PANEL),
   ("Legal", LEGAL_PANEL),
-  ("System Console", EXEC, "xconsole"),
-  ("System Load", SHEXEC, "xosview || xload"),
-  ("Process List", EXEC, "waystep-default terminal top"),
-  ("Manual Browser", EXEC, "xman")
+  ("Process List", EXEC, "waystep-default terminal top")
  ),
  ("Run...", SHEXEC, "%a(Run,Type command to run:)"),
  ("Terminal", EXEC, "waystep-default terminal"),
@@ -13,34 +10,18 @@
  ("File Manager", EXEC, "waystep-default files"),
  ("Workspaces", WORKSPACE_MENU),
  ("Applications", XDG_MENU),
- ("Utils",
-  ("Calculator", EXEC, "xcalc"),
-  ("Window Properties", SHEXEC, "xprop | xmessage -center -title 'xprop' -file -"),
-  ("Font Chooser", EXEC, "xfontsel"),
-  ("Magnify", EXEC, "wmagnify"),
-  ("Colormap", EXEC, "xcmap"),
-  ("Kill X Application", EXEC, "xkill")
- ),
- ("Selection",
-  ("Copy", SHEXEC, "echo '%s' | wxcopy"),
-  ("Mail To", EXEC, "waystep-default mail %s"),
-  ("Navigate", EXEC, "waystep-default browser %s"),
-  ("Search in Manual", EXEC, "MANUAL_SEARCH(%s)")
- ),
  ("Commands",
   ("Hide Others", HIDE_OTHERS),
   ("Show All", SHOW_ALL),
   ("Arrange Icons", ARRANGE_ICONS),
   ("Refresh", REFRESH),
-  ("Lock", EXEC, "xlock -allowroot -usefirst")
+  ("Lock", EXEC, "waystep-lock")
  ),
  ("Appearance", OPEN_MENU, "appearance.menu"),
-   ("Session",
-    ("Save Session", SAVE_SESSION),
-    ("Clear Session", CLEAR_SESSION),
-	("Restart WayStep", RESTART),
-	("Start BlackBox", RESTART, blackbox),
-	("Start IceWM", RESTART, icewm),
-	("Exit", EXIT)
-   )
+ ("Session",
+  ("Save Session", SAVE_SESSION),
+  ("Clear Session", CLEAR_SESSION),
+  ("Restart WayStep", RESTART),
+  ("Exit", EXIT)
+ )
 )

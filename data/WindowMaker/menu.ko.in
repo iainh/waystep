@@ -98,122 +98,33 @@
 
 #include "wmmacros"
 
-"윈도우메이커" MENU
-	"정    보" MENU
-		"정보 패널" INFO_PANEL
+"프로그램" MENU
+	"정보" MENU
+		"WayStep 정보" INFO_PANEL
 		"저작권 정보" LEGAL_PANEL
-		"시스템 로드" SHEXEC xosview || xload
-		"매뉴얼 찾기" EXEC xman
-		"프로세스목록" EXEC waystep-default terminal top
-	"정    보" END
-	"한    텀" SHORTCUT SHIFT+META+H EXEC waystep-default terminal
-	"명 령 창" SHORTCUT SHIFT+META+C EXEC %a(실행할 명령:)
-	"입 력 기" SHORTCUT SHIFT+META+I SHEXEC ami || hanIM
-	"프로그램" MENU
-		"터 미 널" MENU
-			"한    텀" EXEC waystep-default terminal
-			"하얀한텀" SHORTCUT CONTROL+META+H EXEC hanterm -fg black -bg gray75
-			"관 리 자" SHORTCUT SHIFT+META+R EXEC waystep-default terminal sudo su -
-			"엑 스 텀" EXEC waystep-default terminal
-		"터 미 널" END
-		"네트워크" MENU
-			"모 질 라" SHORTCUT SHIFT+META+N EXEC waystep-default browser
-			"유 즈 넷" EXEC waystep-default terminal slrn -C
-			"이 메 일" EXEC waystep-default mail
-			"나우누리" EXEC waystep-default terminal ztelnet nownuri.net
-			"하 이 텔" EXEC waystep-default terminal ztelnet home.hitel.net
-			"천 리 안" EXEC waystep-default terminal ztelnet chonllian.net
-			"가    우" SHEXEC gau || gaui
-		"네트워크" END
-		"편 집 기" MENU
-			"VIM" EXEC waystep-default terminal vim
-			"이맥스" EXEC emacs
-			"피  코" EXEC waystep-default terminal pico
-		"편 집 기" END
-		"그 래 픽" MENU
-			"XV" EXEC xv
-			"GIMP" EXEC gimp
-			"GQview" EXEC gqview
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"그 래 픽" END
-		"도구모음" MENU
-			"계 산 기" EXEC xcalc
-			"창 속 성" SHEXEC xprop | xmessage -center -title 'xprop' -file -
-			"글꼴보기" EXEC xfontsel
-			"돋 보 기" EXEC xmag
-			"컬 러 맵" EXEC xcmap
-			"강제종료" EXEC xkill
-			"클립보드" EXEC xclipboard
-		"도구모음" END
-		"멀티미디어" MENU
-			"믹    서" SHEXEC xmixer || waystep-default terminal aumix
-			"MPEG 보기" EXEC mtv
-			"MP3 연주기" SHEXEC xmms || x11amp
-			"CD 연주기" EXEC xplaycd
-		"멀티미디어" END
-	"프로그램" END
+		"프로세스 목록" EXEC waystep-default terminal top
+	"정보" END
+	"실행..." SHEXEC %a(실행,실행할 명령:)
+	"터미널" EXEC waystep-default terminal
+	"웹 브라우저" EXEC waystep-default browser
+	"파일 관리자" EXEC waystep-default files
 	"작업공간" WORKSPACE_MENU
-	"창 관 리" MENU
-		"다른창 숨김" HIDE_OTHERS
+	"프로그램" XDG_MENU
+
+	"명령" MENU
+		"다른 창 숨김" HIDE_OTHERS
 		"모두 보이기" SHOW_ALL
 		"아이콘 정렬" ARRANGE_ICONS
 		"화면정리" REFRESH
+		"화면잠금" EXEC waystep-lock
+	"명령" END
+
+	"작업환경" OPEN_MENU "appearance.menu"
+
+	"세션" MENU
 		"세션 저장" SAVE_SESSION
-		"세션 지움" CLEAR_SESSION
-	"창 관 리" END
-	"작업환경" MENU
-		"설    정" SHEXEC #wprefs# || wmakerconf
-		"테    마" OPEN_MENU -noext THEMES_DIR #userdatadir#/Themes WITH waystep-setstyle
-		"테마저장" EXEC waystep-getstyle -t ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/Themes/"%a(테마 이름,파일 이름을 입력하세요:)"
-		"아이콘셋" OPEN_MENU -noext ICON_SETS_DIR #userdatadir#/IconSets WITH waystep-seticons
-		"아이콘셋저장" EXEC waystep-geticonset ${XDG_DATA_HOME:-$HOME/.local/share}/waystep/IconSets/"%a(아이콘셋 이름,파일 이름을 입력하세요:)"
-#if (DEPTH>8)
-		"스 타 일" OPEN_MENU -noext STYLES_DIR #userdatadir#/Styles WITH waystep-setstyle
-#endif
-		"배경화면" MENU
-			"단    색" MENU
-				"Black" WS_BACK '(solid, black)'
-				"Blue"  WS_BACK '(solid, "#505075")'
-				"Indigo" WS_BACK '(solid, "#243e6c")'
-				"Bleumarine" WS_BACK '(solid, "#224477")'
-				"Purple" WS_BACK '(solid, "#554466")'
-				"Wheat"  WS_BACK '(solid, "wheat4")'
-				"Dark Gray"  WS_BACK '(solid, "#333340")'
-				"Wine" WS_BACK '(solid, "#400020")'
-				"색 지정" WS_BACK '(solid, "%a(배경색:)")'
-			"단    색" END
-			"그    림" MENU
-				"전체화면" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -s
-				"타일형식" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -t
-				"가 운 데" OPEN_MENU -noext BACKGROUNDS_DIR #userdatadir#/Backgrounds WITH waystep-setbg -u -e
-			"그    림" END
-#if (DEPTH>8)
-			"그래디언트" MENU
-				"Flag" WS_BACK '(mdgradient, green, red, white, green)'
-				"Sky" WS_BACK '(vgradient, blue4, white)'
-				"Blue Shades" WS_BACK '(vgradient, "#7080a5", "#101020")'
-				"Indigo Shades" WS_BACK '(vgradient, "#746ebc", "#242e4c")'
-				"Purple Shades" WS_BACK '(vgradient, "#654c66", "#151426")'
-				"Wheat Shades" WS_BACK '(vgradient, "#a09060", "#302010")'
-				"Grey Shades" WS_BACK '(vgradient, "#636380", "#131318")'
-				"Wine Shades" WS_BACK '(vgradient, "#600040", "#180010")'
-			"그래디언트" END
-#endif
-		"배경화면" END
-	"작업환경" END
-	"화면잠금" SHORTCUT SHIFT+META+L EXEC xlock -allowroot -usefirst -nice +20
-	"종    료" MENU
-		"재 시 작" RESTART
-		"재 시 작" MENU
-			"BlackBox" RESTART blackbox
-			"KDE" RESTART kwm
-			"IceWM" RESTART icewm
-			"AfterStep" RESTART afterstep
-			"Enlightenment" RESTART enlightenment
-			"FVWM2" RESTART fvwm2
-		"재 시 작" END
-		"종    료" EXIT
-		"세션종료" SHUTDOWN
-	"종    료" END
-"윈도우메이커" END
+		"세션 삭제" CLEAR_SESSION
+		"WayStep 재시작" RESTART
+		"종료" EXIT
+	"세션" END
+"프로그램" END

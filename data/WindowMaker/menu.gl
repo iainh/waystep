@@ -39,88 +39,35 @@
 // A cada estamento de MENU lle debe de corresponder un estamneto END ó final
 // Oxea os exemplos:
 
-#include <wmmacros>
+#include "wmmacros"
 
 "Aplicacións" MENU
 	"Información" MENU
-		"Info Panel..." INFO_PANEL
+		"Acerca de WayStep" INFO_PANEL
 		"Legal" LEGAL_PANEL
-		"Carga do sistema" SHEXEC xosview || xload
-		"Lista de tarefas" EXEC rxvt -ls -fg white -bg black -fn vga -e top
-		"Manual" EXEC xman
+		"Lista de tarefas" EXEC waystep-default terminal top
 	"Información" END
-	"Emulador Terminal" EXEC rxvt -ls -fg white -bg black -fn vga
-	"XJed"	EXEC xjed
-	"Areas de Traballo" WORKSPACE_MENU
-	"Aplicacións" MENU
-		"Gráficos" MENU
-			"Gimp" EXEC gimp
-			"XV" EXEC xv
-			"XPaint" EXEC xpaint
-			"XFig" EXEC xfig
-		"Gráficos" END
-		"File Manager" EXEC waystep-default files
-		"OffiX Files" EXEC files
-		"LyX" EXEC lyx
-		"Web Browser" EXEC waystep-default browser
-  		"Ghostview" EXEC ghostview
-		"Acrobat" EXEC /usr/local/Acrobat3/bin/acroread
-  		"TkDesk" EXEC tkdesk
-	"Aplicacións" END
-	"Editores" MENU
-		"XEmacs" SHEXEC xemacs || emacs
-		"XJed" EXEC xjed
-		"NEdit" EXEC nedit
-		"Xedit" EXEC xedit
-		"VI" EXEC waystep-default terminal vi
-	"Editores" END
-	"Variedade" MENU
-		"Xmcd" SHEXEC xmcd 2> /dev/null
-		"Xplaycd" EXEC xplaycd
-		"Xmixer" EXEC xmixer
-	"Variedade" END
-	"Utiles" MENU
-		"Calculadora" EXEC xcalc
-		"Selector de fonte" EXEC xfontsel
-		"Lupa" EXEC xmag
-		"Mapa de cor" EXEC xcmap
-		"XKill" EXEC xkill
-		"ASClock" EXEC asclock -shape
-		"Portapapeis" EXEC xclipboard
-	"Utiles" END
+	"Executar..." SHEXEC %a(Executar,Escriba o comando que executar:)
+	"Terminal" EXEC waystep-default terminal
+	"Navegador web" EXEC waystep-default browser
+	"Xestor de ficheiros" EXEC waystep-default files
+	"Áreas de traballo" WORKSPACE_MENU
+	"Aplicacións" XDG_MENU
 
-	"Selección" MENU
-		"Correo" EXEC waystep-default mail %s
-		"Navegar" EXEC waystep-default browser %s
-		"Buscar no manual" EXEC waystep-default terminal man %s
-	"Selección" END
-
-	"Area Traballo" MENU
-		"Fondo" MENU
-			"Ningún" EXEC CLEARROOT
-			"Negro" WS_BACK '(solid, black)'
-			"Azul"  WS_BACK '(solid, "#505075")'
-			"Violeta"  WS_BACK '(solid, "#554466")'
-			"Marelo"  WS_BACK '(solid, wheat4)'
-			"Gris oscuro"  WS_BACK '(solid, "#333340")'
-			"Granate"  WS_BACK '(solid, "#400020")'
-		"Fondo" END
-#if (DEPTH>8)
-// Debes de reinicializar para que os cambios se efectúen
-#include <gradients.menu>
-#endif
-		"Asasinar outras" HIDE_OTHERS
+	"Comandos" MENU
+		"Ocultar outras" HIDE_OTHERS
 		"Mostrar todas" SHOW_ALL
 		"Aliñar iconos" ARRANGE_ICONS
 		"Refrescar" REFRESH
-		"Fechar" EXEC xlock -allowroot -usefirst
-		"Grabar Area de traballo" EXEC SAVE_WORKSPACE
-	"Area Traballo" END
+		"Bloquear" EXEC waystep-lock
+	"Comandos" END
 
-	"Sair"	MENU
-		"Reinicializar" RESTART
-		"Iniciar AfterStep" RESTART afterstep
-		"Sair..."  EXIT
-		"Sair da sesión..." SHUTDOWN
-	"Sair" END
+	"Aparencia" OPEN_MENU "appearance.menu"
+
+	"Sesión" MENU
+		"Gardar sesión" SAVE_SESSION
+		"Borrar sesión" CLEAR_SESSION
+		"Reiniciar WayStep" RESTART
+		"Sair" EXIT
+	"Sesión" END
 "Aplicacións" END
