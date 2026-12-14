@@ -199,6 +199,12 @@ and sends all keys to the locker. If the locker crashes the screen stays
 locked; start it again (for example from another console with
 `WAYLAND_DISPLAY=wayland-0 waystep-lock`) to unlock.
 
+`waystep --locked` starts with the screen locked in the same way, black
+until a locker locks and draws. A display manager runs its login screen
+like that, so nothing else on the screen can be seen or used before the
+login screen covers it, or after it crashes. Lockers and login screens can
+fade their surfaces with alpha-modifier (`wp_alpha_modifier_v1`).
+
 ### Input methods
 
 An input method such as IBus or fcitx5 connects with input-method-v2 and

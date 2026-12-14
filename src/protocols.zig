@@ -366,22 +366,31 @@ pub const Protocols = struct {
         // One lock at a time; a new client may take over a dead one's.
         if (p.lock != null) return c.wlr_session_lock_v1_destroy(lock);
         const s = p.server;
-        if (p.lock_tree == null) {
-            // Above every level.
-            const tree = c.wlr_scene_tree_create(&s.scene.*.tree) orelse return c.wlr_session_lock_v1_destroy(lock);
-            const black = [4]f32{ 0, 0, 0, 1 };
-            p.lock_backdrop = c.wlr_scene_rect_create(tree, 0, 0, &black);
-            p.lock_tree = tree;
-            p.sizeBackdrop();
-        }
+        p.engage() catch return c.wlr_session_lock_v1_destroy(lock);
         p.lock = lock;
-        p.locked = true;
         wl.connect(&lock.events.new_surface, Protocols, "lock_new_surface", p, onLockNewSurface);
         wl.connect(&lock.events.unlock, Protocols, "lock_unlock", p, onUnlock);
         wl.connect(&lock.events.destroy, Protocols, "lock_destroy", p, onLockDestroy);
         c.wlr_seat_keyboard_clear_focus(s.seat);
         c.wlr_seat_pointer_clear_focus(s.seat);
         c.wlr_session_lock_v1_send_locked(lock);
+    }
+
+    /// Covers every screen with black above every level and sends input
+    /// only to lock surfaces, as a lock does before its client draws.
+    /// `--locked` calls it at startup, as if a locker had died, so
+    /// nothing shows and nothing takes input until a lock client (a
+    /// display manager's greeter) locks and draws.
+    pub fn engage(p: *Protocols) !void {
+        if (p.lock_tree == null) {
+            // Above every level.
+            const tree = c.wlr_scene_tree_create(&p.server.scene.*.tree) orelse return error.OutOfMemory;
+            const black = [4]f32{ 0, 0, 0, 1 };
+            p.lock_backdrop = c.wlr_scene_rect_create(tree, 0, 0, &black);
+            p.lock_tree = tree;
+            p.sizeBackdrop();
+        }
+        p.locked = true;
     }
 
     fn sizeBackdrop(p: *Protocols) void {

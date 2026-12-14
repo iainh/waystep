@@ -86,6 +86,8 @@ pub const Options = struct {
     xwayland: bool = true,
     /// Ignore the user's fontconfig files, as a fresh HOME does.
     system_fontconfig: bool = false,
+    /// Start with the session locked, for a display manager's greeter.
+    locked: bool = false,
     io: std.Io,
     env: *const std.process.Environ.Map,
 };
@@ -460,6 +462,9 @@ pub const Server = struct {
         _ = try nonNull(c.wlr_viewporter_create(display));
         _ = try nonNull(c.wlr_single_pixel_buffer_manager_v1_create(display));
         _ = try nonNull(c.wlr_fractional_scale_manager_v1_create(display, 1));
+        // Whole-surface fades, which the scene applies: the login
+        // screen's transitions.
+        _ = try nonNull(c.wlr_alpha_modifier_v1_create(display));
         _ = try nonNull(c.wlr_screencopy_manager_v1_create(display));
         _ = try nonNull(c.wlr_data_control_manager_v1_create(display));
         _ = try nonNull(c.wlr_presentation_create(display, backend, 2));
@@ -507,6 +512,7 @@ pub const Server = struct {
         try s.workspaces.init(s);
         s.pager.init(s);
         try s.protocols.init(s);
+        if (opts.locked) try s.protocols.engage();
         try s.text_input.init(s);
         try s.bell.init(s);
         s.notifications.init(s);

@@ -56,6 +56,7 @@ const help = "WayStep, a Wayland compositor based on Window Maker\n\n" ++
     " -s, --startup CMD\trun CMD with /bin/sh once started (repeatable)\n" ++
     " --system-fontconfig\tignore the user's fontconfig files\n" ++
     " --no-xwayland\t\tdo not start XWayland for X clients\n" ++
+    " --locked\t\tstart locked: black until a locker draws\n" ++
     " -d, --debug\t\tverbose logging\n";
 
 fn out(text: []const u8) void {
@@ -133,6 +134,8 @@ pub fn main(init: std.process.Init) u8 {
             opts.system_fontconfig = true;
         } else if (is(arg, &.{"--no-xwayland"})) {
             opts.xwayland = false;
+        } else if (is(arg, &.{"--locked"})) {
+            opts.locked = true;
         } else if (is(arg, &.{ "-d", "--debug" })) {
             debug = true;
         } else if (is(arg, &.{ "-nocpp", "--no-cpp" })) {
