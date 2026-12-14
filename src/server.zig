@@ -1426,8 +1426,9 @@ pub const Server = struct {
 
     fn onNewPopup(s: *Server, data: ?*anyopaque) void {
         const xdg_popup: *c.struct_wlr_xdg_popup = @ptrCast(@alignCast(data));
-        const parent = c.wlr_xdg_surface_try_from_wlr_surface(xdg_popup.parent);
         // Layer-shell popups get their parent later (Protocols adds them).
+        if (xdg_popup.parent == null) return;
+        const parent = c.wlr_xdg_surface_try_from_wlr_surface(xdg_popup.parent);
         if (parent == null or parent.*.data == null) return;
         s.addPopup(xdg_popup, @ptrCast(@alignCast(parent.*.data)));
     }

@@ -34,6 +34,11 @@ if [ "${1:-}" != --inner ]; then
 		exit 2
 	fi
 	cat "$TMP/result"
+	if [ ! -f "$TMP/finished" ]; then
+		tail -n 30 "$TMP/waystep.log" >&2
+		echo "FAIL the checks stopped early (did waystep crash?)"
+		exit 1
+	fi
 	grep -q '^FAIL' "$TMP/result" && exit 1
 	exit 0
 fi
@@ -307,3 +312,16 @@ kill "$P"
 wait_for "$TMP/import" "import destroyed"
 check "foreign: export gone" "import destroyed" "$(cat "$TMP/import")"
 kill "$Q"
+
+# 18. A panel's popup, which has no xdg parent until the panel claims it
+#     (waybar's tooltips and tray menus), shows below the panel.
+"$T/wlproto" popup 3333cc >"$TMP/popup" 2>&1 &
+P=$!
+wait_for "$TMP/popup" shown
+sleep 0.3
+capture popup
+kill "$P"
+sleep 0.3
+capture popup-gone
+check "panel popup" "shown differs" "$(cat "$TMP/popup") $(same popup popup-gone "10,30,100,60")"
+: >"$TMP/finished"

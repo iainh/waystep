@@ -24,6 +24,9 @@
  *   wlproto gamma
  *       sets identity gamma ramps on the first output; prints "set", or
  *       "failed" when the output has none
+ *   wlproto popup RRGGBB
+ *       a 30-pixel top panel with a 100x60 popup below it, made the way
+ *       waybar makes its tooltips; prints "shown" once the popup is up
  *
  * Long-running commands print "ready" once set up and run until killed.
  */
@@ -46,6 +49,7 @@
 #include "wlr-output-management-unstable-v1-client-protocol.h"
 #include "wlr-output-power-management-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
+#include "xdg-shell-client-protocol.h"
 
 static struct wl_display *display;
 static struct wl_compositor *compositor;
@@ -62,6 +66,7 @@ static struct zwlr_output_manager_v1 *output_mgr;
 static struct zwlr_virtual_pointer_manager_v1 *vptr_mgr;
 static struct zwlr_output_power_manager_v1 *power_mgr;
 static struct zwlr_gamma_control_manager_v1 *gamma_mgr;
+static struct xdg_wm_base *wm_base;
 
 static void die(const char *msg)
 {
@@ -71,7 +76,7 @@ static void die(const char *msg)
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: wlproto panel|lock|idle|inhibit|toplevels|outputs|pointer|power|gamma ... (see wlproto.c)\n");
+	fprintf(stderr, "usage: wlproto panel|lock|idle|inhibit|toplevels|outputs|pointer|power|gamma|popup ... (see wlproto.c)\n");
 	exit(2);
 }
 
@@ -129,6 +134,8 @@ static void global(void *data, struct wl_registry *r, uint32_t name, const char 
 		power_mgr = wl_registry_bind(r, name, &zwlr_output_power_manager_v1_interface, 1);
 	else if (!strcmp(iface, zwlr_gamma_control_manager_v1_interface.name))
 		gamma_mgr = wl_registry_bind(r, name, &zwlr_gamma_control_manager_v1_interface, 1);
+	else if (!strcmp(iface, xdg_wm_base_interface.name))
+		wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
 }
 
 static void global_remove(void *data, struct wl_registry *r, uint32_t name)
@@ -235,6 +242,64 @@ static void cmd_panel(int argc, char **argv)
 	wl_display_roundtrip(display);
 	wl_display_roundtrip(display);
 	ready();
+	run();
+}
+
+/* ---- a panel's popup ---- */
+
+static void wm_base_ping(void *data, struct xdg_wm_base *b, uint32_t serial)
+{
+	(void)data;
+	xdg_wm_base_pong(b, serial);
+}
+
+static const struct xdg_wm_base_listener wm_base_listener = { wm_base_ping };
+
+static struct wl_surface *popup_surface;
+static uint32_t popup_colour;
+
+static void popup_surface_configure(void *data, struct xdg_surface *xs, uint32_t serial)
+{
+	(void)data;
+	xdg_surface_ack_configure(xs, serial);
+	wl_surface_attach(popup_surface, make_buffer(100, 60, popup_colour), 0, 0);
+	wl_surface_damage(popup_surface, 0, 0, 100, 60);
+	wl_surface_commit(popup_surface);
+}
+
+static const struct xdg_surface_listener popup_surface_listener = { popup_surface_configure };
+
+static void cmd_popup(int argc, char **argv)
+{
+	if (argc < 1)
+		usage();
+	if (!layer_shell || !wm_base)
+		die("no layer shell or xdg-shell");
+	xdg_wm_base_add_listener(wm_base, &wm_base_listener, NULL);
+	popup_colour = parse_colour(argv[0]);
+	struct layer *l = make_layer(ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+				     ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+					     ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT,
+				     0, 30, 30, 0xff333333, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+	wl_display_roundtrip(display);
+	wl_display_roundtrip(display);
+	/* Like GTK's popups on a layer surface: no xdg parent, then
+	 * get_popup gives it the panel. */
+	struct xdg_positioner *pos = xdg_wm_base_create_positioner(wm_base);
+	xdg_positioner_set_size(pos, 100, 60);
+	xdg_positioner_set_anchor_rect(pos, 10, 0, 1, 30);
+	xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_BOTTOM_LEFT);
+	xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+	popup_surface = wl_compositor_create_surface(compositor);
+	struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, popup_surface);
+	xdg_surface_add_listener(xs, &popup_surface_listener, NULL);
+	struct xdg_popup *popup = xdg_surface_get_popup(xs, NULL, pos);
+	zwlr_layer_surface_v1_get_popup(l->ls, popup);
+	wl_surface_commit(popup_surface);
+	wl_display_roundtrip(display);
+	wl_display_roundtrip(display);
+	printf("shown\n");
+	fflush(stdout);
 	run();
 }
 
@@ -739,5 +804,7 @@ int main(int argc, char **argv)
 		cmd_power(argc, argv);
 	else if (!strcmp(cmd, "gamma"))
 		cmd_gamma();
+	else if (!strcmp(cmd, "popup"))
+		cmd_popup(argc, argv);
 	usage();
 }
