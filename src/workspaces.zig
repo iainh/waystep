@@ -731,12 +731,18 @@ pub const Workspaces = struct {
     /// scaled to 1/WORKSPACE_MAP_RATIO.
     pub fn mapUpdate(self: *Workspaces) void {
         const box = self.layoutBox();
-        const px = self.snapshot(box.x, box.y, box.width, box.height, @intCast(box.width), @intCast(box.height), false) orelse return;
+        const mw: u32 = @intCast(@max(1, @divTrunc(box.width, ws.WORKSPACE_MAP_RATIO)));
+        const mh: u32 = @intCast(@max(1, @divTrunc(box.height, ws.WORKSPACE_MAP_RATIO)));
+        // Four samples a side for each miniature pixel are enough for the
+        // filter; the whole screen's took most of a switch's time.
+        const sw = @min(4 * mw, @as(u32, @intCast(box.width)));
+        const sh = @min(4 * mh, @as(u32, @intCast(box.height)));
+        const px = self.snapshot(box.x, box.y, box.width, box.height, sw, sh, false) orelse return;
         defer gpa.free(px);
-        const img = raster.Image.create(gpa, @intCast(box.width), @intCast(box.height), false) catch return;
+        const img = raster.Image.create(gpa, sw, sh, false) catch return;
         defer img.release();
         for (px, 0..) |p, i| img.data[i * 3 ..][0..3].* = .{ @truncate(p >> 16), @truncate(p >> 8), @truncate(p) };
-        const mini = raster.smoothScaleImage(img, @intCast(@divTrunc(box.width, ws.WORKSPACE_MAP_RATIO)), @intCast(@divTrunc(box.height, ws.WORKSPACE_MAP_RATIO)), .mitchell) catch return;
+        const mini = raster.smoothScaleImage(img, mw, mh, .mitchell) catch return;
         const w = &self.list.items[self.current];
         if (w.map) |m| m.release();
         w.map = mini;
