@@ -649,13 +649,15 @@ pub const Server = struct {
     pub fn destroy(s: *Server) void {
         // Saved while the docked applications still run, also when the
         // display stopped without Shutdown (quit, captures).
-        s.anim.deinit();
+        s.anim.finishNow();
         wm_session.saveState(s);
         if (s.xwayland) |x| {
             s.xwayland = null;
             x.destroy();
         }
         c.wl_display_destroy_clients(s.display);
+        // After the clients: their windows fade out as they unmap.
+        s.anim.deinit();
         s.icons.closeMenus();
         s.menus.deinit();
         s.protocols.deinit();
