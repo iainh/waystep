@@ -647,6 +647,7 @@ pub const Server = struct {
     }
 
     pub fn destroy(s: *Server) void {
+        s.stopSessionTarget();
         // Saved while the docked applications still run, also when the
         // display stopped without Shutdown (quit, captures).
         s.anim.finishNow();
@@ -2203,6 +2204,22 @@ pub const Server = struct {
             "timeout 5 dbus-update-activation-environment --systemd " ++
             "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XCURSOR_THEME XCURSOR_SIZE";
         if (c.system(cmd) != 0) log.info("could not pass the session environment to D-Bus and systemd", .{});
+        // waystep-session.target binds graphical-session.target, which the
+        // portals are PartOf. A target left active by a session that crashed
+        // is stopped first, so its portals do not outlive their display.
+        const start = "command -v systemctl >/dev/null && " ++
+            "{ timeout 5 systemctl --user stop waystep-session.target; " ++
+            "timeout 5 systemctl --user start waystep-session.target; }";
+        if (c.system(start) != 0) log.info("could not start waystep-session.target", .{});
+    }
+
+    /// Stops the portals while their display still exists. A portal backend
+    /// that outlives WayStep dies with it and cannot restart without a
+    /// display, and the next session's GTK programs then wait minutes for
+    /// their settings and fall back to stale ones.
+    fn stopSessionTarget(s: *Server) void {
+        if (s.session == null) return;
+        _ = c.system("command -v systemctl >/dev/null && timeout 5 systemctl --user stop waystep-session.target");
     }
 
     /// The first line `cmd` prints (empty when it fails).

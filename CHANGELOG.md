@@ -107,6 +107,9 @@ Window Maker and now changes where Wayland calls for it.
 - The session's display passed to D-Bus and systemd, and a
   `waystep-portals.conf` that picks the GTK portal, so GTK programs no
   longer wait minutes for a desktop portal that cannot start.
+- A `waystep-session.target` user unit that binds
+  `graphical-session.target`, started with the session and stopped when it
+  ends, so the portals no longer outlive one session and break the next.
 
 ### Robustness
 

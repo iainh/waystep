@@ -285,4 +285,5 @@ fn installData(b: *std.Build, pkgdatadir: []const u8, pkgconfdir: []const u8, pi
 
     install.dependOn(&b.addInstallFileWithDir(b.path("data/waystep.desktop"), .{ .custom = datadir }, "wayland-sessions/waystep.desktop").step);
     install.dependOn(&b.addInstallFileWithDir(b.path("data/waystep-portals.conf"), .{ .custom = datadir }, "xdg-desktop-portal/waystep-portals.conf").step);
+    install.dependOn(&b.addInstallFileWithDir(b.path("data/waystep-session.target"), .{ .custom = datadir }, "systemd/user/waystep-session.target").step);
 }
