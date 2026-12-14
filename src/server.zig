@@ -1609,7 +1609,9 @@ pub const Server = struct {
         s.views.insert(gpa, 0, v) catch {};
         // Taskbars list windows on every workspace.
         s.protocols.viewMapped(v);
-        if (!v.isVisible()) return;
+        // A window out of sight, as on another workspace, has its
+        // application and icon too.
+        if (!v.isVisible()) return s.icons.viewMapped(v);
         // A launch slide runs before the window maps (wManageWindow).
         c.wlr_scene_node_set_enabled(&v.tree.node, false);
         s.icons.viewMapped(v);

@@ -23,9 +23,11 @@
 #                     from the icon yard to the Dock
 #   urgent            an X window sets the UrgencyHint: its icon bounces
 #   bounce, bounce-raise, bounce-none
-#                     a second application starts and its icon bounces;
-#                     with RaiseAppIconsWhenBouncing over a window that
-#                     covers it, or not at all with DoNotMakeAppIconsBounce
+#                     a second application starts and its icon bounces
+#                     in Window Maker (not in waystep, as its window
+#                     opens in sight); with RaiseAppIconsWhenBouncing over
+#                     a window that covers it, or not at all with
+#                     DoNotMakeAppIconsBounce
 #
 # Writes .amp/in/artifacts/anim-NAME-NNNN-{ref,ours,diff}.png for frames
 # that differ and prints each scenario's frame counts and differing frames.
@@ -271,6 +273,9 @@ run() {
 		case " $INTENDED " in
 		*" $name "*) note=" (intended: the new window fades in as it opens)" ;;
 		esac
+		case " $NO_BOUNCE " in
+		*" $name "*) note=" (intended: the icon of a window that opens in sight does not bounce)" ;;
+		esac
 	fi
 	echo "$name: $nr reference frames, $no ours, $bad differing$note"
 	[ -n "$note" ] || { [ "$nr" -eq "$no" ] && [ $bad -eq 0 ]; }
@@ -279,7 +284,10 @@ run() {
 # Scenarios in which a window opens while the animation is captured:
 # WayStep fades it in, which Window Maker does not, so they report their
 # differing frames but do not fail.
-INTENDED="launch bounce bounce-raise"
+INTENDED="launch"
+# Scenarios whose new window opens in sight: its application icon does
+# not bounce, which Window Maker's does.
+NO_BOUNCE="bounce bounce-raise"
 
 [ $# -gt 0 ] || set -- zoom twist flip none disabled shade shade-slow hide arrange launch \
 	bounce bounce-raise bounce-none urgent

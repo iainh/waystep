@@ -11,6 +11,10 @@ const height = 24.0;
 const length = 0.3;
 const damp = 0.6;
 pub const urgent_delay_ms = 3000;
+/// The launch bounce: full-height hops with a rest of this many ticks
+/// between them, until the launch ends or for at most launch_cap_ms.
+pub const launch_rest_ticks = 6;
+pub const launch_cap_ms = 15000;
 
 pub const Dir = enum { left, right, top, bottom };
 

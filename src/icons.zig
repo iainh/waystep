@@ -126,6 +126,8 @@ pub const AppIcon = struct {
     running: bool = false,
     launching: bool = false,
     relaunching: bool = false,
+    /// Bouncing while it launches (bounce.zig).
+    launch_bounce: ?*bounce.Launcher = null,
     attracted: bool = false,
     lock: bool = false,
     auto_launch: bool = false,
@@ -581,6 +583,7 @@ pub const Icons = struct {
         btn.pid = docks.execCommand(cmd, names);
         if (btn.pid > 0) {
             ic.paintAppIcon(btn);
+            if (btn.launching) bounce.launch(ic, btn);
             if (btn.dock) |d| ic.watchProcess(btn.pid, d);
         } else {
             btn.launching = false;
@@ -923,6 +926,7 @@ pub const Icons = struct {
     /// wAppIconDestroy.
     pub fn destroyAppIcon(ic: *Icons, ai: *AppIcon) void {
         ic.server.anim.finishNow();
+        bounce.stopLaunch(ai);
         ic.closeSettingsPanel(ai);
         ic.removeFromList(ai);
         for (ic.appicons.items, 0..) |x, i| if (x == ai) {
@@ -1099,7 +1103,8 @@ pub const Icons = struct {
             v.iconic.app = a;
             if (v.urgent) bounce.whileUrgent(ic, a);
             if (a.app_icon) |ai| if (ai.docked and ai.relaunching) ic.finishLaunch(ai);
-            return ic.bounceApp(a);
+            if (!v.isVisible()) ic.bounceApp(a);
+            return;
         }
         const a = gpa.create(Application) catch return;
         const ident = instanceClass(v);
@@ -1121,11 +1126,13 @@ pub const Icons = struct {
         ic.apps.append(gpa, a) catch {};
         v.iconic.app = a;
         if (!v.attributes.contains(.no_appicon)) ic.createAppIconFor(a);
-        ic.bounceApp(a);
+        if (!v.isVisible()) ic.bounceApp(a);
     }
 
     /// wAppBounce, after a launch slide whose end gives the application
-    /// its docked icon.
+    /// its docked icon. Only for a window that maps out of sight (on
+    /// another workspace, or iconified), unlike Window Maker: the window
+    /// itself shows that one in sight arrived.
     fn bounceApp(ic: *Icons, a: *Application) void {
         if (!ic.server.anim.running()) return bounce.bounce(ic, a);
         ic.server.anim.then(bounceLater, a);
@@ -1744,6 +1751,7 @@ pub const Icons = struct {
         ic.viewMapped(v);
         v.iconic.skip_next_animation = true;
         ic.iconify(v);
+        if (v.iconic.app) |a| ic.bounceApp(a);
         s.protocols.syncView(v);
     }
 
@@ -1995,7 +2003,10 @@ pub const Icons = struct {
                 ic.paintAppIcon(btn);
                 btn.launching = false;
                 ic.paintAppIcon(btn);
-            } else ic.paintAppIcon(btn);
+            } else {
+                ic.paintAppIcon(btn);
+                if (btn.launching) bounce.launch(ic, btn);
+            }
             if (btn.dock) |d| ic.watchProcess(btn.pid, d);
         } else {
             log.info("could not launch application {s}", .{cmd});

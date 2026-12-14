@@ -1,7 +1,8 @@
 //! Application icon bouncing (superfluous.c): wAppBounce when a window
 //! of an application is managed, and wAppBounceWhileUrgent while one of
 //! its windows asks for attention (an X UrgencyHint, or an xdg-activation
-//! request made without user input).
+//! request made without user input). A docked icon whose command was
+//! started also bounces while it launches, which Window Maker does not.
 
 const std = @import("std");
 const c = @import("c");
@@ -35,6 +36,8 @@ const Bouncer = struct {
 pub fn bounce(ic: *Icons, a: *Application) void {
     if (ic.prefs.no_animations or a.bouncing or ic.prefs.no_bounce) return;
     const ai = a.app_icon orelse return;
+    // The application arrived: this bounce takes over from the launch one.
+    stopLaunch(ai);
     const b = gpa.create(Bouncer) catch return;
     b.* = .{
         .ic = ic,
@@ -119,6 +122,83 @@ fn stop(b: *Bouncer, ai: ?*AppIcon) void {
     gpa.destroy(b);
     a.bouncing = false;
     ic.releaseApplication(a);
+}
+
+/// A docked icon bouncing while its application launches.
+pub const Launcher = struct {
+    ic: *Icons,
+    ai: *AppIcon,
+    motion: Motion = .{},
+    dir: Dir,
+    timer: ?*c.struct_wl_event_source = null,
+    ticks: u32 = 0,
+    /// Ticks left at rest before the next hop.
+    rest: u32 = 0,
+};
+
+/// Bounces `ai` in full-height hops while `ai.launching`, for at most
+/// launch_cap_ms; the stipple alone shows a launch that takes longer.
+pub fn launch(ic: *Icons, ai: *AppIcon) void {
+    if (ic.prefs.no_animations or ic.prefs.no_bounce or ai.launch_bounce != null) return;
+    if (ai.dock) |d| if (d.collapsed) return;
+    const l = gpa.create(Launcher) catch return;
+    l.* = .{
+        .ic = ic,
+        .ai = ai,
+        .dir = motion.direction(ai.x_pos, ai.y_pos, 64, ic.scr_width, ic.scr_height, ai.dock != null, ai.xindex, ai.yindex),
+    };
+    l.timer = c.wl_event_loop_add_timer(ic.server.loop, onLaunchTick, l) orelse {
+        gpa.destroy(l);
+        return;
+    };
+    ai.launch_bounce = l;
+    _ = c.wl_event_source_timer_update(l.timer, delay_ms);
+}
+
+fn onLaunchTick(data: ?*anyopaque) callconv(.c) c_int {
+    const l: *Launcher = @ptrCast(@alignCast(data));
+    _ = c.wl_event_source_timer_update(l.timer, delay_ms);
+    l.ticks += 1;
+    // A hop in progress lands before the bounce stops.
+    const done = !l.ai.launching or l.ticks * delay_ms >= motion.launch_cap_ms;
+    if (l.rest > 0) {
+        if (done) return stopLaunchNow(l);
+        l.rest -= 1;
+        return 0;
+    }
+    var off = l.motion.next() orelse 0;
+    // Only the first, full-height hop of each bounce.
+    if (l.motion.pow > 0) {
+        l.motion = .{};
+        l.rest = motion.launch_rest_ticks;
+        off = 0;
+    }
+    if (off == 0 and done) return stopLaunchNow(l);
+    const ai = l.ai;
+    const x, const y = switch (l.dir) {
+        .left => .{ ai.x_pos + off, ai.y_pos },
+        .right => .{ ai.x_pos - off, ai.y_pos },
+        .top => .{ ai.x_pos, ai.y_pos + off },
+        .bottom => .{ ai.x_pos, ai.y_pos - off },
+    };
+    c.wlr_scene_node_set_position(ai.icon.node(), x, y);
+    l.ic.server.anim.captureExternal();
+    return 0;
+}
+
+fn stopLaunchNow(l: *Launcher) c_int {
+    stopLaunch(l.ai);
+    return 0;
+}
+
+/// Ends `ai`'s launch bounce, if any, with the icon back at its place.
+pub fn stopLaunch(ai: *AppIcon) void {
+    const l = ai.launch_bounce orelse return;
+    c.wlr_scene_node_set_position(ai.icon.node(), ai.x_pos, ai.y_pos);
+    l.ic.server.anim.captureExternal();
+    if (l.timer) |t| _ = c.wl_event_source_remove(t);
+    ai.launch_bounce = null;
+    gpa.destroy(l);
 }
 
 /// appIsUrgent.
