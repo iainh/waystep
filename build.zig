@@ -15,6 +15,7 @@ const system_libs = [_][]const u8{
     "xcb-icccm",
     "libinput",
     "dbus-1",
+    "glesv2",
 };
 
 /// The image decoders' libraries besides libpng and libjpeg, which only

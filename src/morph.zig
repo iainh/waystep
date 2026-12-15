@@ -34,6 +34,7 @@ const iconyard = @import("wm/iconyard.zig");
 const View = @import("view.zig").View;
 const Server = @import("server.zig").Server;
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const gles = @import("render/gles.zig");
 
 const gpa = @import("alloc.zig").gpa;
 
@@ -634,6 +635,27 @@ const Genie = struct {
             .blend_mode = c.WLR_RENDER_BLEND_MODE_NONE,
         });
         const box = g.snap.box;
+        const rdr = g.v.server.renderer;
+        if (gles.canDrawGenie(rdr, g.snap.tex) and gles.genie(rdr, g.snap.tex, &.{
+            .win_x = shape.w.x,
+            .win_w = shape.w.w,
+            .win_h = shape.w.h,
+            .icon_x = shape.i.x,
+            .icon_w = shape.i.w,
+            .funnel = shape.funnel,
+            .wide_y = shape.wide_y,
+            .narrow_y = shape.narrow_y,
+            .top = shape.top,
+            .bottom = shape.bottom,
+            .box = .{ box.x, box.y, box.w, box.h },
+            .ox = ox,
+            .oy = oy,
+            .scale = sc,
+            .alpha = alpha,
+        })) {
+            if (c.wlr_render_pass_submit(pass)) g.node.setBuffer(buf);
+            return;
+        }
         // The device rows the window covers now.
         const top = (shape.screenY(box.y) - oy) * sc;
         const bottom = (shape.screenY(box.y + box.h) - oy) * sc;
