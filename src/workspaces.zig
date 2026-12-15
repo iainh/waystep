@@ -944,9 +944,10 @@ pub const Workspaces = struct {
     }
 
     /// wsback's RGB image as a buffer the scene stretches over the
-    /// screen.
+    /// screen. Opaque: wlroots' Vulkan renderer on the Asahi driver draws
+    /// nothing for an ABGR8888 buffer.
     fn backBuffer(img: *const raster.Image) !*PixelBuffer {
-        const buf = try PixelBuffer.createAlpha(img.width, img.height);
+        const buf = try PixelBuffer.create(img.width, img.height);
         const n: usize = @as(usize, img.width) * img.height;
         for (0..n) |i| {
             const p = img.data[i * 3 ..][0..3];
