@@ -94,6 +94,13 @@ pub const View = struct {
     /// The serial of the last size asked for; commits before the client
     /// acknowledges it still have the old size.
     pending_serial: ?u32 = null,
+    /// A live resize in progress: the frame follows the sizes the client
+    /// commits, placed so the edges not being dragged stay put.
+    live_anchor: ?ResizeAnchor = null,
+    /// The latest size asked for while another was unacknowledged.
+    live_next: ?[2]i32 = null,
+    /// The resize ended: stop anchoring once the client has the last size.
+    live_ending: bool = false,
     /// flags.skip_next_animation for shading.
     skip_next_animation: bool = false,
     /// flags.urgent: an X UrgencyHint, or an xdg-activation request made
@@ -310,8 +317,11 @@ pub const View = struct {
             v.client_w = geo.width;
             v.client_h = geo.height;
             v.layoutFrame();
-            if (grew and v.max.maximized == 0 and !v.fullscreen) v.keepOnHead();
+            if (v.live_anchor != null)
+                v.placeAnchored()
+            else if (grew and v.max.maximized == 0 and !v.fullscreen) v.keepOnHead();
         }
+        if (v.live_anchor != null) v.sendLiveNext();
         v.positionSurface();
     }
 
@@ -532,6 +542,10 @@ pub const View = struct {
     pub fn layoutFrame(v: *View) void {
         const f = &v.frame;
         const h = if (v.shaded) f.top_width - 1 else f.top_width + v.client_h + f.bottom_width;
+        // The edges resize a window that has a frame of ours to grab.
+        const d = f.decorations;
+        const edges = !v.shaded and v.isResizable() and (d.titlebar or d.resizebar or d.border);
+        f.edge_width = if (edges) v.server.interact.prefs.resize_edge_width else 0;
         f.configure(v.client_w, h);
         v.surface_tree.node().setEnabled(!v.shaded);
         v.positionSurface();
@@ -582,6 +596,8 @@ pub const View = struct {
     pub fn configure(v: *View, x: i32, y: i32, width_: i32, height_: i32) void {
         var width = width_;
         var height = height_;
+        v.live_anchor = null;
+        v.live_next = null;
         const resize = width != v.client_w or height != v.client_h;
         if (resize) {
             if (width < MIN_WINDOW_SIZE) width = MIN_WINDOW_SIZE;
@@ -597,6 +613,61 @@ pub const View = struct {
             v.layoutFrame();
         }
         v.moveTo(x, y);
+    }
+
+    /// The frame edges a live resize holds still, and the frame box
+    /// (border excluded, inclusive) they were in when it began.
+    pub const ResizeAnchor = struct {
+        axes: [2]moveres.ResizeState.Anchor,
+        x1: i32,
+        y1: i32,
+        x2: i32,
+        y2: i32,
+    };
+
+    /// A step of a live resize. The frame keeps the size the client last
+    /// committed, so it never shows past the client's buffer or moves
+    /// its fixed edges while the client redraws; the client gets at most
+    /// one size at a time, and the latest one once it acknowledges it.
+    pub fn resizeLive(v: *View, x: i32, y: i32, width: i32, height: i32, anchor: ResizeAnchor) void {
+        // X clients take the size at once.
+        if (v.shell != .xdg) return v.configure(x, y, width, height);
+        v.live_anchor = anchor;
+        v.live_ending = false;
+        v.live_next = .{ @max(width, MIN_WINDOW_SIZE), @max(height, MIN_WINDOW_SIZE) };
+        if (v.pending_serial == null) v.sendLiveNext();
+    }
+
+    /// Ends a live resize with the size it reached.
+    pub fn endLiveResize(v: *View, x: i32, y: i32, width: i32, height: i32, anchor: ResizeAnchor) void {
+        v.resizeLive(x, y, width, height, anchor);
+        if (v.live_anchor == null) return;
+        v.live_ending = true;
+        if (v.pending_serial == null and v.live_next == null) v.live_anchor = null;
+    }
+
+    /// Asks the client for the size waiting to be sent, unless it has it.
+    fn sendLiveNext(v: *View) void {
+        if (v.pending_serial != null) return;
+        if (v.live_next) |n| {
+            v.live_next = null;
+            if (n[0] != v.client_w or n[1] != v.client_h) {
+                v.pending_serial = c.wlr_xdg_toplevel_set_size(v.shell.xdg, n[0], n[1]);
+                return;
+            }
+        }
+        if (v.live_ending) {
+            v.live_anchor = null;
+            v.live_ending = false;
+        }
+    }
+
+    /// Puts the frame where the live resize's anchor holds it.
+    fn placeAnchored(v: *View) void {
+        const a = v.live_anchor.?;
+        const w: i32 = @intCast(v.frame.width);
+        const h: i32 = @intCast(v.frame.height);
+        v.moveTo(a.axes[0].place(a.x1, a.x2, w), a.axes[1].place(a.y1, a.y2, h));
     }
 
     // ---- actions (actions.c) ----

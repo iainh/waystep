@@ -64,9 +64,13 @@ const Resize = struct {
     started: bool = false,
     resizebar: bool,
     shift: bool,
-    /// The edges an xdg_toplevel.resize request asked for.
+    /// The edges an xdg_toplevel.resize request or a grabbed edge asked
+    /// for.
     forced: ?u32 = null,
-    client: bool,
+    /// The window follows the pointer (OpaqueResize when it started).
+    live: bool,
+    /// Ctrl resizes from the centre: the frame was last placed so.
+    centre: bool = false,
 };
 
 const Keyboard = struct {
@@ -713,6 +717,11 @@ pub const Interact = struct {
         self.startResize(v, button, resizebar, shift, null);
     }
 
+    /// A drag on the window's edge strips, resizing the edges `dirs`.
+    pub fn beginEdgeResize(self: *Interact, v: *View, button: u32, dirs: u32) void {
+        if (dirs != 0) self.startResize(v, button, false, false, dirs);
+    }
+
     fn startResize(self: *Interact, v: *View, button: u32, resizebar: bool, shift: bool, forced: ?u32) void {
         if (self.active() or !v.isResizable() or v.shaded) return;
         self.unselectAll();
@@ -726,7 +735,7 @@ pub const Interact = struct {
             .resizebar = resizebar,
             .shift = shift,
             .forced = forced,
-            .client = forced != null,
+            .live = self.prefs.opaque_resize,
         } };
         c.wlr_seat_pointer_clear_focus(self.server.seat);
     }
@@ -901,12 +910,22 @@ pub const Interact = struct {
         if (r.started) {
             const ow = r.st.fw;
             const oh = r.st.fh;
-            r.st.motion(px, py, vert, v.sizeHints(), v.max.maximized != 0, self.screenSize());
+            const hints = v.sizeHints();
+            const maximized = v.max.maximized != 0;
+            r.st.motion(px, py, vert, hints, maximized, self.screenSize());
+            // Ctrl resizes from the centre and Shift keeps the shape, as on
+            // macOS, unless the modifier key is Ctrl or Shift on the
+            // resizebar asked for a horizontal resize.
+            const mods = self.server.modifiers();
+            r.centre = mods & ControlMask != 0 and self.server.modMask() & ControlMask == 0;
+            const aspect = mods & ShiftMask != 0 and !(r.resizebar and r.shift);
+            r.st.shape(vert, r.centre, aspect, hints, maximized, self.screenSize());
+            if (!r.centre and !aspect) self.snapResize(r, vert, hints, maximized);
             if (self.prefs.size_display == .floating) self.gviewCenter(r.st.fx + @divTrunc(r.st.fw, 2), r.st.fy + @divTrunc(r.st.fh, 2));
             if (r.st.fw != ow or r.st.fh != oh) self.showGeometry(v, r.st.fx, r.st.fy, r.st.fx + r.st.fw, r.st.fy + r.st.fh);
-            if (self.prefs.opaque_resize) {
+            if (r.live) {
                 self.gviewCenter(r.st.fx + @divTrunc(r.st.fw, 2), r.st.fy + @divTrunc(r.st.fh, 2));
-                v.configure(r.st.fx, r.st.fy, r.st.fw, r.st.fh - vert);
+                v.resizeLive(r.st.fx, r.st.fy, r.st.fw, r.st.fh - vert, liveAnchor(r));
             }
         } else if (@abs(r.st.orig_x - px) >= moveres.MOVE_THRESHOLD or @abs(r.st.orig_y - py) >= moveres.MOVE_THRESHOLD) {
             if (r.forced) |f| {
@@ -923,6 +942,67 @@ pub const Interact = struct {
             self.mapGeometryDisplay(v, r.st.fx, r.st.fy, r.st.fw, r.st.fh);
             r.started = true;
         }
+    }
+
+    /// The frame edges a live resize keeps in place while the client
+    /// catches up, and the box they were in.
+    fn liveAnchor(r: *const Resize) View.ResizeAnchor {
+        return .{ .axes = r.st.anchors(r.centre), .x1 = r.st.rx1, .y1 = r.st.ry1, .x2 = r.st.rx2, .y2 = r.st.ry2 };
+    }
+
+    /// Sticks the edges being dragged to the usable area's edges and to
+    /// the edges of windows beside them, when they come within
+    /// ResizeSnapDistance and the client takes the size. Clients that
+    /// resize in steps, such as terminals, are left to their steps.
+    fn snapResize(self: *Interact, r: *Resize, vert: i32, hints: moveres.Hints, maximized: bool) void {
+        const dist = self.prefs.resize_snap;
+        if (dist <= 0 or (!maximized and (hints.w_inc > 1 or hints.h_inc > 1))) return;
+        const s = self.server;
+        const v = r.view;
+        const bw = v.frame.borderWidth();
+        const st = &r.st;
+        const ow = st.fw + 2 * bw;
+        const oh = st.fh + 2 * bw;
+        var xs: [64]i32 = undefined;
+        var ys: [64]i32 = undefined;
+        var nx: usize = 2;
+        var ny: usize = 2;
+        const head = s.heads().forRect(.{ .x = st.fx, .y = st.fy, .w = ow, .h = oh });
+        const a = s.headUsable(head).windows;
+        xs[0..2].* = .{ a.x1, a.x2 };
+        ys[0..2].* = .{ a.y1, a.y2 };
+        for (s.views.items) |o| {
+            if (o == v or !o.isVisible()) continue;
+            const obw = o.frame.borderWidth();
+            const ox = o.frame_x;
+            const oy = o.frame_y;
+            const ow2 = o.frame.width + 2 * obw;
+            const oh2 = o.frame.height + 2 * obw;
+            // Only windows beside it on the other axis.
+            if (nx + 2 <= xs.len and oy < st.fy + oh + dist and oy + oh2 > st.fy - dist) {
+                xs[nx..][0..2].* = .{ ox, ox + ow2 };
+                nx += 2;
+            }
+            if (ny + 2 <= ys.len and ox < st.fx + ow + dist and ox + ow2 > st.fx - dist) {
+                ys[ny..][0..2].* = .{ oy, oy + oh2 };
+                ny += 2;
+            }
+        }
+        const before = st.*;
+        st.snap(bw, dist, xs[0..nx], ys[0..ny]);
+        var w = st.fw;
+        var h = st.fh - vert;
+        moveres.constrainSize(hints, maximized, self.screenSize(), &w, &h);
+        if (w != st.fw or h + vert != st.fh) st.* = before;
+    }
+
+    /// The keyboard's modifiers changed: a resize takes up Ctrl and Shift
+    /// at once.
+    pub fn modifiersChanged(self: *Interact) void {
+        if (self.session != .resize or !self.session.resize.started) return;
+        const p = self.pointer();
+        self.resizeMotion(p[0], p[1]);
+        self.sync();
     }
 
     /// A button press or release. A press during a session belongs to it
@@ -987,10 +1067,13 @@ pub const Interact = struct {
                 const st = r.st;
                 const started = r.started;
                 const cleared = moveres.resizeClearsMax(st.fw != r.original_fw, st.fh != r.original_fh);
+                const live = r.live;
+                const anchor = liveAnchor(r);
                 self.endSession();
                 if (started) {
                     v.max.maximized &= ~cleared;
-                    v.configure(st.fx, st.fy, st.fw, st.fh - v.frame.top_width - v.frame.bottom_width);
+                    const h = st.fh - v.frame.top_width - v.frame.bottom_width;
+                    if (live) v.endLiveResize(st.fx, st.fy, st.fw, h, anchor) else v.configure(st.fx, st.fy, st.fw, h);
                 }
                 return true;
             },

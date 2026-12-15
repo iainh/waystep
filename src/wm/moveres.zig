@@ -54,7 +54,7 @@ pub const Prefs = struct {
     edge_resistance: i32 = 30,
     attract: bool = false,
     opaque_move: bool = true,
-    opaque_resize: bool = false,
+    opaque_resize: bool = true,
     opaque_move_resize_keyboard: bool = false,
     move_display: Display = .floating,
     size_display: Display = .center,
@@ -73,6 +73,12 @@ pub const Prefs = struct {
     window_placement: defaults.Placement = .auto,
     icon_size: i32 = 64,
     resize_increment: i32 = 0,
+    /// How far outside its frame a window's edges can be grabbed to
+    /// resize it (0: only the resizebar).
+    resize_edge_width: i32 = 8,
+    /// How close a resized edge comes to a screen or window edge before it
+    /// sticks to it (0: never).
+    resize_snap: i32 = 10,
 
     /// The preferences as read from the Settings domain.
     pub fn fromDefaults(d: *const defaults.Defaults) Prefs {
@@ -98,6 +104,8 @@ pub const Prefs = struct {
             .window_placement = d.enumeration("WindowPlacement", defaults.Placement),
             .icon_size = d.int("IconSize"),
             .resize_increment = d.int("ResizeIncrement"),
+            .resize_edge_width = d.int("ResizeEdgeWidth"),
+            .resize_snap = d.int("ResizeSnapDistance"),
         };
     }
 };
@@ -783,6 +791,18 @@ pub fn resizeDirection(core_w: i32, corner_w: i32, client_w: i32, client_h: i32,
     return dir;
 }
 
+/// The edges a grab at (x, y) resizes, from the corner of a frame `w` x
+/// `h` with its border: the point is on or outside its edge. Within
+/// `corner` of a corner, both of its edges.
+pub fn edgeDirection(w: i32, h: i32, x: i32, y: i32, corner: i32) u32 {
+    const kx = @max(1, @min(corner, @divTrunc(w, 2)));
+    const ky = @max(1, @min(corner, @divTrunc(h, 2)));
+    var d: u32 = 0;
+    if (x < kx) d |= Dir.left else if (x >= w - kx) d |= Dir.right;
+    if (y < ky) d |= Dir.up else if (y >= h - ky) d |= Dir.down;
+    return d;
+}
+
 /// The maximize flags a resize clears when the width or height changed.
 pub fn resizeClearsMax(width_changed: bool, height_changed: bool) u32 {
     var m: u32 = 0;
@@ -845,6 +865,101 @@ pub const ResizeState = struct {
         s.fh += vert_border;
         if (s.res & Dir.left != 0) s.fx = s.rx2 - s.fw + 1 else if (s.res & Dir.right != 0) s.fx = s.rx1;
         if (s.res & Dir.up != 0) s.fy = s.ry2 - s.fh + 1 else if (s.res & Dir.down != 0) s.fy = s.ry1;
+    }
+
+    /// Where each axis of the frame stays put while it is resized.
+    pub const Anchor = enum {
+        /// The left or top edge.
+        start,
+        /// The right or bottom edge.
+        end,
+        centre,
+
+        /// The frame's start on this axis for a size `size`, between the
+        /// edges `lo` and `hi` (inclusive) it had.
+        pub fn place(a: Anchor, lo: i32, hi: i32, size: i32) i32 {
+            return switch (a) {
+                .start => lo,
+                .end => hi - size + 1,
+                .centre => lo + @divFloor(hi - lo + 1 - size, 2),
+            };
+        }
+    };
+
+    /// The anchors `shape` placed the frame with, given `centre`.
+    pub fn anchors(s: *const ResizeState, centre: bool) [2]Anchor {
+        if (centre) return .{ .centre, .centre };
+        return .{
+            if (s.res & Dir.left != 0) .end else .start,
+            if (s.res & Dir.up != 0) .end else .start,
+        };
+    }
+
+    /// After `motion`: with `centre`, the opposite edges move as much the
+    /// other way; with `keep_aspect`, the client keeps the shape it had,
+    /// following whichever side the pointer changed more. Does nothing
+    /// with neither.
+    pub fn shape(s: *ResizeState, vert_border: i32, centre: bool, keep_aspect: bool, hints: Hints, maximized: bool, scr: ScreenSize) void {
+        if (!centre and !keep_aspect) return;
+        const ow = s.rx2 - s.rx1 + 1;
+        const oh = s.ry2 - s.ry1 + 1;
+        const horiz = s.res & (Dir.left | Dir.right) != 0;
+        const vert = s.res & (Dir.up | Dir.down) != 0;
+        var gw: i32 = if (horiz) s.rw - ow else 0;
+        var gh: i32 = if (vert) s.rh - oh else 0;
+        if (centre) {
+            gw *= 2;
+            gh *= 2;
+        }
+        var w = ow + gw;
+        var h = oh - vert_border + gh;
+        const cw = ow;
+        const ch = oh - vert_border;
+        if (keep_aspect and cw > 0 and ch > 0) {
+            if (horiz and (!vert or @abs(gw) * @as(u32, @intCast(ch)) >= @abs(gh) * @as(u32, @intCast(cw))))
+                h = @divTrunc(w * ch, cw)
+            else
+                w = @divTrunc(h * cw, ch);
+        }
+        constrainSize(hints, maximized, scr, &w, &h);
+        s.fw = w;
+        s.fh = h + vert_border;
+        const a = s.anchors(centre);
+        s.fx = a[0].place(s.rx1, s.rx2, s.fw);
+        s.fy = a[1].place(s.ry1, s.ry2, s.fh);
+    }
+
+    /// Moves each edge being dragged to the nearest line in `xs` (vertical
+    /// lines) or `ys` (horizontal ones) within `dist`. Lines are where an
+    /// edge's outside starts: a frame `bw` wide border included, its right
+    /// edge snaps to x when x is one past its last column.
+    pub fn snap(s: *ResizeState, bw: i32, dist: i32, xs: []const i32, ys: []const i32) void {
+        if (dist <= 0) return;
+        if (s.res & Dir.left != 0) {
+            if (nearest(xs, s.fx, dist)) |x| {
+                s.fw += s.fx - x;
+                s.fx = x;
+            }
+        } else if (s.res & Dir.right != 0) {
+            if (nearest(xs, s.fx + s.fw + 2 * bw, dist)) |x| s.fw = x - s.fx - 2 * bw;
+        }
+        if (s.res & Dir.up != 0) {
+            if (nearest(ys, s.fy, dist)) |y| {
+                s.fh += s.fy - y;
+                s.fy = y;
+            }
+        } else if (s.res & Dir.down != 0) {
+            if (nearest(ys, s.fy + s.fh + 2 * bw, dist)) |y| s.fh = y - s.fy - 2 * bw;
+        }
+    }
+
+    fn nearest(lines: []const i32, at: i32, dist: i32) ?i32 {
+        var best: ?i32 = null;
+        for (lines) |l| {
+            const d = @abs(l - at);
+            if (d <= dist and (best == null or d < @abs(best.? - at))) best = l;
+        }
+        return best;
     }
 };
 
@@ -1360,6 +1475,81 @@ test "resize steps keep the opposite edge fixed" {
     try testing.expectEqual(@as(i32, 1), s.fw);
     try testing.expectEqual(@as(i32, 31), s.fh);
     try testing.expectEqual(@as(i32, 100 + 302 - 1), s.fx);
+}
+
+test "grabbing a frame's edge resizes that edge, near a corner both" {
+    // A 402 x 302 frame with 28 px corners.
+    try testing.expectEqual(Dir.up, edgeDirection(402, 302, 200, -4, 28));
+    try testing.expectEqual(Dir.left, edgeDirection(402, 302, -3, 150, 28));
+    try testing.expectEqual(Dir.up | Dir.left, edgeDirection(402, 302, -3, -3, 28));
+    try testing.expectEqual(Dir.up | Dir.left, edgeDirection(402, 302, 10, -4, 28));
+    try testing.expectEqual(Dir.right, edgeDirection(402, 302, 404, 100, 28));
+    try testing.expectEqual(Dir.right | Dir.down, edgeDirection(402, 302, 404, 290, 28));
+    try testing.expectEqual(Dir.down, edgeDirection(402, 302, 200, 305, 28));
+    // A frame narrower than two corners splits at its middle.
+    try testing.expectEqual(Dir.up | Dir.left, edgeDirection(20, 302, 5, -2, 28));
+    try testing.expectEqual(Dir.up | Dir.right, edgeDirection(20, 302, 15, -2, 28));
+}
+
+test "resizing from the centre moves both edges, keeping the shape follows the larger change" {
+    // A 300 x 230 core (200 high client under 30 of titlebar and
+    // resizebar) at (100, 100), its right edge dragged 20 px out.
+    var s = ResizeState.init(100, 100, 300, 230, 400, 329);
+    s.res = Dir.right;
+    s.motion(420, 329, 30, .{}, false, scr640);
+    s.shape(30, true, false, .{}, false, scr640);
+    try testing.expectEqual(@as(i32, 340), s.fw);
+    try testing.expectEqual(@as(i32, 80), s.fx);
+    try testing.expectEqual(@as(i32, 230), s.fh);
+    try testing.expectEqual(@as(i32, 100), s.fy);
+
+    // A 400 x 200 client (2:1): 100 px wider and 10 taller is mostly
+    // wider, so the height follows the width.
+    s = ResizeState.init(0, 0, 400, 230, 400, 230);
+    s.res = Dir.right | Dir.down;
+    s.motion(500, 240, 30, .{}, false, scr640);
+    s.shape(30, false, true, .{}, false, scr640);
+    try testing.expectEqual(@as(i32, 500), s.fw);
+    try testing.expectEqual(@as(i32, 250 + 30), s.fh);
+    try testing.expectEqual(@as(i32, 0), s.fx);
+    try testing.expectEqual(@as(i32, 0), s.fy);
+
+    // Dragging only the left edge: the right edge stays and the window
+    // grows down.
+    s = ResizeState.init(0, 0, 400, 230, 0, 100);
+    s.res = Dir.left;
+    s.motion(-50, 100, 30, .{}, false, scr640);
+    s.shape(30, false, true, .{}, false, scr640);
+    try testing.expectEqual(@as(i32, 450), s.fw);
+    try testing.expectEqual(@as(i32, 225 + 30), s.fh);
+    try testing.expectEqual(@as(i32, -50), s.fx);
+    try testing.expectEqual(@as(i32, 0), s.fy);
+}
+
+test "dragged edges snap to nearby lines, border included" {
+    // Right edge: the frame (1 px border) ends at 100 + 305 + 2 = 407,
+    // 3 px from the line at 410.
+    var s = ResizeState.init(100, 100, 300, 230, 400, 329);
+    s.res = Dir.right;
+    s.motion(405, 329, 30, .{}, false, scr640);
+    s.snap(1, 10, &.{ 300, 410, 420 }, &.{});
+    try testing.expectEqual(@as(i32, 308), s.fw);
+    try testing.expectEqual(@as(i32, 100), s.fx);
+    // Left edge at 95, 5 px from 90: the right edge stays at 100 + 300.
+    s = ResizeState.init(100, 100, 300, 230, 100, 200);
+    s.res = Dir.left | Dir.up;
+    s.motion(95, 200, 30, .{}, false, scr640);
+    s.snap(1, 10, &.{90}, &.{80});
+    try testing.expectEqual(@as(i32, 90), s.fx);
+    try testing.expectEqual(@as(i32, 310), s.fw);
+    // The top edge at 100 is 20 px from 80: too far.
+    try testing.expectEqual(@as(i32, 100), s.fy);
+    // A distance of 0 snaps nothing.
+    s = ResizeState.init(100, 100, 300, 230, 400, 329);
+    s.res = Dir.right;
+    s.motion(405, 329, 30, .{}, false, scr640);
+    s.snap(1, 0, &.{410}, &.{});
+    try testing.expectEqual(@as(i32, 305), s.fw);
 }
 
 test "keyboard moves accelerate and keep 20 px on the screen" {

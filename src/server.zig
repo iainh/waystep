@@ -218,6 +218,7 @@ pub const Keyboard = struct {
         if (!kb.server.text_input.forwardModifiers(kb.wlr_keyboard))
             c.wlr_seat_keyboard_notify_modifiers(kb.server.seat, &kb.wlr_keyboard.modifiers);
         kb.server.ui.modifiersChanged();
+        kb.server.interact.modifiersChanged();
     }
 
     fn onKey(kb: *Keyboard, data: ?*anyopaque) void {
@@ -1092,7 +1093,9 @@ pub const Server = struct {
             c.wlr_seat_pointer_notify_clear_focus(s.seat);
         } else {
             c.wlr_seat_pointer_clear_focus(s.seat);
-            cursors.set(s, .root);
+            // A window's edge shows which way it resizes.
+            const edge = if (hit.tag) |t| (if (t.part == .edge) cursors.forResize(s.edgeDirections(View.fromFrame(t.frame))) else null) else null;
+            cursors.set(s, edge orelse .root);
         }
     }
 
@@ -1106,7 +1109,7 @@ pub const Server = struct {
     // ---- clicks (event.c handleButtonPress, window.c, framewin.c) ----
 
     /// ModifierKey (MOD_MASK).
-    fn modMask(s: *Server) u32 {
+    pub fn modMask(s: *Server) u32 {
         return s.settings.defaults.modMask("ModifierKey");
     }
 
@@ -1220,6 +1223,11 @@ pub const Server = struct {
                 .resizebar => {
                     forward = false;
                     s.resizebarMouseDown(v, xb, mods, button);
+                    s.saveClick(time, xb, tag);
+                },
+                .edge => {
+                    forward = false;
+                    s.edgeMouseDown(v, tag, time, xb, mods, button);
                     s.saveClick(time, xb, tag);
                 },
             }
@@ -1337,6 +1345,7 @@ pub const Server = struct {
                 .resizebar => if (s.clickToFocus() and mods & ControlMask == 0) s.focusView(v),
                 // Pushed and released: only buttons 1 to 3 act.
                 .left_button, .right_button => {},
+                .edge => {},
             }
             s.saveClick(time, xb, tag);
             return true;
@@ -1431,6 +1440,31 @@ pub const Server = struct {
             // windowCloseClick: Ctrl kills the client.
             if (mods & ControlMask != 0) v.kill() else if (mods == 0) v.close();
         }
+    }
+
+    /// The edges a press at the pointer on `v`'s edge strips resizes.
+    fn edgeDirections(s: *Server, v: *const View) u32 {
+        const bw = v.frame.borderWidth();
+        const x: i32 = @intFromFloat(@floor(s.cursor.x));
+        const y: i32 = @intFromFloat(@floor(s.cursor.y));
+        return moveres.edgeDirection(v.frame.width + 2 * bw, v.frame.height + 2 * bw, x - v.frame_x, y - v.frame_y, frame_mod.RESIZEBAR_CORNER_WIDTH);
+    }
+
+    /// A press on a window's edge: Button1 resizes it from that edge, a
+    /// double-click maximizes it along the edge's axis.
+    fn edgeMouseDown(s: *Server, v: *View, tag: *frame_mod.NodeTag, time: u32, xb: u32, mods: u32, button: u32) void {
+        if (s.clickToFocus() and mods & ControlMask == 0) s.focusView(v);
+        if (xb != 1) return;
+        const dirs = s.edgeDirections(v);
+        if (s.isDoubleClick(time, xb, tag)) {
+            var max: u32 = 0;
+            if (dirs & (moveres.Dir.left | moveres.Dir.right) != 0) max |= view_mod.MAX_HORIZONTAL;
+            if (dirs & (moveres.Dir.up | moveres.Dir.down) != 0) max |= view_mod.MAX_VERTICAL;
+            if (max != 0 and v.isResizable()) v.toggleMaximize(max);
+            return;
+        }
+        v.raise();
+        s.interact.beginEdgeResize(v, button, dirs);
     }
 
     /// resizebarMouseDown (window.c).

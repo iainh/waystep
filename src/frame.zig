@@ -25,7 +25,8 @@ pub const TITLEBAR_EXTEND_SPACE = 4;
 /// DEF_WINDOW_TITLE.
 const default_title = "Untitled";
 
-pub const Part = enum { titlebar, left_button, right_button, resizebar, client };
+/// `edge`: the strips around the frame that resize it.
+pub const Part = enum { titlebar, left_button, right_button, resizebar, client, edge };
 
 /// The tag (scene.Node.setTag) of every node a click can land on.
 pub const NodeTag = struct {
@@ -77,7 +78,12 @@ pub const Frame = struct {
     titlebar: *scene.Buffer,
     left_button: *scene.Buffer,
     right_button: *scene.Buffer,
-    tags: [4]NodeTag = undefined,
+    /// Transparent strips around the frame's top, bottom, left and right
+    /// that take a press to resize it, the border included.
+    edges: [4]*scene.Rect,
+    /// How far the strips reach outside the border; 0 hides them.
+    edge_width: i32 = 0,
+    tags: [5]NodeTag = undefined,
     decorations: Decorations = .{},
 
     /// frame->core->width and height.
@@ -117,10 +123,17 @@ pub const Frame = struct {
         const tree: *scene.Tree = scene.Tree.create(parent) orelse return error.OutOfMemory;
         const black = [4]f32{ 0, 0, 0, 1 };
         const shadow = try Shadow.init(tree);
+        const clear = [4]f32{ 0, 0, 0, 0 };
+        var edges: [4]*scene.Rect = undefined;
+        for (&edges) |*e| {
+            e.* = scene.Rect.create(tree, 0, 0, &clear) orelse return error.OutOfMemory;
+            e.*.node().setEnabled(false);
+        }
         f.* = .{
             .style = style,
             .tree = tree,
             .shadow = shadow,
+            .edges = edges,
             .border = scene.Rect.create(tree, 0, 0, &black) orelse return error.OutOfMemory,
             // The resizebar is lowered below the titlebar, and the buttons
             // are mapped raised above it, as in framewin.c.
@@ -139,6 +152,12 @@ pub const Frame = struct {
         for (parts, 0..) |p, i| {
             f.tags[i] = .{ .frame = f, .part = p[1] };
             p[0].node().setTag(&f.tags[i]);
+        }
+        f.tags[4] = .{ .frame = f, .part = .edge };
+        // Above the border, which they cover; nothing else is under them.
+        for (f.edges) |e| {
+            e.node().setTag(&f.tags[4]);
+            e.node().placeAbove(f.border.node());
         }
     }
 
@@ -256,7 +275,30 @@ pub const Frame = struct {
         f.resizebar_corner_width = RESIZEBAR_CORNER_WIDTH;
         if (width < RESIZEBAR_CORNER_WIDTH * 2 + RESIZEBAR_MIN_WIDTH)
             f.resizebar_corner_width = @divTrunc(width, 2);
+        f.placeEdges();
         f.paint();
+    }
+
+    /// Lays the edge strips over the border and `edge_width` beyond it:
+    /// the top and bottom ones span the corners.
+    fn placeEdges(f: *Frame) void {
+        const g = f.edge_width;
+        const bw = f.borderWidth();
+        const w = f.width + 2 * bw;
+        const h = f.height + 2 * bw;
+        const boxes = [4][4]i32{
+            .{ -g, -g, w + 2 * g, g + bw },
+            .{ -g, h - bw, w + 2 * g, g + bw },
+            .{ -g, bw, g + bw, h - 2 * bw },
+            .{ w - bw, bw, g + bw, h - 2 * bw },
+        };
+        for (f.edges, boxes) |e, b| {
+            const on = g > 0 and b[2] > 0 and b[3] > 0;
+            e.node().setEnabled(on);
+            if (!on) continue;
+            e.node().setPosition(b[0], b[1]);
+            e.setSize(b[2], b[3]);
+        }
     }
 
     /// An animation resized the core window to `height` without laying out

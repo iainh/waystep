@@ -11,6 +11,13 @@ Window Maker and now changes where Wayland calls for it.
 - Window Maker's window management: frames and title bar buttons, move
   and resize with the mouse and keyboard, shading, maximize variants,
   placement, focus modes, window shortcuts, hot corners and key bindings.
+- Resizing from any edge or corner of a frame, through a grab area
+  `ResizeEdgeWidth` pixels outside it, with a matching cursor. Windows
+  resize live by default (`OpaqueResize`): the client gets one size at a
+  time and the edges not being dragged stay put. Dragged edges snap to
+  the screen and to neighbouring windows within `ResizeSnapDistance`;
+  Shift keeps the shape, Ctrl resizes about the centre, and
+  double-clicking an edge maximizes along its axis.
 - Workspaces with the Clip, the workspace pager, the switch panel, and
   window, workspace and root menus, including menu files with `#include`
   and macros, pipe menus and property list menus.
