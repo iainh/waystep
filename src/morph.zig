@@ -192,12 +192,7 @@ const Copy = struct {
                 img: ?*scene.Image = null,
             },
             buffer: struct {
-                /// Locked by the leaf.
-                buf: *c.struct_wlr_buffer,
-                /// The leaf's own reference to an image of `buf`, which
-                /// every copied part draws; null for a client buffer,
-                /// whose texture the parts share already.
-                img: ?*scene.Image,
+                show: Shown,
                 /// The part of the buffer shown, in buffer pixels.
                 src: c.struct_wlr_fbox,
                 transform: scene.Buffer.Transform,
@@ -206,34 +201,22 @@ const Copy = struct {
         },
         solid: c.pixman_region32_t,
 
+        /// What every copied part of a buffer draws: an image sharing the
+        /// scene's texture, referenced by the leaf, or a client buffer,
+        /// locked by the leaf, whose texture is shared already.
+        const Shown = union(enum) { img: *scene.Image, client: *c.struct_wlr_buffer };
+
         fn deinit(l: *Leaf) void {
             c.pixman_region32_fini(&l.solid);
             switch (l.kind) {
                 .rect => |r| if (r.img) |img| img.unref(),
-                .buffer => |b| {
-                    if (b.img) |img| img.unref();
-                    c.wlr_buffer_unlock(b.buf);
+                .buffer => |b| switch (b.show) {
+                    .img => |img| img.unref(),
+                    .client => |buf| c.wlr_buffer_unlock(buf),
                 },
             }
         }
     };
-
-    /// What scene buffer `b` shows, locked for the caller. Once a GPU
-    /// renderer has uploaded a buffer only the scene held, wlroots lets
-    /// the buffer go and keeps the texture: its pixels are read back.
-    fn shownBuffer(b: *scene.Buffer) ?*c.struct_wlr_buffer {
-        if (b.buffer()) |buf| return c.wlr_buffer_lock(buf);
-        const tex = b.texture() orelse return null;
-        const pb = PixelBuffer.create(tex.*.width, tex.*.height) catch return null;
-        defer pb.drop();
-        if (!b.isOpaque()) pb.format = c.DRM_FORMAT_ABGR8888;
-        var opts = std.mem.zeroes(c.struct_wlr_texture_read_pixels_options);
-        opts.data = pb.pixels.ptr;
-        opts.format = pb.format;
-        opts.stride = pb.width * 4;
-        if (!c.wlr_texture_read_pixels(tex, &opts)) return null;
-        return c.wlr_buffer_lock(&pb.base);
-    }
 
     /// Collects the leaves under the tree `node`, even when it is disabled
     /// itself: the window is hidden while it animates.
@@ -261,9 +244,16 @@ const Copy = struct {
             },
             .buffer => {
                 const b: *scene.Buffer = node.asBuffer();
-                const buf = shownBuffer(b) orelse return;
+                const show: Leaf.Shown = if (b.shareImage()) |img|
+                    .{ .img = img }
+                else
+                    .{ .client = c.wlr_buffer_lock(b.buffer() orelse return) };
+                const bw, const bh = switch (show) {
+                    .img => |img| .{ img.width, img.height },
+                    .client => |buf| .{ buf.width, buf.height },
+                };
                 var src: c.struct_wlr_fbox = b.sourceBox();
-                if (c.wlr_fbox_empty(&src)) src = .{ .x = 0, .y = 0, .width = @floatFromInt(buf.*.width), .height = @floatFromInt(buf.*.height) };
+                if (c.wlr_fbox_empty(&src)) src = .{ .x = 0, .y = 0, .width = @floatFromInt(bw), .height = @floatFromInt(bh) };
                 // The size it is shown at, as the scene works it out.
                 l.w = b.destSize().w;
                 l.h = b.destSize().h;
@@ -272,12 +262,11 @@ const Copy = struct {
                     l.h = @intFromFloat(@round(src.height));
                     if (b.transform() & 1 != 0) std.mem.swap(i32, &l.w, &l.h);
                 }
-                if (l.w <= 0 or l.h <= 0) return c.wlr_buffer_unlock(buf);
-                var img: ?*scene.Image = null;
-                if (c.wlr_client_buffer_get(buf) == null) {
-                    img = scene.Image.create(buf) orelse return c.wlr_buffer_unlock(buf);
+                l.kind = .{ .buffer = .{ .show = show, .src = src, .transform = b.transform(), .opacity = b.opacity() } };
+                if (l.w <= 0 or l.h <= 0) {
+                    c.pixman_region32_init(&l.solid);
+                    return l.deinit();
                 }
-                l.kind = .{ .buffer = .{ .buf = buf, .img = img, .src = src, .transform = b.transform(), .opacity = b.opacity() } };
                 if (b.opacity() < 1) {
                     c.pixman_region32_init(&l.solid);
                 } else if (b.isOpaque()) {
@@ -297,7 +286,7 @@ const Copy = struct {
                         .y = y + piece.dst.y,
                         .w = piece.dst.width,
                         .h = piece.dst.height,
-                        .kind = .{ .buffer = .{ .buf = c.wlr_buffer_lock(img.buffer()), .img = img.ref(), .src = piece.src, .transform = c.WL_OUTPUT_TRANSFORM_NORMAL, .opacity = 1 } },
+                        .kind = .{ .buffer = .{ .show = .{ .img = img.ref() }, .src = piece.src, .transform = c.WL_OUTPUT_TRANSFORM_NORMAL, .opacity = 1 } },
                         .solid = undefined,
                     };
                     c.pixman_region32_init(&pl.solid);
@@ -333,10 +322,10 @@ const Copy = struct {
                     cp.append(piece);
                 },
                 .buffer => |b| {
-                    const sb: *scene.Buffer = (if (b.img) |img|
-                        scene.Buffer.createImage(cp.tree, img)
-                    else
-                        scene.Buffer.create(cp.tree, b.buf)) orelse return;
+                    const sb: *scene.Buffer = switch (b.show) {
+                        .img => |img| scene.Buffer.createImage(cp.tree, img),
+                        .client => |buf| scene.Buffer.create(cp.tree, buf),
+                    } orelse return;
                     if (b.transform == c.WL_OUTPUT_TRANSFORM_NORMAL) {
                         // The same part of the buffer, in buffer pixels.
                         const lx: f32 = @floatFromInt(l.x);
@@ -571,10 +560,10 @@ const Snapshot = struct {
                     c.wlr_render_pass_add_rect(pass, &.{ .box = dst, .color = .{ .r = col[0], .g = col[1], .b = col[2], .a = col[3] } });
                 },
                 .buffer => |b| {
-                    const t = if (b.img) |img|
-                        img.texture(s.renderer) orelse continue
-                    else
-                        (c.wlr_client_buffer_get(b.buf) orelse continue).*.texture orelse continue;
+                    const t = switch (b.show) {
+                        .img => |img| img.texture(s.renderer),
+                        .client => |buf| (c.wlr_client_buffer_get(buf) orelse continue).*.texture,
+                    } orelse continue;
                     var o = std.mem.zeroes(c.struct_wlr_render_texture_options);
                     o.texture = t;
                     o.src_box = b.src;

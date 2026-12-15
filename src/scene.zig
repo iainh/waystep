@@ -723,10 +723,13 @@ pub const Rect = struct {
 };
 
 /// A picture any number of Pieces and Buffer nodes draw: a buffer each
-/// renderer uploads once, kept until the last node and owner let it go.
+/// renderer uploads once, or a texture whose buffer is gone, kept until
+/// the last node and owner let it go.
 pub const Image = struct {
-    /// Locked by the image.
-    buf: *c.struct_wlr_buffer,
+    /// Locked by the image; null for an image of a texture.
+    buf: ?*c.struct_wlr_buffer,
+    width: c_int,
+    height: c_int,
     /// Worked out once: wlroots maps the buffer to find out, and mapping
     /// a PixelBuffer with alpha converts all its pixels.
     is_opaque: bool,
@@ -737,7 +740,16 @@ pub const Image = struct {
     /// An image of `buf` with one reference, the caller's.
     pub fn create(buf: *c.struct_wlr_buffer) ?*Image {
         const img = gpa.create(Image) catch return null;
-        img.* = .{ .buf = c.wlr_buffer_lock(buf), .is_opaque = c.wlr_buffer_is_opaque(buf) };
+        img.* = .{ .buf = c.wlr_buffer_lock(buf), .width = buf.width, .height = buf.height, .is_opaque = c.wlr_buffer_is_opaque(buf) };
+        return img;
+    }
+
+    /// An image that takes over `tex`, with one reference, the caller's.
+    /// Once its renderer goes it shows nothing.
+    fn fromTexture(tex: *c.struct_wlr_texture, is_opaque: bool) ?*Image {
+        const img = gpa.create(Image) catch return null;
+        img.* = .{ .buf = null, .width = @intCast(tex.width), .height = @intCast(tex.height), .is_opaque = is_opaque, .tex = tex };
+        wl.connect(&tex.renderer.*.events.destroy, Image, "renderer_destroy", img, onRendererDestroy);
         return img;
     }
 
@@ -750,19 +762,15 @@ pub const Image = struct {
         img.refs -= 1;
         if (img.refs > 0) return;
         img.dropTexture();
-        c.wlr_buffer_unlock(img.buf);
+        if (img.buf) |b| c.wlr_buffer_unlock(b);
         gpa.destroy(img);
-    }
-
-    /// The buffer it shows.
-    pub fn buffer(img: *const Image) *c.struct_wlr_buffer {
-        return img.buf;
     }
 
     pub fn texture(img: *Image, renderer: *c.struct_wlr_renderer) ?*c.struct_wlr_texture {
         if (img.tex) |t| if (t.renderer == renderer) return t;
+        const buf = img.buf orelse return null;
         img.dropTexture();
-        const t: *c.struct_wlr_texture = c.wlr_texture_from_buffer(renderer, img.buf) orelse return null;
+        const t: *c.struct_wlr_texture = c.wlr_texture_from_buffer(renderer, buf) orelse return null;
         img.tex = t;
         wl.connect(&renderer.events.destroy, Image, "renderer_destroy", img, onRendererDestroy);
         return t;
@@ -836,13 +844,13 @@ pub const Pieces = struct {
 pub const Buffer = struct {
     node_: Node,
     /// Null once the renderer uploaded a buffer only the node held and
-    /// its owner released it; `texture_` is left then.
+    /// its owner released it; `texture_` or `image_` is left then.
     buffer_: ?*c.struct_wlr_buffer = null,
     /// Whether the node holds a lock on `buffer_`.
     own_buffer: bool = false,
     texture_: ?*c.struct_wlr_texture = null,
     /// Set when the node draws an Image's texture, shared with the other
-    /// nodes that draw it, instead of uploading its buffer itself.
+    /// nodes that draw it, instead of `texture_`.
     image_: ?*Image = null,
     buffer_width: c_int = 0,
     buffer_height: c_int = 0,
@@ -894,14 +902,32 @@ pub const Buffer = struct {
             .node_ = undefined,
             .image_ = img.ref(),
             .buffer_ = img.buf,
-            .buffer_width = img.buf.width,
-            .buffer_height = img.buf.height,
+            .buffer_width = img.width,
+            .buffer_height = img.height,
             .buffer_is_opaque = img.is_opaque,
         };
         b.node_.init(.buffer, parent_tree);
         c.pixman_region32_init(&b.opaque_region);
         update(&b.node_, null);
         return b;
+    }
+
+    /// What the node shows, as an image that shares its texture, with a
+    /// reference for the caller; null for a client buffer or nothing. The
+    /// node draws the image from then on.
+    pub fn shareImage(b: *Buffer) ?*Image {
+        if (b.image_ == null) {
+            if (b.texture_) |tex| {
+                b.image_ = Image.fromTexture(tex, b.buffer_is_opaque) orelse return null;
+                wl.disconnect(&b.renderer_destroy);
+                b.texture_ = null;
+            } else if (b.buffer_) |buf| {
+                if (c.wlr_client_buffer_get(buf) != null) return null;
+                b.image_ = Image.create(buf) orelse return null;
+            }
+        }
+        const img = b.image_ orelse return null;
+        return img.ref();
     }
 
     pub fn node(b: *const Buffer) *Node {
@@ -967,7 +993,7 @@ pub const Buffer = struct {
     fn setBufferWithDamage(b: *Buffer, buf: ?*c.struct_wlr_buffer, damage_in: ?*const Region) void {
         std.debug.assert(buf != null or damage_in == null);
         const mapped = buf != null;
-        const prev_mapped = b.buffer_ != null or b.texture_ != null;
+        const prev_mapped = b.buffer_ != null or b.texture_ != null or b.image_ != null;
         if (!mapped and !prev_mapped) return;
 
         // The node needs a full update when it appears or disappears, or
@@ -1127,14 +1153,9 @@ pub const Buffer = struct {
     }
 
     /// The buffer shown, if the scene still holds it: once a GPU renderer
-    /// has uploaded a buffer nothing else holds, only `texture` is left.
+    /// has uploaded a buffer nothing else holds, only its texture is left.
     pub fn buffer(b: *const Buffer) ?*c.struct_wlr_buffer {
         return b.buffer_;
-    }
-
-    /// The texture the renderer uploaded the buffer to, if any.
-    pub fn texture(b: *const Buffer) ?*c.struct_wlr_texture {
-        return b.texture_;
     }
 
     /// Whether the buffer has no transparent pixels.
@@ -2163,7 +2184,7 @@ pub const Output = struct {
                 .rect => if (n.asRect().color_[3] == 0) return false,
                 .buffer => {
                     const b = n.asBuffer();
-                    if (b.buffer_ == null and b.texture_ == null) return false;
+                    if (b.buffer_ == null and b.texture_ == null and b.image_ == null) return false;
                 },
                 .pieces => if (n.asPieces().image_ == null) return false,
             }
