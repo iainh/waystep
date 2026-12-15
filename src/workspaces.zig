@@ -675,24 +675,10 @@ pub const Workspaces = struct {
         c.wlr_output_layout_get_box(srv.output_layout, out, &ob);
         if (w <= 0 or h <= 0 or x + w > ob.x + ob.width or y + h > ob.y + ob.height) return null;
         const so = srv.scene.output(out) orelse return null;
-        const main_sc = out.*.swapchain orelse return null;
-        const sc = c.wlr_swapchain_create(out.*.allocator, main_sc.*.width, main_sc.*.height, &main_sc.*.format) orelse return null;
-        defer c.wlr_swapchain_destroy(sc);
-
-        const was = self.name_node.node().isEnabled();
-        if (hide_name) self.name_node.node().setEnabled(false);
-        var state: c.struct_wlr_output_state = undefined;
-        c.wlr_output_state_init(&state);
-        defer c.wlr_output_state_finish(&state);
-        const built = so.buildState(&state, sc);
-        self.name_node.node().setEnabled(was);
-        // That render took the damage the output had pending: repaint
-        // everything on its next frame.
-        srv.background.node().setEnabled(false);
-        srv.background.node().setEnabled(true);
-        if (!built or state.buffer == null) return null;
-
         if (dw == 0 or dh == 0) return null;
+        var ow: c_int = out.*.width;
+        var oh: c_int = out.*.height;
+        c.wlr_output_transform_coords(out.*.transform, &ow, &oh);
         const ox: usize = @intCast(x - ob.x);
         const oy: usize = @intCast(y - ob.y);
         const scale = out.*.scale;
@@ -705,18 +691,22 @@ pub const Workspaces = struct {
             }
         }.f;
         // The device pixels the samples come from.
-        const x0 = at(ox, 0, dw, w, scale, state.buffer.*.width);
-        const y0 = at(oy, 0, dh, h, scale, state.buffer.*.height);
-        const aw = at(ox, dw - 1, dw, w, scale, state.buffer.*.width) + 1 - x0;
-        const ah = at(oy, dh - 1, dh, h, scale, state.buffer.*.height) + 1 - y0;
+        const x0 = at(ox, 0, dw, w, scale, ow);
+        const y0 = at(oy, 0, dh, h, scale, oh);
+        const aw = at(ox, dw - 1, dw, w, scale, ow) + 1 - x0;
+        const ah = at(oy, dh - 1, dh, h, scale, oh) + 1 - y0;
         const area = gpa.alloc(u32, aw * ah) catch return null;
         defer gpa.free(area);
         const box: c.struct_wlr_box = .{ .x = @intCast(x0), .y = @intCast(y0), .width = @intCast(aw), .height = @intCast(ah) };
-        if (!srv.readRendered(state.buffer, box, area)) return null;
+        const was = self.name_node.node().isEnabled();
+        if (hide_name) self.name_node.node().setEnabled(false);
+        const drawn = srv.renderArea(so, box, area);
+        self.name_node.node().setEnabled(was);
+        if (!drawn) return null;
         const px = gpa.alloc(u32, @as(usize, dw) * dh) catch return null;
         for (0..dh) |row| {
-            const line = area[(at(oy, row, dh, h, scale, state.buffer.*.height) - y0) * aw ..];
-            for (0..dw) |col| px[row * dw + col] = line[at(ox, col, dw, w, scale, state.buffer.*.width) - x0] & 0xffffff;
+            const line = area[(at(oy, row, dh, h, scale, oh) - y0) * aw ..];
+            for (0..dw) |col| px[row * dw + col] = line[at(ox, col, dw, w, scale, ow) - x0] & 0xffffff;
         }
         return px;
     }

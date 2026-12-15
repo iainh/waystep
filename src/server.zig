@@ -781,7 +781,7 @@ pub const Server = struct {
         s.background.setSize(box.width, box.height);
 
         if (!s.adding_outputs) s.screenReady();
-        if (unlit and !scene_output.?.buildState(&state, null))
+        if (unlit and !scene_output.?.buildState(&state))
             log.warn("{s}: no first frame to light it with", .{std.mem.span(wlr_output.name)});
     }
 
@@ -1759,20 +1759,10 @@ pub const Server = struct {
     }
 
     /// What the first output shows now in the w x h area at (x, y), as a
-    /// PixelBuffer (null if nothing could be rendered). The frame is not
-    /// committed; the next one renders the whole output.
+    /// PixelBuffer (null if nothing could be rendered), drawn off screen.
     pub fn snapshot(s: *Server, x: i32, y: i32, w: i32, h: i32) ?*PixelBuffer {
         if (s.outputs.items.len == 0 or w <= 0 or h <= 0) return null;
         const o = s.outputs.items[0];
-        var state: c.struct_wlr_output_state = undefined;
-        c.wlr_output_state_init(&state);
-        defer c.wlr_output_state_finish(&state);
-        o.scene_output.damageWhole();
-        defer {
-            o.scene_output.damageWhole();
-            c.wlr_output_schedule_frame(o.wlr_output);
-        }
-        if (!buildRendered(o.wlr_output, o.scene_output, &state)) return null;
         // At a scale the copy is in device pixels, shown at w x h.
         const sc = o.wlr_output.scale;
         const dw: i32 = if (sc == 1) w else @intFromFloat(@round(@as(f32, @floatFromInt(w)) * sc));
@@ -1785,15 +1775,21 @@ pub const Server = struct {
         const ox: i32 = if (sc == 1) x - o.scene_output.pos().x else @intFromFloat(@round(@as(f32, @floatFromInt(x - o.scene_output.pos().x)) * sc));
         const oy: i32 = if (sc == 1) y - o.scene_output.pos().y else @intFromFloat(@round(@as(f32, @floatFromInt(y - o.scene_output.pos().y)) * sc));
         // Only the part on the output; the rest stays black.
+        var ow: c_int = o.wlr_output.width;
+        var oh: c_int = o.wlr_output.height;
+        c.wlr_output_transform_coords(o.wlr_output.transform, &ow, &oh);
         const x0 = @max(0, ox);
         const y0 = @max(0, oy);
-        const x1 = @min(state.buffer.*.width, ox + dw);
-        const y1 = @min(state.buffer.*.height, oy + dh);
+        const x1 = @min(ow, ox + dw);
+        const y1 = @min(oh, oy + dh);
         if (x1 <= x0 or y1 <= y0) return pb;
         const box: c.struct_wlr_box = .{ .x = x0, .y = y0, .width = x1 - x0, .height = y1 - y0 };
         const px = gpa.alloc(u32, @intCast(box.width * box.height)) catch return pb;
         defer gpa.free(px);
-        if (!s.readRendered(state.buffer, box, px)) return pb;
+        if (!s.renderArea(o.scene_output, box, px)) {
+            pb.drop();
+            return null;
+        }
         for (0..@intCast(box.height)) |row| {
             const dst_row: usize = @intCast(y0 - oy + @as(i32, @intCast(row)));
             for (0..@intCast(box.width)) |col| {
@@ -1863,7 +1859,7 @@ pub const Server = struct {
     pub fn buildRendered(output: *c.struct_wlr_output, so: *scene.Output, state: *c.struct_wlr_output_state) bool {
         c.wlr_output_lock_attach_render(output, true);
         defer c.wlr_output_lock_attach_render(output, false);
-        return so.buildState(state, null) and state.buffer != null;
+        return so.buildState(state) and state.buffer != null;
     }
 
     /// Copies the `box` part of rendered buffer `buf`, in its pixels, into
@@ -1895,6 +1891,17 @@ pub const Server = struct {
         opts.stride = @intCast(box.width * 4);
         opts.src_box = box;
         return c.wlr_texture_read_pixels(tex, &opts);
+    }
+
+    /// Draws the `box` part of what `so` shows, in its pixels, off screen
+    /// and copies it into `dst` as XRGB8888; false when it cannot.
+    pub fn renderArea(s: *Server, so: *scene.Output, box: c.struct_wlr_box, dst: []u32) bool {
+        const out = so.wlr_output;
+        const sc = out.swapchain orelse return false;
+        const buf = c.wlr_allocator_create_buffer(out.allocator, box.width, box.height, &sc.*.format) orelse return false;
+        defer c.wlr_buffer_drop(buf);
+        if (!so.renderRegion(box.x, box.y, buf)) return false;
+        return s.readRendered(buf, .{ .x = 0, .y = 0, .width = box.width, .height = box.height }, dst);
     }
 
     /// Writes the capture to `path` and frees it.

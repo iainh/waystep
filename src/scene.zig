@@ -1946,6 +1946,10 @@ const RenderData = struct {
     logical: Box,
     trans_width: c_int = 0,
     trans_height: c_int = 0,
+    /// The output pixel the buffer drawn into starts at: not the corner
+    /// for a region drawn on its own.
+    origin_x: c_int = 0,
+    origin_y: c_int = 0,
     pass: *c.struct_wlr_render_pass = undefined,
     /// In buffer pixels.
     damage: Region = undefined,
@@ -1953,6 +1957,7 @@ const RenderData = struct {
     fn logicalToBuffer(rd: *const RenderData, r: *Region, round_up: bool) void {
         scaleRegion(r, rd.scale, round_up);
         c.wlr_region_transform(r, r, c.wlr_output_transform_invert(rd.transform), rd.trans_width, rd.trans_height);
+        c.pixman_region32_translate(r, -rd.origin_x, -rd.origin_y);
     }
 
     fn transformBox(rd: *const RenderData, box: *Box) void {
@@ -1964,6 +1969,8 @@ const RenderData = struct {
         box.x = @intFromFloat(@round(@as(f32, @floatFromInt(x)) * s));
         box.y = @intFromFloat(@round(@as(f32, @floatFromInt(y)) * s));
         c.wlr_box_transform(box, box, c.wlr_output_transform_invert(rd.transform), rd.trans_width, rd.trans_height);
+        box.x -= rd.origin_x;
+        box.y -= rd.origin_y;
     }
 };
 
@@ -2167,7 +2174,7 @@ pub const Output = struct {
         var state: c.struct_wlr_output_state = undefined;
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
-        if (!o.buildState(&state, null)) return false;
+        if (!o.buildState(&state)) return false;
         return c.wlr_output_commit_state(o.wlr_output, &state);
     }
 
@@ -2212,9 +2219,8 @@ pub const Output = struct {
         }
     };
 
-    /// Renders a frame into `state` without committing it, into a buffer
-    /// from `swapchain` instead of the output's own when one is given.
-    pub fn buildState(o: *Output, state: *c.struct_wlr_output_state, swapchain: ?*c.struct_wlr_swapchain) bool {
+    /// Renders a frame into `state` without committing it.
+    pub fn buildState(o: *Output, state: *c.struct_wlr_output_state) bool {
         // Nothing to draw for an output being disabled.
         if (state.committed & c.WLR_OUTPUT_STATE_ENABLED != 0 and !state.enabled) return true;
         const output = o.wlr_output;
@@ -2267,11 +2273,8 @@ pub const Output = struct {
         }
         if (scanout) return true;
 
-        const sc: *c.struct_wlr_swapchain = swapchain orelse blk: {
-            if (!c.wlr_output_configure_primary_swapchain(output, state, &output.swapchain)) return false;
-            break :blk output.swapchain;
-        };
-        const buffer: *c.struct_wlr_buffer = c.wlr_swapchain_acquire(sc) orelse return false;
+        if (!c.wlr_output_configure_primary_swapchain(output, state, &output.swapchain)) return false;
+        const buffer: *c.struct_wlr_buffer = c.wlr_swapchain_acquire(output.swapchain) orelse return false;
         std.debug.assert(buffer.width == res_w and buffer.height == res_h);
 
         o.in_point += 1;
@@ -2344,6 +2347,52 @@ pub const Output = struct {
             c.wlr_output_state_set_signal_timeline(state, o.out_timeline, o.out_point);
         }
         return true;
+    }
+
+    /// Draws what the output shows from its pixel (x, y), without its
+    /// transform, into `buffer`, pixel for pixel as the output draws it.
+    /// The output's own frames and damage are left alone.
+    pub fn renderRegion(o: *Output, x: c_int, y: c_int, buffer: *c.struct_wlr_buffer) bool {
+        const output = o.wlr_output;
+        const scn = o.scene;
+        var rd = RenderData{
+            .transform = c.WL_OUTPUT_TRANSFORM_NORMAL,
+            .scale = output.scale,
+            .logical = .{ .x = o.x, .y = o.y, .width = 0, .height = 0 },
+            .trans_width = output.width,
+            .trans_height = output.height,
+            .origin_x = x,
+            .origin_y = y,
+        };
+        c.wlr_output_transform_coords(output.transform, &rd.trans_width, &rd.trans_height);
+        // The layout area the pixels cover.
+        const s: f64 = output.scale;
+        const lx0: c_int = @intFromFloat(@floor(@as(f64, @floatFromInt(x)) / s));
+        const ly0: c_int = @intFromFloat(@floor(@as(f64, @floatFromInt(y)) / s));
+        const lx1: c_int = @intFromFloat(@ceil(@as(f64, @floatFromInt(x + buffer.width)) / s));
+        const ly1: c_int = @intFromFloat(@ceil(@as(f64, @floatFromInt(y + buffer.height)) / s));
+        const box = Box{ .x = o.x + lx0, .y = o.y + ly0, .width = lx1 - lx0, .height = ly1 - ly0 };
+
+        o.render_list.clearRetainingCapacity();
+        var builder = ListBuilder{ .o = o, .box = box, .calculate_visibility = scn.calculate_visibility, .fractional = isFractional(rd.scale) };
+        _ = nodesInBox(&scn.tree_.node_, &box, &builder);
+        const list = o.render_list.items;
+
+        const pass: *c.struct_wlr_render_pass = c.wlr_renderer_begin_buffer_pass(output.renderer, buffer, null) orelse return false;
+        rd.pass = pass;
+        c.pixman_region32_init_rect(&rd.damage, 0, 0, dim(buffer.width), dim(buffer.height));
+        defer c.pixman_region32_fini(&rd.damage);
+        var bg = std.mem.zeroes(c.struct_wlr_render_rect_options);
+        bg.box = .{ .x = 0, .y = 0, .width = buffer.width, .height = buffer.height };
+        bg.color = .{ .r = 0, .g = 0, .b = 0, .a = 1 };
+        bg.blend_mode = c.WLR_RENDER_BLEND_MODE_NONE;
+        c.wlr_render_pass_add_rect(pass, &bg);
+        var i = list.len;
+        while (i > 0) {
+            i -= 1;
+            o.renderEntry(&list[i], &rd);
+        }
+        return c.wlr_render_pass_submit(pass);
     }
 
     fn tryScanout(o: *Output, e: *const Entry, state: *c.struct_wlr_output_state, rd: *const RenderData) Scanout {
