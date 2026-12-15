@@ -84,6 +84,9 @@ Window Maker and now changes where Wayland calls for it.
 - Suspending after SuspendOnBatteryDelay or SuspendOnACDelay without
   input, and the power button and lid taken from logind to do
   PowerButtonAction and LidCloseAction.
+- Dimming the backlight before the screen blanks (ScreenDim); warnings as
+  the battery runs low, CriticalBatteryAction when it is nearly empty, and
+  Power Saver while it is low (PowerSaverOnLowBattery).
 - Text in menus, title bars, dialogs, the pager and the workspace name,
   and the menu arrows, check marks and diamonds, the close and miniaturize
   buttons, the Clip's arrows and the marks in panels' controls, drawn at

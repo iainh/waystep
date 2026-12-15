@@ -243,8 +243,38 @@ pub const Notifications = struct {
         } else if (c.dbus_message_is_method_call(m, "org.freedesktop.DBus.Introspectable", "Introspect") != 0) {
             dbus.appendString(&out, introspection);
         } else return c.DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
-        n.bus.?.send(reply);
+        // WayStep's own notifications want no answer.
+        if (c.dbus_message_get_no_reply(m) == 0) n.bus.?.send(reply);
         return c.DBUS_HANDLER_RESULT_HANDLED;
+    }
+
+    /// WayStep's own notification, such as a low battery's: sent to
+    /// whichever server owns the name, this one or another, and replacing
+    /// the last one with the same stack tag.
+    pub fn post(n: *Notifications, tag: [:0]const u8, icon: [:0]const u8, summary: [:0]const u8, body: [:0]const u8, critical: bool) void {
+        const b = n.bus orelse return;
+        const m = c.dbus_message_new_method_call(bus_name, path, bus_name, "Notify") orelse return;
+        defer c.dbus_message_unref(m);
+        var it: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_init_append(m, &it);
+        dbus.appendString(&it, "WayStep");
+        dbus.append(&it, c.DBUS_TYPE_UINT32, @as(u32, 0));
+        for ([_][:0]const u8{ icon, summary, body }) |s| dbus.appendString(&it, s);
+        var arr: c.DBusMessageIter = undefined;
+        _ = c.dbus_message_iter_open_container(&it, c.DBUS_TYPE_ARRAY, "s", &arr);
+        _ = c.dbus_message_iter_close_container(&it, &arr);
+        _ = c.dbus_message_iter_open_container(&it, c.DBUS_TYPE_ARRAY, "{sv}", &arr);
+        appendHint(&arr, "x-dunst-stack-tag", c.DBUS_TYPE_STRING, "s", tag.ptr);
+        appendHint(&arr, "urgency", c.DBUS_TYPE_BYTE, "y", @as(u8, if (critical) 2 else 1));
+        _ = c.dbus_message_iter_close_container(&it, &arr);
+        dbus.append(&it, c.DBUS_TYPE_INT32, @as(i32, -1));
+        c.dbus_message_set_no_reply(m, 1);
+        b.send(m);
+    }
+
+    /// Takes away this server's notification with the stack tag `tag`.
+    pub fn withdraw(n: *Notifications, tag: []const u8) void {
+        for (n.notes.items) |x| if (std.mem.eql(u8, x.tag, tag)) return n.close(x, .closed);
     }
 
     /// Notify: shows the notification, or replaces the one it names, and
@@ -635,6 +665,19 @@ pub fn drawImage(cv: font.Canvas, img: *const raster.Image, x: i32, y: i32) void
         const d = cv.pixels[(@as(usize, @intCast(cy)) * cv.width + @as(usize, @intCast(cx))) * 4 ..];
         for (0..3) |k| d[k] = @intCast((@as(u32, s[k]) * a + @as(u32, d[k]) * (255 - a)) / 255);
     };
+}
+
+/// Appends a hint to a{sv}: `key` and a value of D-Bus type `t`, whose
+/// signature is `sig`.
+fn appendHint(dict: *c.DBusMessageIter, key: [:0]const u8, t: c_int, sig: [*:0]const u8, value: anytype) void {
+    var entry: c.DBusMessageIter = undefined;
+    _ = c.dbus_message_iter_open_container(dict, c.DBUS_TYPE_DICT_ENTRY, null, &entry);
+    dbus.appendString(&entry, key);
+    var v: c.DBusMessageIter = undefined;
+    _ = c.dbus_message_iter_open_container(&entry, c.DBUS_TYPE_VARIANT, sig, &v);
+    dbus.append(&v, t, value);
+    _ = c.dbus_message_iter_close_container(&entry, &v);
+    _ = c.dbus_message_iter_close_container(dict, &entry);
 }
 
 /// The hints the notification uses.

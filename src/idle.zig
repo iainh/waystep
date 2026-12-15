@@ -14,6 +14,15 @@
 //! LidCloseAction. Closing the lid does nothing while logind says the
 //! laptop is docked, with an external display connected. Nested or
 //! headless, WayStep does neither.
+//!
+//! With ScreenDim, the backlight dims to 30% of its brightness 20 seconds
+//! before the screen blanks (sooner for a short blank delay), and comes
+//! back at the next input. As the battery runs down, from UPower's
+//! DisplayDevice, it warns at LowBatteryLevel percent and at
+//! CriticalBatteryLevel, where it does CriticalBatteryAction a minute
+//! later unless the charger is plugged in; with PowerSaverOnLowBattery,
+//! power-profiles-daemon holds Power Saver until then. Nested or headless,
+//! WayStep does none of these either.
 
 const std = @import("std");
 const c = @import("c");
@@ -21,6 +30,8 @@ const dbus = @import("dbus.zig");
 const wl = @import("wl.zig");
 const config = @import("config/defaults.zig");
 const docks = @import("docks.zig");
+const brightness = @import("tools/brightness.zig");
+const session_mod = @import("session.zig");
 const Server = @import("server.zig").Server;
 
 const gpa = @import("alloc.zig").gpa;
@@ -30,6 +41,15 @@ const log = std.log.scoped(.idle);
 const sleep_lock_ms = 3000;
 /// How often the lock is checked for while sleep waits.
 const sleep_poll_ms = 100;
+/// How long before blanking the screen dims, at most half the blank delay.
+const dim_lead_ms = 20_000;
+/// The dimmed backlight, in percent of its brightness before.
+const dim_percent = 30;
+/// How long the critical battery warning shows before its action.
+const critical_wait_ms = 60_000;
+const backlight_dir = "/sys/class/backlight";
+/// The stack tag of the battery's notifications, so each replaces the last.
+const battery_tag = "waystep-battery";
 
 fn nowMs() i64 {
     var ts: c.struct_timespec = undefined;
@@ -53,6 +73,9 @@ pub const Idle = struct {
     last: i64 = 0,
     stage: enum { active, blanked, lock_pending } = .active,
     blanked: std.ArrayList(Blanked) = .empty,
+    /// The backlight ScreenDim dimmed: its name, its brightness before and
+    /// the dimmed one.
+    dimmed: ?struct { name: [256]u8, len: usize, before: u32, value: u32 } = null,
     /// Outputs turned off through wlr-output-power-management.
     powered_off: std.ArrayList(Blanked) = .empty,
 
@@ -75,17 +98,33 @@ pub const Idle = struct {
     power_key: ?u32 = null,
     switches: std.ArrayList(*Switch) = .empty,
 
+    /// UPower's DisplayDevice: the battery, or the batteries together.
+    battery: struct { present: bool = false, percentage: f64 = 100, time_to_empty: i64 = 0 } = .{},
+    /// The lowest level warned of since the charger was last plugged in.
+    battery_level: BatteryLevel = .ok,
+    /// Does CriticalBatteryAction after the critical warning.
+    critical_timer: ?*c.struct_wl_event_source = null,
+    /// Power Saver was asked for since the charger was last plugged in,
+    /// and power-profiles-daemon's cookie for it when it holds it.
+    saver_asked: bool = false,
+    saver_hold: ?u32 = null,
+
+    const BatteryLevel = enum { ok, low, critical };
+
     pub fn init(i: *Idle, s: *Server) void {
         i.* = .{ .server = s, .last = nowMs() };
         i.timer = c.wl_event_loop_add_timer(s.loop, onTimer, i);
         i.sleep_wait = c.wl_event_loop_add_timer(s.loop, onSleepWait, i);
         i.suspend_timer = c.wl_event_loop_add_timer(s.loop, onSuspendTimer, i);
+        i.critical_timer = c.wl_event_loop_add_timer(s.loop, onCriticalTimer, i);
         i.initLogin();
         i.takeKeys();
         i.applySettings();
     }
 
     pub fn deinit(i: *Idle) void {
+        i.undim();
+        i.releasePowerSaver();
         i.unblankOutputs();
         i.blanked.deinit(gpa);
         for (i.powered_off.items) |b| i.turnOn(b);
@@ -95,6 +134,7 @@ pub const Idle = struct {
         if (i.timer) |t| _ = c.wl_event_source_remove(t);
         if (i.sleep_wait) |t| _ = c.wl_event_source_remove(t);
         if (i.suspend_timer) |t| _ = c.wl_event_source_remove(t);
+        if (i.critical_timer) |t| _ = c.wl_event_source_remove(t);
         if (i.keys_fd >= 0) _ = c.close(i.keys_fd);
         i.releaseInhibitor();
         if (i.login) |b| b.close();
@@ -108,9 +148,17 @@ pub const Idle = struct {
     /// The options changed: starts the blank delay again and takes or
     /// gives back the sleep inhibitor.
     pub fn applySettings(i: *Idle) void {
-        if (i.stage == .active) i.arm(i.delay("ScreenBlankDelay"));
+        if (i.stage == .active) i.armIdle();
+        if (!i.server.settings.defaults.boolean("ScreenDim")) i.undim();
         if (i.server.settings.defaults.boolean("LockOnSuspend") and i.lockCommandFound()) i.takeInhibitor() else i.releaseInhibitor();
         i.armSuspend();
+        i.checkBattery();
+    }
+
+    /// Waits from now for the screen to dim, or else to blank.
+    fn armIdle(i: *Idle) void {
+        const blank = i.delay("ScreenBlankDelay");
+        i.arm(i.dimAt(blank) orelse blank);
     }
 
     fn arm(i: *Idle, ms: i64) void {
@@ -121,10 +169,11 @@ pub const Idle = struct {
     /// again.
     pub fn activity(i: *Idle) void {
         i.last = nowMs();
+        if (i.dimmed != null) i.undim();
         if (i.stage == .active) return;
         i.stage = .active;
         i.unblankOutputs();
-        i.arm(i.delay("ScreenBlankDelay"));
+        i.armIdle();
     }
 
     fn onTimer(data: ?*anyopaque) callconv(.c) c_int {
@@ -134,14 +183,23 @@ pub const Idle = struct {
         switch (i.stage) {
             .active => {
                 if (blank == 0) return 0;
-                const left = blank - (nowMs() - i.last);
+                const idle_ms = nowMs() - i.last;
+                if (i.dimAt(blank)) |at| if (i.dimmed == null) {
+                    if (idle_ms < at) {
+                        i.arm(at - idle_ms);
+                        return 0;
+                    }
+                    if (s.protocols.inhibitors == 0) i.dim();
+                };
+                const left = blank - idle_ms;
                 if (left > 0) {
                     i.arm(left);
                     return 0;
                 }
                 // A video player or the like keeps the screen on.
                 if (s.protocols.inhibitors > 0) {
-                    i.arm(blank);
+                    i.undim();
+                    i.armIdle();
                     return 0;
                 }
                 const lock = s.settings.defaults.boolean("ScreenLock");
@@ -160,6 +218,54 @@ pub const Idle = struct {
             .blanked => {},
         }
         return 0;
+    }
+
+    // ---- dimming ----
+
+    /// When the screen dims, in milliseconds without input, or null when
+    /// it does not.
+    fn dimAt(i: *const Idle, blank: i64) ?i64 {
+        if (i.server.session == null or !i.server.settings.defaults.boolean("ScreenDim")) return null;
+        return blank - @min(dim_lead_ms, @divTrunc(blank, 2));
+    }
+
+    /// Dims the backlight, as the brightness keys change it, to
+    /// dim_percent of its brightness and no lower than 1%.
+    fn dim(i: *Idle) void {
+        var name: [256]u8 = undefined;
+        const bl = brightness.find(i.server.opts.io, backlight_dir, &name) orelse return;
+        const value = dimmedValue(bl.brightness, bl.max);
+        if (value >= bl.brightness or !i.setBacklight(bl.name, value)) return;
+        i.dimmed = .{ .name = name, .len = bl.name.len, .before = bl.brightness, .value = value };
+    }
+
+    /// Puts back the brightness from before dimming, unless it changed
+    /// since, as with the brightness keys.
+    fn undim(i: *Idle) void {
+        const d = i.dimmed orelse return;
+        i.dimmed = null;
+        var name: [256]u8 = undefined;
+        const bl = brightness.find(i.server.opts.io, backlight_dir, &name) orelse return;
+        if (!std.mem.eql(u8, bl.name, d.name[0..d.len]) or bl.brightness != d.value) return;
+        _ = i.setBacklight(bl.name, d.before);
+    }
+
+    /// Asks logind to set the backlight, without waiting: the user may
+    /// not write it.
+    fn setBacklight(i: *Idle, name: []const u8, value: u32) bool {
+        const b = i.login orelse return false;
+        const session = i.session_path orelse return false;
+        var buf: [257]u8 = undefined;
+        const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch return false;
+        const m = c.dbus_message_new_method_call("org.freedesktop.login1", session.ptr, "org.freedesktop.login1.Session", "SetBrightness") orelse return false;
+        defer c.dbus_message_unref(m);
+        var it: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_init_append(m, &it);
+        dbus.appendString(&it, "backlight");
+        dbus.appendString(&it, z);
+        dbus.append(&it, c.DBUS_TYPE_UINT32, value);
+        b.send(m);
+        return true;
     }
 
     fn blankOutputs(i: *Idle) void {
@@ -416,7 +522,123 @@ pub const Idle = struct {
             c.dbus_message_iter_recurse(&e, &v);
             i.on_battery = (dbus.basic(u32, &v, c.DBUS_TYPE_BOOLEAN) orelse continue) != 0;
             i.armSuspend();
+            i.checkBattery();
         }
+    }
+
+    // ---- the battery running down ----
+
+    /// Reads the DisplayDevice's properties that changed, or all of them,
+    /// from an a{sv}.
+    fn readBattery(i: *Idle, it_: c.DBusMessageIter) void {
+        var it = it_;
+        if (c.dbus_message_iter_get_arg_type(&it) != c.DBUS_TYPE_ARRAY) return;
+        var arr: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_recurse(&it, &arr);
+        while (c.dbus_message_iter_get_arg_type(&arr) == c.DBUS_TYPE_DICT_ENTRY) : (_ = c.dbus_message_iter_next(&arr)) {
+            var e: c.DBusMessageIter = undefined;
+            c.dbus_message_iter_recurse(&arr, &e);
+            const key = dbus.string(&e);
+            _ = c.dbus_message_iter_next(&e);
+            if (c.dbus_message_iter_get_arg_type(&e) != c.DBUS_TYPE_VARIANT) continue;
+            var v: c.DBusMessageIter = undefined;
+            c.dbus_message_iter_recurse(&e, &v);
+            const b = &i.battery;
+            if (std.mem.eql(u8, key, "IsPresent")) {
+                b.present = (dbus.basic(u32, &v, c.DBUS_TYPE_BOOLEAN) orelse continue) != 0;
+            } else if (std.mem.eql(u8, key, "Percentage")) {
+                b.percentage = dbus.basic(f64, &v, c.DBUS_TYPE_DOUBLE) orelse continue;
+            } else if (std.mem.eql(u8, key, "TimeToEmpty")) {
+                b.time_to_empty = dbus.basic(i64, &v, c.DBUS_TYPE_INT64) orelse continue;
+            }
+        }
+    }
+
+    /// Reads the whole DisplayDevice.
+    fn readAllBattery(i: *Idle) void {
+        const b = i.login orelse return;
+        const m = c.dbus_message_new_method_call("org.freedesktop.UPower", "/org/freedesktop/UPower/devices/DisplayDevice", "org.freedesktop.DBus.Properties", "GetAll") orelse return;
+        defer c.dbus_message_unref(m);
+        var it: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_init_append(m, &it);
+        dbus.appendString(&it, "org.freedesktop.UPower.Device");
+        const reply = b.call(m, 1000) orelse return;
+        defer c.dbus_message_unref(reply);
+        var r: c.DBusMessageIter = undefined;
+        if (c.dbus_message_iter_init(reply, &r) != 0) i.readBattery(r);
+    }
+
+    /// The battery changed, or the charger, or the settings: warns of a
+    /// level it has newly fallen to, and holds Power Saver while it is
+    /// low.
+    fn checkBattery(i: *Idle) void {
+        const d = &i.server.settings.defaults;
+        const level: BatteryLevel = if (i.server.session == null or !i.battery.present or !i.on_battery)
+            .ok
+        else
+            batteryLevel(i.battery.percentage, d.int("LowBatteryLevel"), d.int("CriticalBatteryLevel"));
+        if (level != .ok and d.boolean("PowerSaverOnLowBattery")) i.holdPowerSaver() else i.releasePowerSaver();
+        const was = i.battery_level;
+        i.battery_level = level;
+        if (@backingInt(level) <= @backingInt(was)) {
+            if (level == was) return;
+            // Charging, or a lower level set: the warnings start again.
+            if (i.critical_timer) |t| _ = c.wl_event_source_timer_update(t, 0);
+            if (level == .ok) i.server.notifications.withdraw(battery_tag);
+            return;
+        }
+        var body_buf: [256]u8 = undefined;
+        const body = batteryBody(&body_buf, level, i.battery.percentage, i.battery.time_to_empty, i.saver_hold != null, d.enumeration("CriticalBatteryAction", config.PowerAction));
+        // WayStep's own icons, in its Icons directory.
+        var icon_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const icon = std.fmt.bufPrintSentinel(&icon_buf, "{s}/Icons/waystep-battery-{s}.png", .{ session_mod.pkgdatadir(i.server.opts.env), if (level == .critical) "caution" else "low" }, 0) catch "";
+        if (level == .critical) {
+            i.server.notifications.post(battery_tag, icon, "Battery Critically Low", body, true);
+            if (i.critical_timer) |t| _ = c.wl_event_source_timer_update(t, critical_wait_ms);
+        } else i.server.notifications.post(battery_tag, icon, "Battery Low", body, false);
+        log.info("battery at {d:.0}%", .{i.battery.percentage});
+    }
+
+    /// A minute after the critical warning, still on battery.
+    fn onCriticalTimer(data: ?*anyopaque) callconv(.c) c_int {
+        const i: *Idle = @ptrCast(@alignCast(data));
+        if (i.battery_level != .critical) return 0;
+        const a = i.server.settings.defaults.enumeration("CriticalBatteryAction", config.PowerAction);
+        log.info("battery critically low: {t}", .{a});
+        i.doAction(a);
+        return 0;
+    }
+
+    /// Asks power-profiles-daemon to hold Power Saver. It lets go itself
+    /// when the user chooses another mode, and when WayStep exits.
+    fn holdPowerSaver(i: *Idle) void {
+        if (i.saver_asked) return;
+        i.saver_asked = true;
+        const b = i.login orelse return;
+        const m = c.dbus_message_new_method_call("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles", "HoldProfile") orelse return;
+        defer c.dbus_message_unref(m);
+        var it: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_init_append(m, &it);
+        for ([_][:0]const u8{ "power-saver", "The battery is low", "WayStep" }) |s| dbus.appendString(&it, s);
+        // Without power-profiles-daemon there is no answer to wait for.
+        const reply = b.call(m, 500) orelse return;
+        defer c.dbus_message_unref(reply);
+        var r: c.DBusMessageIter = undefined;
+        if (c.dbus_message_iter_init(reply, &r) != 0) i.saver_hold = dbus.basic(u32, &r, c.DBUS_TYPE_UINT32);
+    }
+
+    /// Lets go of Power Saver, which puts back the mode from before.
+    fn releasePowerSaver(i: *Idle) void {
+        i.saver_asked = false;
+        const cookie = i.saver_hold orelse return;
+        i.saver_hold = null;
+        const b = i.login orelse return;
+        const m = c.dbus_message_new_method_call("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles", "ReleaseProfile") orelse return;
+        defer c.dbus_message_unref(m);
+        var it: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_init_append(m, &it);
+        dbus.append(&it, c.DBUS_TYPE_UINT32, cookie);
+        b.send(m);
     }
 
     // ---- locking ----
@@ -460,7 +682,9 @@ pub const Idle = struct {
         _ = c.dbus_connection_add_filter(b.conn, onSignal, i, null);
         c.dbus_bus_add_match(b.conn, "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'", null);
         c.dbus_bus_add_match(b.conn, "type='signal',sender='org.freedesktop.UPower',path='/org/freedesktop/UPower',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'", null);
+        c.dbus_bus_add_match(b.conn, "type='signal',sender='org.freedesktop.UPower',path='/org/freedesktop/UPower/devices/DisplayDevice',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'", null);
         i.on_battery = i.readOnBattery() orelse false;
+        i.readAllBattery();
         i.session_path = i.findSession();
         if (i.session_path) |p| {
             var buf: [512]u8 = undefined;
@@ -535,6 +759,14 @@ pub const Idle = struct {
             i.upowerChanged(m);
             return c.DBUS_HANDLER_RESULT_HANDLED;
         }
+        if (c.dbus_message_is_signal(m, "org.freedesktop.DBus.Properties", "PropertiesChanged") != 0 and
+            c.dbus_message_has_path(m, "/org/freedesktop/UPower/devices/DisplayDevice") != 0)
+        {
+            var it: c.DBusMessageIter = undefined;
+            if (c.dbus_message_iter_init(m, &it) != 0 and c.dbus_message_iter_next(&it) != 0) i.readBattery(it);
+            i.checkBattery();
+            return c.DBUS_HANDLER_RESULT_HANDLED;
+        }
         if (c.dbus_message_is_signal(m, "org.freedesktop.login1.Session", "Lock") != 0) {
             i.lockNow();
             return c.DBUS_HANDLER_RESULT_HANDLED;
@@ -572,3 +804,63 @@ pub const Idle = struct {
         i.applySettings();
     }
 };
+
+/// The backlight ScreenDim dims to: dim_percent of `now`, no lower than
+/// 1% of `max` nor 1.
+fn dimmedValue(now: u32, max: u32) u32 {
+    return @max(@as(u32, @intCast(@as(u64, now) * dim_percent / 100)), max / 100, 1);
+}
+
+/// How low the battery is at `percentage`, for the levels set.
+fn batteryLevel(percentage: f64, low: i32, critical: i32) Idle.BatteryLevel {
+    if (percentage <= @as(f64, @floatFromInt(critical))) return .critical;
+    if (percentage <= @as(f64, @floatFromInt(low))) return .low;
+    return .ok;
+}
+
+/// The battery warning's text: what is left, and what happens next.
+fn batteryBody(buf: []u8, level: Idle.BatteryLevel, percentage: f64, time_to_empty: i64, saver: bool, action: config.PowerAction) [:0]const u8 {
+    var w: std.Io.Writer = .fixed(buf[0 .. buf.len - 1]);
+    w.print("{d:.0}% left", .{percentage}) catch {};
+    const mins = @divTrunc(time_to_empty, 60);
+    if (mins >= 60) {
+        w.print(", about {d} h {d} min", .{ @divTrunc(mins, 60), @mod(mins, 60) }) catch {};
+    } else if (mins > 0) w.print(", about {d} min", .{mins}) catch {};
+    w.writeAll(".") catch {};
+    if (level == .critical) {
+        const what: ?[]const u8 = switch (action) {
+            .@"suspend" => "suspend",
+            .hibernate => "hibernate",
+            .power_off => "shut down",
+            .lock => "lock",
+            else => null,
+        };
+        if (what) |x| {
+            w.print(" The computer will {s} in one minute unless you plug in the charger.", .{x}) catch {};
+        } else w.writeAll(" Plug in the charger now.") catch {};
+    } else if (saver) w.writeAll(" Power Saver is on until you plug in the charger.") catch {};
+    buf[w.end] = 0;
+    return buf[0..w.end :0];
+}
+
+test dimmedValue {
+    try std.testing.expectEqual(@as(u32, 150), dimmedValue(500, 1000));
+    // No lower than 1% of the backlight's range.
+    try std.testing.expectEqual(@as(u32, 10), dimmedValue(20, 1000));
+    try std.testing.expectEqual(@as(u32, 1), dimmedValue(2, 15));
+}
+
+test batteryLevel {
+    try std.testing.expectEqual(Idle.BatteryLevel.ok, batteryLevel(10.4, 10, 5));
+    try std.testing.expectEqual(Idle.BatteryLevel.low, batteryLevel(10.0, 10, 5));
+    try std.testing.expectEqual(Idle.BatteryLevel.low, batteryLevel(5.2, 10, 5));
+    try std.testing.expectEqual(Idle.BatteryLevel.critical, batteryLevel(5.0, 10, 5));
+}
+
+test batteryBody {
+    var buf: [256]u8 = undefined;
+    try std.testing.expectEqualStrings("9% left, about 1 h 5 min. Power Saver is on until you plug in the charger.", batteryBody(&buf, .low, 9.4, 3930, true, .@"suspend"));
+    try std.testing.expectEqualStrings("10% left.", batteryBody(&buf, .low, 10, 0, false, .@"suspend"));
+    try std.testing.expectEqualStrings("4% left, about 12 min. The computer will shut down in one minute unless you plug in the charger.", batteryBody(&buf, .critical, 4.2, 750, true, .power_off));
+    try std.testing.expectEqualStrings("4% left. Plug in the charger now.", batteryBody(&buf, .critical, 4, 0, false, .nothing));
+}

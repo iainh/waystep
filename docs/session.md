@@ -436,6 +436,7 @@ the system bus.
 | Option | Value | Default |
 | --- | --- | --- |
 | `ScreenBlankDelay` | Seconds; `0` never blanks (and never locks) | `300` |
+| `ScreenDim` | `YES` dims the backlight to 30% 20 seconds before blanking (half the delay when it is shorter), until the next input | `YES` |
 | `ScreenLock` | `YES` or `NO` | `YES` |
 | `ScreenLockDelay` | Seconds after blanking | `0` |
 | `LockOnSuspend` | `YES` or `NO` | `YES` |
@@ -462,6 +463,24 @@ nested or headless, WayStep leaves all of this to the outer session.
 | `SuspendOnACDelay` | Seconds; `0` never suspends | `0` |
 | `PowerButtonAction` | `Suspend`, `Hibernate`, `PowerOff`, `Lock` or `Nothing` | `Suspend` |
 | `LidCloseAction` | `Suspend`, `Hibernate`, `PowerOff`, `Lock` or `Nothing` | `Suspend` |
+
+### A low battery
+
+On battery, WayStep watches UPower's charge and shows a notification when
+it falls to `LowBatteryLevel` percent, and a critical one at
+`CriticalBatteryLevel`. A minute after the critical one it does
+`CriticalBatteryAction`, unless the charger is plugged in by then. With
+`PowerSaverOnLowBattery`, power-profiles-daemon holds Power Saver from the
+low level until the charger is plugged in, then goes back to the mode
+before. Plugging in takes the warning away, and the next time the battery
+runs down it warns again.
+
+| Option | Value | Default |
+| --- | --- | --- |
+| `LowBatteryLevel` | Percent | `10` |
+| `CriticalBatteryLevel` | Percent | `5` |
+| `CriticalBatteryAction` | `Suspend`, `Hibernate`, `PowerOff`, `Lock` or `Nothing` | `Suspend` |
+| `PowerSaverOnLowBattery` | `YES` or `NO` | `YES` |
 
 ### Window shadows
 
