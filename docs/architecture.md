@@ -53,7 +53,11 @@ rectangles and buffers, stacked in the server's `levels`, with the trees
 that show client surfaces among them. Modules build and query it only
 through `scene.zig` (`scene.Tree`, `scene.Buffer`, `scene.Output` and the
 rest), never through `wlr_scene`, so the graph underneath can change
-without touching them. A node a click can land on carries a
+without touching them. The build option `-Dscene` picks the graph:
+`wlr` (the default) is wlroots' `wlr_scene` (`scene/wlr.zig`), and `own`
+is WayStep's own (`scene/own.zig`), a port of `wlr_scene` that draws
+with wlroots render passes and so works with every wlroots renderer.
+A node a click can land on carries a
 `frame.NodeTag` (`scene.Node.setTag`), which the hit test returns.
 
 Modules reach each other through the server: a key binding calls

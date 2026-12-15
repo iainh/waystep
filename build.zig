@@ -71,9 +71,11 @@ pub fn build(b: *std.Build) void {
     // The compiled-in paths are where the files are deployed (the prefix
     // without DESTDIR), made absolute, and known only when the build runs.
     const leak_check = b.option(bool, "leak-check", "Check for memory leaks at exit and report them (slow)") orelse false;
+    const scene = b.option(enum { wlr, own }, "scene", "Scene graph: wlroots' wlr_scene or WayStep's own (default: wlr)") orelse .wlr;
     const build_options = subst(b, b.path("src/build_options.zig.in"), "build_options.zig", &.{
         .{ "@version@", .{ .text = zon.version } },
         .{ "@leak_check@", .{ .text = if (leak_check) "true" else "false" } },
+        .{ "@own_scene@", .{ .text = if (scene == .own) "true" else "false" } },
         .{ "@pkgdatadir@", deployed(b, pkgdatadir) },
         .{ "@pixmapdir@", deployed(b, pixmapdir) },
         .{ "@pkgconfdir@", deployed(b, pkgconfdir) },

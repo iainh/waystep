@@ -84,6 +84,10 @@
 #include <wlr/backend/session.h>
 #include <wlr/util/log.h>
 #include <wlr/util/box.h>
+#include <wlr/util/region.h>
+#include <wlr/util/transform.h>
+#include <wlr/types/wlr_damage_ring.h>
+#include <wlr/render/drm_syncobj.h>
 #include <wlr/xwayland.h>
 #include <dbus/dbus.h>
 #include <pulse/pulseaudio.h>

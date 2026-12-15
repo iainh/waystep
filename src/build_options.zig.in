@@ -6,6 +6,9 @@ pub const version = "@version@";
 /// -Dleak-check: allocate through std.heap.SafeAllocator and report
 /// leaks when the program exits.
 pub const leak_check = @leak_check@;
+/// -Dscene=own: draw with WayStep's own scene graph (src/scene/own.zig)
+/// instead of wlroots' wlr_scene (src/scene/wlr.zig).
+pub const own_scene = @own_scene@;
 /// Window Maker's PKGDATADIR: Icons, Pixmaps, Styles, Themes, menus.
 pub const pkgdatadir = "@pkgdatadir@";
 /// Window Maker's PIXMAPDIR, the last entry of the default IconPath.
