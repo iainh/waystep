@@ -444,6 +444,25 @@ the system bus.
 When the locker is not installed, WayStep logs that instead of locking and
 does not hold sleep back.
 
+### Suspending, the power button and the lid
+
+As GNOME and KDE do, WayStep suspends the computer after
+`SuspendOnBatteryDelay` seconds without input on battery, or
+`SuspendOnACDelay` plugged in, as UPower reports it. Programs that inhibit
+idleness keep it awake. WayStep also takes the power button and the lid
+from logind, with a `handle-power-key:handle-lid-switch` block inhibitor,
+and does `PowerButtonAction` and `LidCloseAction` instead of logind's
+`HandlePowerKey` and `HandleLidSwitch`. Closing the lid does nothing while
+logind reports the laptop docked, with another display connected. Running
+nested or headless, WayStep leaves all of this to the outer session.
+
+| Option | Value | Default |
+| --- | --- | --- |
+| `SuspendOnBatteryDelay` | Seconds; `0` never suspends | `900` |
+| `SuspendOnACDelay` | Seconds; `0` never suspends | `0` |
+| `PowerButtonAction` | `Suspend`, `Hibernate`, `PowerOff`, `Lock` or `Nothing` | `Suspend` |
+| `LidCloseAction` | `Suspend`, `Hibernate`, `PowerOff`, `Lock` or `Nothing` | `Suspend` |
+
 ### Window shadows
 
 Framed windows cast a soft drop shadow, a size smaller than KDE Breeze's

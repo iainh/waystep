@@ -6,10 +6,20 @@
 //! off. Through logind on the system bus, LockOnSuspend locks the screen
 //! before the machine sleeps (with a delay inhibitor, so that sleep waits
 //! for the lock), and `loginctl lock-session` locks it too.
+//!
+//! As GNOME and KDE do, it also suspends the computer after
+//! SuspendOnBatteryDelay or SuspendOnACDelay seconds without input,
+//! whichever UPower says applies, and takes the power button and the lid
+//! from logind (with a block inhibitor) to do PowerButtonAction and
+//! LidCloseAction. Closing the lid does nothing while logind says the
+//! laptop is docked, with an external display connected. Nested or
+//! headless, WayStep does neither.
 
 const std = @import("std");
 const c = @import("c");
 const dbus = @import("dbus.zig");
+const wl = @import("wl.zig");
+const config = @import("config/defaults.zig");
 const docks = @import("docks.zig");
 const Server = @import("server.zig").Server;
 
@@ -54,11 +64,24 @@ pub const Idle = struct {
     sleep_wait: ?*c.struct_wl_event_source = null,
     sleep_checks: u32 = 0,
 
+    /// Suspends after SuspendOnBatteryDelay or SuspendOnACDelay.
+    suspend_timer: ?*c.struct_wl_event_source = null,
+    /// UPower's OnBattery.
+    on_battery: bool = false,
+    /// logind's block inhibitor for the power button and lid: while it is
+    /// held, WayStep does their actions instead of logind.
+    keys_fd: i32 = -1,
+    /// The power key is down, so its release is not passed on either.
+    power_key: ?u32 = null,
+    switches: std.ArrayList(*Switch) = .empty,
+
     pub fn init(i: *Idle, s: *Server) void {
         i.* = .{ .server = s, .last = nowMs() };
         i.timer = c.wl_event_loop_add_timer(s.loop, onTimer, i);
         i.sleep_wait = c.wl_event_loop_add_timer(s.loop, onSleepWait, i);
+        i.suspend_timer = c.wl_event_loop_add_timer(s.loop, onSuspendTimer, i);
         i.initLogin();
+        i.takeKeys();
         i.applySettings();
     }
 
@@ -67,8 +90,12 @@ pub const Idle = struct {
         i.blanked.deinit(gpa);
         for (i.powered_off.items) |b| i.turnOn(b);
         i.powered_off.deinit(gpa);
+        for (i.switches.items) |sw| sw.destroy();
+        i.switches.deinit(gpa);
         if (i.timer) |t| _ = c.wl_event_source_remove(t);
         if (i.sleep_wait) |t| _ = c.wl_event_source_remove(t);
+        if (i.suspend_timer) |t| _ = c.wl_event_source_remove(t);
+        if (i.keys_fd >= 0) _ = c.close(i.keys_fd);
         i.releaseInhibitor();
         if (i.login) |b| b.close();
         if (i.session_path) |p| gpa.free(p);
@@ -83,6 +110,7 @@ pub const Idle = struct {
     pub fn applySettings(i: *Idle) void {
         if (i.stage == .active) i.arm(i.delay("ScreenBlankDelay"));
         if (i.server.settings.defaults.boolean("LockOnSuspend") and i.lockCommandFound()) i.takeInhibitor() else i.releaseInhibitor();
+        i.armSuspend();
     }
 
     fn arm(i: *Idle, ms: i64) void {
@@ -194,6 +222,203 @@ pub const Idle = struct {
         c.wlr_output_schedule_frame(b.out);
     }
 
+    // ---- suspending after idleness ----
+
+    /// 0 when WayStep runs nested or headless: the computer is not its own.
+    fn suspendDelay(i: *const Idle) i64 {
+        if (i.server.session == null) return 0;
+        return if (i.on_battery) i.delay("SuspendOnBatteryDelay") else i.delay("SuspendOnACDelay");
+    }
+
+    /// Starts the suspend delay from the last input, or stops it for 0.
+    /// Past it, as while a program holds the computer awake, it waits
+    /// the whole delay again.
+    fn armSuspend(i: *Idle) void {
+        const t = i.suspend_timer orelse return;
+        const d = i.suspendDelay();
+        const rest = d - (nowMs() - i.last);
+        const left = if (d == 0) 0 else if (rest > 0) rest else d;
+        _ = c.wl_event_source_timer_update(t, @intCast(@min(left, std.math.maxInt(c_int))));
+    }
+
+    /// Input since it was armed moves the time on, as the blank delay's
+    /// does; else the computer suspends unless a program holds it awake.
+    fn onSuspendTimer(data: ?*anyopaque) callconv(.c) c_int {
+        const i: *Idle = @ptrCast(@alignCast(data));
+        const d = i.suspendDelay();
+        if (d == 0) return 0;
+        if (d - (nowMs() - i.last) <= 0 and i.server.protocols.inhibitors == 0) {
+            log.info("suspending after {d} seconds without input", .{@divTrunc(d, 1000)});
+            i.loginAction("Suspend");
+            // Waking counts as input; until then, not again at once.
+            i.last = nowMs();
+        }
+        i.armSuspend();
+        return 0;
+    }
+
+    // ---- the power button and the lid ----
+
+    /// Takes the power button and lid from logind, so that their actions
+    /// are WayStep's settings. Without the inhibitor logind keeps them.
+    fn takeKeys(i: *Idle) void {
+        // Nested or headless, they are the outer session's.
+        if (i.server.session == null) return;
+        const b = i.login orelse return;
+        const m = c.dbus_message_new_method_call("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "Inhibit") orelse return;
+        defer c.dbus_message_unref(m);
+        var it: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_init_append(m, &it);
+        for ([_][:0]const u8{ "handle-power-key:handle-lid-switch", "WayStep", "WayStep handles the power button and lid", "block" }) |s| dbus.appendString(&it, s);
+        const reply = b.call(m, 1000) orelse return log.info("logind keeps the power button and lid", .{});
+        defer c.dbus_message_unref(reply);
+        var r: c.DBusMessageIter = undefined;
+        if (c.dbus_message_iter_init(reply, &r) == 0) return;
+        i.keys_fd = dbus.basic(c_int, &r, c.DBUS_TYPE_UNIX_FD) orelse -1;
+    }
+
+    /// The power key does PowerButtonAction, also while the screen is
+    /// locked. Returns whether the key was it, or the release of it.
+    pub fn handleKey(i: *Idle, kb: *c.struct_wlr_keyboard, keycode: u32, pressed: bool) bool {
+        if (i.keys_fd < 0) return false;
+        if (!pressed) {
+            if (i.power_key != keycode) return false;
+            i.power_key = null;
+            return true;
+        }
+        if (c.xkb_state_key_get_one_sym(kb.xkb_state, keycode + 8) != c.XKB_KEY_XF86PowerOff) return false;
+        i.power_key = keycode;
+        i.doAction(i.server.settings.defaults.enumeration("PowerButtonAction", config.PowerAction));
+        return true;
+    }
+
+    fn doAction(i: *Idle, a: config.PowerAction) void {
+        switch (a) {
+            .@"suspend" => i.loginAction("Suspend"),
+            .hibernate => i.loginAction("Hibernate"),
+            .power_off => i.loginAction("PowerOff"),
+            .lock => i.lockNow(),
+            else => {},
+        }
+    }
+
+    /// Asks logind to suspend, hibernate or power off, without waiting:
+    /// sleep comes back through PrepareForSleep.
+    fn loginAction(i: *Idle, method: [:0]const u8) void {
+        const b = i.login orelse return log.err("cannot {s}: no system bus", .{method});
+        const m = c.dbus_message_new_method_call("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", method) orelse return;
+        defer c.dbus_message_unref(m);
+        var it: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_init_append(m, &it);
+        // Interactive: polkit may ask.
+        dbus.append(&it, c.DBUS_TYPE_BOOLEAN, @as(c.dbus_bool_t, 1));
+        b.send(m);
+    }
+
+    /// logind's Docked: an external display is connected.
+    fn docked(i: *Idle) bool {
+        const b = i.login orelse return false;
+        const m = c.dbus_message_new_method_call("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.DBus.Properties", "Get") orelse return false;
+        defer c.dbus_message_unref(m);
+        var it: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_init_append(m, &it);
+        dbus.appendString(&it, "org.freedesktop.login1.Manager");
+        dbus.appendString(&it, "Docked");
+        const reply = b.call(m, 500) orelse return false;
+        defer c.dbus_message_unref(reply);
+        var r: c.DBusMessageIter = undefined;
+        if (c.dbus_message_iter_init(reply, &r) == 0) return false;
+        var v: c.DBusMessageIter = undefined;
+        if (c.dbus_message_iter_get_arg_type(&r) != c.DBUS_TYPE_VARIANT) return false;
+        c.dbus_message_iter_recurse(&r, &v);
+        return (dbus.basic(u32, &v, c.DBUS_TYPE_BOOLEAN) orelse 0) != 0;
+    }
+
+    /// A switch input device: closing a lid does LidCloseAction.
+    pub fn addSwitch(i: *Idle, dev: *c.struct_wlr_input_device) void {
+        i.switches.ensureUnusedCapacity(gpa, 1) catch return;
+        const sw = gpa.create(Switch) catch return;
+        sw.* = .{ .idle = i };
+        const w = c.wlr_switch_from_input_device(dev);
+        wl.connect(&w.*.events.toggle, Switch, "toggle", sw, Switch.onToggle);
+        wl.connect(&dev.events.destroy, Switch, "destroy_l", sw, Switch.onDestroy);
+        i.switches.appendAssumeCapacity(sw);
+    }
+
+    fn lidClosed(i: *Idle) void {
+        if (i.keys_fd < 0) return;
+        if (i.docked()) return log.info("the lid closed while docked", .{});
+        i.doAction(i.server.settings.defaults.enumeration("LidCloseAction", config.PowerAction));
+    }
+
+    const Switch = struct {
+        idle: *Idle,
+        toggle: c.struct_wl_listener = .{},
+        destroy_l: c.struct_wl_listener = .{},
+
+        fn onToggle(sw: *Switch, data: ?*anyopaque) void {
+            const ev: *c.struct_wlr_switch_toggle_event = @ptrCast(@alignCast(data));
+            if (ev.switch_type != c.WLR_SWITCH_TYPE_LID) return;
+            if (ev.switch_state == c.WLR_SWITCH_STATE_ON) sw.idle.lidClosed() else sw.idle.server.protocols.activity();
+        }
+
+        fn onDestroy(sw: *Switch, _: ?*anyopaque) void {
+            const list = &sw.idle.switches;
+            for (list.items, 0..) |x, n| if (x == sw) {
+                _ = list.swapRemove(n);
+                break;
+            };
+            sw.destroy();
+        }
+
+        fn destroy(sw: *Switch) void {
+            wl.disconnect(&sw.toggle);
+            wl.disconnect(&sw.destroy_l);
+            gpa.destroy(sw);
+        }
+    };
+
+    // ---- UPower ----
+
+    /// Reads OnBattery; null when UPower does not answer.
+    fn readOnBattery(i: *Idle) ?bool {
+        const b = i.login orelse return null;
+        const m = c.dbus_message_new_method_call("org.freedesktop.UPower", "/org/freedesktop/UPower", "org.freedesktop.DBus.Properties", "Get") orelse return null;
+        defer c.dbus_message_unref(m);
+        var it: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_init_append(m, &it);
+        dbus.appendString(&it, "org.freedesktop.UPower");
+        dbus.appendString(&it, "OnBattery");
+        const reply = b.call(m, 1000) orelse return null;
+        defer c.dbus_message_unref(reply);
+        var r: c.DBusMessageIter = undefined;
+        if (c.dbus_message_iter_init(reply, &r) == 0 or c.dbus_message_iter_get_arg_type(&r) != c.DBUS_TYPE_VARIANT) return null;
+        var v: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_recurse(&r, &v);
+        return (dbus.basic(u32, &v, c.DBUS_TYPE_BOOLEAN) orelse return null) != 0;
+    }
+
+    /// UPower's properties changed: OnBattery, perhaps.
+    fn upowerChanged(i: *Idle, m: *c.DBusMessage) void {
+        var it: c.DBusMessageIter = undefined;
+        if (c.dbus_message_iter_init(m, &it) == 0 or !std.mem.eql(u8, dbus.string(&it), "org.freedesktop.UPower")) return;
+        _ = c.dbus_message_iter_next(&it);
+        if (c.dbus_message_iter_get_arg_type(&it) != c.DBUS_TYPE_ARRAY) return;
+        var arr: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_recurse(&it, &arr);
+        while (c.dbus_message_iter_get_arg_type(&arr) == c.DBUS_TYPE_DICT_ENTRY) : (_ = c.dbus_message_iter_next(&arr)) {
+            var e: c.DBusMessageIter = undefined;
+            c.dbus_message_iter_recurse(&arr, &e);
+            if (!std.mem.eql(u8, dbus.string(&e), "OnBattery")) continue;
+            _ = c.dbus_message_iter_next(&e);
+            if (c.dbus_message_iter_get_arg_type(&e) != c.DBUS_TYPE_VARIANT) continue;
+            var v: c.DBusMessageIter = undefined;
+            c.dbus_message_iter_recurse(&e, &v);
+            i.on_battery = (dbus.basic(u32, &v, c.DBUS_TYPE_BOOLEAN) orelse continue) != 0;
+            i.armSuspend();
+        }
+    }
+
     // ---- locking ----
 
     fn lockCommand(i: *const Idle) []const u8 {
@@ -234,6 +459,8 @@ pub const Idle = struct {
         i.login = b;
         _ = c.dbus_connection_add_filter(b.conn, onSignal, i, null);
         c.dbus_bus_add_match(b.conn, "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'", null);
+        c.dbus_bus_add_match(b.conn, "type='signal',sender='org.freedesktop.UPower',path='/org/freedesktop/UPower',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'", null);
+        i.on_battery = i.readOnBattery() orelse false;
         i.session_path = i.findSession();
         if (i.session_path) |p| {
             var buf: [512]u8 = undefined;
@@ -300,6 +527,12 @@ pub const Idle = struct {
             var it: c.DBusMessageIter = undefined;
             const start = c.dbus_message_iter_init(m, &it) != 0 and (dbus.basic(u32, &it, c.DBUS_TYPE_BOOLEAN) orelse 0) != 0;
             if (start) i.beforeSleep() else i.afterSleep();
+            return c.DBUS_HANDLER_RESULT_HANDLED;
+        }
+        if (c.dbus_message_is_signal(m, "org.freedesktop.DBus.Properties", "PropertiesChanged") != 0 and
+            c.dbus_message_has_path(m, "/org/freedesktop/UPower") != 0)
+        {
+            i.upowerChanged(m);
             return c.DBUS_HANDLER_RESULT_HANDLED;
         }
         if (c.dbus_message_is_signal(m, "org.freedesktop.login1.Session", "Lock") != 0) {

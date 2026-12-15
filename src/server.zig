@@ -229,8 +229,11 @@ pub const Keyboard = struct {
         // keymaps end at 255.
         if (ev.keycode > 0xffff) return;
         c.wlr_seat_set_keyboard(kb.server.seat, kb.wlr_keyboard);
-        // The volume and brightness keys, also while the screen is locked.
-        if (kb.server.media_keys.handleKey(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED)) {
+        // The volume and brightness keys and the power button, also while
+        // the screen is locked.
+        if (kb.server.media_keys.handleKey(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED) or
+            kb.server.idle.handleKey(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED))
+        {
             kb.server.protocols.activity();
             return;
         }
@@ -970,6 +973,7 @@ pub const Server = struct {
                 input.Pointer.add(&s.pointers, dev, &s.settings.defaults);
                 c.wlr_cursor_attach_input_device(s.cursor, dev);
             },
+            c.WLR_INPUT_DEVICE_SWITCH => s.idle.addSwitch(dev),
             else => {},
         }
     }

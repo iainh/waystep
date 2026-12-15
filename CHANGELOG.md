@@ -81,6 +81,9 @@ Window Maker and now changes where Wayland calls for it.
 - Blanking the screen after ScreenBlankDelay and locking it with
   LockCommand (waystep-lock) after ScreenLockDelay, before the computer sleeps
   (LockOnSuspend) and on `loginctl lock-session`.
+- Suspending after SuspendOnBatteryDelay or SuspendOnACDelay without
+  input, and the power button and lid taken from logind to do
+  PowerButtonAction and LidCloseAction.
 - Text in menus, title bars, dialogs, the pager and the workspace name,
   and the menu arrows, check marks and diamonds, the close and miniaturize
   buttons, the Clip's arrows and the marks in panels' controls, drawn at
