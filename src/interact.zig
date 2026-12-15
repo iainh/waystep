@@ -19,6 +19,7 @@ const moveres = @import("wm/moveres.zig");
 const cursors = @import("cursors.zig");
 const maximize = @import("wm/maximize.zig");
 const xinerama = @import("wm/xinerama.zig");
+const tiling = @import("wm/tiling.zig");
 const font = @import("render/font.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const gles = @import("render/gles.zig");
@@ -71,6 +72,147 @@ const Resize = struct {
     live: bool,
     /// Ctrl resizes from the centre: the frame was last placed so.
     centre: bool = false,
+    /// Tiled windows sharing the dragged edges, which move together.
+    group: ?*TileGroup = null,
+};
+
+/// The split lines a resize of a tiled window drags, and the tiled
+/// windows on them: `views[0]` is the window being resized, and `rects`
+/// their frames, borders included, when the resize began.
+const TileGroup = struct {
+    views: [tiling.max_windows]*View,
+    rects: [tiling.max_windows]tiling.Rect,
+    mins: [tiling.max_windows][2]i32,
+    /// Each frame's border on both sides together.
+    borders: [tiling.max_windows]i32,
+    n: usize,
+    /// Across, the line through the left or right edge; down, the top or
+    /// bottom one.
+    across: ?tiling.Line,
+    down: ?tiling.Line,
+    /// How far each line (across, down) is to move, held to the windows'
+    /// minimum sizes.
+    delta: [2]i32 = .{ 0, 0 },
+    /// The dragged window's frame, for an axis without a line.
+    target0: tiling.Rect = .{},
+    /// The drag ended: the sizes are the last ones.
+    final: bool = false,
+    /// Another resize began: stop waiting for the growing windows.
+    force: bool = false,
+
+    /// Aims the lines at the dragged window's frame at `fx`, `fy`, `fw` x
+    /// `fh` (its border excluded from the size).
+    fn aim(g: *TileGroup, fx: i32, fy: i32, fw: i32, fh: i32) void {
+        const bw2 = g.borders[0];
+        g.target0 = .{ .x = fx, .y = fy, .w = fw + bw2, .h = fh + bw2 };
+        var scratch: [tiling.max_windows]tiling.Rect = undefined;
+        for ([2]?tiling.Line{ g.across, g.down }, 0..) |line, axis| {
+            const l = line orelse continue;
+            @memcpy(scratch[0..g.n], g.rects[0..g.n]);
+            const edge = if (axis == 0) (if (l.after & 1 != 0) fx else fx + fw + bw2) else (if (l.after & 1 != 0) fy else fy + fh + bw2);
+            g.delta[axis] = tiling.moveLine(l, scratch[0..g.n], g.mins[0..g.n], edge - l.pos);
+        }
+    }
+
+    /// Where the windows on line `l` (on `axis`) can be counted on to
+    /// show their edges on it: the farthest the windows before it reach,
+    /// and the nearest the windows after it start, each taken as the
+    /// nearer to its own side of what it shows now and the size it was
+    /// last sent, which it may show at any moment.
+    fn shown(g: *const TileGroup, l: tiling.Line, axis: usize) [2]i32 {
+        var before_end: i32 = std.math.minInt(i32);
+        var after_start: i32 = std.math.maxInt(i32);
+        for (g.views[0..g.n], 0..) |v, i| {
+            const b = @as(u64, 1) << @intCast(i);
+            if (!l.has(i)) continue;
+            var start = if (axis == 0) v.frame_x else v.frame_y;
+            var end = start + (if (axis == 0) v.frame.width else v.frame.height) + g.borders[i];
+            if (v.pending_serial != null) if (v.live_sent) |sent| {
+                const size = if (axis == 0) sent[0] else sent[1] + v.frame.top_width + v.frame.bottom_width;
+                const a = g.anchor(i);
+                const lo = if (axis == 0) a.x1 else a.y1;
+                const hi = if (axis == 0) a.x2 else a.y2;
+                const s = a.axes[axis].place(lo, hi, size);
+                start = @max(start, s);
+                end = @min(end, s + size + g.borders[i]);
+            };
+            if (l.before & b != 0) before_end = @max(before_end, end);
+            if (l.after & b != 0) after_start = @min(after_start, start);
+        }
+        return .{ before_end, after_start };
+    }
+
+    /// The edge on line `l` that a window before it (`before`) or after
+    /// it is given: the line's aim, but never back past where the other
+    /// side shows its edge now, so the desktop never shows between them
+    /// while the other side catches up.
+    fn heldEdge(g: *const TileGroup, l: tiling.Line, axis: usize, before: bool) i32 {
+        const aim_at = l.pos + g.delta[axis];
+        const s = g.shown(l, axis);
+        return if (before) @max(aim_at, s[1]) else @min(aim_at, s[0]);
+    }
+
+    /// Window `i`'s frame, borders included: where the lines take it, or
+    /// with `held` only as far as the growing windows have reached.
+    fn rectFor(g: *const TileGroup, i: usize, held: bool) tiling.Rect {
+        var r = g.rects[i];
+        for ([2]?tiling.Line{ g.across, g.down }, 0..) |line, axis| {
+            const l = line orelse {
+                if (i == 0 and axis == 0) {
+                    r.x = g.target0.x;
+                    r.w = g.target0.w;
+                } else if (i == 0) {
+                    r.y = g.target0.y;
+                    r.h = g.target0.h;
+                }
+                continue;
+            };
+            if (!l.has(i)) continue;
+            const before = l.before & (@as(u64, 1) << @intCast(i)) != 0;
+            const dd = if (held) g.heldEdge(l, axis, before) - l.pos else g.delta[axis];
+            if (axis == 0) {
+                if (before) r.w += dd else {
+                    r.x += dd;
+                    r.w -= dd;
+                }
+            } else {
+                if (before) r.h += dd else {
+                    r.y += dd;
+                    r.h -= dd;
+                }
+            }
+        }
+        return r;
+    }
+
+    /// Whether every window has been given the edge the lines aim at.
+    fn settled(g: *const TileGroup) bool {
+        for ([2]?tiling.Line{ g.across, g.down }, 0..) |line, axis| {
+            const l = line orelse continue;
+            const aim_at = l.pos + g.delta[axis];
+            if (g.heldEdge(l, axis, true) != aim_at or g.heldEdge(l, axis, false) != aim_at) return false;
+        }
+        return true;
+    }
+
+    /// Where window `i` keeps its edges still while its client catches up.
+    fn anchor(g: *const TileGroup, i: usize) View.ResizeAnchor {
+        const r = g.rects[i];
+        const bw2 = g.borders[i];
+        const bit = @as(u64, 1) << @intCast(i);
+        const after = struct {
+            fn f(l: ?tiling.Line, b: u64) bool {
+                return if (l) |x| x.after & b != 0 else false;
+            }
+        }.f;
+        return .{
+            .axes = .{ if (after(g.across, bit)) .end else .start, if (after(g.down, bit)) .end else .start },
+            .x1 = r.x,
+            .y1 = r.y,
+            .x2 = r.x + r.w - bw2 - 1,
+            .y2 = r.y + r.h - bw2 - 1,
+        };
+    }
 };
 
 const Keyboard = struct {
@@ -142,6 +284,9 @@ pub const Interact = struct {
     last_button: u32 = 0,
     /// scr->bfs_focused_window.
     bfs_focused: ?*View = null,
+    /// A tiled group whose resize ended while windows on it were still
+    /// catching up (see `applyGroup`).
+    settling: ?*TileGroup = null,
     reply: [160]u8 = undefined,
 
     pub fn init(s: *Server) !Interact {
@@ -166,6 +311,7 @@ pub const Interact = struct {
 
     pub fn deinit(self: *Interact) void {
         self.endSession();
+        self.dropSettling();
         self.rects.deinit(gpa);
         self.anim_rects.deinit(gpa);
         self.selected.deinit(gpa);
@@ -420,10 +566,6 @@ pub const Interact = struct {
             .none => {},
             .move => |*m| {
                 if (m.started and !m.opaque_move) self.drawFrames(m.view, m.group, m.data.real_x - m.view.frame_x, m.data.real_y - m.view.frame_y);
-                if (m.data.snap != .none) {
-                    const r = moveres.snapRect(self.prefs, self.viewHeadRect(m.view), m.data.snap);
-                    moveres.transparentFrame(&self.rects, gpa, self.outlineStyle(m.view), r.x, r.y, r.w, r.h) catch {};
-                }
             },
             .resize => |*r| if (r.started and !self.prefs.opaque_resize) {
                 moveres.transparentFrame(&self.rects, gpa, self.outlineStyle(r.view), r.st.fx, r.st.fy, r.st.fw, r.st.fh) catch {};
@@ -469,18 +611,27 @@ pub const Interact = struct {
 
     /// Shows the rubber band while a selection runs: the accent seen
     /// through, edged in it, with rounded corners, as the file manager's.
+    /// It also shows where a window dragged to the screen's edge will
+    /// tile when it is let go.
     fn syncBand(self: *Interact) void {
-        const sl = switch (self.session) {
-            .select => |sl| sl,
-            else => {
-                self.band_node.node().setEnabled(false);
-                self.band_painted = null;
-                return;
-            },
+        const r: [4]i32 = switch (self.session) {
+            // From the press to the pointer, both pixels included, as the
+            // outline was drawn.
+            .select => |sl| .{ sl.x, sl.y, sl.w + 1, sl.h + 1 },
+            .move => |m| if (m.data.snap != .none) blk: {
+                // Where maximize puts it: on the usable area of the head
+                // under the pointer.
+                const a = self.usable();
+                const t = moveres.snapRect(self.prefs, .{ .x = a.x1, .y = a.y1, .w = a.x2 - a.x1, .h = a.y2 - a.y1 }, m.data.snap);
+                break :blk .{ t.x, t.y, t.w, t.h };
+            } else null,
+            else => null,
+        } orelse {
+            self.band_node.node().setEnabled(false);
+            self.band_painted = null;
+            return;
         };
-        // From the press to the pointer, both pixels included, as the
-        // outline was drawn.
-        const r = [4]i32{ sl.x, sl.y, sl.w + 1, sl.h + 1 };
+        if (r[2] <= 0 or r[3] <= 0) return;
         if (self.band_painted == null or !std.mem.eql(i32, &self.band_painted.?, &r)) {
             const pb = PixelBuffer.createChromeAlpha(@intCast(r[2]), @intCast(r[3])) catch return;
             defer pb.drop();
@@ -662,6 +813,7 @@ pub const Interact = struct {
     fn endSession(self: *Interact) void {
         switch (self.session) {
             .move => |*m| m.data.deinit(gpa),
+            .resize => |r| if (r.group) |g| gpa.destroy(g),
             else => {},
         }
         self.session = .none;
@@ -674,9 +826,11 @@ pub const Interact = struct {
     pub fn viewGone(self: *Interact, v: *View) void {
         const involved = switch (self.session) {
             .none, .select => false,
+            .resize => |r| r.view == v or if (r.group) |g| std.mem.indexOfScalar(*View, g.views[0..g.n], v) != null else false,
             inline else => |s| s.view == v,
         };
         if (involved) self.endSession();
+        if (self.settling) |g| if (std.mem.indexOfScalar(*View, g.views[0..g.n], v) != null) self.dropSettling();
         if (std.mem.indexOfScalar(*View, self.selected.items, v)) |i| {
             _ = self.selected.orderedRemove(i);
             v.selected = false;
@@ -913,19 +1067,30 @@ pub const Interact = struct {
             const hints = v.sizeHints();
             const maximized = v.max.maximized != 0;
             r.st.motion(px, py, vert, hints, maximized, self.screenSize());
-            // Ctrl resizes from the centre and Shift keeps the shape, as on
-            // macOS, unless the modifier key is Ctrl or Shift on the
-            // resizebar asked for a horizontal resize.
-            const mods = self.server.modifiers();
-            r.centre = mods & ControlMask != 0 and self.server.modMask() & ControlMask == 0;
-            const aspect = mods & ShiftMask != 0 and !(r.resizebar and r.shift);
-            r.st.shape(vert, r.centre, aspect, hints, maximized, self.screenSize());
-            if (!r.centre and !aspect) self.snapResize(r, vert, hints, maximized);
+            if (r.group) |g| {
+                // Tiled windows: the split lines move, and every window on
+                // them follows.
+                g.aim(r.st.fx, r.st.fy, r.st.fw, r.st.fh);
+                const t = g.rectFor(0, false);
+                r.st.fx = t.x;
+                r.st.fy = t.y;
+                r.st.fw = t.w - g.borders[0];
+                r.st.fh = t.h - g.borders[0];
+            } else {
+                // Ctrl resizes from the centre and Shift keeps the shape, as
+                // on macOS, unless the modifier key is Ctrl or Shift on the
+                // resizebar asked for a horizontal resize.
+                const mods = self.server.modifiers();
+                r.centre = mods & ControlMask != 0 and self.server.modMask() & ControlMask == 0;
+                const aspect = mods & ShiftMask != 0 and !(r.resizebar and r.shift);
+                r.st.shape(vert, r.centre, aspect, hints, maximized, self.screenSize());
+                if (!r.centre and !aspect) self.snapResize(r, vert, hints, maximized);
+            }
             if (self.prefs.size_display == .floating) self.gviewCenter(r.st.fx + @divTrunc(r.st.fw, 2), r.st.fy + @divTrunc(r.st.fh, 2));
             if (r.st.fw != ow or r.st.fh != oh) self.showGeometry(v, r.st.fx, r.st.fy, r.st.fx + r.st.fw, r.st.fy + r.st.fh);
             if (r.live) {
                 self.gviewCenter(r.st.fx + @divTrunc(r.st.fw, 2), r.st.fy + @divTrunc(r.st.fh, 2));
-                v.resizeLive(r.st.fx, r.st.fy, r.st.fw, r.st.fh - vert, liveAnchor(r));
+                if (r.group) |g| applyGroup(g) else v.resizeLive(r.st.fx, r.st.fy, r.st.fw, r.st.fh - vert, liveAnchor(r));
             }
         } else if (@abs(r.st.orig_x - px) >= moveres.MOVE_THRESHOLD or @abs(r.st.orig_y - py) >= moveres.MOVE_THRESHOLD) {
             if (r.forced) |f| {
@@ -940,8 +1105,96 @@ pub const Interact = struct {
             }
             if (cursors.forResize(r.st.res)) |kind| self.setCursor(kind);
             self.mapGeometryDisplay(v, r.st.fx, r.st.fy, r.st.fw, r.st.fh);
+            r.group = self.tileGroup(v, r.st.res);
             r.started = true;
         }
+    }
+
+    /// The tiled windows on the split lines through the edges `res` of
+    /// tiled window `v`, or null when it is not tiled or nothing tiled is
+    /// across those edges.
+    fn tileGroup(self: *Interact, v: *View, res: u32) ?*TileGroup {
+        self.finishSettling();
+        if (!v.isTiled()) return null;
+        const g = gpa.create(TileGroup) catch return null;
+        g.* = .{ .views = undefined, .rects = undefined, .mins = undefined, .borders = undefined, .n = 1, .across = null, .down = null };
+        g.views[0] = v;
+        for (self.server.views.items) |o| {
+            if (g.n == g.views.len) break;
+            if (o == v or !o.isTiled()) continue;
+            g.views[g.n] = o;
+            g.n += 1;
+        }
+        for (g.views[0..g.n], 0..) |o, i| {
+            const bw = o.frame.borderWidth();
+            const hints = o.sizeHints();
+            g.borders[i] = 2 * bw;
+            g.rects[i] = .{ .x = o.frame_x, .y = o.frame_y, .w = o.frame.width + 2 * bw, .h = o.frame.height + 2 * bw };
+            g.mins[i] = .{
+                @max(hints.min_w, moveres.MIN_WINDOW_SIZE) + 2 * bw,
+                @max(hints.min_h, moveres.MIN_WINDOW_SIZE) + o.frame.top_width + o.frame.bottom_width + 2 * bw,
+            };
+        }
+        const rects = g.rects[0..g.n];
+        g.across = if (res & Dir.right != 0) tiling.splitLine(rects, 0, true, true) else if (res & Dir.left != 0) tiling.splitLine(rects, 0, true, false) else null;
+        g.down = if (res & Dir.down != 0) tiling.splitLine(rects, 0, false, true) else if (res & Dir.up != 0) tiling.splitLine(rects, 0, false, false) else null;
+        if (g.across == null and g.down == null) {
+            gpa.destroy(g);
+            return null;
+        }
+        return g;
+    }
+
+    /// Resizes the windows on the group's lines towards where the lines
+    /// are aimed: the ones growing all the way, the ones shrinking only
+    /// as far as the growing ones have drawn, so they overlap for a moment
+    /// instead of showing the desktop between them. Once the drag ends
+    /// the sizes are the final ones.
+    fn applyGroup(g: *const TileGroup) void {
+        const on = struct {
+            fn f(l: ?tiling.Line, j: usize) bool {
+                return if (l) |x| x.has(j) else false;
+            }
+        }.f;
+        for (g.views[0..g.n], 0..) |v, i| {
+            if (i != 0 and !on(g.across, i) and !on(g.down, i)) continue;
+            const r = g.rectFor(i, !g.force);
+            const w = r.w - g.borders[i];
+            const h = r.h - g.borders[i] - v.frame.top_width - v.frame.bottom_width;
+            const a = g.anchor(i);
+            if (g.final) v.endLiveResize(r.x, r.y, w, h, a) else v.resizeLive(r.x, r.y, w, h, a);
+        }
+    }
+
+    /// The tiled group a resize is moving, or one still settling after it.
+    fn activeGroup(self: *Interact) ?*TileGroup {
+        return switch (self.session) {
+            .resize => |r| (if (r.live) r.group else null) orelse self.settling,
+            else => self.settling,
+        };
+    }
+
+    /// Gives the shrinking windows of a group still settling their final
+    /// sizes, without waiting any longer.
+    fn finishSettling(self: *Interact) void {
+        const g = self.settling orelse return;
+        g.force = true;
+        applyGroup(g);
+        self.dropSettling();
+    }
+
+    /// A window committed a size: windows giving up room to it on a split
+    /// line may now give up more. A group that has settled is let go.
+    pub fn tileCommitted(self: *Interact) void {
+        const g = self.activeGroup() orelse return;
+        applyGroup(g);
+        if (g == self.settling and g.settled()) self.dropSettling();
+    }
+
+    fn dropSettling(self: *Interact) void {
+        const g = self.settling orelse return;
+        self.settling = null;
+        gpa.destroy(g);
     }
 
     /// The frame edges a live resize keeps in place while the client
@@ -1066,15 +1319,27 @@ pub const Interact = struct {
                 const v = r.view;
                 const st = r.st;
                 const started = r.started;
-                const cleared = moveres.resizeClearsMax(st.fw != r.original_fw, st.fh != r.original_fh);
+                // Tiled windows stay tiled along the lines they moved, so
+                // dragging one away still restores its old size.
+                const group = r.group;
+                r.group = null;
+                const across = if (group) |g| g.across != null else false;
+                const down = if (group) |g| g.down != null else false;
+                const cleared = moveres.resizeClearsMax(st.fw != r.original_fw and !across, st.fh != r.original_fh and !down);
                 const live = r.live;
                 const anchor = liveAnchor(r);
                 self.endSession();
                 if (started) {
                     v.max.maximized &= ~cleared;
                     const h = st.fh - v.frame.top_width - v.frame.bottom_width;
-                    if (live) v.endLiveResize(st.fx, st.fy, st.fw, h, anchor) else v.configure(st.fx, st.fy, st.fw, h);
-                }
+                    if (group) |g| {
+                        // The shrinking windows keep waiting for the
+                        // growing ones after the button goes up.
+                        g.final = true;
+                        applyGroup(g);
+                        if (g.settled()) gpa.destroy(g) else self.settling = g;
+                    } else if (live) v.endLiveResize(st.fx, st.fy, st.fw, h, anchor) else v.configure(st.fx, st.fy, st.fw, h);
+                } else if (group) |g| gpa.destroy(g);
                 return true;
             },
             .select => |sl| {

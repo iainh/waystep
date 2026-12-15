@@ -18,6 +18,13 @@ Window Maker and now changes where Wayland calls for it.
   the screen and to neighbouring windows within `ResizeSnapDistance`;
   Shift keeps the shape, Ctrl resizes about the centre, and
   double-clicking an edge maximizes along its axis.
+- Tiling by dragging: a window dragged to a screen edge or corner shows
+  where it will go and fills that half or quarter when let go (on by
+  default with `WindowSnapping`; the top edge maximizes). Dragging it
+  away restores its size. Resizing a tiled window moves the split it
+  shares with the tiled windows beside it. Tiled windows cast the
+  smaller unfocused shadow, and none on a side another tiled window or
+  the screen's edge covers.
 - Workspaces with the Clip, the workspace pager, the switch panel, and
   window, workspace and root menus, including menu files with `#include`
   and macros, pipe menus and property list menus.

@@ -73,6 +73,10 @@ pub const Frame = struct {
     tree: *scene.Tree,
     /// Below the border; see `updateShadow`.
     shadow: Shadow,
+    /// The sides other windows or the screen's edge are against.
+    shadow_hide: Shadow.Sides = .{},
+    /// Tiled: the shadow is the unfocused one whatever the focus.
+    shadow_tiled: bool = false,
     border: *scene.Rect,
     resizebar: *scene.Buffer,
     titlebar: *scene.Buffer,
@@ -386,11 +390,25 @@ pub const Frame = struct {
         f.border.setColor(&rgba);
     }
 
+    /// Hides the shadow on the sides in `hide`.
+    pub fn setShadowSides(f: *Frame, hide: Shadow.Sides) void {
+        if (f.shadow_hide == hide) return;
+        f.shadow_hide = hide;
+        f.paintShadow(f.height);
+    }
+
+    /// Draws the unfocused shadow even when focused (`tiled`).
+    pub fn setShadowTiled(f: *Frame, tiled: bool) void {
+        if (f.shadow_tiled == tiled) return;
+        f.shadow_tiled = tiled;
+        f.paintShadow(f.height);
+    }
+
     /// The shadow around the border of a core `height` high: larger for
-    /// the focused window.
+    /// the focused window, unless it is tiled.
     fn paintShadow(f: *Frame, height: i32) void {
         const bw = f.borderWidth();
-        f.shadow.update(f.width + 2 * bw, height + 2 * bw, f.state == .focused);
+        f.shadow.update(f.width + 2 * bw, height + 2 * bw, f.state == .focused and !f.shadow_tiled, f.shadow_hide);
     }
 
     fn titleTexture(f: *const Frame) *const texture.Texture {

@@ -12,6 +12,7 @@ const frame_mod = @import("frame.zig");
 const placement = @import("wm/placement.zig");
 const moveres = @import("wm/moveres.zig");
 const xinerama = @import("wm/xinerama.zig");
+const tiling = @import("wm/tiling.zig");
 const buffer_mod = @import("render/buffer.zig");
 const ipc_mod = @import("ipc.zig");
 const xwayland_mod = @import("xwayland.zig");
@@ -157,6 +158,7 @@ pub const Output = struct {
 
     fn onFrame(o: *Output, _: ?*anyopaque) void {
         const s = o.server;
+        s.updateShadowSides();
         if (s.capture_path != null) {
             s.captureFrame(o);
         } else if (s.interact.overlayActive()) {
@@ -851,6 +853,45 @@ pub const Server = struct {
             .border_size = d.int("WorkspaceBorderSize"),
             .border = d.enumeration("WorkspaceBorder", config.WorkspaceBorder),
         };
+    }
+
+    /// Drops the shadow from the sides of each tiled window that other
+    /// tiled windows, or the edges of its head or the usable area, are
+    /// against, and gives tiled windows the unfocused shadow, so windows
+    /// tiled side by side cast one even shadow around them all. Other
+    /// windows keep their whole shadow.
+    fn updateShadowSides(s: *Server) void {
+        var rects: [tiling.max_windows + 8 * xinerama.max_heads]tiling.Rect = undefined;
+        var owners: [tiling.max_windows]*View = undefined;
+        var n: usize = 0;
+        for (s.views.items) |v| {
+            const tiled = v.isTiled();
+            v.frame.setShadowTiled(tiled);
+            if (!tiled) v.frame.setShadowSides(.{});
+            if (!tiled or n == owners.len) continue;
+            const bw = v.frame.borderWidth();
+            rects[n] = .{ .x = v.frame_x, .y = v.frame_y, .w = v.frame.width + 2 * bw, .h = v.frame.height + 2 * bw };
+            owners[n] = v;
+            n += 1;
+        }
+        var total = n;
+        const hs = s.heads();
+        for (0..hs.count()) |h| {
+            const r = hs.rectFor(h);
+            const areas = [2]tiling.Area{ .{ .x1 = r.x, .y1 = r.y, .x2 = r.x + r.w, .y2 = r.y + r.h }, s.headUsable(h).windows };
+            for (areas) |a| {
+                if (total + 4 > rects.len) break;
+                rects[total..][0..4].* = tiling.walls(a);
+                total += 4;
+            }
+        }
+        for (owners[0..n], 0..) |v, i| {
+            // Every rect but its own.
+            const self_rect = rects[i];
+            rects[i] = .{ .x = std.math.minInt(i32) / 2, .y = std.math.minInt(i32) / 2 };
+            v.frame.setShadowSides(tiling.coveredSides(self_rect, rects[0..total]));
+            rects[i] = self_rect;
+        }
     }
 
     /// scr->totalUsableArea[head] and scr->usableArea[head]

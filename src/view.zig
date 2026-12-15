@@ -99,6 +99,9 @@ pub const View = struct {
     live_anchor: ?ResizeAnchor = null,
     /// The latest size asked for while another was unacknowledged.
     live_next: ?[2]i32 = null,
+    /// The size a live resize last sent, which the window shows once it
+    /// acknowledges `pending_serial`.
+    live_sent: ?[2]i32 = null,
     /// The resize ended: stop anchoring once the client has the last size.
     live_ending: bool = false,
     /// flags.skip_next_animation for shading.
@@ -321,7 +324,11 @@ pub const View = struct {
                 v.placeAnchored()
             else if (grew and v.max.maximized == 0 and !v.fullscreen) v.keepOnHead();
         }
-        if (v.live_anchor != null) v.sendLiveNext();
+        if (v.live_anchor != null) {
+            v.sendLiveNext();
+            // Tiled windows beside it may follow now.
+            v.server.interact.tileCommitted();
+        }
         v.positionSurface();
     }
 
@@ -392,6 +399,13 @@ pub const View = struct {
         v.moveTo(v.frame_x, v.frame_y);
         v.tree.node().setEnabled(v.isVisible());
         v.server.viewMapped(v);
+    }
+
+    /// Tiled: snapped to a half or quarter of the screen, and still on
+    /// that side of it.
+    pub fn isTiled(v: *const View) bool {
+        return v.isVisible() and !v.shaded and !v.fullscreen and v.isResizable() and
+            v.max.maximized & (Max.lefthalf | Max.righthalf | Max.tophalf | Max.bottomhalf) != 0;
     }
 
     /// Mapped, on the current workspace (or omnipresent) and not iconified:
@@ -598,6 +612,7 @@ pub const View = struct {
         var height = height_;
         v.live_anchor = null;
         v.live_next = null;
+        v.live_sent = null;
         const resize = width != v.client_w or height != v.client_h;
         if (resize) {
             if (width < MIN_WINDOW_SIZE) width = MIN_WINDOW_SIZE;
@@ -653,6 +668,7 @@ pub const View = struct {
             v.live_next = null;
             if (n[0] != v.client_w or n[1] != v.client_h) {
                 v.pending_serial = c.wlr_xdg_toplevel_set_size(v.shell.xdg, n[0], n[1]);
+                v.live_sent = n;
                 return;
             }
         }

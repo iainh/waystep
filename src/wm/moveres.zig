@@ -62,11 +62,11 @@ pub const Prefs = struct {
     no_autowrap: bool = true,
     ws_cycle: bool = false,
     ws_advance: bool = false,
-    window_snapping: bool = false,
+    window_snapping: bool = true,
     snap_edge_detect: i32 = 1,
     snap_corner_detect: i32 = 10,
-    snap_to_top_maximizes_fullscreen: bool = false,
-    drag_maximized_window: DragMaximized = .move,
+    snap_to_top_maximizes_fullscreen: bool = true,
+    drag_maximized_window: DragMaximized = .restore_geometry,
     alt_half_maximize: bool = false,
     move_half_max_between_heads: bool = false,
     double_click_fullscreen: bool = false,
@@ -1443,7 +1443,7 @@ test "snap direction prefers corners and needs DontLinkWorkspaces for the sides"
     try testing.expectEqual(Snap.none, motionSnap(.{ .window_snapping = true, .no_autowrap = false }, true, 640, 480, 0, 200));
     try testing.expectEqual(Snap.top, motionSnap(.{ .window_snapping = true, .no_autowrap = false }, true, 640, 480, 300, 0));
     try testing.expectEqual(Rect{ .x = 320, .y = 240, .w = 320, .h = 240 }, snapRect(p, head640, .bottomright));
-    try testing.expectEqual(Max.horizontal | Max.tophalf, snapDirections(p, .top));
+    try testing.expectEqual(Max.horizontal | Max.tophalf, snapDirections(.{ .snap_to_top_maximizes_fullscreen = false }, .top));
     try testing.expectEqual(Max.horizontal | Max.vertical, snapDirections(.{ .snap_to_top_maximizes_fullscreen = true }, .top));
 }
 

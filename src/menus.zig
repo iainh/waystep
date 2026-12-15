@@ -478,7 +478,7 @@ pub const Menus = struct {
             }
             // Menus cast the smaller shadow of windows without the focus.
             n.shadow.setEnabled(m.server.theme.window_shadows);
-            n.shadow.update(w, h, false);
+            n.shadow.update(w, h, false, .{});
             n.tree.node().setPosition(mm.frame_x, mm.frame_y);
             n.tree.node().setEnabled(true);
         }

@@ -153,7 +153,11 @@ pub const Shadow = struct {
     pieces: *scene.Pieces,
     enabled: bool = true,
     /// What it shows now, to skip updates that change nothing.
-    shown: ?struct { tex: *PixelBuffer, w: i32, h: i32 } = null,
+    shown: ?struct { tex: *PixelBuffer, w: i32, h: i32, hide: Sides } = null,
+
+    /// Sides that cast no shadow: another window or the screen's edge
+    /// is against them.
+    pub const Sides = @import("wm/tiling.zig").Sides;
 
     pub fn init(parent: *scene.Tree) !Shadow {
         const p = scene.Pieces.create(parent) orelse return error.OutOfMemory;
@@ -166,23 +170,30 @@ pub const Shadow = struct {
     }
 
     /// Puts the shadow around a frame `w` x `h` with its corner at the
-    /// parent's origin.
-    pub fn update(s: *Shadow, w: i32, h: i32, is_active: bool) void {
+    /// parent's origin. A side in `hide` loses its corners too: the
+    /// shadows of the sides beside it run straight to the frame's edge,
+    /// so windows side by side cast one shadow.
+    pub fn update(s: *Shadow, w: i32, h: i32, is_active: bool, hide: Sides) void {
         const t = texture(is_active) orelse return;
-        if (s.shown) |o| if (o.tex == t.pb and o.w == w and o.h == h) return;
-        s.shown = .{ .tex = t.pb, .w = w, .h = h };
+        if (s.shown) |o| if (o.tex == t.pb and o.w == w and o.h == h and o.hide == hide) return;
+        s.shown = .{ .tex = t.pb, .w = w, .h = h, .hide = hide };
         // How far each corner reaches into the frame: less on a frame too
-        // small for two whole corners.
-        const kl = @min(t.reach, @divTrunc(w, 2));
-        const kr = @min(t.reach, w - kl);
-        const kt = @min(t.reach, @divTrunc(h, 2));
-        const kb = @min(t.reach, h - kt);
+        // small for two whole corners, none on a hidden side.
+        const kl = if (hide.left) 0 else @min(t.reach, @divTrunc(w, 2));
+        const kr = if (hide.right) 0 else @min(t.reach, w - kl);
+        const kt = if (hide.top) 0 else @min(t.reach, @divTrunc(h, 2));
+        const kb = if (hide.bottom) 0 else @min(t.reach, h - kt);
+        // How far the shadow shows past each side.
+        const el = if (hide.left) 0 else t.left;
+        const er = if (hide.right) 0 else t.right;
+        const et = if (hide.top) 0 else t.top;
+        const eb = if (hide.bottom) 0 else t.bottom;
         const sd = t.side();
         // Source columns and rows in the texture, destination on screen.
         const xs = [3][2]i32{ .{ 0, t.left + kl }, .{ t.left + t.reach, 1 }, .{ t.left + sd - kr, kr + t.right } };
         const ys = [3][2]i32{ .{ 0, t.top + kt }, .{ t.top + t.reach, 1 }, .{ t.top + sd - kb, kb + t.bottom } };
-        const xd = [3][2]i32{ .{ -t.left, t.left + kl }, .{ kl, w - kl - kr }, .{ w - kr, kr + t.right } };
-        const yd = [3][2]i32{ .{ -t.top, t.top + kt }, .{ kt, h - kt - kb }, .{ h - kb, kb + t.bottom } };
+        const xd = [3][2]i32{ .{ -el, el + kl }, .{ kl, w - kl - kr }, .{ w - kr, kr + er } };
+        const yd = [3][2]i32{ .{ -et, et + kt }, .{ kt, h - kt - kb }, .{ h - kb, kb + eb } };
         // The node's box starts at the texture's corner.
         var list: [scene.Pieces.max]scene.Pieces.Piece = undefined;
         var n: usize = 0;
@@ -192,7 +203,7 @@ pub const Shadow = struct {
             const dh = yd[row][1];
             if (dw <= 0 or dh <= 0) continue;
             list[n] = .{
-                .dst = .{ .x = xd[col][0] + t.left, .y = yd[row][0] + t.top, .width = dw, .height = dh },
+                .dst = .{ .x = xd[col][0] + el, .y = yd[row][0] + et, .width = dw, .height = dh },
                 .src = .{
                     .x = @as(f64, @floatFromInt(xs[col][0])) * t.scale,
                     .y = @as(f64, @floatFromInt(ys[row][0])) * t.scale,
@@ -202,7 +213,7 @@ pub const Shadow = struct {
             };
             n += 1;
         };
-        s.pieces.node().setPosition(-t.left, -t.top);
-        s.pieces.set(t.image, @max(0, t.left + w + t.right), @max(0, t.top + h + t.bottom), list[0..n]);
+        s.pieces.node().setPosition(-el, -et);
+        s.pieces.set(t.image, @max(0, el + w + er), @max(0, et + h + eb), list[0..n]);
     }
 };
