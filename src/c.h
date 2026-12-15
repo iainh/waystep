@@ -89,6 +89,7 @@
 #include <wlr/render/drm_syncobj.h>
 #include <GLES2/gl2.h>
 #include <wlr/render/gles2.h>
+#include <wlr/render/pixman.h>
 #include <wlr/xwayland.h>
 #include <dbus/dbus.h>
 #include <pulse/pulseaudio.h>

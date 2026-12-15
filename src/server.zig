@@ -455,6 +455,7 @@ pub const Server = struct {
             break :blk try nonNull(c.wlr_headless_backend_create(loop));
         } else try nonNull(c.wlr_backend_autocreate(loop, @ptrCast(&session)));
         const renderer = try nonNull(c.wlr_renderer_autocreate(backend));
+        buffer_mod.argb_alpha = !c.wlr_renderer_is_gles2(renderer) and !c.wlr_renderer_is_pixman(renderer);
         _ = c.wlr_renderer_init_wl_display(renderer, display);
         const allocator = try nonNull(c.wlr_allocator_autocreate(backend, renderer));
 

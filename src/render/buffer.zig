@@ -2,8 +2,9 @@
 //! layout: R, G, B, A bytes, rows packed), which is DRM_FORMAT_XBGR8888 in
 //! memory. Frame parts and dock tiles paint into one and show it with a
 //! scene.Buffer. A buffer with transparent parts is DRM_FORMAT_ABGR8888 in
-//! memory but reaches wlroots as DRM_FORMAT_ARGB8888 (B, G, R, A): wlroots'
-//! Vulkan renderer on the Asahi driver draws nothing for ABGR8888.
+//! memory; on Vulkan it reaches wlroots as a DRM_FORMAT_ARGB8888 copy
+//! (B, G, R, A): wlroots' Vulkan renderer on the Asahi driver draws
+//! nothing for ABGR8888.
 
 const std = @import("std");
 const c = @import("c");
@@ -15,6 +16,10 @@ const gpa = @import("../alloc.zig").gpa;
 /// Device pixels per logical pixel waystep draws its own chrome at: the
 /// highest output scale (Server.updateScale sets it).
 pub var chrome_scale: f32 = 1;
+
+/// Whether buffers with alpha reach wlroots as ARGB8888 copies: GLES2 and
+/// Pixman read ABGR8888 as it is (Server sets it).
+pub var argb_alpha = true;
 
 pub const PixelBuffer = struct {
     base: c.struct_wlr_buffer,
@@ -186,7 +191,7 @@ pub const PixelBuffer = struct {
         data.* = b.pixels.ptr;
         format.* = b.format;
         stride.* = @as(usize, b.width) * 4;
-        if (b.format == c.DRM_FORMAT_ABGR8888) {
+        if (b.format == c.DRM_FORMAT_ABGR8888 and argb_alpha) {
             if (b.argb.len == 0) b.argb = gpa.alloc(u8, b.pixels.len) catch return true;
             for (0..b.pixels.len / 4) |i| {
                 const p = b.pixels[i * 4 ..][0..4];
