@@ -722,11 +722,14 @@ pub const Rect = struct {
     }
 };
 
-/// A picture any number of Pieces nodes draw: a buffer each renderer
-/// uploads once, kept until the last node and owner let it go.
+/// A picture any number of Pieces and Buffer nodes draw: a buffer each
+/// renderer uploads once, kept until the last node and owner let it go.
 pub const Image = struct {
     /// Locked by the image.
     buf: *c.struct_wlr_buffer,
+    /// Worked out once: wlroots maps the buffer to find out, and mapping
+    /// a PixelBuffer with alpha converts all its pixels.
+    is_opaque: bool,
     tex: ?*c.struct_wlr_texture = null,
     refs: u32 = 1,
     renderer_destroy: c.struct_wl_listener = .{},
@@ -734,7 +737,7 @@ pub const Image = struct {
     /// An image of `buf` with one reference, the caller's.
     pub fn create(buf: *c.struct_wlr_buffer) ?*Image {
         const img = gpa.create(Image) catch return null;
-        img.* = .{ .buf = c.wlr_buffer_lock(buf) };
+        img.* = .{ .buf = c.wlr_buffer_lock(buf), .is_opaque = c.wlr_buffer_is_opaque(buf) };
         return img;
     }
 
@@ -756,7 +759,7 @@ pub const Image = struct {
         return img.buf;
     }
 
-    fn texture(img: *Image, renderer: *c.struct_wlr_renderer) ?*c.struct_wlr_texture {
+    pub fn texture(img: *Image, renderer: *c.struct_wlr_renderer) ?*c.struct_wlr_texture {
         if (img.tex) |t| if (t.renderer == renderer) return t;
         img.dropTexture();
         const t: *c.struct_wlr_texture = c.wlr_texture_from_buffer(renderer, img.buf) orelse return null;
@@ -838,6 +841,9 @@ pub const Buffer = struct {
     /// Whether the node holds a lock on `buffer_`.
     own_buffer: bool = false,
     texture_: ?*c.struct_wlr_texture = null,
+    /// Set when the node draws an Image's texture, shared with the other
+    /// nodes that draw it, instead of uploading its buffer itself.
+    image_: ?*Image = null,
     buffer_width: c_int = 0,
     buffer_height: c_int = 0,
     buffer_is_opaque: bool = false,
@@ -880,11 +886,31 @@ pub const Buffer = struct {
         return b;
     }
 
+    /// A buffer node that draws `img` (not a client buffer). The image
+    /// keeps its buffer for the node.
+    pub fn createImage(parent_tree: *Tree, img: *Image) ?*Buffer {
+        const b = gpa.create(Buffer) catch return null;
+        b.* = .{
+            .node_ = undefined,
+            .image_ = img.ref(),
+            .buffer_ = img.buf,
+            .buffer_width = img.buf.width,
+            .buffer_height = img.buf.height,
+            .buffer_is_opaque = img.is_opaque,
+        };
+        b.node_.init(.buffer, parent_tree);
+        c.pixman_region32_init(&b.opaque_region);
+        update(&b.node_, null);
+        return b;
+    }
+
     pub fn node(b: *const Buffer) *Node {
         return @constCast(&b.node_);
     }
 
     fn setRawBuffer(b: *Buffer, buf: ?*c.struct_wlr_buffer) void {
+        if (b.image_) |img| img.unref();
+        b.image_ = null;
         wl.disconnect(&b.buffer_release);
         if (b.own_buffer) c.wlr_buffer_unlock(b.buffer_);
         b.buffer_ = null;
@@ -919,6 +945,7 @@ pub const Buffer = struct {
 
     /// The texture to draw: a client buffer's own, or one uploaded once.
     fn getTexture(b: *Buffer, renderer: *c.struct_wlr_renderer) ?*c.struct_wlr_texture {
+        if (b.image_) |img| return img.texture(renderer);
         const buf = b.buffer_ orelse return b.texture_;
         if (b.texture_ != null) return b.texture_;
         if (c.wlr_client_buffer_get(buf)) |cb| return cb.*.texture;

@@ -185,10 +185,19 @@ const Copy = struct {
         w: i32,
         h: i32,
         kind: union(enum) {
-            rect: [4]f32,
+            rect: struct {
+                /// Premultiplied.
+                color: [4]f32,
+                /// A 1x1 image of it, made for the first copied part.
+                img: ?*scene.Image = null,
+            },
             buffer: struct {
                 /// Locked by the leaf.
                 buf: *c.struct_wlr_buffer,
+                /// The leaf's own reference to an image of `buf`, which
+                /// every copied part draws; null for a client buffer,
+                /// whose texture the parts share already.
+                img: ?*scene.Image,
                 /// The part of the buffer shown, in buffer pixels.
                 src: c.struct_wlr_fbox,
                 transform: scene.Buffer.Transform,
@@ -199,7 +208,13 @@ const Copy = struct {
 
         fn deinit(l: *Leaf) void {
             c.pixman_region32_fini(&l.solid);
-            if (l.kind == .buffer) c.wlr_buffer_unlock(l.kind.buffer.buf);
+            switch (l.kind) {
+                .rect => |r| if (r.img) |img| img.unref(),
+                .buffer => |b| {
+                    if (b.img) |img| img.unref();
+                    c.wlr_buffer_unlock(b.buf);
+                },
+            }
         }
     };
 
@@ -241,7 +256,7 @@ const Copy = struct {
                 if (size.w <= 0 or size.h <= 0 or color[3] == 0) return;
                 l.w = size.w;
                 l.h = size.h;
-                l.kind = .{ .rect = color };
+                l.kind = .{ .rect = .{ .color = color } };
                 if (color[3] >= 1) c.pixman_region32_init_rect(&l.solid, 0, 0, @intCast(l.w), @intCast(l.h)) else c.pixman_region32_init(&l.solid);
             },
             .buffer => {
@@ -258,7 +273,11 @@ const Copy = struct {
                     if (b.transform() & 1 != 0) std.mem.swap(i32, &l.w, &l.h);
                 }
                 if (l.w <= 0 or l.h <= 0) return c.wlr_buffer_unlock(buf);
-                l.kind = .{ .buffer = .{ .buf = buf, .src = src, .transform = b.transform(), .opacity = b.opacity() } };
+                var img: ?*scene.Image = null;
+                if (c.wlr_client_buffer_get(buf) == null) {
+                    img = scene.Image.create(buf) orelse return c.wlr_buffer_unlock(buf);
+                }
+                l.kind = .{ .buffer = .{ .buf = buf, .img = img, .src = src, .transform = b.transform(), .opacity = b.opacity() } };
                 if (b.opacity() < 1) {
                     c.pixman_region32_init(&l.solid);
                 } else if (b.isOpaque()) {
@@ -278,7 +297,7 @@ const Copy = struct {
                         .y = y + piece.dst.y,
                         .w = piece.dst.width,
                         .h = piece.dst.height,
-                        .kind = .{ .buffer = .{ .buf = c.wlr_buffer_lock(img.buffer()), .src = piece.src, .transform = c.WL_OUTPUT_TRANSFORM_NORMAL, .opacity = 1 } },
+                        .kind = .{ .buffer = .{ .buf = c.wlr_buffer_lock(img.buffer()), .img = img.ref(), .src = piece.src, .transform = c.WL_OUTPUT_TRANSFORM_NORMAL, .opacity = 1 } },
                         .solid = undefined,
                     };
                     c.pixman_region32_init(&pl.solid);
@@ -291,7 +310,7 @@ const Copy = struct {
     }
 
     /// Copies the part `box` of leaf `l`.
-    fn emit(cp: *Copy, l: *const Leaf, box: c.pixman_box32_t) void {
+    fn emit(cp: *Copy, l: *Leaf, box: c.pixman_box32_t) void {
         const lw: f32 = @floatFromInt(l.w);
         const lh: f32 = @floatFromInt(l.h);
         const x: f32 = @floatFromInt(box.x1);
@@ -301,18 +320,23 @@ const Copy = struct {
         {
             var piece: Piece = .{ .x = x, .y = y, .w = w, .h = y1 - y };
             switch (l.kind) {
-                .rect => |color| {
-                    const pb = PixelBuffer.create(1, 1) catch return;
-                    defer pb.drop();
-                    // Both premultiplied.
-                    for (0..4) |k| pb.pixels[k] = @intFromFloat(@round(std.math.clamp(color[k], 0, 1) * 255));
-                    if (color[3] < 1) pb.format = c.DRM_FORMAT_ABGR8888;
-                    const sb: *scene.Buffer = scene.Buffer.create(cp.tree, &pb.base) orelse return;
-                    piece.sb = sb;
+                .rect => |*r| {
+                    if (r.img == null) {
+                        const pb = PixelBuffer.create(1, 1) catch return;
+                        defer pb.drop();
+                        // Both premultiplied.
+                        for (0..4) |k| pb.pixels[k] = @intFromFloat(@round(std.math.clamp(r.color[k], 0, 1) * 255));
+                        if (r.color[3] < 1) pb.format = c.DRM_FORMAT_ABGR8888;
+                        r.img = scene.Image.create(&pb.base) orelse return;
+                    }
+                    piece.sb = scene.Buffer.createImage(cp.tree, r.img.?) orelse return;
                     cp.append(piece);
                 },
                 .buffer => |b| {
-                    const sb: *scene.Buffer = scene.Buffer.create(cp.tree, b.buf) orelse return;
+                    const sb: *scene.Buffer = (if (b.img) |img|
+                        scene.Buffer.createImage(cp.tree, img)
+                    else
+                        scene.Buffer.create(cp.tree, b.buf)) orelse return;
                     if (b.transform == c.WL_OUTPUT_TRANSFORM_NORMAL) {
                         // The same part of the buffer, in buffer pixels.
                         const lx: f32 = @floatFromInt(l.x);
@@ -487,14 +511,6 @@ fn allocFormat(s: *Server, w: i32, h: i32) ?struct { buf: *c.struct_wlr_buffer, 
     return null;
 }
 
-/// The texture of a buffer the scene shows, and whether it is ours to
-/// destroy: a client buffer keeps its own.
-fn textureOf(s: *Server, buf: *c.struct_wlr_buffer) ?struct { tex: *c.struct_wlr_texture, owned: bool } {
-    if (c.wlr_client_buffer_get(buf)) |cb| if (cb.*.texture) |t| return .{ .tex = t, .owned = false };
-    const t = c.wlr_texture_from_buffer(s.renderer, buf) orelse return null;
-    return .{ .tex = t, .owned = true };
-}
-
 /// The window drawn once, its shadow included, at `scale`.
 const Snapshot = struct {
     buf: *c.struct_wlr_buffer,
@@ -532,11 +548,6 @@ const Snapshot = struct {
         const dh = dev(y1 - y0, scale);
         if (dw <= 0 or dh <= 0) return null;
         const a = allocFormat(s, dw, dh) orelse return null;
-        var owned: std.ArrayList(*c.struct_wlr_texture) = .empty;
-        defer {
-            for (owned.items) |t| c.wlr_texture_destroy(t);
-            owned.deinit(gpa);
-        }
         const pass = c.wlr_renderer_begin_buffer_pass(s.renderer, a.buf, null) orelse {
             c.wlr_buffer_drop(a.buf);
             return null;
@@ -555,15 +566,17 @@ const Snapshot = struct {
             if (dst.width <= 0 or dst.height <= 0) continue;
             switch (l.kind) {
                 // The scene's rectangle colours are premultiplied.
-                .rect => |col| c.wlr_render_pass_add_rect(pass, &.{ .box = dst, .color = .{ .r = col[0], .g = col[1], .b = col[2], .a = col[3] } }),
+                .rect => |r| {
+                    const col = r.color;
+                    c.wlr_render_pass_add_rect(pass, &.{ .box = dst, .color = .{ .r = col[0], .g = col[1], .b = col[2], .a = col[3] } });
+                },
                 .buffer => |b| {
-                    const t = textureOf(s, b.buf) orelse continue;
-                    if (t.owned) owned.append(gpa, t.tex) catch {
-                        c.wlr_texture_destroy(t.tex);
-                        continue;
-                    };
+                    const t = if (b.img) |img|
+                        img.texture(s.renderer) orelse continue
+                    else
+                        (c.wlr_client_buffer_get(b.buf) orelse continue).*.texture orelse continue;
                     var o = std.mem.zeroes(c.struct_wlr_render_texture_options);
-                    o.texture = t.tex;
+                    o.texture = t;
                     o.src_box = b.src;
                     o.dst_box = dst;
                     o.alpha = &b.opacity;
