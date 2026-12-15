@@ -111,7 +111,7 @@ const fragment_src =
     \\}
 ;
 
-const Program = struct {
+const GenieProgram = struct {
     id: c.GLuint,
     pos: c.GLint,
     tex: c.GLint,
@@ -123,9 +123,19 @@ const Program = struct {
     place: c.GLint,
 };
 
-/// The genie's program and the renderer it was built for. It lives as
-/// long as the renderer's context, so it is never deleted.
-var genie_prog: ?struct { renderer: *c.struct_wlr_renderer, p: Program } = null;
+/// The programs and the renderer they were built for. They live as long
+/// as the renderer's context, so they are never deleted.
+var built_for: ?*c.struct_wlr_renderer = null;
+var genie_prog: ?GenieProgram = null;
+var invert_prog: ?struct { id: c.GLuint, pos: c.GLint } = null;
+
+/// Drops programs built for another renderer.
+fn useRenderer(renderer: *c.struct_wlr_renderer) void {
+    if (built_for == renderer) return;
+    built_for = renderer;
+    genie_prog = null;
+    invert_prog = null;
+}
 
 fn compile(kind: c.GLenum, src: []const u8) ?c.GLuint {
     const sh = c.glCreateShader(kind);
@@ -139,18 +149,17 @@ fn compile(kind: c.GLenum, src: []const u8) ?c.GLuint {
         var log: [1024]u8 = undefined;
         var n: c.GLsizei = 0;
         c.glGetShaderInfoLog(sh, log.len, &n, &log);
-        std.log.err("genie shader: {s}", .{log[0..@intCast(n)]});
+        std.log.err("GLES effect shader: {s}", .{log[0..@intCast(n)]});
         c.glDeleteShader(sh);
         return null;
     }
     return sh;
 }
 
-fn program(renderer: *c.struct_wlr_renderer) ?Program {
-    if (genie_prog) |g| if (g.renderer == renderer) return g.p;
-    const vs = compile(c.GL_VERTEX_SHADER, vertex_src) orelse return null;
+fn link(vsrc: []const u8, fsrc: []const u8) ?c.GLuint {
+    const vs = compile(c.GL_VERTEX_SHADER, vsrc) orelse return null;
     defer c.glDeleteShader(vs);
-    const fs = compile(c.GL_FRAGMENT_SHADER, fragment_src) orelse return null;
+    const fs = compile(c.GL_FRAGMENT_SHADER, fsrc) orelse return null;
     defer c.glDeleteShader(fs);
     const id = c.glCreateProgram();
     c.glAttachShader(id, vs);
@@ -159,11 +168,18 @@ fn program(renderer: *c.struct_wlr_renderer) ?Program {
     var ok: c.GLint = 0;
     c.glGetProgramiv(id, c.GL_LINK_STATUS, &ok);
     if (ok == 0) {
-        std.log.err("genie shader: link failed", .{});
+        std.log.err("GLES effect shader: link failed", .{});
         c.glDeleteProgram(id);
         return null;
     }
-    const p: Program = .{
+    return id;
+}
+
+fn genieProgram(renderer: *c.struct_wlr_renderer) ?GenieProgram {
+    useRenderer(renderer);
+    if (genie_prog) |p| return p;
+    const id = link(vertex_src, fragment_src) orelse return null;
+    genie_prog = .{
         .id = id,
         .pos = c.glGetAttribLocation(id, "pos"),
         .tex = c.glGetUniformLocation(id, "tex"),
@@ -174,8 +190,7 @@ fn program(renderer: *c.struct_wlr_renderer) ?Program {
         .box = c.glGetUniformLocation(id, "box"),
         .place = c.glGetUniformLocation(id, "place"),
     };
-    genie_prog = .{ .renderer = renderer, .p = p };
-    return p;
+    return genie_prog;
 }
 
 /// Whether `genie` can draw `tex` on `renderer`.
@@ -190,7 +205,7 @@ pub fn canDrawGenie(renderer: *c.struct_wlr_renderer, tex: *c.struct_wlr_texture
 /// the render pass that is open on `renderer`, in one draw. False when the
 /// shader cannot be built; the caller then draws it another way.
 pub fn genie(renderer: *c.struct_wlr_renderer, tex: *c.struct_wlr_texture, g: *const Genie) bool {
-    const p = program(renderer) orelse return false;
+    const p = genieProgram(renderer) orelse return false;
     var attribs: c.struct_wlr_gles2_texture_attribs = undefined;
     c.wlr_gles2_texture_get_attribs(tex, &attribs);
 
@@ -215,5 +230,60 @@ pub fn genie(renderer: *c.struct_wlr_renderer, tex: *c.struct_wlr_texture, g: *c
     c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
     c.glDisableVertexAttribArray(pos);
     c.glBindTexture(c.GL_TEXTURE_2D, 0);
+    return true;
+}
+
+const white_src =
+    \\precision mediump float;
+    \\void main() {
+    \\    gl_FragColor = vec4(1.0);
+    \\}
+;
+
+/// Inverts the colour (not the alpha) of every pixel in each box (with
+/// i32 fields x, y, w and h, in pixels) of the
+/// buffer `w` x `h` the render pass open on `renderer` draws into: XOR
+/// with 0xffffff, as X draws outlines, so a pixel in two boxes is left as
+/// it was. False when the renderer is not GLES2 or the shader cannot be
+/// built.
+pub fn invert(renderer: *c.struct_wlr_renderer, w: i32, h: i32, boxes: anytype) bool {
+    if (!c.wlr_renderer_is_gles2(renderer)) return false;
+    useRenderer(renderer);
+    if (invert_prog == null) {
+        const id = link(vertex_src, white_src) orelse return false;
+        invert_prog = .{ .id = id, .pos = c.glGetAttribLocation(id, "pos") };
+    }
+    const p = invert_prog.?;
+    c.glUseProgram(p.id);
+    c.glEnable(c.GL_BLEND);
+    // 1 - dst: on 8-bit channels, 255 - v, which is v ^ 0xff.
+    c.glBlendFunc(c.GL_ONE_MINUS_DST_COLOR, c.GL_ZERO);
+    c.glColorMask(c.GL_TRUE, c.GL_TRUE, c.GL_TRUE, c.GL_FALSE);
+    const pos: c.GLuint = @intCast(p.pos);
+    c.glEnableVertexAttribArray(pos);
+    const fw: f32 = @floatFromInt(w);
+    const fh: f32 = @floatFromInt(h);
+    // In batches, one draw each; every box is its own two triangles, so
+    // the boxes invert one after another and overlaps cancel.
+    const per = 64;
+    var verts: [per * 12]c.GLfloat = undefined;
+    var i: usize = 0;
+    while (i < boxes.len) {
+        const n = @min(per, boxes.len - i);
+        for (boxes[i .. i + n], 0..) |b, k| {
+            const x0 = -1 + 2 * @as(f32, @floatFromInt(b.x)) / fw;
+            const x1 = -1 + 2 * @as(f32, @floatFromInt(b.x + b.w)) / fw;
+            const y0 = -1 + 2 * @as(f32, @floatFromInt(b.y)) / fh;
+            const y1 = -1 + 2 * @as(f32, @floatFromInt(b.y + b.h)) / fh;
+            @memcpy(verts[k * 12 ..][0..12], &[12]c.GLfloat{ x0, y0, x1, y0, x0, y1, x1, y0, x1, y1, x0, y1 });
+        }
+        c.glVertexAttribPointer(pos, 2, c.GL_FLOAT, c.GL_FALSE, 0, &verts);
+        c.glDrawArrays(c.GL_TRIANGLES, 0, @intCast(n * 6));
+        i += n;
+    }
+    c.glDisableVertexAttribArray(pos);
+    c.glColorMask(c.GL_TRUE, c.GL_TRUE, c.GL_TRUE, c.GL_TRUE);
+    // wlroots' draws expect premultiplied blending.
+    c.glBlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
     return true;
 }

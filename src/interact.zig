@@ -21,6 +21,7 @@ const maximize = @import("wm/maximize.zig");
 const xinerama = @import("wm/xinerama.zig");
 const font = @import("render/font.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const gles = @import("render/gles.zig");
 const look = @import("ui/look.zig");
 const Palette = @import("ui/Palette.zig");
 const defaults = @import("config/defaults.zig");
@@ -583,6 +584,15 @@ pub const Interact = struct {
         var total: usize = 0;
         for (boxes.items) |b| total += @intCast(b.w * b.h);
         if (total == 0) return true;
+
+        // On GLES the boxes are inverted where they are, with no read-back.
+        if (c.wlr_renderer_is_gles2(renderer)) gl: {
+            const opts = so.extraPassOptions();
+            const pass = c.wlr_renderer_begin_buffer_pass(renderer, buffer, &opts) orelse break :gl;
+            const ok = gles.invert(renderer, buffer.*.width, buffer.*.height, boxes.items);
+            if (c.wlr_render_pass_submit(pass)) so.waitForExtraPass(state);
+            if (ok) return true;
+        }
         const px = gpa.alloc(u32, total) catch return true;
         defer gpa.free(px);
 
