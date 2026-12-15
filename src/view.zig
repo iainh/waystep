@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const gpa = @import("alloc.zig").gpa;
 const wl = @import("wl.zig");
 const Server = @import("server.zig").Server;
@@ -48,10 +49,10 @@ pub const View = struct {
     shell: Shell,
     /// Positioned at the frame's outer corner (frame_x, frame_y), on the
     /// window's level.
-    tree: *c.struct_wlr_scene_tree,
+    tree: *scene.Tree,
     /// The client's surfaces. An X window's surface tree is added to it
     /// when the surface maps.
-    surface_tree: *c.struct_wlr_scene_tree,
+    surface_tree: *scene.Tree,
     frame: Frame = undefined,
     client_tag: frame_mod.NodeTag = undefined,
     decoration: ?*c.struct_wlr_xdg_toplevel_decoration_v1 = null,
@@ -127,11 +128,11 @@ pub const View = struct {
 
     /// A view with a frame and an empty, disabled tree on the normal level.
     /// `surface_tree` builds the client's surface tree under the view's.
-    pub fn init(server: *Server, shell: Shell, comptime surface_tree: fn (*c.struct_wlr_scene_tree, Shell) ?*c.struct_wlr_scene_tree) !*View {
+    pub fn init(server: *Server, shell: Shell, comptime surface_tree: fn (*scene.Tree, Shell) ?*scene.Tree) !*View {
         const v = try gpa.create(View);
         errdefer gpa.destroy(v);
-        const tree: *c.struct_wlr_scene_tree = c.wlr_scene_tree_create(server.level(.normal)) orelse return error.OutOfMemory;
-        errdefer c.wlr_scene_node_destroy(&tree.node);
+        const tree: *scene.Tree = scene.Tree.create(server.level(.normal)) orelse return error.OutOfMemory;
+        errdefer tree.node().destroy();
         v.* = .{
             .server = server,
             .shell = shell,
@@ -141,13 +142,13 @@ pub const View = struct {
         try v.frame.init(tree, &server.style);
         v.surface_tree = surface_tree(tree, shell) orelse return error.OutOfMemory;
         v.client_tag = .{ .frame = &v.frame, .part = .client };
-        v.surface_tree.node.data = &v.client_tag;
-        c.wlr_scene_node_set_enabled(&tree.node, false);
+        v.surface_tree.node().setTag(&v.client_tag);
+        tree.node().setEnabled(false);
         return v;
     }
 
-    fn xdgSurfaceTree(tree: *c.struct_wlr_scene_tree, shell: Shell) ?*c.struct_wlr_scene_tree {
-        return c.wlr_scene_xdg_surface_create(tree, shell.xdg.base);
+    fn xdgSurfaceTree(tree: *scene.Tree, shell: Shell) ?*scene.Tree {
+        return scene.xdgSurfaceTree(tree, shell.xdg.base);
     }
 
     pub fn create(server: *Server, toplevel: *c.struct_wlr_xdg_toplevel) !*View {
@@ -199,8 +200,8 @@ pub const View = struct {
     pub fn fromToplevel(toplevel: ?*c.struct_wlr_xdg_toplevel) ?*View {
         const t = toplevel orelse return null;
         const tree_ptr = t.base.*.data orelse return null;
-        const tree: *c.struct_wlr_scene_tree = @ptrCast(@alignCast(tree_ptr));
-        const tag: *frame_mod.NodeTag = @ptrCast(@alignCast(tree.node.data orelse return null));
+        const tree: *scene.Tree = @ptrCast(@alignCast(tree_ptr));
+        const tag = tree.node().tag() orelse return null;
         return fromFrame(tag.frame);
     }
 
@@ -379,7 +380,7 @@ pub const View = struct {
     pub fn show(v: *View) void {
         v.ws_hidden = v.workspace != v.server.workspaces.current and !v.omnipresent;
         v.moveTo(v.frame_x, v.frame_y);
-        c.wlr_scene_node_set_enabled(&v.tree.node, v.isVisible());
+        v.tree.node().setEnabled(v.isVisible());
         v.server.viewMapped(v);
     }
 
@@ -393,7 +394,7 @@ pub const View = struct {
     /// the caller, as wWorkspaceForceChange ignores focus events meanwhile.
     pub fn setWorkspaceHidden(v: *View, hidden: bool) void {
         v.ws_hidden = hidden;
-        c.wlr_scene_node_set_enabled(&v.tree.node, v.isVisible());
+        v.tree.node().setEnabled(v.isVisible());
         if (hidden) v.server.viewLeftWorkspace(v);
     }
 
@@ -404,7 +405,7 @@ pub const View = struct {
     pub fn unmapped(v: *View) void {
         morph.close(v);
         v.mapped = false;
-        c.wlr_scene_node_set_enabled(&v.tree.node, false);
+        v.tree.node().setEnabled(false);
         v.server.viewUnmapped(v);
     }
 
@@ -422,7 +423,7 @@ pub const View = struct {
         v.server.viewDestroyed(v);
         v.frame.deinit();
         if (v.net_icon) |i| i.release();
-        c.wlr_scene_node_destroy(&v.tree.node);
+        v.tree.node().destroy();
         gpa.destroy(v);
     }
 
@@ -532,7 +533,7 @@ pub const View = struct {
         const f = &v.frame;
         const h = if (v.shaded) f.top_width - 1 else f.top_width + v.client_h + f.bottom_width;
         f.configure(v.client_w, h);
-        c.wlr_scene_node_set_enabled(&v.surface_tree.node, !v.shaded);
+        v.surface_tree.node().setEnabled(!v.shaded);
         v.positionSurface();
     }
 
@@ -542,30 +543,26 @@ pub const View = struct {
     /// inside its geometry; a client that decorates itself keeps the
     /// shadows and resize margins it draws around it.
     fn positionSurface(v: *View) void {
-        c.wlr_scene_node_set_position(&v.surface_tree.node, v.bw(), v.bw() + v.frame.top_width);
+        v.surface_tree.node().setPosition(v.bw(), v.bw() + v.frame.top_width);
         if (v.shell != .xdg) return;
         const geo = v.geometry();
         const n = v.clientTreeNode() orelse return;
-        c.wlr_scene_subsurface_tree_set_clip(n, if (v.ownDecorations() or geo.width <= 0 or geo.height <= 0) null else &geo);
+        n.setSurfaceClip(if (v.ownDecorations() or geo.width <= 0 or geo.height <= 0) null else &geo);
     }
 
     /// The client's own surfaces, without its popups: the first child of
     /// an xdg surface tree (popups come after it), or an X window's tree.
-    fn clientTreeNode(v: *const View) ?*c.struct_wlr_scene_node {
+    fn clientTreeNode(v: *const View) ?*scene.Node {
         return switch (v.shell) {
-            .xdg => blk: {
-                const first = v.surface_tree.children.next;
-                if (first == &v.surface_tree.children) break :blk null;
-                break :blk @fieldParentPtr("link", @as(*c.struct_wl_list, @ptrCast(first)));
-            },
-            .xwayland => |xv| if (xv.client_tree) |t| &t.node else null,
+            .xdg => v.surface_tree.bottom(),
+            .xwayland => |xv| if (xv.client_tree) |t| t.node() else null,
         };
     }
 
     pub fn moveTo(v: *View, x: i32, y: i32) void {
         v.frame_x = x;
         v.frame_y = y;
-        c.wlr_scene_node_set_position(&v.tree.node, x, y);
+        v.tree.node().setPosition(x, y);
         // X clients learn their position from a ConfigureNotify.
         if (v.shell == .xwayland) v.shell.xwayland.syncGeometry();
     }
@@ -618,34 +615,34 @@ pub const View = struct {
     /// wRaiseFrame: on top of its level, then its transients above it,
     /// keeping their order.
     pub fn raise(v: *View) void {
-        c.wlr_scene_node_raise_to_top(&v.tree.node);
+        v.tree.node().raiseToTop();
         if (v.shell == .xwayland) v.shell.xwayland.restack(true);
         v.raiseTransients(0);
     }
 
     fn raiseTransients(v: *View, depth: u8) void {
         if (depth > 8) return; // a transient_for cycle
-        const parent = v.tree.node.parent;
+        const parent = v.tree.node().parent().?;
         var transients: [32]*View = undefined;
         var n: usize = 0;
         // Bottom to top, as they are stacked now.
-        var link = parent.*.children.next;
-        while (link != &parent.*.children and n < transients.len) : (link = link.*.next) {
-            const node: *c.struct_wlr_scene_node = @fieldParentPtr("link", @as(*c.struct_wl_list, @ptrCast(link)));
-            for (v.server.views.items) |o| if (&o.tree.node == node and o != v and o.transientOwner() == v) {
+        var next = parent.bottom();
+        while (next) |node| : (next = node.above()) {
+            if (n == transients.len) break;
+            for (v.server.views.items) |o| if (o.tree.node() == node and o != v and o.transientOwner() == v) {
                 transients[n] = o;
                 n += 1;
             };
         }
         for (transients[0..n]) |t| {
-            c.wlr_scene_node_raise_to_top(&t.tree.node);
+            t.tree.node().raiseToTop();
             if (t.shell == .xwayland) t.shell.xwayland.restack(true);
             t.raiseTransients(depth + 1);
         }
     }
 
     pub fn lower(v: *View) void {
-        c.wlr_scene_node_lower_to_bottom(&v.tree.node);
+        v.tree.node().lowerToBottom();
         if (v.shell == .xwayland) v.shell.xwayland.restack(false);
     }
 
@@ -709,23 +706,23 @@ pub const View = struct {
     /// its resizebar left at `bar_y`) over `bg`, what the screen showed
     /// there before (frame windows have no background), and the client
     /// window at `cy` in it, below the titlebar.
-    pub fn shadeStep(v: *View, h: i32, cy: i32, bar_y: i32, bg: ?*c.struct_wlr_scene_buffer) void {
+    pub fn shadeStep(v: *View, h: i32, cy: i32, bar_y: i32, bg: ?*scene.Buffer) void {
         const f = &v.frame;
         f.animResize(h, bar_y);
         if (bg) |b| {
-            c.wlr_scene_node_set_position(&b.node, v.bw(), v.bw());
-            c.wlr_scene_node_place_above(&b.node, &f.border.node);
+            b.node().setPosition(v.bw(), v.bw());
+            b.node().placeAbove(f.border.node());
         }
         const geo = v.geometry();
-        c.wlr_scene_node_set_position(&v.surface_tree.node, v.bw(), v.bw() + cy);
+        v.surface_tree.node().setPosition(v.bw(), v.bw() + cy);
         const top = @max(f.top_width, cy);
         const bottom = @min(h, cy + v.client_h);
         const node = v.clientTreeNode();
         const shown = bottom > top and node != null;
-        c.wlr_scene_node_set_enabled(&v.surface_tree.node, shown);
+        v.surface_tree.node().setEnabled(shown);
         if (shown) {
             const clip: c.struct_wlr_box = .{ .x = geo.x, .y = geo.y + top - cy, .width = f.width, .height = bottom - top };
-            c.wlr_scene_subsurface_tree_set_clip(node.?, &clip);
+            node.?.setSurfaceClip(&clip);
         }
     }
 
@@ -733,7 +730,7 @@ pub const View = struct {
     /// clips an xdg window to its geometry again.
     pub fn shadeStepsEnd(v: *View) void {
         v.frame.animEnd();
-        if (v.clientTreeNode()) |n| c.wlr_scene_subsurface_tree_set_clip(n, null);
+        if (v.clientTreeNode()) |n| n.setSurfaceClip(null);
     }
 
     // ---- size hints and capabilities ----
@@ -931,7 +928,7 @@ pub const View = struct {
     /// ChangeStackingLevel.
     pub fn changeLevel(v: *View, l: Level) void {
         v.level = l;
-        c.wlr_scene_node_reparent(&v.tree.node, v.server.level(l));
+        v.tree.node().reparent(v.server.level(l));
         v.raise();
     }
 

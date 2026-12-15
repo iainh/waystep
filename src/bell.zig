@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const wl = @import("wl.zig");
 const config = @import("config/defaults.zig");
 const docks = @import("docks.zig");
@@ -29,7 +30,7 @@ pub const Bell = struct {
     timer: ?*c.struct_wl_event_source = null,
     /// What is flashing now.
     view: ?*View = null,
-    screen: ?*c.struct_wlr_scene_rect = null,
+    screen: ?*scene.Rect = null,
     last_sound: i64 = 0,
     ring: c.struct_wl_listener = .{},
 
@@ -83,8 +84,8 @@ pub const Bell = struct {
         } else {
             var box: c.struct_wlr_box = .{};
             c.wlr_output_layout_get_box(b.server.output_layout, null, &box);
-            const r = c.wlr_scene_rect_create(b.server.level(.overlay), box.width, box.height, &screen_colour) orelse return;
-            c.wlr_scene_node_set_position(&r.*.node, box.x, box.y);
+            const r = scene.Rect.create(b.server.level(.overlay), box.width, box.height, &screen_colour) orelse return;
+            r.node().setPosition(box.x, box.y);
             b.screen = r;
         }
         _ = c.wl_event_source_timer_update(b.timer, flash_ms);
@@ -94,7 +95,7 @@ pub const Bell = struct {
     fn stop(b: *Bell) void {
         if (b.view) |w| w.frame.setFlash(false);
         b.view = null;
-        if (b.screen) |r| c.wlr_scene_node_destroy(&r.*.node);
+        if (b.screen) |r| r.node().destroy();
         b.screen = null;
     }
 

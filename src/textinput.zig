@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const wl = @import("wl.zig");
 const Server = @import("server.zig").Server;
 
@@ -214,15 +215,14 @@ pub const Relay = struct {
         const Find = struct {
             surface: *c.struct_wlr_surface,
             at: ?[2]i32 = null,
-            fn each(buf: [*c]c.struct_wlr_scene_buffer, sx: c_int, sy: c_int, data: ?*anyopaque) callconv(.c) void {
+            fn each(buf: *scene.Buffer, sx: c_int, sy: c_int, data: ?*anyopaque) callconv(.c) void {
                 const f: *@This() = @ptrCast(@alignCast(data));
                 if (f.at != null) return;
-                const ss = c.wlr_scene_surface_try_from_buffer(buf) orelse return;
-                if (ss.*.surface == f.surface) f.at = .{ sx, sy };
+                if (buf.surface() == f.surface) f.at = .{ sx, sy };
             }
         };
         var f: Find = .{ .surface = surface };
-        c.wlr_scene_node_for_each_buffer(&r.server.scene.*.tree.node, Find.each, &f);
+        r.server.scene.tree().node().forEachBuffer(Find.each, &f);
         return f.at;
     }
 };
@@ -282,7 +282,7 @@ const TextInput = struct {
 const Popup = struct {
     relay: *Relay,
     popup: *c.struct_wlr_input_popup_surface_v2,
-    tree: *c.struct_wlr_scene_tree,
+    tree: *scene.Tree,
     /// The text cursor rectangle last sent, relative to the popup.
     sent: c.struct_wlr_box = .{ .x = -1, .y = -1, .width = -1, .height = -1 },
     commit: c.struct_wl_listener = .{},
@@ -292,9 +292,9 @@ const Popup = struct {
         try r.popups.ensureUnusedCapacity(gpa, 1);
         const p = try gpa.create(Popup);
         errdefer gpa.destroy(p);
-        const tree = c.wlr_scene_tree_create(r.server.level(.popup)) orelse return error.OutOfMemory;
-        errdefer c.wlr_scene_node_destroy(&tree.*.node);
-        _ = c.wlr_scene_subsurface_tree_create(tree, popup.surface) orelse return error.OutOfMemory;
+        const tree = scene.Tree.create(r.server.level(.popup)) orelse return error.OutOfMemory;
+        errdefer tree.node().destroy();
+        _ = scene.subsurfaceTree(tree, popup.surface) orelse return error.OutOfMemory;
         p.* = .{ .relay = r, .popup = popup, .tree = tree };
         r.popups.appendAssumeCapacity(p);
         wl.connect(&popup.surface.*.events.commit, Popup, "commit", p, onCommit);
@@ -307,10 +307,10 @@ const Popup = struct {
     /// while no text input has the input method.
     fn place(p: *Popup) void {
         const r = p.relay;
-        const node = &p.tree.*.node;
-        const t = r.focused() orelse return c.wlr_scene_node_set_enabled(node, false);
-        const surf = t.ti.focused_surface orelse return c.wlr_scene_node_set_enabled(node, false);
-        const origin = r.surfaceOrigin(surf) orelse return c.wlr_scene_node_set_enabled(node, false);
+        const node = p.tree.node();
+        const t = r.focused() orelse return node.setEnabled(false);
+        const surf = t.ti.focused_surface orelse return node.setEnabled(false);
+        const origin = r.surfaceOrigin(surf) orelse return node.setEnabled(false);
         // The client's rectangle, held to where the sums below fit.
         var rect = t.ti.current.cursor_rectangle;
         const lim = 1 << 20;
@@ -332,9 +332,9 @@ const Popup = struct {
         if (x < box.x) x = box.x;
         if (y + ph > box.y + box.height) y = cy - ph;
         if (y < box.y) y = box.y;
-        c.wlr_scene_node_set_position(node, x, y);
-        c.wlr_scene_node_raise_to_top(node);
-        c.wlr_scene_node_set_enabled(node, true);
+        node.setPosition(x, y);
+        node.raiseToTop();
+        node.setEnabled(true);
 
         // Sent only when it changes: the popup redraws and commits on it.
         var rel: c.struct_wlr_box = .{ .x = cx - x, .y = cy - y, .width = rect.width, .height = rect.height };
@@ -356,7 +356,7 @@ const Popup = struct {
             _ = list.swapRemove(i);
             break;
         };
-        c.wlr_scene_node_destroy(&p.tree.*.node);
+        p.tree.node().destroy();
         gpa.destroy(p);
     }
 };

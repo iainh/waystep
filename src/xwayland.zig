@@ -10,6 +10,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const wl = @import("wl.zig");
 const server_mod = @import("server.zig");
 const Server = server_mod.Server;
@@ -447,9 +448,9 @@ pub const XView = struct {
     view: ?*View = null,
     /// The client's surface tree inside its view, while the surface is
     /// mapped.
-    client_tree: ?*c.struct_wlr_scene_tree = null,
+    client_tree: ?*scene.Tree = null,
     /// An override-redirect window's surface tree.
-    unmanaged_tree: ?*c.struct_wlr_scene_tree = null,
+    unmanaged_tree: ?*scene.Tree = null,
     surface_mapped: bool = false,
     /// Started withdrawn (a dockapp): not managed.
     withdrawn: bool = false,
@@ -563,9 +564,9 @@ pub const XView = struct {
         const s = self.server();
         if (dockapps.surfaceMapped(self)) return;
         if (self.xs.override_redirect) {
-            const tree = c.wlr_scene_subsurface_tree_create(s.level(.popup), surf) orelse return;
+            const tree = scene.subsurfaceTree(s.level(.popup), surf) orelse return;
             self.unmanaged_tree = tree;
-            c.wlr_scene_node_set_position(&tree.*.node, self.xs.x, self.xs.y);
+            tree.node().setPosition(self.xs.x, self.xs.y);
             if (c.wlr_xwayland_surface_override_redirect_wants_focus(self.xs)) s.keyboardEnter(surf);
             return;
         }
@@ -573,7 +574,7 @@ pub const XView = struct {
         // manageAllWindows does at startup.
         if (self.view == null and !self.withdrawn) self.manage();
         const v = self.view orelse return;
-        self.client_tree = c.wlr_scene_subsurface_tree_create(v.surface_tree, surf);
+        self.client_tree = scene.subsurfaceTree(v.surface_tree, surf);
         if (v.focused) {
             self.activate(true);
             s.keyboardEnter(surf);
@@ -595,7 +596,7 @@ pub const XView = struct {
     fn dropUnmanaged(self: *XView) bool {
         const tree = self.unmanaged_tree orelse return false;
         self.unmanaged_tree = null;
-        c.wlr_scene_node_destroy(&tree.*.node);
+        tree.node().destroy();
         self.server().restoreKeyboard();
         return true;
     }
@@ -609,7 +610,7 @@ pub const XView = struct {
     }
 
     fn onSetGeometry(self: *XView, _: ?*anyopaque) void {
-        if (self.unmanaged_tree) |t| c.wlr_scene_node_set_position(&t.*.node, self.xs.x, self.xs.y);
+        if (self.unmanaged_tree) |t| t.node().setPosition(self.xs.x, self.xs.y);
     }
 
     fn onSetTitle(self: *XView, _: ?*anyopaque) void {
@@ -761,7 +762,7 @@ pub const XView = struct {
         v.frame.kill_image = f.kill_close;
         v.frame.setDecorations(v.decorations());
         v.level = levelFor(attrs.level);
-        if (v.level != .normal) c.wlr_scene_node_reparent(&v.tree.node, s.level(v.level));
+        if (v.level != .normal) v.tree.node().reparent(s.level(v.level));
         v.frame.setTitle(if (p.title) |t| t.ptr else null);
 
         const size = self.constrain(p.width, p.height);
@@ -839,8 +840,8 @@ pub const XView = struct {
         _ = c.xcb_flush(xc);
     }
 
-    fn emptyTree(tree: *c.struct_wlr_scene_tree, _: @import("view.zig").Shell) ?*c.struct_wlr_scene_tree {
-        return c.wlr_scene_tree_create(tree);
+    fn emptyTree(tree: *scene.Tree, _: @import("view.zig").Shell) ?*scene.Tree {
+        return scene.Tree.create(tree);
     }
 
     // ---- requests from the client ----

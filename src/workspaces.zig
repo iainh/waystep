@@ -22,6 +22,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const wl = @import("wl.zig");
 const ws = @import("wm/workspace.zig");
 const wsback = @import("wm/wsback.zig");
@@ -138,7 +139,7 @@ pub const Workspaces = struct {
     clip_ctrl: bool = false,
 
     // The name display.
-    name_node: *c.struct_wlr_scene_buffer = undefined,
+    name_node: *scene.Buffer = undefined,
     /// A lock on what `name_node` shows, so its buffer stays set for
     /// `nameAcceptsInput`: with only the scene's lock, a GPU renderer
     /// lets it go once it is uploaded and the scene clears it.
@@ -148,7 +149,7 @@ pub const Workspaces = struct {
     name_font: *font.WMFont = undefined,
 
     // The background (wmsetbg and its helper).
-    back_node: *c.struct_wlr_scene_buffer = undefined,
+    back_node: *scene.Buffer = undefined,
     back: Backgrounds = .{},
 
     // ext-workspace-v1.
@@ -162,12 +163,12 @@ pub const Workspaces = struct {
         inline for (.{ "changed", "created", "destroyed", "renamed" }) |f|
             c.wl_signal_init(&@field(self.events, f));
         self.name_font = try server.fonts.getFont(server.theme.large_display_font);
-        self.name_node = c.wlr_scene_buffer_create(server.level(.overlay), null) orelse return error.OutOfMemory;
-        c.wlr_scene_node_set_enabled(&self.name_node.node, false);
-        self.name_node.point_accepts_input = nameAcceptsInput;
+        self.name_node = scene.Buffer.create(server.level(.overlay), null) orelse return error.OutOfMemory;
+        self.name_node.node().setEnabled(false);
+        self.name_node.setInputFilter(nameAcceptsInput);
         self.name_timer = c.wl_event_loop_add_timer(server.loop, onNameTimer, self);
-        self.back_node = c.wlr_scene_buffer_create(server.level(.desktop), null) orelse return error.OutOfMemory;
-        c.wlr_scene_node_place_above(&self.back_node.node, &server.background.node);
+        self.back_node = scene.Buffer.create(server.level(.desktop), null) orelse return error.OutOfMemory;
+        self.back_node.node().placeAbove(server.background.node());
 
         self.ext_manager = c.wlr_ext_workspace_manager_v1_create(server.display, 1);
         if (self.ext_manager) |m| {
@@ -463,7 +464,7 @@ pub const Workspaces = struct {
 
     /// The Clip's main icon: the Clip tile, or the Dock's with
     /// ClipMergedInDock.
-    fn clipNode(self: *Workspaces) ?*c.struct_wlr_scene_buffer {
+    fn clipNode(self: *Workspaces) ?*scene.Buffer {
         if (self.server.icons.mergedClipTile()) |ai| return ai.icon.buf;
         const t = self.server.tiles orelse return null;
         return t.clip;
@@ -487,8 +488,8 @@ pub const Workspaces = struct {
         const clip = self.clipNode() orelse return null;
         var sx: f64 = 0;
         var sy: f64 = 0;
-        const node = c.wlr_scene_node_at(&srv.scene.tree.node, srv.cursor.x, srv.cursor.y, &sx, &sy);
-        if (node != &clip.node) return null;
+        const node = srv.scene.tree().node().at(srv.cursor.x, srv.cursor.y, &sx, &sy);
+        if (node != clip.node()) return null;
         return self.clipRelative();
     }
 
@@ -497,7 +498,7 @@ pub const Workspaces = struct {
         const clip = self.clipNode() orelse return null;
         var lx: c_int = 0;
         var ly: c_int = 0;
-        _ = c.wlr_scene_node_coords(&clip.node, &lx, &ly);
+        _ = clip.node().coords(&lx, &ly);
         return .{
             @as(i32, @intFromFloat(@floor(srv.cursor.x))) - lx,
             @as(i32, @intFromFloat(@floor(srv.cursor.y))) - ly,
@@ -565,7 +566,7 @@ pub const Workspaces = struct {
     fn showName(self: *Workspaces, workspace: u32) void {
         if (self.prefs.name_display_position == .none or self.count() < 2) return;
         const timer = self.name_timer orelse return;
-        c.wlr_scene_node_set_enabled(&self.name_node.node, false);
+        self.name_node.node().setEnabled(false);
         _ = c.wl_event_source_timer_update(timer, ws.WORKSPACE_NAME_DELAY);
         if (self.name_data) |*d| d.deinit();
         self.name_data = null;
@@ -584,17 +585,17 @@ pub const Workspaces = struct {
         const w: i32 = @intCast(pic.width);
         const h: i32 = @intCast(pic.height);
         const pos = ws.namePosition(self.prefs.name_display_position, r(scr), r(head), w, h);
-        c.wlr_scene_node_set_position(&self.name_node.node, pos[0], pos[1]);
+        self.name_node.node().setPosition(pos[0], pos[1]);
         self.setNamePixels(&pic, null, null);
-        c.wlr_scene_node_raise_to_top(&self.name_node.node);
+        self.name_node.node().raiseToTop();
 
         // RGetXImage of the screen under the name, before it maps.
         const back = self.snapshot(pos[0], pos[1], w, h, pic.dw, pic.dh, true) orelse {
-            c.wlr_scene_node_set_enabled(&self.name_node.node, true);
+            self.name_node.node().setEnabled(true);
             pic.deinit();
             return self.nameError();
         };
-        c.wlr_scene_node_set_enabled(&self.name_node.node, true);
+        self.name_node.node().setEnabled(true);
         self.name_data = .{
             .count = 10,
             .pic = pic,
@@ -639,7 +640,7 @@ pub const Workspaces = struct {
     fn hideName(self: *Workspaces) void {
         const d = if (self.name_data) |*d| d else null;
         if (d == null or d.?.count == 0 or @as(i64, c.time(null)) > d.?.timeout) {
-            c.wlr_scene_node_set_enabled(&self.name_node.node, false);
+            self.name_node.node().setEnabled(false);
             if (self.name_data) |*nd| nd.deinit();
             self.name_data = null;
             return;
@@ -651,8 +652,8 @@ pub const Workspaces = struct {
     }
 
     /// The window under the name takes clicks outside its shape.
-    fn nameAcceptsInput(sbuf: [*c]c.struct_wlr_scene_buffer, sx: [*c]f64, sy: [*c]f64) callconv(.c) bool {
-        const b: *c.struct_wlr_buffer = sbuf.*.buffer orelse return false;
+    fn nameAcceptsInput(sbuf: *scene.Buffer, sx: *f64, sy: *f64) callconv(.c) bool {
+        const b: *c.struct_wlr_buffer = sbuf.buffer() orelse return false;
         const buf: *PixelBuffer = @alignCast(@fieldParentPtr("base", b));
         // (sx, sy) are logical; a scaled buffer holds device pixels.
         const fx: f64 = if (buf.logical_w != 0) @as(f64, @floatFromInt(buf.width)) / @as(f64, @floatFromInt(buf.logical_w)) else 1;
@@ -673,24 +674,22 @@ pub const Workspaces = struct {
         var ob: c.struct_wlr_box = .{};
         c.wlr_output_layout_get_box(srv.output_layout, out, &ob);
         if (w <= 0 or h <= 0 or x + w > ob.x + ob.width or y + h > ob.y + ob.height) return null;
-        const so = c.wlr_scene_get_scene_output(srv.scene, out) orelse return null;
+        const so = srv.scene.output(out) orelse return null;
         const main_sc = out.*.swapchain orelse return null;
         const sc = c.wlr_swapchain_create(out.*.allocator, main_sc.*.width, main_sc.*.height, &main_sc.*.format) orelse return null;
         defer c.wlr_swapchain_destroy(sc);
 
-        const was = self.name_node.node.enabled;
-        if (hide_name) c.wlr_scene_node_set_enabled(&self.name_node.node, false);
+        const was = self.name_node.node().isEnabled();
+        if (hide_name) self.name_node.node().setEnabled(false);
         var state: c.struct_wlr_output_state = undefined;
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
-        var opts = std.mem.zeroes(c.struct_wlr_scene_output_state_options);
-        opts.swapchain = sc;
-        const built = c.wlr_scene_output_build_state(so, &state, &opts);
-        c.wlr_scene_node_set_enabled(&self.name_node.node, was);
+        const built = so.buildState(&state, sc);
+        self.name_node.node().setEnabled(was);
         // That render took the damage the output had pending: repaint
         // everything on its next frame.
-        c.wlr_scene_node_set_enabled(&srv.background.node, false);
-        c.wlr_scene_node_set_enabled(&srv.background.node, true);
+        srv.background.node().setEnabled(false);
+        srv.background.node().setEnabled(true);
         if (!built or state.buffer == null) return null;
 
         var ptr: ?*anyopaque = null;
@@ -938,9 +937,9 @@ pub const Workspaces = struct {
             };
             break :blk nb;
         };
-        c.wlr_scene_buffer_set_buffer(self.back_node, &buf.base);
-        c.wlr_scene_buffer_set_dest_size(self.back_node, box.width, box.height);
-        c.wlr_scene_node_set_position(&self.back_node.node, box.x, box.y);
+        self.back_node.setBuffer(&buf.base);
+        self.back_node.setDestSize(box.width, box.height);
+        self.back_node.node().setPosition(box.x, box.y);
         Backgrounds.store(&b.shown, spec);
     }
 

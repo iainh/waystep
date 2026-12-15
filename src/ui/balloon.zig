@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("../scene.zig");
 const font = @import("../render/font.zig");
 const PixelBuffer = @import("../render/buffer.zig").PixelBuffer;
 const frame_mod = @import("../frame.zig");
@@ -408,7 +409,7 @@ fn countLines(text: []const u8) i32 {
 
 pub const Balloon = struct {
     ui: *Ui,
-    node: ?*c.struct_wlr_scene_buffer = null,
+    node: ?*scene.Buffer = null,
     timer: ?*c.struct_wl_event_source = null,
     /// A showBalloon timer is running.
     pending: bool = false,
@@ -429,7 +430,7 @@ pub const Balloon = struct {
 
     pub fn deinit(b: *Balloon) void {
         if (b.timer) |t| _ = c.wl_event_source_remove(t);
-        if (b.node) |n| c.wlr_scene_node_destroy(&n.node);
+        if (b.node) |n| n.node().destroy();
         if (b.text) |t| gpa.free(t);
         if (b.preview) |p| p.release();
     }
@@ -532,7 +533,7 @@ pub const Balloon = struct {
     }
 
     fn unmap(b: *Balloon) void {
-        if (b.node) |n| c.wlr_scene_node_set_enabled(&n.node, false);
+        if (b.node) |n| n.node().setEnabled(false);
         b.mapped = false;
     }
 
@@ -544,16 +545,16 @@ pub const Balloon = struct {
 
     /// Puts a drawn balloon on the screen at (x, y).
     fn map(b: *Balloon, pb: *PixelBuffer, x: i32, y: i32) void {
-        if (b.node == null) b.node = c.wlr_scene_buffer_create(b.ui.server.level(.popup), null);
+        if (b.node == null) b.node = scene.Buffer.create(b.ui.server.level(.popup), null);
         const n = b.node orelse {
             pb.drop();
             return;
         };
         pb.present(n);
         pb.drop();
-        c.wlr_scene_node_set_position(&n.node, x, y);
-        c.wlr_scene_node_raise_to_top(&n.node);
-        c.wlr_scene_node_set_enabled(&n.node, true);
+        n.node().setPosition(x, y);
+        n.node().raiseToTop();
+        n.node().setEnabled(true);
         b.mapped = true;
     }
 

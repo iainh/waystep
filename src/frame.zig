@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const raster = @import("render/raster.zig");
 const font = @import("render/font.zig");
 const buffer = @import("render/buffer.zig");
@@ -26,7 +27,7 @@ const default_title = "Untitled";
 
 pub const Part = enum { titlebar, left_button, right_button, resizebar, client };
 
-/// Stored in `wlr_scene_node.data` of every node a click can land on.
+/// The tag (scene.Node.setTag) of every node a click can land on.
 pub const NodeTag = struct {
     frame: *Frame,
     part: Part,
@@ -68,14 +69,14 @@ pub const Decorations = struct {
 
 pub const Frame = struct {
     style: *const Style,
-    tree: *c.struct_wlr_scene_tree,
+    tree: *scene.Tree,
     /// Below the border; see `updateShadow`.
     shadow: Shadow,
-    border: *c.struct_wlr_scene_rect,
-    resizebar: *c.struct_wlr_scene_buffer,
-    titlebar: *c.struct_wlr_scene_buffer,
-    left_button: *c.struct_wlr_scene_buffer,
-    right_button: *c.struct_wlr_scene_buffer,
+    border: *scene.Rect,
+    resizebar: *scene.Buffer,
+    titlebar: *scene.Buffer,
+    left_button: *scene.Buffer,
+    right_button: *scene.Buffer,
     tags: [4]NodeTag = undefined,
     decorations: Decorations = .{},
 
@@ -112,24 +113,24 @@ pub const Frame = struct {
     /// state's texture and colours.
     flashing: bool = false,
 
-    pub fn init(f: *Frame, parent: *c.struct_wlr_scene_tree, style: *const Style) !void {
-        const tree: *c.struct_wlr_scene_tree = c.wlr_scene_tree_create(parent) orelse return error.OutOfMemory;
+    pub fn init(f: *Frame, parent: *scene.Tree, style: *const Style) !void {
+        const tree: *scene.Tree = scene.Tree.create(parent) orelse return error.OutOfMemory;
         const black = [4]f32{ 0, 0, 0, 1 };
         const shadow = try Shadow.init(tree);
         f.* = .{
             .style = style,
             .tree = tree,
             .shadow = shadow,
-            .border = c.wlr_scene_rect_create(tree, 0, 0, &black) orelse return error.OutOfMemory,
+            .border = scene.Rect.create(tree, 0, 0, &black) orelse return error.OutOfMemory,
             // The resizebar is lowered below the titlebar, and the buttons
             // are mapped raised above it, as in framewin.c.
-            .resizebar = c.wlr_scene_buffer_create(tree, null) orelse return error.OutOfMemory,
-            .titlebar = c.wlr_scene_buffer_create(tree, null) orelse return error.OutOfMemory,
-            .left_button = c.wlr_scene_buffer_create(tree, null) orelse return error.OutOfMemory,
-            .right_button = c.wlr_scene_buffer_create(tree, null) orelse return error.OutOfMemory,
+            .resizebar = scene.Buffer.create(tree, null) orelse return error.OutOfMemory,
+            .titlebar = scene.Buffer.create(tree, null) orelse return error.OutOfMemory,
+            .left_button = scene.Buffer.create(tree, null) orelse return error.OutOfMemory,
+            .right_button = scene.Buffer.create(tree, null) orelse return error.OutOfMemory,
             .top_width = style.titleHeight(),
         };
-        const parts = [_]struct { *c.struct_wlr_scene_buffer, Part }{
+        const parts = [_]struct { *scene.Buffer, Part }{
             .{ f.titlebar, .titlebar },
             .{ f.left_button, .left_button },
             .{ f.right_button, .right_button },
@@ -137,13 +138,13 @@ pub const Frame = struct {
         };
         for (parts, 0..) |p, i| {
             f.tags[i] = .{ .frame = f, .part = p[1] };
-            p[0].node.data = &f.tags[i];
+            p[0].node().setTag(&f.tags[i]);
         }
     }
 
     pub fn deinit(f: *Frame) void {
         if (f.title) |t| gpa.free(t);
-        c.wlr_scene_node_destroy(&f.tree.node);
+        f.tree.node().destroy();
     }
 
     pub fn setTitle(f: *Frame, title: ?[*:0]const u8) void {
@@ -164,11 +165,11 @@ pub const Frame = struct {
         f.decorations = d;
         f.top_width = if (d.titlebar) f.style.titleHeight() else 0;
         f.bottom_width = if (d.resizebar) RESIZEBAR_HEIGHT else 0;
-        c.wlr_scene_node_set_enabled(&f.titlebar.node, d.titlebar);
-        c.wlr_scene_node_set_enabled(&f.left_button.node, d.titlebar);
-        c.wlr_scene_node_set_enabled(&f.right_button.node, d.titlebar);
-        c.wlr_scene_node_set_enabled(&f.resizebar.node, d.resizebar);
-        c.wlr_scene_node_set_enabled(&f.border.node, d.border);
+        f.titlebar.node().setEnabled(d.titlebar);
+        f.left_button.node().setEnabled(d.titlebar);
+        f.right_button.node().setEnabled(d.titlebar);
+        f.resizebar.node().setEnabled(d.resizebar);
+        f.border.node().setEnabled(d.border);
         f.updateShadow();
     }
 
@@ -232,7 +233,7 @@ pub const Frame = struct {
         f.width = width;
         f.height = height;
         const bw = f.borderWidth();
-        c.wlr_scene_rect_set_size(f.border, width + 2 * bw, height + 2 * bw);
+        f.border.setSize(width + 2 * bw, height + 2 * bw);
 
         // Buttons that do not fit are unmapped (k = 4 for the left button
         // with NewStyle, else 3; 2 for the right).
@@ -263,25 +264,25 @@ pub const Frame = struct {
     /// stays at `bar_y` and is clipped to the core. `configure` ends it.
     pub fn animResize(f: *Frame, height: i32, bar_y: i32) void {
         const bw = f.borderWidth();
-        c.wlr_scene_rect_set_size(f.border, f.width + 2 * bw, height + 2 * bw);
+        f.border.setSize(f.width + 2 * bw, height + 2 * bw);
         f.paintShadow(height);
         const rows = @min(bar_y + RESIZEBAR_HEIGHT, height) - bar_y;
         const on = f.decorations.resizebar and rows > 0 and f.resizebar_dest != null;
-        c.wlr_scene_node_set_enabled(&f.resizebar.node, on);
+        f.resizebar.node().setEnabled(on);
         if (!on) return;
-        c.wlr_scene_node_set_position(&f.resizebar.node, bw, bw + bar_y);
+        f.resizebar.node().setPosition(bw, bw + bar_y);
         // The source box is in buffer pixels: device pixels at a scale.
         const sc = @import("render/buffer.zig").chrome_scale;
         const src: c.struct_wlr_fbox = .{ .x = 0, .y = 0, .width = @as(f64, @floatFromInt(f.width)) * sc, .height = @as(f64, @floatFromInt(rows)) * sc };
-        c.wlr_scene_buffer_set_source_box(f.resizebar, &src);
-        c.wlr_scene_buffer_set_dest_size(f.resizebar, f.width, rows);
+        f.resizebar.setSourceBox(&src);
+        f.resizebar.setDestSize(f.width, rows);
     }
 
     /// Undoes `animResize`'s clipping of the resizebar.
     pub fn animEnd(f: *Frame) void {
-        c.wlr_scene_buffer_set_source_box(f.resizebar, null);
-        if (f.resizebar_dest) |d| c.wlr_scene_buffer_set_dest_size(f.resizebar, d[0], d[1]);
-        c.wlr_scene_node_set_enabled(&f.resizebar.node, true);
+        f.resizebar.setSourceBox(null);
+        if (f.resizebar_dest) |d| f.resizebar.setDestSize(d[0], d[1]);
+        f.resizebar.node().setEnabled(true);
     }
 
     pub fn setState(f: *Frame, state: State) void {
@@ -340,7 +341,7 @@ pub const Frame = struct {
             @as(f32, @floatFromInt(col.blue >> 8)) / 255.0,
             1,
         };
-        c.wlr_scene_rect_set_color(f.border, &rgba);
+        f.border.setColor(&rgba);
     }
 
     /// The shadow around the border of a core `height` high: larger for
@@ -358,7 +359,7 @@ pub const Frame = struct {
     /// `sb`, clipped to the core, at the frames' scale with the text in
     /// `log` drawn at device pixels. Takes over the caller's reference to
     /// `pb`.
-    fn show(f: *Frame, sb: *c.struct_wlr_scene_buffer, pb: *PixelBuffer, r: Rect, log: ?*const font.DeviceLog) void {
+    fn show(f: *Frame, sb: *scene.Buffer, pb: *PixelBuffer, r: Rect, log: ?*const font.DeviceLog) void {
         const scale = buffer.chrome_scale;
         const bw = f.borderWidth();
         const x0 = @max(r.x, 0);
@@ -367,10 +368,10 @@ pub const Frame = struct {
         const y1 = @min(r.y + r.h, f.height);
         if (x0 >= x1 or y0 >= y1) {
             pb.drop();
-            c.wlr_scene_buffer_set_buffer(sb, null);
+            sb.setBuffer(null);
             return;
         }
-        c.wlr_scene_node_set_position(&sb.node, bw + x0, bw + y0);
+        sb.node().setPosition(bw + x0, bw + y0);
         if (x0 == r.x and y0 == r.y and x1 == r.x + r.w and y1 == r.y + r.h) {
             const out = pb.toScale(scale, log, 0, 0);
             defer out.drop();
@@ -442,7 +443,7 @@ pub const Frame = struct {
     fn paintTitlebar(f: *Frame) void {
         const r = f.title_rect;
         if (r.w <= 0 or r.h <= 0) {
-            c.wlr_scene_buffer_set_buffer(f.titlebar, null);
+            f.titlebar.setBuffer(null);
             return;
         }
         const theme = f.style.theme;
@@ -518,7 +519,7 @@ pub const Frame = struct {
         const r = if (part == .left_button) f.leftRect() else f.rightRect();
         const sb = if (part == .left_button) f.left_button else f.right_button;
         if (!f.buttonShown(part) or f.width == 0) {
-            c.wlr_scene_buffer_set_buffer(sb, null);
+            sb.setBuffer(null);
             return;
         }
         const theme = f.style.theme;
@@ -635,7 +636,7 @@ pub const Frame = struct {
     fn paintResizebar(f: *Frame) void {
         const r = f.resizebarRect();
         if (r.w <= 0 or !f.decorations.resizebar) {
-            c.wlr_scene_buffer_set_buffer(f.resizebar, null);
+            f.resizebar.setBuffer(null);
             f.resizebar_dest = null;
             return;
         }
@@ -672,7 +673,7 @@ pub const Frame = struct {
         f.show(f.resizebar, pb, r, null);
         // Read before anything renders, while the scene still holds the buffer.
         const sb = f.resizebar;
-        f.resizebar_dest = if (sb.buffer != null) .{ sb.dst_width, sb.dst_height } else null;
+        f.resizebar_dest = if (sb.buffer() != null) .{ sb.destSize().w, sb.destSize().h } else null;
     }
 };
 

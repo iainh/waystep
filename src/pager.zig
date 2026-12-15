@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const wsmap = @import("wm/wsmap.zig");
 const Server = @import("server.zig").Server;
 const keybind = @import("keybind.zig");
@@ -51,7 +52,7 @@ const Images = struct {
 pub const Pager = struct {
     server: *Server,
     phase: Phase = .idle,
-    node: ?*c.struct_wlr_scene_buffer = null,
+    node: ?*scene.Buffer = null,
     timer: ?*c.struct_wl_event_source = null,
     /// Overrides the slide's wusleep, in milliseconds (`workspace pager
     /// delay`), so each step can be captured.
@@ -173,7 +174,7 @@ pub const Pager = struct {
     }
 
     fn freeWindow(self: *Pager) void {
-        if (self.node) |n| c.wlr_scene_node_destroy(&n.node);
+        if (self.node) |n| n.node().destroy();
         self.node = null;
         self.state.deinit();
         self.state = .{};
@@ -284,12 +285,12 @@ pub const Pager = struct {
             }
         }
         if (self.node == null) {
-            self.node = c.wlr_scene_buffer_create(srv.level(.overlay), null);
+            self.node = scene.Buffer.create(srv.level(.overlay), null);
         }
         if (self.node) |sb| buf.present(sb);
         const node = self.node orelse return;
-        c.wlr_scene_node_raise_to_top(&node.node);
-        c.wlr_scene_node_set_position(&node.node, self.origin[0], self.origin[1] + self.y);
+        node.node().raiseToTop();
+        node.node().setPosition(self.origin[0], self.origin[1] + self.y);
     }
 
     fn colorOf(col: config.Color) font.Color {

@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("../scene.zig");
 const build_options = @import("build_options");
 const font = @import("../render/font.zig");
 const PropList = @import("../config/proplist.zig").PropList;
@@ -455,7 +456,7 @@ pub const Dialog = struct {
     fn openMenu(d: *Dialog, index: usize) void {
         const pb = &d.popups.items[index];
         const o = d.origin();
-        const node: *c.struct_wlr_scene_buffer = c.wlr_scene_buffer_create(d.ui.server.level(.popup), null) orelse return;
+        const node: *scene.Buffer = scene.Buffer.create(d.ui.server.level(.popup), null) orelse return;
         d.menu = .{
             .popup = index,
             .node = node,
@@ -465,7 +466,7 @@ pub const Dialog = struct {
             .inside = true,
             .lit = true,
         };
-        c.wlr_scene_node_set_position(&node.node, d.menu.?.x, d.menu.?.y);
+        node.node().setPosition(d.menu.?.x, d.menu.?.y);
         d.paintMenu();
     }
 
@@ -480,7 +481,7 @@ pub const Dialog = struct {
 
     fn closeMenu(d: *Dialog) void {
         const m = d.menu orelse return;
-        c.wlr_scene_node_destroy(&m.node.node);
+        m.node.node().destroy();
         d.menu = null;
     }
 
@@ -528,7 +529,7 @@ pub const Widget = struct { id: *const anyopaque, rect: wings.Rect, balloon: ?[]
 
 const PopUpMenu = struct {
     popup: usize,
-    node: *c.struct_wlr_scene_buffer,
+    node: *scene.Buffer,
     x: i32,
     y: i32,
     highlighted: ?usize,

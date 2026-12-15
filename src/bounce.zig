@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const icons_mod = @import("icons.zig");
 const Icons = icons_mod.Icons;
 const Application = icons_mod.Application;
@@ -28,7 +29,7 @@ const Bouncer = struct {
     timer: ?*c.struct_wl_event_source = null,
     /// Where RaiseAppIconsWhenBouncing took the icon from, for
     /// CommitStackingForWindow: its level and how many icons were above it.
-    parent: ?*c.struct_wlr_scene_tree = null,
+    parent: ?*scene.Tree = null,
     above: u32 = 0,
 };
 
@@ -76,7 +77,7 @@ fn step(b: *Bouncer) void {
                 .top => .{ ai.x_pos, ai.y_pos + off },
                 .bottom => .{ ai.x_pos, ai.y_pos - off },
             };
-            c.wlr_scene_node_set_position(node, x, y);
+            node.setPosition(x, y);
             ic.server.anim.captureExternal();
             return;
         }
@@ -85,15 +86,15 @@ fn step(b: *Bouncer) void {
 }
 
 /// XRaiseWindow: above every level, remembering where it was.
-fn raise(b: *Bouncer, node: *c.struct_wlr_scene_node) void {
+fn raise(b: *Bouncer, node: *scene.Node) void {
     const top = b.ic.server.level(.screensaver);
-    const parent = node.parent orelse return;
-    if (parent == top) return c.wlr_scene_node_raise_to_top(node);
+    const parent = node.parent() orelse return;
+    if (parent == top) return node.raiseToTop();
     b.parent = parent;
     b.above = 0;
-    var l = node.link.next;
-    while (l != &parent.*.children) : (l = l.*.next) b.above += 1;
-    c.wlr_scene_node_reparent(node, top);
+    var l = node.above();
+    while (l) |sib| : (l = sib.above()) b.above += 1;
+    node.reparent(top);
 }
 
 /// The end of doAppBounce: the icon back at its place and in its
@@ -103,19 +104,16 @@ fn stop(b: *Bouncer, ai: ?*AppIcon) void {
     const a = b.a;
     if (ai) |icon| {
         const node = icon.icon.node();
-        c.wlr_scene_node_set_position(node, icon.x_pos, icon.y_pos);
+        node.setPosition(icon.x_pos, icon.y_pos);
         ic.server.anim.captureExternal();
         // CommitStackingForWindow.
-        if (b.parent) |parent| if (node.parent != parent) {
-            c.wlr_scene_node_reparent(node, parent);
+        if (b.parent) |parent| if (node.parent() != parent) {
+            node.reparent(parent);
             // Below the `above`-th icon or window from the top.
-            var target = node.link.prev;
+            var target = node.below();
             var n = b.above;
-            while (n > 1 and target != &parent.*.children) : (n -= 1) target = target.*.prev;
-            if (b.above > 0 and target != &parent.*.children) {
-                const sib: *c.struct_wlr_scene_node = @alignCast(@fieldParentPtr("link", @as(*c.struct_wl_list, @ptrCast(target))));
-                c.wlr_scene_node_place_below(node, sib);
-            }
+            while (n > 1) : (n -= 1) target = (target orelse break).below();
+            if (b.above > 0) if (target) |sib| node.placeBelow(sib);
         };
     }
     if (b.timer) |t| _ = c.wl_event_source_remove(t);
@@ -181,7 +179,7 @@ fn onLaunchTick(data: ?*anyopaque) callconv(.c) c_int {
         .top => .{ ai.x_pos, ai.y_pos + off },
         .bottom => .{ ai.x_pos, ai.y_pos - off },
     };
-    c.wlr_scene_node_set_position(ai.icon.node(), x, y);
+    ai.icon.node().setPosition(x, y);
     l.ic.server.anim.captureExternal();
     return 0;
 }
@@ -194,7 +192,7 @@ fn stopLaunchNow(l: *Launcher) c_int {
 /// Ends `ai`'s launch bounce, if any, with the icon back at its place.
 pub fn stopLaunch(ai: *AppIcon) void {
     const l = ai.launch_bounce orelse return;
-    c.wlr_scene_node_set_position(ai.icon.node(), ai.x_pos, ai.y_pos);
+    ai.icon.node().setPosition(ai.x_pos, ai.y_pos);
     l.ic.server.anim.captureExternal();
     if (l.timer) |t| _ = c.wl_event_source_remove(t);
     ai.launch_bounce = null;

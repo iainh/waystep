@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const wl = @import("wl.zig");
 const view_mod = @import("view.zig");
 const View = view_mod.View;
@@ -130,15 +131,18 @@ fn devicePixels(v: u32, scale: f32) c_uint {
     return @intFromFloat(@round(@as(f32, @floatFromInt(v)) * scale));
 }
 
-fn nonNull(p: anytype) !@TypeOf(p) {
+fn nonNull(p: anytype) !switch (@typeInfo(@TypeOf(p))) {
+    .optional => |o| o.child,
+    else => @TypeOf(p),
+} {
     if (p == null) return error.WlrootsFailed;
-    return p;
+    return if (@typeInfo(@TypeOf(p)) == .optional) p.? else p;
 }
 
 pub const Output = struct {
     server: *Server,
     wlr_output: *c.struct_wlr_output,
-    scene_output: *c.struct_wlr_scene_output,
+    scene_output: *scene.Output,
     /// The command line's scale for a headless output, which stands in for
     /// the automatic choice.
     headless_scale: ?f32,
@@ -158,13 +162,13 @@ pub const Output = struct {
         } else if (s.interact.overlayActive()) {
             s.interact.commitFrame(o.wlr_output, o.scene_output, &o.xor_drawn);
         } else {
-            _ = c.wlr_scene_output_commit(o.scene_output, null);
+            _ = o.scene_output.commit();
         }
         // The scene may have changed under the pointer.
         pointer_mod.crossing(s);
         var ts: c.struct_timespec = undefined;
         _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
-        c.wlr_scene_output_send_frame_done(o.scene_output, &ts);
+        o.scene_output.sendFrameDone(&ts);
     }
 
     fn onRequestState(o: *Output, data: ?*anyopaque) void {
@@ -301,11 +305,11 @@ pub const Server = struct {
     backend: *c.struct_wlr_backend,
     renderer: *c.struct_wlr_renderer,
     allocator: *c.struct_wlr_allocator,
-    scene: *c.struct_wlr_scene,
-    scene_layout: *c.struct_wlr_scene_output_layout,
+    scene: *scene.Scene,
+    scene_layout: *scene.OutputLayout,
     output_layout: *c.struct_wlr_output_layout,
-    levels: [level_count]*c.struct_wlr_scene_tree,
-    background: *c.struct_wlr_scene_rect,
+    levels: [level_count]*scene.Tree,
+    background: *scene.Rect,
     xdg_shell: *c.struct_wlr_xdg_shell,
     xdg_deco: *c.struct_wlr_xdg_decoration_manager_v1,
     kde_deco: *c.struct_wlr_server_decoration_manager,
@@ -432,7 +436,7 @@ pub const Server = struct {
     start_drag: c.struct_wl_listener = .{},
     drag_destroy: c.struct_wl_listener = .{},
     /// Above everything: the icon of a drag and drop.
-    drag_tree: ?*c.struct_wlr_scene_tree = null,
+    drag_tree: ?*scene.Tree = null,
     /// X's implicit grab: the surface a forwarded press went to keeps the
     /// pointer until every button is up, at (cursor + offset). wlroots
     /// forgets held buttons when the focus moves, so a release over
@@ -471,11 +475,11 @@ pub const Server = struct {
         const output_layout = try nonNull(c.wlr_output_layout_create(display));
         _ = try nonNull(c.wlr_xdg_output_manager_v1_create(display, output_layout));
 
-        const scene = try nonNull(c.wlr_scene_create());
-        const scene_layout = c.wlr_scene_attach_output_layout(scene, output_layout) orelse return error.WlrootsFailed;
-        var levels: [level_count]*c.struct_wlr_scene_tree = undefined;
-        for (&levels) |*l| l.* = try nonNull(c.wlr_scene_tree_create(&scene.*.tree));
-        const background = try nonNull(c.wlr_scene_rect_create(levels[@backingInt(Level.desktop)], 0, 0, &background_colour));
+        const scn = try nonNull(scene.Scene.create());
+        const scene_layout = scn.attachOutputLayout(output_layout) orelse return error.WlrootsFailed;
+        var levels: [level_count]*scene.Tree = undefined;
+        for (&levels) |*l| l.* = try nonNull(scene.Tree.create(scn.tree()));
+        const background = try nonNull(scene.Rect.create(levels[@backingInt(Level.desktop)], 0, 0, &background_colour));
 
         const ssd = try nonNull(c.wlr_server_decoration_manager_create(display));
         c.wlr_server_decoration_manager_set_default_mode(ssd, c.WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
@@ -490,7 +494,7 @@ pub const Server = struct {
             .backend = backend,
             .renderer = renderer,
             .allocator = allocator,
-            .scene = scene,
+            .scene = scn,
             .scene_layout = scene_layout,
             .output_layout = output_layout,
             .levels = levels,
@@ -538,7 +542,7 @@ pub const Server = struct {
         wl.connect(&s.seat.events.request_set_primary_selection, Server, "request_set_primary_selection", s, onRequestSetPrimarySelection);
         wl.connect(&s.seat.events.request_start_drag, Server, "request_start_drag", s, onRequestStartDrag);
         wl.connect(&s.seat.events.start_drag, Server, "start_drag", s, onStartDrag);
-        s.drag_tree = try nonNull(c.wlr_scene_tree_create(&scene.*.tree));
+        s.drag_tree = try nonNull(scene.Tree.create(scn.tree()));
 
         const vkbd_impl = struct {
             const impl: c.struct_wlr_keyboard_impl = .{ .name = "waystep-virtual-keyboard" };
@@ -631,13 +635,13 @@ pub const Server = struct {
         // --no-dock, --no-clip and the Disable options.
         if (s.tiles) |t| {
             const f = s.settings.defaults.flags;
-            if (t.dock) |n| c.wlr_scene_node_set_enabled(&n.node, !f.nodock);
-            if (t.clip) |n| c.wlr_scene_node_set_enabled(&n.node, !f.noclip);
+            if (t.dock) |n| n.node().setEnabled(!f.nodock);
+            if (t.clip) |n| n.node().setEnabled(!f.noclip);
         }
         s.icons.lookChanged();
     }
 
-    pub fn level(s: *Server, l: Level) *c.struct_wlr_scene_tree {
+    pub fn level(s: *Server, l: Level) *scene.Tree {
         return s.levels[@backingInt(l)];
     }
 
@@ -683,7 +687,7 @@ pub const Server = struct {
         s.vkbd_handler.deinit();
         c.wlr_keyboard_finish(&s.vkbd);
         if (s.tiles) |*t| t.deinit();
-        c.wlr_scene_node_destroy(&s.scene.tree.node);
+        s.scene.tree().node().destroy();
         @import("shadow.zig").deinit();
         s.fonts.deinit();
         s.theme.deinit();
@@ -751,13 +755,13 @@ pub const Server = struct {
             c.wlr_output_layout_add(s.output_layout, wlr_output, p[0], p[1])
         else
             c.wlr_output_layout_add_auto(s.output_layout, wlr_output);
-        const scene_output = c.wlr_scene_output_create(s.scene, wlr_output);
+        const scene_output = scene.Output.create(s.scene, wlr_output);
         if (l_output == null or scene_output == null) {
             gpa.destroy(o);
             return log.err("cannot add an output to the layout", .{});
         }
-        o.* = .{ .server = s, .wlr_output = wlr_output, .scene_output = scene_output, .headless_scale = headless_scale, .configured = configured };
-        c.wlr_scene_output_layout_add_output(s.scene_layout, l_output, scene_output);
+        o.* = .{ .server = s, .wlr_output = wlr_output, .scene_output = scene_output.?, .headless_scale = headless_scale, .configured = configured };
+        s.scene_layout.addOutput(l_output, scene_output.?);
         wl.connect(&wlr_output.events.frame, Output, "frame", o, Output.onFrame);
         wl.connect(&wlr_output.events.request_state, Output, "request_state", o, Output.onRequestState);
         wl.connect(&wlr_output.events.destroy, Output, "destroy", o, Output.onDestroy);
@@ -773,11 +777,11 @@ pub const Server = struct {
 
         var box: c.struct_wlr_box = undefined;
         c.wlr_output_layout_get_box(s.output_layout, null, &box);
-        c.wlr_scene_node_set_position(&s.background.node, box.x, box.y);
-        c.wlr_scene_rect_set_size(s.background, box.width, box.height);
+        s.background.node().setPosition(box.x, box.y);
+        s.background.setSize(box.width, box.height);
 
         if (!s.adding_outputs) s.screenReady();
-        if (unlit and !c.wlr_scene_output_build_state(scene_output, &state, null))
+        if (unlit and !scene_output.?.buildState(&state, null))
             log.warn("{s}: no first frame to light it with", .{std.mem.span(wlr_output.name)});
     }
 
@@ -963,9 +967,9 @@ pub const Server = struct {
         const drag: *c.struct_wlr_drag = @ptrCast(@alignCast(data));
         s.implicit = null;
         if (s.drag_tree) |t| {
-            c.wlr_scene_node_raise_to_top(&t.*.node);
-            c.wlr_scene_node_set_position(&t.*.node, @intFromFloat(s.cursor.*.x), @intFromFloat(s.cursor.*.y));
-            if (drag.icon != null) _ = c.wlr_scene_drag_icon_create(t, drag.icon);
+            t.node().raiseToTop();
+            t.node().setPosition(@intFromFloat(s.cursor.*.x), @intFromFloat(s.cursor.*.y));
+            if (drag.icon != null) _ = scene.dragIcon(t, drag.icon);
         }
         wl.connect(&drag.events.destroy, Server, "drag_destroy", s, onDragDestroy);
     }
@@ -1027,24 +1031,18 @@ pub const Server = struct {
     pub fn hitTest(s: *Server, lx: f64, ly: f64) Hit {
         var hit: Hit = .{};
         // The drag icon under the pointer is not what it points at.
-        const icon = if (s.drag_tree) |t| (if (t.*.node.enabled) t else null) else null;
-        if (icon) |t| c.wlr_scene_node_set_enabled(&t.*.node, false);
-        const node = c.wlr_scene_node_at(&s.scene.tree.node, lx, ly, &hit.sx, &hit.sy);
-        if (icon) |t| c.wlr_scene_node_set_enabled(&t.*.node, true);
-        if (node == null) return hit;
-        if (node.*.type == c.WLR_SCENE_NODE_BUFFER) {
-            const ss = c.wlr_scene_surface_try_from_buffer(c.wlr_scene_buffer_from_node(node));
-            if (ss != null) hit.surface = ss.*.surface;
-        }
-        var n: *c.struct_wlr_scene_node = node;
+        const icon = if (s.drag_tree) |t| (if (t.node().isEnabled()) t else null) else null;
+        if (icon) |t| t.node().setEnabled(false);
+        const node = s.scene.tree().node().at(lx, ly, &hit.sx, &hit.sy);
+        if (icon) |t| t.node().setEnabled(true);
+        var n: *scene.Node = node orelse return hit;
+        if (n.kind() == .buffer) hit.surface = n.asBuffer().surface();
         while (true) {
-            if (n.data) |d| {
-                hit.tag = @ptrCast(@alignCast(d));
+            if (n.tag()) |t| {
+                hit.tag = t;
                 break;
             }
-            const parent = n.parent;
-            if (parent == null) break;
-            n = &parent.*.node;
+            n = (n.parent() orelse break).node();
         }
         return hit;
     }
@@ -1058,7 +1056,7 @@ pub const Server = struct {
 
     pub fn processMotion(s: *Server, time: u32) void {
         if (s.seat.*.drag != null) if (s.drag_tree) |t| {
-            c.wlr_scene_node_set_position(&t.*.node, @intFromFloat(s.cursor.*.x), @intFromFloat(s.cursor.*.y));
+            t.node().setPosition(@intFromFloat(s.cursor.*.x), @intFromFloat(s.cursor.*.y));
         };
         if (!s.pointerGrabbed()) {
             pointer_mod.crossing(s);
@@ -1461,10 +1459,10 @@ pub const Server = struct {
     }
 
     /// Shows `xdg_popup` in `parent_tree`.
-    pub fn addPopup(_: *Server, xdg_popup: *c.struct_wlr_xdg_popup, parent_tree: *c.struct_wlr_scene_tree) void {
+    pub fn addPopup(_: *Server, xdg_popup: *c.struct_wlr_xdg_popup, parent_tree: *scene.Tree) void {
         const p = gpa.create(Popup) catch return;
         p.* = .{ .xdg_popup = xdg_popup };
-        xdg_popup.base.*.data = c.wlr_scene_xdg_surface_create(parent_tree, xdg_popup.base);
+        xdg_popup.base.*.data = scene.xdgSurfaceTree(parent_tree, xdg_popup.base);
         wl.connect(&xdg_popup.base.*.surface.*.events.commit, Popup, "commit", p, Popup.onCommit);
         wl.connect(&xdg_popup.events.destroy, Popup, "destroy", p, Popup.onDestroy);
     }
@@ -1634,7 +1632,7 @@ pub const Server = struct {
         // application and icon too.
         if (!v.isVisible()) return s.icons.viewMapped(v);
         // A launch slide runs before the window maps (wManageWindow).
-        c.wlr_scene_node_set_enabled(&v.tree.node, false);
+        v.tree.node().setEnabled(false);
         s.icons.viewMapped(v);
         // Above the application icon wApplicationCreate made.
         v.raise();
@@ -1645,7 +1643,7 @@ pub const Server = struct {
     fn viewMappedRest(ctx: ?*anyopaque) void {
         const v: *View = @ptrCast(@alignCast(ctx));
         const s = v.server;
-        c.wlr_scene_node_set_enabled(&v.tree.node, v.isVisible());
+        v.tree.node().setEnabled(v.isVisible());
         const owner_focused = if (v.transientOwner()) |o| o.focused else false;
         if ((owner_focused or s.settings.defaults.boolean("AutoFocus")) and !v.flags.no_focusable) s.focusView(v);
         s.menus.viewMapped(v);
@@ -1740,8 +1738,8 @@ pub const Server = struct {
             if (c.wlr_output_layout_get(s.output_layout, o.wlr_output) != null) s.capture_pending |= @as(u32, 1) << @intCast(i);
         }
         // Damage the whole screen so the next frame renders everything.
-        c.wlr_scene_node_set_enabled(&s.background.node, false);
-        c.wlr_scene_node_set_enabled(&s.background.node, true);
+        s.background.node().setEnabled(false);
+        s.background.node().setEnabled(true);
         for (s.outputs.items) |o| c.wlr_output_schedule_frame(o.wlr_output);
     }
 
@@ -1769,9 +1767,9 @@ pub const Server = struct {
         var state: c.struct_wlr_output_state = undefined;
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
-        c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
+        o.scene_output.damageWhole();
         defer {
-            c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
+            o.scene_output.damageWhole();
             c.wlr_output_schedule_frame(o.wlr_output);
         }
         if (!buildRendered(o.wlr_output, o.scene_output, &state)) return null;
@@ -1792,8 +1790,8 @@ pub const Server = struct {
         const src: [*]const u8 = @ptrCast(ptr.?);
         const bw = state.buffer.*.width;
         const bh = state.buffer.*.height;
-        const ox: i32 = if (sc == 1) x - o.scene_output.x else @intFromFloat(@round(@as(f32, @floatFromInt(x - o.scene_output.x)) * sc));
-        const oy: i32 = if (sc == 1) y - o.scene_output.y else @intFromFloat(@round(@as(f32, @floatFromInt(y - o.scene_output.y)) * sc));
+        const ox: i32 = if (sc == 1) x - o.scene_output.pos().x else @intFromFloat(@round(@as(f32, @floatFromInt(x - o.scene_output.pos().x)) * sc));
+        const oy: i32 = if (sc == 1) y - o.scene_output.pos().y else @intFromFloat(@round(@as(f32, @floatFromInt(y - o.scene_output.pos().y)) * sc));
         for (0..@intCast(dh)) |row| {
             const sy = oy + @as(i32, @intCast(row));
             if (sy < 0 or sy >= bh) continue;
@@ -1816,7 +1814,7 @@ pub const Server = struct {
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
         // Render everything: earlier buffers may hold outlines.
-        c.wlr_damage_ring_add_whole(&o.scene_output.damage_ring);
+        o.scene_output.damageWhole();
         if (!buildRendered(o.wlr_output, o.scene_output, &state)) return null;
         s.interact.renderOverlay(o.scene_output, &state, o.wlr_output.scale);
         var layout: c.struct_wlr_box = .{};
@@ -1857,8 +1855,8 @@ pub const Server = struct {
                 }
             };
             if (ptr != null and (format == c.DRM_FORMAT_XRGB8888 or format == c.DRM_FORMAT_ARGB8888)) {
-                const ox: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(o.scene_output.x - layout.x)) * scale));
-                const oy: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(o.scene_output.y - layout.y)) * scale));
+                const ox: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(o.scene_output.pos().x - layout.x)) * scale));
+                const oy: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(o.scene_output.pos().y - layout.y)) * scale));
                 const src: [*]const u8 = @ptrCast(ptr);
                 const bw = state.buffer.*.width;
                 const bh = state.buffer.*.height;
@@ -1883,13 +1881,13 @@ pub const Server = struct {
         _ = c.wlr_output_commit_state(o.wlr_output, &state);
     }
 
-    /// wlr_scene_output_build_state with a rendered buffer: a direct
+    /// scene.Output.buildState with a rendered buffer: a direct
     /// scanout buffer may be larger than the output (a source box picks
     /// its part), so reading or drawing on it goes wrong.
-    pub fn buildRendered(output: *c.struct_wlr_output, so: *c.struct_wlr_scene_output, state: *c.struct_wlr_output_state) bool {
+    pub fn buildRendered(output: *c.struct_wlr_output, so: *scene.Output, state: *c.struct_wlr_output_state) bool {
         c.wlr_output_lock_attach_render(output, true);
         defer c.wlr_output_lock_attach_render(output, false);
-        return c.wlr_scene_output_build_state(so, state, null) and state.buffer != null;
+        return so.buildState(state, null) and state.buffer != null;
     }
 
     /// Writes the capture to `path` and frees it.
@@ -1905,7 +1903,7 @@ pub const Server = struct {
         const index = std.mem.indexOfScalar(*Output, s.outputs.items, o) orelse return;
         const bit = @as(u32, 1) << @intCast(index);
         if (s.capture_pending & bit == 0) {
-            _ = c.wlr_scene_output_commit(o.scene_output, null);
+            _ = o.scene_output.commit();
             return;
         }
         // Nothing rendered yet: try the next frame.
@@ -2038,7 +2036,7 @@ pub const Server = struct {
     pub fn layoutAdd(s: *Server, out: *c.struct_wlr_output, pos: ?[2]i32) void {
         const lo = if (pos) |p| c.wlr_output_layout_add(s.output_layout, out, p[0], p[1]) else c.wlr_output_layout_add_auto(s.output_layout, out);
         if (lo == null) return log.err("cannot add {s} to the layout", .{std.mem.span(out.name)});
-        for (s.outputs.items) |o| if (o.wlr_output == out) c.wlr_scene_output_layout_add_output(s.scene_layout, lo, o.scene_output);
+        for (s.outputs.items) |o| if (o.wlr_output == out) s.scene_layout.addOutput(lo, o.scene_output);
     }
 
     fn disableOutput(s: *Server, o: *c.struct_wlr_output) void {
@@ -2276,8 +2274,8 @@ pub const Server = struct {
         s.updateScale();
         var box: c.struct_wlr_box = undefined;
         c.wlr_output_layout_get_box(s.output_layout, null, &box);
-        c.wlr_scene_node_set_position(&s.background.node, box.x, box.y);
-        c.wlr_scene_rect_set_size(s.background, box.width, box.height);
+        s.background.node().setPosition(box.x, box.y);
+        s.background.setSize(box.width, box.height);
         s.workspaces.redrawBack();
         if (box.width == s.icons.scr_width and box.height == s.icons.scr_height) return;
         s.icons.scr_width = box.width;

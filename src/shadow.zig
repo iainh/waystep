@@ -11,6 +11,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const buffer = @import("render/buffer.zig");
 const PixelBuffer = buffer.PixelBuffer;
 
@@ -160,7 +161,7 @@ fn erf(x: f32) f32 {
     return if (x < 0) -r else r;
 }
 
-fn noInput(_: [*c]c.struct_wlr_scene_buffer, _: [*c]f64, _: [*c]f64) callconv(.c) bool {
+fn noInput(_: *scene.Buffer, _: *f64, _: *f64) callconv(.c) bool {
     return false;
 }
 
@@ -170,8 +171,8 @@ pub const Shadow = struct {
     /// The parts' own tree, turned off while `update` changes them: each
     /// change to a shown node makes wlroots work out the whole scene's
     /// visibility again, and a node in a disabled tree skips that.
-    tree: *c.struct_wlr_scene_tree,
-    parts: [8]*c.struct_wlr_scene_buffer,
+    tree: *scene.Tree,
+    parts: [8]*scene.Buffer,
     /// The parts `update` gave a piece of the texture. A part's buffer
     /// cannot tell: once a GPU renderer has uploaded the texture, wlroots
     /// lets the buffer go and clears it.
@@ -180,20 +181,20 @@ pub const Shadow = struct {
     /// What it shows now, to skip updates that change nothing.
     shown: ?struct { tex: *PixelBuffer, w: i32, h: i32 } = null,
 
-    pub fn init(parent: *c.struct_wlr_scene_tree) !Shadow {
-        const tree = c.wlr_scene_tree_create(parent) orelse return error.OutOfMemory;
-        errdefer c.wlr_scene_node_destroy(&tree.*.node);
+    pub fn init(parent: *scene.Tree) !Shadow {
+        const tree = scene.Tree.create(parent) orelse return error.OutOfMemory;
+        errdefer tree.node().destroy();
         var s: Shadow = .{ .tree = tree, .parts = undefined };
         for (&s.parts) |*p| {
-            p.* = c.wlr_scene_buffer_create(tree, null) orelse return error.OutOfMemory;
-            p.*.point_accepts_input = noInput;
+            p.* = scene.Buffer.create(tree, null) orelse return error.OutOfMemory;
+            p.*.setInputFilter(noInput);
         }
         return s;
     }
 
     pub fn setEnabled(s: *Shadow, on: bool) void {
         s.enabled = on;
-        for (s.parts, s.filled) |p, f| c.wlr_scene_node_set_enabled(&p.node, on and f);
+        for (s.parts, s.filled) |p, f| p.node().setEnabled(on and f);
     }
 
     /// Puts the shadow around a frame `w` x `h` with its corner at the
@@ -202,8 +203,8 @@ pub const Shadow = struct {
         const t = texture(is_active) orelse return;
         if (s.shown) |o| if (o.tex == t.pb and o.w == w and o.h == h) return;
         s.shown = .{ .tex = t.pb, .w = w, .h = h };
-        c.wlr_scene_node_set_enabled(&s.tree.node, false);
-        defer c.wlr_scene_node_set_enabled(&s.tree.node, true);
+        s.tree.node().setEnabled(false);
+        defer s.tree.node().setEnabled(true);
         // How far each corner reaches into the frame: less on a frame too
         // small for two whole corners.
         const kl = @min(t.reach, @divTrunc(w, 2));
@@ -226,8 +227,8 @@ pub const Shadow = struct {
             s.filled[n] = filled;
             n += 1;
             if (!filled) {
-                c.wlr_scene_buffer_set_buffer(p, null);
-                c.wlr_scene_node_set_enabled(&p.node, false);
+                p.setBuffer(null);
+                p.node().setEnabled(false);
                 continue;
             }
             const src: c.struct_wlr_fbox = .{
@@ -236,11 +237,11 @@ pub const Shadow = struct {
                 .width = @as(f64, @floatFromInt(xs[col][1])) * t.scale,
                 .height = @as(f64, @floatFromInt(ys[row][1])) * t.scale,
             };
-            c.wlr_scene_buffer_set_buffer(p, t.shown());
-            c.wlr_scene_buffer_set_source_box(p, &src);
-            c.wlr_scene_buffer_set_dest_size(p, dw, dh);
-            c.wlr_scene_node_set_position(&p.node, xd[col][0], yd[row][0]);
-            c.wlr_scene_node_set_enabled(&p.node, s.enabled);
+            p.setBuffer(t.shown());
+            p.setSourceBox(&src);
+            p.setDestSize(dw, dh);
+            p.node().setPosition(xd[col][0], yd[row][0]);
+            p.node().setEnabled(s.enabled);
         };
     }
 };

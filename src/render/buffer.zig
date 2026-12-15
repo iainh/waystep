@@ -1,10 +1,11 @@
 //! PixelBuffer: a wlr_buffer over an opaque RGBA canvas (font.Canvas
 //! layout: R, G, B, A bytes, rows packed), which is DRM_FORMAT_XBGR8888 in
 //! memory. Frame parts and dock tiles paint into one and show it with a
-//! wlr_scene_buffer.
+//! scene.Buffer.
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("../scene.zig");
 const font = @import("font.zig");
 
 const gpa = @import("../alloc.zig").gpa;
@@ -75,7 +76,7 @@ pub const PixelBuffer = struct {
     /// Shows the buffer on `sb` at the chrome scale: as it is at scale 1,
     /// else made bigger with its text drawn at device pixels. The caller
     /// keeps its reference.
-    pub fn present(b: *PixelBuffer, sb: *c.struct_wlr_scene_buffer) void {
+    pub fn present(b: *PixelBuffer, sb: *scene.Buffer) void {
         if (chrome_scale != 1) if (b.scaledCopy(chrome_scale, b.log, 0, 0)) |d| {
             defer d.drop();
             return d.showOn(sb);
@@ -97,9 +98,9 @@ pub const PixelBuffer = struct {
 
     /// Shows the buffer on a scene buffer, at its logical size when it is
     /// scaled.
-    pub fn showOn(b: *PixelBuffer, sb: *c.struct_wlr_scene_buffer) void {
-        c.wlr_scene_buffer_set_buffer(sb, &b.base);
-        c.wlr_scene_buffer_set_dest_size(sb, @intCast(b.logical_w), @intCast(b.logical_h));
+    pub fn showOn(b: *PixelBuffer, sb: *scene.Buffer) void {
+        sb.setBuffer(&b.base);
+        sb.setDestSize(@intCast(b.logical_w), @intCast(b.logical_h));
     }
 
     /// The buffer painted at logical size, made into one at `scale`:

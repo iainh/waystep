@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("../scene.zig");
 const raster = @import("../render/raster.zig");
 const font = @import("../render/font.zig");
 const PixelBuffer = @import("../render/buffer.zig").PixelBuffer;
@@ -180,7 +181,7 @@ pub const Panel = struct {
     first_visible: i32 = 0,
     visible_count: i32 = 0,
     /// Null without a tile image: the panel is not drawn.
-    node: ?*c.struct_wlr_scene_buffer = null,
+    node: ?*scene.Buffer = null,
     bg: ?*raster.Image = null,
     tile: ?*raster.Image = null,
     font: ?*font.WMFont = null,
@@ -253,8 +254,8 @@ pub const Panel = struct {
             if (img) |im| img = validateIconSize(im, @intCast(p.icon_size));
             p.images.append(gpa, img) catch {};
         }
-        p.node = c.wlr_scene_buffer_create(ui.server.level(.popup), null);
-        if (p.node) |n| c.wlr_scene_node_set_position(&n.node, p.x, p.y);
+        p.node = scene.Buffer.create(ui.server.level(.popup), null);
+        if (p.node) |n| n.node().setPosition(p.x, p.y);
         p.current = p.indexOf(curwin) orelse -1;
         if (p.current >= 0) p.flags.items[@intCast(p.current)] = ICON_SELECTED;
         p.paint();
@@ -268,7 +269,7 @@ pub const Panel = struct {
 
     /// wSwitchPanelDestroy.
     pub fn destroy(p: *Panel) void {
-        if (p.node) |n| c.wlr_scene_node_destroy(&n.node);
+        if (p.node) |n| n.node().destroy();
         for (p.images.items) |i| if (i) |im| im.release();
         p.images.deinit(gpa);
         p.windows.deinit(gpa);

@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const menu = @import("wm/menu.zig");
 const rootmenu = @import("wm/rootmenu.zig");
 const menucmd = @import("wm/menucmd.zig");
@@ -47,8 +48,8 @@ const mc_workspace1 = 3;
 /// own.
 const Node = struct {
     menu: *Menu,
-    tree: *c.struct_wlr_scene_tree,
-    buffer: *c.struct_wlr_scene_buffer,
+    tree: *scene.Tree,
+    buffer: *scene.Buffer,
     shadow: Shadow,
     painted: bool = false,
     version: u32 = 0,
@@ -176,7 +177,7 @@ pub const Menus = struct {
             _ = c.wl_event_source_remove(src);
         };
         for (m.nodes.items) |n| {
-            c.wlr_scene_node_destroy(&n.tree.node);
+            n.tree.node().destroy();
             gpa.destroy(n);
         }
         m.nodes.deinit(gpa);
@@ -352,21 +353,21 @@ pub const Menus = struct {
     fn ensureNode(m: *Menus, mm: *Menu) ?*Node {
         if (m.nodeOf(mm)) |n| return n;
         const n = gpa.create(Node) catch return null;
-        const tree = c.wlr_scene_tree_create(m.server.level(if (mm.main_menu) .main_menu else .submenu)) orelse {
+        const tree = scene.Tree.create((m.server.level(if (mm.main_menu) .main_menu else .submenu))) orelse {
             gpa.destroy(n);
             return null;
         };
         const shadow = Shadow.init(tree) catch null;
-        const buffer = if (shadow != null) c.wlr_scene_buffer_create(tree, null) else null;
+        const buffer = if (shadow != null) scene.Buffer.create(tree, null) else null;
         if (buffer == null) {
-            c.wlr_scene_node_destroy(&tree.*.node);
+            tree.node().destroy();
             gpa.destroy(n);
             return null;
         }
-        c.wlr_scene_node_set_enabled(&tree.*.node, false);
+        tree.node().setEnabled(false);
         n.* = .{ .menu = mm, .tree = tree, .buffer = buffer.?, .shadow = shadow.? };
         m.nodes.append(gpa, n) catch {
-            c.wlr_scene_node_destroy(&tree.*.node);
+            tree.node().destroy();
             gpa.destroy(n);
             return null;
         };
@@ -386,21 +387,21 @@ pub const Menus = struct {
         const m = self(ctx);
         const n = m.ensureNode(mm) orelse return;
         m.moveNode(n, true);
-        c.wlr_scene_node_raise_to_top(&n.tree.node);
+        n.tree.node().raiseToTop();
     }
 
     fn lowerHook(ctx: *anyopaque, mm: *Menu) void {
         const m = self(ctx);
         const n = m.ensureNode(mm) orelse return;
         m.moveNode(n, false);
-        c.wlr_scene_node_lower_to_bottom(&n.tree.node);
+        n.tree.node().lowerToBottom();
     }
 
     fn setLevelHook(ctx: *anyopaque, mm: *Menu, lowered: bool) void {
         const m = self(ctx);
         const n = m.ensureNode(mm) orelse return;
         n.lowered = lowered;
-        c.wlr_scene_node_reparent(&n.tree.node, m.server.level(m.levelOf(n)));
+        n.tree.node().reparent(m.server.level(m.levelOf(n)));
     }
 
     fn timerCallback(comptime t: menu.Timer) *const fn (?*anyopaque) callconv(.c) c_int {
@@ -438,7 +439,7 @@ pub const Menus = struct {
                 _ = m.nodes.orderedRemove(i);
                 break;
             };
-            c.wlr_scene_node_destroy(&n.tree.node);
+            n.tree.node().destroy();
             gpa.destroy(n);
             mm.node = null;
         }
@@ -458,7 +459,7 @@ pub const Menus = struct {
         for (m.nodes.items) |n| {
             const mm = n.menu;
             if (!mm.mapped) {
-                c.wlr_scene_node_set_enabled(&n.tree.node, false);
+                n.tree.node().setEnabled(false);
                 continue;
             }
             const w = mm.outerWidth();
@@ -478,8 +479,8 @@ pub const Menus = struct {
             // Menus cast the smaller shadow of windows without the focus.
             n.shadow.setEnabled(m.server.theme.window_shadows);
             n.shadow.update(w, h, false);
-            c.wlr_scene_node_set_position(&n.tree.node, mm.frame_x, mm.frame_y);
-            c.wlr_scene_node_set_enabled(&n.tree.node, true);
+            n.tree.node().setPosition(mm.frame_x, mm.frame_y);
+            n.tree.node().setEnabled(true);
         }
     }
 

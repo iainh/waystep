@@ -28,6 +28,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const anim = @import("anim.zig");
 const iconyard = @import("wm/iconyard.zig");
 const View = @import("view.zig").View;
@@ -101,17 +102,17 @@ const Piece = struct {
     y: f32,
     w: f32,
     h: f32,
-    sb: *c.struct_wlr_scene_buffer = undefined,
+    sb: *scene.Buffer = undefined,
     opacity: f32 = 1,
 };
 
-fn noInput(_: [*c]c.struct_wlr_scene_buffer, _: [*c]f64, _: [*c]f64) callconv(.c) bool {
+fn noInput(_: *scene.Buffer, _: *f64, _: *f64) callconv(.c) bool {
     return false;
 }
 
 /// A copy of a window's scene tree, laid out for any rectangle.
 const Copy = struct {
-    tree: *c.struct_wlr_scene_tree,
+    tree: *scene.Tree,
     pieces: std.ArrayList(Piece) = .empty,
     /// The window's frame when it was copied.
     base: Rect,
@@ -126,10 +127,10 @@ const Copy = struct {
             for (leaves.items) |*l| l.deinit();
             leaves.deinit(gpa);
         }
-        collectChildren(&leaves, &v.tree.node, 0, 0);
+        collectChildren(&leaves, v.tree.node(), 0, 0);
         if (leaves.items.len == 0) return null;
-        const tree: *c.struct_wlr_scene_tree = c.wlr_scene_tree_create(v.tree.node.parent) orelse return null;
-        c.wlr_scene_node_place_above(&tree.node, &v.tree.node);
+        const tree: *scene.Tree = scene.Tree.create(v.tree.node().parent().?) orelse return null;
+        tree.node().placeAbove(v.tree.node());
         var cp: Copy = .{ .tree = tree, .base = frameRect(v) };
 
         // What each leaf shows, from the top one down.
@@ -171,7 +172,7 @@ const Copy = struct {
     }
 
     fn destroy(cp: *Copy) void {
-        c.wlr_scene_node_destroy(&cp.tree.node);
+        cp.tree.node().destroy();
         cp.pieces.deinit(gpa);
     }
 
@@ -189,7 +190,7 @@ const Copy = struct {
                 buf: *c.struct_wlr_buffer,
                 /// The part of the buffer shown, in buffer pixels.
                 src: c.struct_wlr_fbox,
-                transform: @FieldType(c.struct_wlr_scene_buffer, "transform"),
+                transform: scene.Buffer.Transform,
                 opacity: f32,
             },
         },
@@ -204,12 +205,12 @@ const Copy = struct {
     /// What scene buffer `b` shows, locked for the caller. Once a GPU
     /// renderer has uploaded a buffer only the scene held, wlroots lets
     /// the buffer go and keeps the texture: its pixels are read back.
-    fn shownBuffer(b: *c.struct_wlr_scene_buffer) ?*c.struct_wlr_buffer {
-        if (b.buffer) |buf| return c.wlr_buffer_lock(buf);
-        const tex = b.WLR_PRIVATE.texture orelse return null;
+    fn shownBuffer(b: *scene.Buffer) ?*c.struct_wlr_buffer {
+        if (b.buffer()) |buf| return c.wlr_buffer_lock(buf);
+        const tex = b.texture() orelse return null;
         const pb = PixelBuffer.create(tex.*.width, tex.*.height) catch return null;
         defer pb.drop();
-        if (!b.WLR_PRIVATE.buffer_is_opaque) pb.format = c.DRM_FORMAT_ABGR8888;
+        if (!b.isOpaque()) pb.format = c.DRM_FORMAT_ABGR8888;
         var opts = std.mem.zeroes(c.struct_wlr_texture_read_pixels_options);
         opts.data = pb.pixels.ptr;
         opts.format = pb.format;
@@ -220,53 +221,52 @@ const Copy = struct {
 
     /// Collects the leaves under the tree `node`, even when it is disabled
     /// itself: the window is hidden while it animates.
-    fn collectChildren(leaves: *std.ArrayList(Leaf), node: *c.struct_wlr_scene_node, x: i32, y: i32) void {
-        const t: *c.struct_wlr_scene_tree = c.wlr_scene_tree_from_node(node);
-        var link = t.children.next;
-        while (link != &t.children) : (link = link.*.next) {
-            const child: *c.struct_wlr_scene_node = @fieldParentPtr("link", @as(*c.struct_wl_list, @ptrCast(link)));
-            collect(leaves, child, x + child.x, y + child.y);
+    fn collectChildren(leaves: *std.ArrayList(Leaf), node: *scene.Node, x: i32, y: i32) void {
+        var next = node.asTree().bottom();
+        while (next) |child| : (next = child.above()) {
+            collect(leaves, child, x + child.pos().x, y + child.pos().y);
         }
     }
 
-    fn collect(leaves: *std.ArrayList(Leaf), node: *c.struct_wlr_scene_node, x: i32, y: i32) void {
-        if (!node.enabled) return;
+    fn collect(leaves: *std.ArrayList(Leaf), node: *scene.Node, x: i32, y: i32) void {
+        if (!node.isEnabled()) return;
         var l: Leaf = .{ .x = x, .y = y, .w = 0, .h = 0, .kind = undefined, .solid = undefined };
-        switch (node.@"type") {
-            c.WLR_SCENE_NODE_TREE => return collectChildren(leaves, node, x, y),
-            c.WLR_SCENE_NODE_RECT => {
-                const r: *c.struct_wlr_scene_rect = c.wlr_scene_rect_from_node(node);
-                if (r.width <= 0 or r.height <= 0 or r.color[3] == 0) return;
-                l.w = r.width;
-                l.h = r.height;
-                l.kind = .{ .rect = r.color };
-                if (r.color[3] >= 1) c.pixman_region32_init_rect(&l.solid, 0, 0, @intCast(l.w), @intCast(l.h)) else c.pixman_region32_init(&l.solid);
+        switch (node.kind()) {
+            .tree => return collectChildren(leaves, node, x, y),
+            .rect => {
+                const r: *scene.Rect = node.asRect();
+                const size = r.size();
+                const color = r.color();
+                if (size.w <= 0 or size.h <= 0 or color[3] == 0) return;
+                l.w = size.w;
+                l.h = size.h;
+                l.kind = .{ .rect = color };
+                if (color[3] >= 1) c.pixman_region32_init_rect(&l.solid, 0, 0, @intCast(l.w), @intCast(l.h)) else c.pixman_region32_init(&l.solid);
             },
-            c.WLR_SCENE_NODE_BUFFER => {
-                const b: *c.struct_wlr_scene_buffer = c.wlr_scene_buffer_from_node(node);
+            .buffer => {
+                const b: *scene.Buffer = node.asBuffer();
                 const buf = shownBuffer(b) orelse return;
-                var src: c.struct_wlr_fbox = b.src_box;
+                var src: c.struct_wlr_fbox = b.sourceBox();
                 if (c.wlr_fbox_empty(&src)) src = .{ .x = 0, .y = 0, .width = @floatFromInt(buf.*.width), .height = @floatFromInt(buf.*.height) };
                 // The size it is shown at, as the scene works it out.
-                l.w = b.dst_width;
-                l.h = b.dst_height;
+                l.w = b.destSize().w;
+                l.h = b.destSize().h;
                 if (l.w <= 0 or l.h <= 0) {
                     l.w = @intFromFloat(@round(src.width));
                     l.h = @intFromFloat(@round(src.height));
-                    if (b.transform & 1 != 0) std.mem.swap(i32, &l.w, &l.h);
+                    if (b.transform() & 1 != 0) std.mem.swap(i32, &l.w, &l.h);
                 }
                 if (l.w <= 0 or l.h <= 0) return c.wlr_buffer_unlock(buf);
-                l.kind = .{ .buffer = .{ .buf = buf, .src = src, .transform = b.transform, .opacity = b.opacity } };
-                if (b.opacity < 1) {
+                l.kind = .{ .buffer = .{ .buf = buf, .src = src, .transform = b.transform(), .opacity = b.opacity() } };
+                if (b.opacity() < 1) {
                     c.pixman_region32_init(&l.solid);
-                } else if (b.WLR_PRIVATE.buffer_is_opaque) {
+                } else if (b.isOpaque()) {
                     c.pixman_region32_init_rect(&l.solid, 0, 0, @intCast(l.w), @intCast(l.h));
                 } else {
                     c.pixman_region32_init(&l.solid);
-                    _ = c.pixman_region32_copy(&l.solid, &b.opaque_region);
+                    _ = c.pixman_region32_copy(&l.solid, b.opaqueRegion());
                 }
             },
-            else => return,
         }
         leaves.append(gpa, l) catch l.deinit();
     }
@@ -288,12 +288,12 @@ const Copy = struct {
                     // Both premultiplied.
                     for (0..4) |k| pb.pixels[k] = @intFromFloat(@round(std.math.clamp(color[k], 0, 1) * 255));
                     if (color[3] < 1) pb.format = c.DRM_FORMAT_ABGR8888;
-                    const sb: *c.struct_wlr_scene_buffer = c.wlr_scene_buffer_create(cp.tree, &pb.base) orelse return;
+                    const sb: *scene.Buffer = scene.Buffer.create(cp.tree, &pb.base) orelse return;
                     piece.sb = sb;
                     cp.append(piece);
                 },
                 .buffer => |b| {
-                    const sb: *c.struct_wlr_scene_buffer = c.wlr_scene_buffer_create(cp.tree, b.buf) orelse return;
+                    const sb: *scene.Buffer = scene.Buffer.create(cp.tree, b.buf) orelse return;
                     if (b.transform == c.WL_OUTPUT_TRANSFORM_NORMAL) {
                         // The same part of the buffer, in buffer pixels.
                         const lx: f32 = @floatFromInt(l.x);
@@ -304,10 +304,10 @@ const Copy = struct {
                             .width = @as(f64, w / lw) * b.src.width,
                             .height = @as(f64, (y1 - y) / lh) * b.src.height,
                         };
-                        c.wlr_scene_buffer_set_source_box(sb, &part);
-                    } else c.wlr_scene_buffer_set_source_box(sb, &b.src);
-                    c.wlr_scene_buffer_set_transform(sb, b.transform);
-                    c.wlr_scene_buffer_set_filter_mode(sb, c.WLR_SCALE_FILTER_BILINEAR);
+                        sb.setSourceBox(&part);
+                    } else sb.setSourceBox(&b.src);
+                    sb.setTransform(b.transform);
+                    sb.setFilterMode(c.WLR_SCALE_FILTER_BILINEAR);
                     piece.sb = sb;
                     piece.opacity = b.opacity;
                     cp.append(piece);
@@ -317,15 +317,15 @@ const Copy = struct {
     }
 
     fn append(cp: *Copy, p: Piece) void {
-        p.sb.point_accepts_input = noInput;
-        cp.pieces.append(gpa, p) catch c.wlr_scene_node_destroy(&p.sb.node);
+        p.sb.setInputFilter(noInput);
+        cp.pieces.append(gpa, p) catch p.sb.node().destroy();
     }
 
     /// Lays every piece out where `map.box` puts it ({x0, y0, x1, y1} on
     /// the screen), at `alpha` of its opacity.
     fn place(cp: *Copy, map: anytype, alpha: f32) void {
         for (cp.pieces.items) |*p| {
-            const n = &p.sb.node;
+            const n = p.sb.node();
             const b = map.box(p);
             // Both edges are rounded, so neighbouring pieces stay joined.
             const x0: i32 = @intFromFloat(@round(b[0]));
@@ -333,13 +333,13 @@ const Copy = struct {
             const x1: i32 = @intFromFloat(@round(b[2]));
             const y1: i32 = @intFromFloat(@round(b[3]));
             if (x1 <= x0 or y1 <= y0) {
-                c.wlr_scene_node_set_enabled(n, false);
+                n.setEnabled(false);
                 continue;
             }
-            c.wlr_scene_node_set_enabled(n, true);
-            c.wlr_scene_node_set_position(n, x0, y0);
-            c.wlr_scene_buffer_set_dest_size(p.sb, x1 - x0, y1 - y0);
-            c.wlr_scene_buffer_set_opacity(p.sb, p.opacity * alpha);
+            n.setEnabled(true);
+            n.setPosition(x0, y0);
+            p.sb.setDestSize(x1 - x0, y1 - y0);
+            p.sb.setOpacity(p.opacity * alpha);
         }
     }
 };
@@ -492,7 +492,7 @@ const Snapshot = struct {
             for (leaves.items) |*l| l.deinit();
             leaves.deinit(gpa);
         }
-        Copy.collectChildren(&leaves, &v.tree.node, 0, 0);
+        Copy.collectChildren(&leaves, v.tree.node(), 0, 0);
         if (leaves.items.len == 0) return null;
         var x0: i32 = std.math.maxInt(i32);
         var y0: i32 = std.math.maxInt(i32);
@@ -587,7 +587,7 @@ const Genie = struct {
     /// and the icon, in layout coordinates.
     area: Rect,
     chain: *c.struct_wlr_swapchain,
-    node: *c.struct_wlr_scene_buffer,
+    node: *scene.Buffer,
     done: anim.Done,
     ctx: ?*anyopaque,
 
@@ -643,7 +643,7 @@ const Genie = struct {
             span(pass, g.snap.tex, src, dx0, dx1, row, alpha * cover);
         }
         if (!c.wlr_render_pass_submit(pass)) return;
-        c.wlr_scene_buffer_set_buffer(g.node, buf);
+        g.node.setBuffer(buf);
     }
 
     /// Draws the source rows `src` across device columns dx0 to dx1 of
@@ -689,7 +689,7 @@ const Genie = struct {
 
     fn finish(p: *anyopaque) void {
         const g: *Genie = @ptrCast(@alignCast(p));
-        c.wlr_scene_node_destroy(&g.node.node);
+        g.node.node().destroy();
         c.wlr_swapchain_destroy(g.chain);
         g.snap.destroy();
         const done = g.done;
@@ -725,17 +725,17 @@ pub fn genie(v: *View, from: Rect, to: Rect, done: anim.Done, ctx: ?*anyopaque) 
         snap.destroy();
         return done(ctx);
     };
-    const node: *c.struct_wlr_scene_buffer = c.wlr_scene_buffer_create(v.tree.node.parent, null) orelse {
+    const node: *scene.Buffer = scene.Buffer.create(v.tree.node().parent().?, null) orelse {
         c.wlr_swapchain_destroy(chain);
         snap.destroy();
         return done(ctx);
     };
-    node.point_accepts_input = noInput;
-    c.wlr_scene_node_place_above(&node.node, &v.tree.node);
-    c.wlr_scene_node_set_position(&node.node, area.x, area.y);
-    c.wlr_scene_buffer_set_dest_size(node, area.w, area.h);
+    node.setInputFilter(noInput);
+    node.node().placeAbove(v.tree.node());
+    node.node().setPosition(area.x, area.y);
+    node.setDestSize(area.w, area.h);
     const g = gpa.create(Genie) catch {
-        c.wlr_scene_node_destroy(&node.node);
+        node.node().destroy();
         c.wlr_swapchain_destroy(chain);
         snap.destroy();
         return done(ctx);
@@ -833,7 +833,7 @@ pub const Morph = struct {
     fn showWindow(m: *Morph) void {
         if (m.shown) return;
         m.shown = true;
-        c.wlr_scene_node_set_enabled(&m.v.tree.node, m.v.isVisible());
+        m.v.tree.node().setEnabled(m.v.isVisible());
     }
 
     fn finish(p: *anyopaque) void {
@@ -856,7 +856,7 @@ pub fn begin(v: *View) ?*Morph {
         return null;
     };
     m.* = .{ .copy = copy, .v = v, .stretch = .{ .base = RectF.of(copy.base), .r = RectF.of(copy.base) } };
-    c.wlr_scene_node_set_enabled(&v.tree.node, false);
+    v.tree.node().setEnabled(false);
     return m;
 }
 
@@ -867,8 +867,8 @@ pub fn run(morph: ?*Morph) void {
     m.to = frameRect(v);
     if (std.meta.eql(m.to, m.copy.base) or !v.isVisible()) return Morph.finish(m);
     // The window may have changed stacking level meanwhile.
-    c.wlr_scene_node_reparent(&m.copy.tree.node, v.tree.node.parent);
-    c.wlr_scene_node_place_above(&m.copy.tree.node, &v.tree.node);
+    m.copy.tree.node().reparent(v.tree.node().parent().?);
+    m.copy.tree.node().placeAbove(v.tree.node());
     m.clock = Clock.init(v.server, morph_move_ms);
     v.server.anim.run(.{ .ctx = m, .step = Morph.step, .finish = Morph.finish });
 }
@@ -937,7 +937,7 @@ const Fade = struct {
 
     fn finish(p: *anyopaque) void {
         const f: *Fade = @ptrCast(@alignCast(p));
-        if (f.opening) |v| c.wlr_scene_node_set_enabled(&v.tree.node, v.isVisible());
+        if (f.opening) |v| v.tree.node().setEnabled(v.isVisible());
         f.copy.destroy();
         gpa.destroy(f);
     }
@@ -954,7 +954,7 @@ pub fn open(v: *View) void {
     const s = v.server;
     s.anim.finishNow();
     const f = Fade.create(v, true) orelse return;
-    c.wlr_scene_node_set_enabled(&v.tree.node, false);
+    v.tree.node().setEnabled(false);
     s.anim.run(.{ .ctx = f, .step = Fade.step, .finish = Fade.finish });
 }
 
@@ -967,20 +967,20 @@ pub fn close(v: *View) void {
     s.anim.finishNow();
     // wlroots hid the client's surfaces as they unmapped, before this
     // runs: they are shown for the copy. A shaded window's stay hidden.
-    var hidden: [8]*c.struct_wlr_scene_node = undefined;
+    var hidden: [8]*scene.Node = undefined;
     var n: usize = 0;
     if (!v.shaded) {
-        var link = v.surface_tree.children.next;
-        while (link != &v.surface_tree.children and n < hidden.len) : (link = link.*.next) {
-            const child: *c.struct_wlr_scene_node = @fieldParentPtr("link", @as(*c.struct_wl_list, @ptrCast(link)));
-            if (child.enabled) continue;
+        var next = v.surface_tree.bottom();
+        while (next) |child| : (next = child.above()) {
+            if (n == hidden.len) break;
+            if (child.isEnabled()) continue;
             hidden[n] = child;
             n += 1;
         }
     }
-    for (hidden[0..n]) |node| c.wlr_scene_node_set_enabled(node, true);
+    for (hidden[0..n]) |node| node.setEnabled(true);
     const fade = Fade.create(v, false);
-    for (hidden[0..n]) |node| c.wlr_scene_node_set_enabled(node, false);
+    for (hidden[0..n]) |node| node.setEnabled(false);
     const f = fade orelse return;
     s.anim.runDetached(.{ .ctx = f, .step = Fade.step, .finish = Fade.finish });
 }

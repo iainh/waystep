@@ -17,6 +17,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const build_options = @import("build_options");
 const dbus = @import("dbus.zig");
 const font = @import("render/font.zig");
@@ -65,7 +66,7 @@ const Note = struct {
     tag: []u8 = &.{},
     icon: ?*raster.Image = null,
     timer: ?*c.struct_wl_event_source = null,
-    node: ?*c.struct_wlr_scene_buffer = null,
+    node: ?*scene.Buffer = null,
     /// Where it is, in layout coordinates, and its height.
     x: i32 = 0,
     y: i32 = 0,
@@ -90,7 +91,7 @@ const Note = struct {
         n.clear();
         n.actions.deinit(gpa);
         if (n.timer) |t| _ = c.wl_event_source_remove(t);
-        if (n.node) |b| c.wlr_scene_node_destroy(&b.node);
+        if (n.node) |b| b.node().destroy();
         gpa.destroy(n);
     }
 
@@ -432,7 +433,7 @@ pub const Notifications = struct {
             btn.paint(scr, &.default, cv);
         }
 
-        if (note.node == null) note.node = c.wlr_scene_buffer_create(n.server.level(.popup), null);
+        if (note.node == null) note.node = scene.Buffer.create(n.server.level(.popup), null);
         if (note.node) |b| pb.present(b);
     }
 
@@ -469,7 +470,7 @@ pub const Notifications = struct {
         const fw = @divTrunc((tw - 4) * value, 100);
         if (fw > 0) wings.gradient(cv, tx + 2, by + 2, fw, bar_h - 4, wings.accent_top, wings.accent_bottom, .vertical);
         wings.well(cv, &.default, tx, by, tw, bar_h, false);
-        if (note.node == null) note.node = c.wlr_scene_buffer_create(n.server.level(.popup), null);
+        if (note.node == null) note.node = scene.Buffer.create(n.server.level(.popup), null);
         if (note.node) |b| pb.present(b);
     }
 
@@ -508,18 +509,18 @@ pub const Notifications = struct {
             if (note.value != null) {
                 note.x = a.x1 + @divTrunc(a.x2 - a.x1 - level_width, 2);
                 note.y = a.y2 - @divTrunc(a.y2 - a.y1, 8) - note.h;
-                c.wlr_scene_node_set_enabled(&node.node, true);
-                c.wlr_scene_node_set_position(&node.node, note.x, note.y);
-                c.wlr_scene_node_raise_to_top(&node.node);
+                node.node().setEnabled(true);
+                node.node().setPosition(note.x, note.y);
+                node.node().raiseToTop();
                 continue;
             }
             const fits = if (bottom) y - note.h >= a.y1 else y + note.h <= a.y2;
-            c.wlr_scene_node_set_enabled(&node.node, fits);
+            node.node().setEnabled(fits);
             if (!fits) continue;
             note.x = x;
             note.y = if (bottom) y - note.h else y;
-            c.wlr_scene_node_set_position(&node.node, note.x, note.y);
-            c.wlr_scene_node_raise_to_top(&node.node);
+            node.node().setPosition(note.x, note.y);
+            node.node().raiseToTop();
             y = if (bottom) note.y - gap else note.y + note.h + gap;
         }
     }
@@ -529,7 +530,7 @@ pub const Notifications = struct {
     fn noteAt(n: *Notifications, lx: i32, ly: i32) ?*Note {
         for (n.notes.items) |note| {
             const node = note.node orelse continue;
-            if (!node.node.enabled) continue;
+            if (!node.node().isEnabled()) continue;
             if (lx >= note.x and lx < note.x + note.popupWidth() and ly >= note.y and ly < note.y + note.h) return note;
         }
         return null;

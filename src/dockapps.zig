@@ -14,6 +14,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const xwayland = @import("xwayland.zig");
 const XWayland = xwayland.XWayland;
 const XView = xwayland.XView;
@@ -62,7 +63,7 @@ pub const DockApp = struct {
     xv: ?*XView = null,
     /// The tile window's XView and surface tree, while it is mapped.
     tile_xv: ?*XView = null,
-    tree: ?*c.struct_wlr_scene_tree = null,
+    tree: ?*scene.Tree = null,
 
     fn icons(d: *const DockApp) *Icons {
         return &d.xw.server.icons;
@@ -158,28 +159,28 @@ pub const DockApp = struct {
         const x1 = std.math.clamp(d.dx + @as(i32, @intCast(d.w)), 0, size);
         const y1 = std.math.clamp(d.dy + @as(i32, @intCast(d.h)), 0, size);
         var clip: c.struct_wlr_box = .{ .x = x0, .y = y0, .width = x1 - x0, .height = y1 - y0 };
-        c.wlr_scene_subsurface_tree_set_clip(&t.*.node, &clip);
+        t.node().setSurfaceClip(&clip);
     }
 
     fn dropTree(d: *DockApp) void {
         const t = d.tree orelse return;
         d.tree = null;
-        c.wlr_scene_node_destroy(&t.*.node);
+        t.node().destroy();
     }
 
     /// Keeps the tile window's drawing just above the tile and its X
     /// position where the tile is.
     pub fn sync(d: *DockApp) void {
         const ai = d.ai orelse return;
-        const tile = &ai.icon.buf.node;
+        const tile = ai.icon.buf.node();
         const x = ai.icon.x;
         const y = ai.icon.y;
         if (d.tree) |t| {
-            const n = &t.*.node;
-            if (n.parent != tile.parent) c.wlr_scene_node_reparent(n, tile.parent);
-            c.wlr_scene_node_set_position(n, x, y);
-            c.wlr_scene_node_place_above(n, tile);
-            c.wlr_scene_node_set_enabled(n, ai.icon.mapped and !d.icon_unmapped);
+            const n = t.node();
+            if (n.parent() != tile.parent()) n.reparent(tile.parent().?);
+            n.setPosition(x, y);
+            n.placeAbove(tile);
+            n.setEnabled(ai.icon.mapped and !d.icon_unmapped);
         }
         const xc = d.xw.conn() orelse return;
         if (x != d.x_root or y != d.y_root) {
@@ -229,12 +230,12 @@ pub const DockApp = struct {
     }
 
     /// Whether a scene node is part of the icon window's drawing.
-    pub fn owns(d: *const DockApp, node: *c.struct_wlr_scene_node) bool {
+    pub fn owns(d: *const DockApp, node: *scene.Node) bool {
         const t = d.tree orelse return false;
-        var n: ?*c.struct_wlr_scene_node = node;
+        var n: ?*scene.Node = node;
         while (n) |x| {
-            if (x == &t.*.node) return true;
-            n = if (x.parent) |p| &p.*.node else null;
+            if (x == t.node()) return true;
+            n = if (x.parent()) |p| p.node() else null;
         }
         return false;
     }
@@ -355,7 +356,7 @@ pub fn surfaceMapped(xv: *XView) bool {
     if (d.tree != null) return true;
     const ai = d.ai orelse return true;
     const surf = xv.xs.surface orelse return true;
-    d.tree = c.wlr_scene_subsurface_tree_create(ai.icon.buf.node.parent, surf) orelse return true;
+    d.tree = scene.subsurfaceTree(ai.icon.buf.node().parent().?, surf) orelse return true;
     d.setClip();
     d.sync();
     return true;

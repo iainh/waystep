@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const icons_mod = @import("icons.zig");
 const Icons = icons_mod.Icons;
 const AppIcon = icons_mod.AppIcon;
@@ -50,7 +51,7 @@ pub const Dock = struct {
     }
 };
 
-fn level(icons: *Icons, d: *const Dock) *c.struct_wlr_scene_tree {
+fn level(icons: *Icons, d: *const Dock) *scene.Tree {
     return icons.server.level(if (d.lowered) .normal else .dock);
 }
 
@@ -172,9 +173,9 @@ pub fn raise(icons: *Icons, d: *Dock) void {
 /// window of its level, else raises it.
 pub fn raiseLower(icons: *Icons, d: *Dock) void {
     const btn = d.main() orelse return;
-    const n = &btn.icon.buf.node;
-    const parent = n.parent orelse return;
-    if (n.link.next == &parent.*.children) lower(icons, d) else raise(icons, d);
+    const n = btn.icon.buf.node();
+    if (n.parent() == null) return;
+    if (n.above() == null) lower(icons, d) else raise(icons, d);
 }
 
 /// toggleLowered: between "normal" and "keep on top".

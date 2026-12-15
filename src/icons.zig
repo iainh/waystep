@@ -15,6 +15,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const cursors = @import("cursors.zig");
 const server_mod = @import("server.zig");
 const Server = server_mod.Server;
@@ -58,7 +59,7 @@ const move_threshold = 5;
 
 /// One icon window: a scene buffer showing an icon_paint.Paint.
 pub const Icon = struct {
-    buf: *c.struct_wlr_scene_buffer,
+    buf: *scene.Buffer,
     x: i32 = 0,
     y: i32 = 0,
     p: icon_paint.Paint = .{},
@@ -78,8 +79,8 @@ pub const Icon = struct {
     /// border, taken when it was miniaturized.
     preview: ?*raster.Image = null,
 
-    pub fn node(ic: *Icon) *c.struct_wlr_scene_node {
-        return &ic.buf.node;
+    pub fn node(ic: *Icon) *scene.Node {
+        return ic.buf.node();
     }
 
     /// The icon window's geometry (icon->core).
@@ -384,7 +385,7 @@ pub const Icons = struct {
         if (ic.def_image) |i| i.release();
         ic.def_image = null;
         if (s.tiles) |*t| {
-            if (t.dock) |b| c.wlr_scene_node_destroy(&b.node);
+            if (t.dock) |b| b.node().destroy();
             t.dock = null;
             if (ic.clip_icon) |ci| if (t.clip) |b| {
                 ci.icon.buf = b;
@@ -481,10 +482,10 @@ pub const Icons = struct {
 
     // ---- icon windows ----
 
-    fn newIcon(ic: *Icons, tree: *c.struct_wlr_scene_tree) !Icon {
+    fn newIcon(ic: *Icons, tree: *scene.Tree) !Icon {
         _ = ic;
-        const buf: *c.struct_wlr_scene_buffer = @as(?*c.struct_wlr_scene_buffer, c.wlr_scene_buffer_create(tree, null)) orelse return error.OutOfMemory;
-        c.wlr_scene_node_set_enabled(&buf.node, false);
+        const buf = scene.Buffer.create(tree, null) orelse return error.OutOfMemory;
+        buf.node().setEnabled(false);
         return .{ .buf = buf };
     }
 
@@ -499,7 +500,7 @@ pub const Icons = struct {
         if (scale == 1) {
             defer pb.drop();
             icon_paint.render(&ic.look, p, pb.canvas()) catch {};
-            c.wlr_scene_buffer_set_buffer(i.buf, &pb.base);
+            i.buf.setBuffer(&pb.base);
             return;
         }
         // At a scale, the icon is painted at 1x without its image and with
@@ -529,10 +530,10 @@ pub const Icons = struct {
         dev.showOn(i.buf);
     }
 
-    pub fn placeOnLevel(ic: *Icons, ai: *AppIcon, tree: *c.struct_wlr_scene_tree) void {
+    pub fn placeOnLevel(ic: *Icons, ai: *AppIcon, tree: *scene.Tree) void {
         _ = ic;
-        if (ai.icon.node().parent != tree) {
-            c.wlr_scene_node_reparent(ai.icon.node(), tree);
+        if (ai.icon.node().parent() != tree) {
+            ai.icon.node().reparent(tree);
         }
         syncDockApp(ai);
     }
@@ -593,13 +594,13 @@ pub const Icons = struct {
 
     pub fn raiseIcon(ic: *Icons, ai: *AppIcon) void {
         _ = ic;
-        c.wlr_scene_node_raise_to_top(ai.icon.node());
+        ai.icon.node().raiseToTop();
         syncDockApp(ai);
     }
 
     pub fn lowerIcon(ic: *Icons, ai: *AppIcon) void {
         _ = ic;
-        c.wlr_scene_node_lower_to_bottom(ai.icon.node());
+        ai.icon.node().lowerToBottom();
         syncDockApp(ai);
     }
 
@@ -609,7 +610,7 @@ pub const Icons = struct {
         ai.y_pos = y;
         ai.icon.x = x;
         ai.icon.y = y;
-        c.wlr_scene_node_set_position(ai.icon.node(), x, y);
+        ai.icon.node().setPosition(x, y);
         syncDockApp(ai);
         // XMoveWindow, for `anim capture DIR move`.
         ic.server.anim.captureExternal();
@@ -618,7 +619,7 @@ pub const Icons = struct {
     pub fn setIconMapped(ic: *Icons, ai: *AppIcon, on: bool) void {
         _ = ic;
         ai.icon.mapped = on;
-        c.wlr_scene_node_set_enabled(ai.icon.node(), on);
+        ai.icon.node().setEnabled(on);
         syncDockApp(ai);
     }
 
@@ -937,7 +938,7 @@ pub const Icons = struct {
         if (ic.server.last_click_window == @as(?*const anyopaque, ai)) ic.server.last_click_window = null;
         if (ai.icon.dockapp) |d| d.releaseIcon();
         if (ic.xdnd()) |x| x.forget(ai);
-        if (!ai.icon.borrowed) c.wlr_scene_node_destroy(ai.icon.node());
+        if (!ai.icon.borrowed) ai.icon.node().destroy();
         ic.server.ui.balloon.forget(ai);
         freeAppIcon(ai);
     }
@@ -1505,18 +1506,18 @@ pub const Icons = struct {
         const m = v.iconic.mini orelse return;
         m.x = v.iconic.icon_x;
         m.y = v.iconic.icon_y;
-        c.wlr_scene_node_set_position(m.node(), m.x, m.y);
+        m.node().setPosition(m.x, m.y);
     }
 
     fn setMiniMapped(m: *Icon, on: bool) void {
         m.mapped = on;
-        c.wlr_scene_node_set_enabled(m.node(), on);
+        m.node().setEnabled(on);
     }
 
     fn destroyMini(ic: *Icons, v: *View, m: *Icon) void {
         if (ic.grab == .mini and ic.grab.mini.v == v) ic.grab = .none;
         if (ic.server.last_click_window == @as(?*const anyopaque, m)) ic.server.last_click_window = null;
-        c.wlr_scene_node_destroy(m.node());
+        m.node().destroy();
         ic.server.ui.balloon.forget(m);
         setImage(m, null);
         if (m.preview) |p| p.release();
@@ -1529,7 +1530,7 @@ pub const Icons = struct {
     /// on other workspaces, and tells an X client its WM_STATE.
     fn setShown(v: *View, shown: bool) void {
         v.hidden = !shown;
-        c.wlr_scene_node_set_enabled(&v.tree.node, v.isVisible());
+        v.tree.node().setEnabled(v.isVisible());
         if (v.shell == .xwayland) c.wlr_xwayland_surface_set_minimized(v.shell.xwayland.xs, !shown);
     }
 
@@ -1616,7 +1617,7 @@ pub const Icons = struct {
         if (!ic.ready) return false;
         var sx: f64 = 0;
         var sy: f64 = 0;
-        const n = c.wlr_scene_node_at(&ic.server.scene.tree.node, lx, ly, &sx, &sy) orelse return false;
+        const n = ic.server.scene.tree().node().at(lx, ly, &sx, &sy) orelse return false;
         const size = ic.iconSize();
         for (ic.appicons.items) |ai| {
             // A dockapp's own window has no balloon.
@@ -1624,7 +1625,7 @@ pub const Icons = struct {
             if (ai.icon.node() != n) continue;
             const kind: balloon.Kind = if (ai.dock != null or ai == ic.clip_icon) .dock_icon else .appicon;
             const node = ai.icon.node();
-            b.enterObject(ai, kind, node.x, node.y, size, size - 2, ic.appIconBalloon(ai));
+            b.enterObject(ai, kind, node.pos().x, node.pos().y, size, size - 2, ic.appIconBalloon(ai));
             return true;
         }
         for (ic.server.views.items) |v| if (v.iconic.mini) |m| if (m.node() == n) {
@@ -1632,7 +1633,7 @@ pub const Icons = struct {
             const content: balloon.Content = if (!prefs.miniwin_title_balloon and !prefs.miniwin_preview_balloon)
                 .off
             else if (m.title) |t| .{ .show = .{ .text = t, .preview = m.preview } } else .hide;
-            b.enterObject(m, .miniwindow, m.node().x, m.node().y, size, size, content);
+            b.enterObject(m, .miniwindow, m.node().pos().x, m.node().pos().y, size, size, content);
             return true;
         };
         return false;
@@ -1672,7 +1673,7 @@ pub const Icons = struct {
         v.iconic.skip_next_animation = false;
         if (v.iconic.mini) |m| {
             setMiniMapped(m, ic.stickyOrPresent(v));
-            c.wlr_scene_node_lower_to_bottom(m.node());
+            m.node().lowerToBottom();
         }
         ic.server.viewHidden(v);
         if (ic.prefs.auto_arrange) ic.arrange(true);
@@ -1747,7 +1748,7 @@ pub const Icons = struct {
     pub fn manageIconic(ic: *Icons, v: *View) void {
         const s = ic.server;
         v.mapped = true;
-        c.wlr_scene_node_set_position(&v.tree.node, v.frame_x, v.frame_y);
+        v.tree.node().setPosition(v.frame_x, v.frame_y);
         s.views.insert(gpa, 0, v) catch {};
         ic.viewMapped(v);
         v.iconic.skip_next_animation = true;
@@ -1883,7 +1884,7 @@ pub const Icons = struct {
                         ic.moveMini(w);
                         setMiniMapped(m, true);
                     }
-                    c.wlr_scene_node_raise_to_top(m.node());
+                    m.node().raiseToTop();
                 }
                 st.hidden = false;
                 if (wk.miniwindows) ic.deiconify(w);
@@ -2195,7 +2196,7 @@ pub const Icons = struct {
 
         // The Dock's tile is drawn here from now on.
         if (ic.server.tiles) |*t| if (t.dock) |b| {
-            c.wlr_scene_node_destroy(&b.node);
+            b.node().destroy();
             t.dock = null;
         };
         if (!ic.prefs.no_dock) {
@@ -2477,7 +2478,7 @@ pub const Icons = struct {
     fn iconAt(ic: *Icons, lx: f64, ly: f64) ?union(enum) { appicon: *AppIcon, mini: *View } {
         var sx: f64 = 0;
         var sy: f64 = 0;
-        const n = c.wlr_scene_node_at(&ic.server.scene.tree.node, lx, ly, &sx, &sy) orelse return null;
+        const n = ic.server.scene.tree().node().at(lx, ly, &sx, &sy) orelse return null;
         for (ic.appicons.items) |ai| {
             if (ai.icon.node() == n) return .{ .appicon = ai };
             if (ai.icon.dockapp) |d| if (d.owns(n)) return .{ .appicon = ai };
@@ -2538,7 +2539,7 @@ pub const Icons = struct {
             return;
         }
         if (xb == 1) {
-            if (mods & ic.modMask() != 0) c.wlr_scene_node_lower_to_bottom(m.node()) else c.wlr_scene_node_raise_to_top(m.node());
+            if (mods & ic.modMask() != 0) m.node().lowerToBottom() else m.node().raiseToTop();
             if (mods & ShiftMask != 0) {
                 m.p.selected = !m.p.selected;
                 ic.repaint(m);
@@ -2707,15 +2708,15 @@ pub const Icons = struct {
     pub fn showShadow(ic: *Icons, ai: *AppIcon, x: i32, y: i32) void {
         if (ic.dock_shadow == null) {
             const sh = gpa.create(Icon) catch return;
-            sh.* = ic.newIcon(ai.icon.node().parent) catch {
+            sh.* = ic.newIcon(ai.icon.node().parent().?) catch {
                 gpa.destroy(sh);
                 return;
             };
             ic.dock_shadow = sh;
         }
         const sh = ic.dock_shadow.?;
-        c.wlr_scene_node_reparent(sh.node(), ai.icon.node().parent);
-        c.wlr_scene_node_place_below(sh.node(), ai.icon.node());
+        sh.node().reparent(ai.icon.node().parent().?);
+        sh.node().placeBelow(ai.icon.node());
         const size: u32 = @intCast(ic.iconSize());
         const pb = PixelBuffer.createChrome(size, size) catch return;
         defer pb.drop();
@@ -2731,7 +2732,7 @@ pub const Icons = struct {
             ghost(pb.canvas());
         } else @memset(pb.pixels, 0xff);
         pb.present(sh.buf);
-        c.wlr_scene_node_set_position(sh.node(), x, y);
+        sh.node().setPosition(x, y);
         setMiniMapped(sh, true);
     }
 
@@ -2740,7 +2741,7 @@ pub const Icons = struct {
     }
 
     pub fn moveShadow(ic: *Icons, x: i32, y: i32) void {
-        if (ic.dock_shadow) |sh| c.wlr_scene_node_set_position(sh.node(), x, y);
+        if (ic.dock_shadow) |sh| sh.node().setPosition(x, y);
     }
 
     fn ghost(cv: font.Canvas) void {
@@ -2775,7 +2776,7 @@ pub const Icons = struct {
                 }
                 g.x = p[0] - g.dx;
                 g.y = p[1] - g.dy;
-                c.wlr_scene_node_set_position(m.node(), g.x, g.y);
+                m.node().setPosition(g.x, g.y);
                 m.x = g.x;
                 m.y = g.y;
             },
@@ -2839,7 +2840,7 @@ pub const Icons = struct {
             }
             g.shad_x = nd.x_pos + g.ix * ic.iconSize();
             g.shad_y = nd.y_pos + g.iy * ic.iconSize();
-            if (!g.ondock) ic.showShadow(ai, g.shad_x, g.shad_y) else if (ic.dock_shadow) |sh| c.wlr_scene_node_set_position(sh.node(), g.shad_x, g.shad_y);
+            if (!g.ondock) ic.showShadow(ai, g.shad_x, g.shad_y) else if (ic.dock_shadow) |sh| sh.node().setPosition(g.shad_x, g.shad_y);
             g.ondock = true;
         } else {
             g.last = null;

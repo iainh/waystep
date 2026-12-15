@@ -5,10 +5,10 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const gpa = @import("alloc.zig").gpa;
 const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
-const frame_mod = @import("frame.zig");
 const config = @import("config/defaults.zig");
 
 /// What the pointer is in, as X crossing events see it: the root window,
@@ -60,17 +60,14 @@ pub fn focusMode(s: *Server) config.FocusMode {
 pub fn over(s: *Server) Over {
     var sx: f64 = 0;
     var sy: f64 = 0;
-    const node = c.wlr_scene_node_at(&s.scene.tree.node, s.cursor.x, s.cursor.y, &sx, &sy) orelse return .root;
-    const desktop = &s.level(.desktop).node;
-    var n: *c.struct_wlr_scene_node = node;
+    const node = s.scene.tree().node().at(s.cursor.x, s.cursor.y, &sx, &sy) orelse return .root;
+    const desktop = s.level(.desktop).node();
+    var n: *scene.Node = node;
     while (true) {
         if (n == desktop) return .root;
-        if (n.data) |d| {
-            const tag: *frame_mod.NodeTag = @ptrCast(@alignCast(d));
-            return .{ .view = View.fromFrame(tag.frame) };
-        }
-        const parent = n.parent orelse return .other;
-        n = &parent.*.node;
+        if (n.tag()) |tag| return .{ .view = View.fromFrame(tag.frame) };
+        const parent = n.parent() orelse return .other;
+        n = parent.node();
     }
 }
 

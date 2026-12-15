@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("../scene.zig");
 const Server = @import("../server.zig").Server;
 const frame_mod = @import("../frame.zig");
 const PixelBuffer = @import("../render/buffer.zig").PixelBuffer;
@@ -14,9 +15,9 @@ const gpa = @import("../alloc.zig").gpa;
 
 pub const Window = struct {
     server: *Server,
-    tree: *c.struct_wlr_scene_tree,
+    tree: *scene.Tree,
     frame: frame_mod.Frame = undefined,
-    content: *c.struct_wlr_scene_buffer,
+    content: *scene.Buffer,
     /// The frame's outer corner (frame_x, frame_y).
     x: i32,
     y: i32,
@@ -34,7 +35,7 @@ pub const Window = struct {
         const y = area.y1 + @divTrunc(area.y2 - area.y1 - height, 2);
         const w = try gpa.create(Window);
         errdefer gpa.destroy(w);
-        const tree: *c.struct_wlr_scene_tree = c.wlr_scene_tree_create(server.level(.floating)) orelse return error.OutOfMemory;
+        const tree: *scene.Tree = scene.Tree.create(server.level(.floating)) orelse return error.OutOfMemory;
         w.* = .{
             .server = server,
             .tree = tree,
@@ -47,7 +48,7 @@ pub const Window = struct {
         try w.frame.init(tree, &server.style);
         // The server's hit test must not take this frame for a View's.
         inline for (.{ "titlebar", "left_button", "right_button", "resizebar" }) |p|
-            @field(w.frame, p).node.data = null;
+            @field(w.frame, p).node().setTag(null);
         // WFF_TITLEBAR | WFF_RIGHT_BUTTON | WFF_BORDER, the right button
         // hidden unless the panel can be closed.
         w.frame.setDecorations(.{ .resizebar = false, .hide_left_button = true, .hide_right_button = !closable });
@@ -56,10 +57,10 @@ pub const Window = struct {
         w.frame.setTitle(t.ptr);
         w.frame.state = .focused;
         w.frame.configure(width, w.frame.top_width + height);
-        w.content = c.wlr_scene_buffer_create(tree, null) orelse return error.OutOfMemory;
+        w.content = scene.Buffer.create(tree, null) orelse return error.OutOfMemory;
         const bw = w.frame.borderWidth();
-        c.wlr_scene_node_set_position(&w.content.node, bw, bw + w.frame.top_width);
-        c.wlr_scene_node_set_position(&tree.node, x, y);
+        w.content.node().setPosition(bw, bw + w.frame.top_width);
+        tree.node().setPosition(x, y);
         return w;
     }
 
@@ -68,12 +69,12 @@ pub const Window = struct {
     pub fn moveTo(w: *Window, x: i32, y: i32) void {
         w.x = x;
         w.y = y;
-        c.wlr_scene_node_set_position(&w.tree.node, x, y);
+        w.tree.node().setPosition(x, y);
     }
 
     pub fn destroy(w: *Window) void {
         w.frame.deinit();
-        c.wlr_scene_node_destroy(&w.tree.node);
+        w.tree.node().destroy();
         gpa.destroy(w);
     }
 
@@ -82,7 +83,7 @@ pub const Window = struct {
     }
 
     pub fn raise(w: *Window) void {
-        c.wlr_scene_node_raise_to_top(&w.tree.node);
+        w.tree.node().raiseToTop();
     }
 
     /// A gray canvas the size of the contents; paint it, then `show` it.

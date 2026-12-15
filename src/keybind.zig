@@ -381,12 +381,8 @@ fn windowUnderPointer(s: *Server) ?*View {
 /// The frame's position in the stack: its level, then its place there.
 fn stackPos(v: *const View) struct { u8, usize } {
     var i: usize = 0;
-    const head = &v.tree.node.parent.*.children;
-    var link = head.next;
-    while (link != head) : (link = link.*.next) {
-        if (link == &v.tree.node.link) break;
-        i += 1;
-    }
+    var n = v.tree.node().below();
+    while (n) |sib| : (n = sib.below()) i += 1;
     return .{ @backingInt(v.level), i };
 }
 

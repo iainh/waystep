@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const raster = @import("render/raster.zig");
 const font = @import("render/font.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
@@ -140,8 +141,8 @@ fn composeIcon(tile: *const raster.Image, image: ?*const raster.Image) !*raster.
 
 /// The Dock's and Clip's main tiles on a level of the scene.
 pub const Tiles = struct {
-    dock: ?*c.struct_wlr_scene_buffer = null,
-    clip: ?*c.struct_wlr_scene_buffer = null,
+    dock: ?*scene.Buffer = null,
+    clip: ?*scene.Buffer = null,
     /// The Clip's tile with its logo (what wIconPaint draws), kept for
     /// repainting.
     clip_base: ?*raster.Image = null,
@@ -149,15 +150,15 @@ pub const Tiles = struct {
     clip_font: *font.WMFont = undefined,
 
     pub fn deinit(t: *Tiles) void {
-        if (t.dock) |d| c.wlr_scene_node_destroy(&d.node);
-        if (t.clip) |cl| c.wlr_scene_node_destroy(&cl.node);
+        if (t.dock) |d| d.node().destroy();
+        if (t.clip) |cl| cl.node().destroy();
         if (t.clip_base) |b| b.release();
         t.* = .{};
     }
 
     /// Draws both tiles: the Clip at (x, y) and the Dock at
     /// (x + width - icon_size, y), on `tree`.
-    pub fn create(tree: *c.struct_wlr_scene_tree, theme: *const wm_theme.Theme, clip_font: *font.WMFont, src: IconSource, x: i32, y: i32, width: i32) !Tiles {
+    pub fn create(tree: *scene.Tree, theme: *const wm_theme.Theme, clip_font: *font.WMFont, src: IconSource, x: i32, y: i32, width: i32) !Tiles {
         const size = theme.icon_size;
         const icon_tile = try theme.renderIconTile();
         defer icon_tile.release();
@@ -172,9 +173,9 @@ pub const Tiles = struct {
             const pb = try PixelBuffer.createChrome(size, size);
             defer pb.drop();
             raster.toCanvas(img, pb.pixels, size, size, 0, 0);
-            t.dock = c.wlr_scene_buffer_create(tree, null);
+            t.dock = scene.Buffer.create(tree, null);
             if (t.dock) |d| pb.present(d);
-            if (t.dock) |d| c.wlr_scene_node_set_position(&d.node, x + width - @as(i32, @intCast(size)), y);
+            if (t.dock) |d| d.node().setPosition(x + width - @as(i32, @intCast(size)), y);
         }
 
         // The Clip: Logo.WMClip on the clip tile, then wClipIconPaint.
@@ -187,8 +188,8 @@ pub const Tiles = struct {
             errdefer t.clip_base.?.release();
             const pb = try PixelBuffer.create(size, size);
             defer pb.drop();
-            t.clip = c.wlr_scene_buffer_create(tree, &pb.base);
-            if (t.clip) |cl| c.wlr_scene_node_set_position(&cl.node, x, y);
+            t.clip = scene.Buffer.create(tree, &pb.base);
+            if (t.clip) |cl| cl.node().setPosition(x, y);
             t.paintClip(.{});
         }
         return t;
@@ -223,7 +224,7 @@ pub const Tiles = struct {
         raster.toCanvas(base, bare.pixels, size, size, 0, 0);
         var ox: c_int = 0;
         var oy: c_int = 0;
-        _ = c.wlr_scene_node_coords(&node.node, &ox, &oy);
+        _ = node.node().coords(&ox, &oy);
         for (0..size) |py| for (0..size) |px| {
             const x = ox + @as(i32, @intCast(px)) - cover.x;
             const y = oy + @as(i32, @intCast(py)) - cover.y;

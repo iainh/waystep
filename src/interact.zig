@@ -11,6 +11,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const server_mod = @import("server.zig");
 const Server = server_mod.Server;
 const View = @import("view.zig").View;
@@ -122,12 +123,12 @@ pub const Interact = struct {
     gview_w: i32 = 0,
     gview_h: i32 = 0,
     gview_text_w: i32 = 0,
-    gview_node: *c.struct_wlr_scene_buffer,
+    gview_node: *scene.Buffer,
     gview: GView = .{},
     gview_painted: ?GView = null,
     /// The rubber band from a root window press, drawn as the toolkit
     /// draws one, and the rectangle last painted on it.
-    band_node: *c.struct_wlr_scene_buffer,
+    band_node: *scene.Buffer,
     band_painted: ?[4]i32 = null,
     /// scr->selected_windows.
     selected: std.ArrayList(*View) = .empty,
@@ -142,11 +143,11 @@ pub const Interact = struct {
         var self: Interact = .{
             .server = s,
             .prefs = moveres.Prefs.fromDefaults(&s.settings.defaults),
-            .gview_node = c.wlr_scene_buffer_create(s.level(.overlay), null) orelse return error.OutOfMemory,
-            .band_node = c.wlr_scene_buffer_create(s.level(.overlay), null) orelse return error.OutOfMemory,
+            .gview_node = scene.Buffer.create(s.level(.overlay), null) orelse return error.OutOfMemory,
+            .band_node = scene.Buffer.create(s.level(.overlay), null) orelse return error.OutOfMemory,
         };
-        c.wlr_scene_node_set_enabled(&self.gview_node.node, false);
-        c.wlr_scene_node_set_enabled(&self.band_node.node, false);
+        self.gview_node.node().setEnabled(false);
+        self.band_node.node().setEnabled(false);
         // WMSystemFontOfSize(scr, 12).
         if (s.fonts.getFont("sans serif:pixelsize=12")) |f| {
             self.gview_font = f;
@@ -450,13 +451,13 @@ pub const Interact = struct {
 
         const g = self.gview;
         if (!g.mapped) {
-            c.wlr_scene_node_set_enabled(&self.gview_node.node, false);
+            self.gview_node.node().setEnabled(false);
         } else {
             const p = self.gview_painted;
             if (p == null or p.?.show_position != g.show_position or p.?.a != g.a or p.?.b != g.b or !p.?.mapped) self.paintGView();
-            c.wlr_scene_node_set_position(&self.gview_node.node, g.x, g.y);
-            c.wlr_scene_node_raise_to_top(&self.gview_node.node);
-            c.wlr_scene_node_set_enabled(&self.gview_node.node, true);
+            self.gview_node.node().setPosition(g.x, g.y);
+            self.gview_node.node().raiseToTop();
+            self.gview_node.node().setEnabled(true);
         }
         self.gview_painted = g;
     }
@@ -467,7 +468,7 @@ pub const Interact = struct {
         const sl = switch (self.session) {
             .select => |sl| sl,
             else => {
-                c.wlr_scene_node_set_enabled(&self.band_node.node, false);
+                self.band_node.node().setEnabled(false);
                 self.band_painted = null;
                 return;
             },
@@ -482,9 +483,9 @@ pub const Interact = struct {
             pb.present(self.band_node);
             self.band_painted = r;
         }
-        c.wlr_scene_node_set_position(&self.band_node.node, r[0], r[1]);
-        c.wlr_scene_node_raise_to_top(&self.band_node.node);
-        c.wlr_scene_node_set_enabled(&self.band_node.node, true);
+        self.band_node.node().setPosition(r[0], r[1]);
+        self.band_node.node().raiseToTop();
+        self.band_node.node().setEnabled(true);
     }
 
     fn scheduleFrames(self: *Interact) void {
@@ -521,21 +522,20 @@ pub const Interact = struct {
     /// tracking knows nothing of the outline, so the frame damages where
     /// the output last drew it and where it draws it now; the damage
     /// ring carries that to buffers rendered before.
-    pub fn commitFrame(self: *Interact, output: *c.struct_wlr_output, so: *c.struct_wlr_scene_output, drawn: *Drawn) void {
-        const ring = &so.damage_ring;
-        if (drawn.whole) c.wlr_damage_ring_add_whole(ring);
-        for (drawn.boxes.items) |*b| c.wlr_damage_ring_add_box(ring, b);
+    pub fn commitFrame(self: *Interact, output: *c.struct_wlr_output, so: *scene.Output, drawn: *Drawn) void {
+        if (drawn.whole) so.damageWhole();
+        for (drawn.boxes.items) |*b| so.damageBox(b);
         drawn.boxes.clearRetainingCapacity();
         drawn.whole = false;
         if (drawn.boxes.ensureUnusedCapacity(gpa, self.rects.items.len + self.anim_rects.items.len)) {
             for ([_][]const XorRect{ self.rects.items, self.anim_rects.items }) |list| for (list) |r| {
-                const d = moveres.deviceBox(r, output.width, output.height, so.x, so.y, output.scale) orelse continue;
+                const d = moveres.deviceBox(r, output.width, output.height, so.pos().x, so.pos().y, output.scale) orelse continue;
                 const b: c.struct_wlr_box = .{ .x = d.x, .y = d.y, .width = d.w, .height = d.h };
                 drawn.boxes.appendAssumeCapacity(b);
-                c.wlr_damage_ring_add_box(ring, &b);
+                so.damageBox(&b);
             };
         } else |_| {
-            c.wlr_damage_ring_add_whole(ring);
+            so.damageWhole();
             drawn.whole = true;
         }
         var state: c.struct_wlr_output_state = undefined;
@@ -548,7 +548,7 @@ pub const Interact = struct {
     }
 
     /// XORs the outline into the frame `state` holds for scene output `so`.
-    pub fn renderOverlay(self: *Interact, so: *c.struct_wlr_scene_output, state: *c.struct_wlr_output_state, scale: f32) void {
+    pub fn renderOverlay(self: *Interact, so: *scene.Output, state: *c.struct_wlr_output_state, scale: f32) void {
         if (self.rects.items.len == 0 and self.anim_rects.items.len == 0) return;
         const buffer = state.buffer orelse return;
         var ptr: ?*anyopaque = null;
@@ -562,21 +562,22 @@ pub const Interact = struct {
             return;
         }
         defer c.wlr_buffer_end_data_ptr_access(buffer);
-        moveres.xorRects(@ptrCast(ptr.?), stride, buffer.*.width, buffer.*.height, so.x, so.y, scale, self.rects.items, xor_pattern);
-        moveres.xorRects(@ptrCast(ptr.?), stride, buffer.*.width, buffer.*.height, so.x, so.y, scale, self.anim_rects.items, xor_pattern);
+        const o = so.pos();
+        moveres.xorRects(@ptrCast(ptr.?), stride, buffer.*.width, buffer.*.height, o.x, o.y, scale, self.rects.items, xor_pattern);
+        moveres.xorRects(@ptrCast(ptr.?), stride, buffer.*.width, buffer.*.height, o.x, o.y, scale, self.anim_rects.items, xor_pattern);
     }
 
     /// renderOverlay for a buffer the CPU cannot map, such as a GPU's: the
     /// renderer reads back the pixels under the outline, they are XORed
     /// here, and a second render pass draws them back. False when the
     /// renderer cannot read the buffer.
-    fn xorThroughRenderer(self: *Interact, so: *c.struct_wlr_scene_output, state: *c.struct_wlr_output_state, scale: f32) bool {
+    fn xorThroughRenderer(self: *Interact, so: *scene.Output, state: *c.struct_wlr_output_state, scale: f32) bool {
         const renderer = self.server.renderer;
         const buffer = state.buffer;
         var boxes: std.ArrayList(XorRect) = .empty;
         defer boxes.deinit(gpa);
         for ([_][]const XorRect{ self.rects.items, self.anim_rects.items }) |list| for (list) |r| {
-            const b = moveres.deviceBox(r, buffer.*.width, buffer.*.height, so.x, so.y, scale) orelse continue;
+            const b = moveres.deviceBox(r, buffer.*.width, buffer.*.height, so.pos().x, so.pos().y, scale) orelse continue;
             boxes.append(gpa, b) catch return true;
         };
         var total: usize = 0;
@@ -611,15 +612,7 @@ pub const Interact = struct {
             off += @intCast(b.w * b.h);
         }
 
-        // With explicit sync the output waits for this pass instead of
-        // the scene's, on the scene's timeline.
-        const priv = &so.WLR_PRIVATE;
-        var opts = std.mem.zeroes(c.struct_wlr_buffer_pass_options);
-        if (priv.in_timeline != null) {
-            priv.in_point += 1;
-            opts.signal_timeline = priv.in_timeline;
-            opts.signal_point = priv.in_point;
-        }
+        const opts = so.extraPassOptions();
         const pass = c.wlr_renderer_begin_buffer_pass(renderer, buffer, &opts) orelse return false;
         var textures: std.ArrayList(*c.struct_wlr_texture) = .empty;
         defer {
@@ -642,8 +635,7 @@ pub const Interact = struct {
             o.filter_mode = c.WLR_SCALE_FILTER_NEAREST;
             c.wlr_render_pass_add_texture(pass, &o);
         }
-        if (c.wlr_render_pass_submit(pass) and priv.in_timeline != null)
-            c.wlr_output_state_set_wait_timeline(state, priv.in_timeline, priv.in_point);
+        if (c.wlr_render_pass_submit(pass)) so.waitForExtraPass(state);
         return true;
     }
 

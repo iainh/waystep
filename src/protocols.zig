@@ -10,6 +10,7 @@ const std = @import("std");
 const xinerama = @import("wm/xinerama.zig");
 const outputscale = @import("wm/outputscale.zig");
 const c = @import("c");
+const scene = @import("scene.zig");
 const wl = @import("wl.zig");
 const server_mod = @import("server.zig");
 const Server = server_mod.Server;
@@ -56,8 +57,8 @@ pub const Protocols = struct {
     /// The session lock: `locked` stays set if the locking client dies.
     locked: bool = false,
     lock: ?*c.struct_wlr_session_lock_v1 = null,
-    lock_tree: ?*c.struct_wlr_scene_tree = null,
-    lock_backdrop: ?*c.struct_wlr_scene_rect = null,
+    lock_tree: ?*scene.Tree = null,
+    lock_backdrop: ?*scene.Rect = null,
     lock_surfaces: std.ArrayList(*LockSurface) = .empty,
 
     new_layer: c.struct_wl_listener = .{},
@@ -175,7 +176,7 @@ pub const Protocols = struct {
                     const st = &l.ls.current;
                     if (l.ls.output != output or st.layer != @as(c_uint, @intCast(layer)) or !l.ls.initialized) continue;
                     if ((st.exclusive_zone > 0) != exclusive) continue;
-                    c.wlr_scene_layer_surface_v1_configure(l.scene, &full, &usable);
+                    l.scene.configure(&full, &usable);
                 }
             }
         }
@@ -384,9 +385,9 @@ pub const Protocols = struct {
     pub fn engage(p: *Protocols) !void {
         if (p.lock_tree == null) {
             // Above every level.
-            const tree = c.wlr_scene_tree_create(&p.server.scene.*.tree) orelse return error.OutOfMemory;
+            const tree = scene.Tree.create(p.server.scene.tree()) orelse return error.OutOfMemory;
             const black = [4]f32{ 0, 0, 0, 1 };
-            p.lock_backdrop = c.wlr_scene_rect_create(tree, 0, 0, &black);
+            p.lock_backdrop = scene.Rect.create(tree, 0, 0, &black);
             p.lock_tree = tree;
             p.sizeBackdrop();
         }
@@ -397,8 +398,8 @@ pub const Protocols = struct {
         const r = p.lock_backdrop orelse return;
         var box: c.struct_wlr_box = .{};
         c.wlr_output_layout_get_box(p.server.output_layout, null, &box);
-        c.wlr_scene_node_set_position(&r.*.node, box.x, box.y);
-        c.wlr_scene_rect_set_size(r, box.width, box.height);
+        r.node().setPosition(box.x, box.y);
+        r.setSize(box.width, box.height);
     }
 
     fn onLockNewSurface(p: *Protocols, data: ?*anyopaque) void {
@@ -416,7 +417,7 @@ pub const Protocols = struct {
     fn onUnlock(p: *Protocols, _: ?*anyopaque) void {
         p.dropLockListeners();
         p.locked = false;
-        if (p.lock_tree) |t| c.wlr_scene_node_destroy(&t.*.node);
+        if (p.lock_tree) |t| t.node().destroy();
         p.lock_tree = null;
         p.lock_backdrop = null;
         p.refocus();
@@ -640,9 +641,9 @@ pub const Protocols = struct {
 const LayerSurface = struct {
     p: *Protocols,
     ls: *c.struct_wlr_layer_surface_v1,
-    scene: *c.struct_wlr_scene_layer_surface_v1,
+    scene: *scene.LayerSurface,
     /// Its popups, on the popup level above windows.
-    popups: *c.struct_wlr_scene_tree,
+    popups: *scene.Tree,
     layer: c_uint,
     mapped: bool = false,
     map: c.struct_wl_listener = .{},
@@ -659,8 +660,8 @@ const LayerSurface = struct {
         l.* = .{
             .p = p,
             .ls = ls,
-            .scene = c.wlr_scene_layer_surface_v1_create(s.level(layerLevel(layer)), ls) orelse return error.OutOfMemory,
-            .popups = c.wlr_scene_tree_create(s.level(.popup)) orelse return error.OutOfMemory,
+            .scene = scene.LayerSurface.create(s.level(layerLevel(layer)), ls) orelse return error.OutOfMemory,
+            .popups = scene.Tree.create(s.level(.popup)) orelse return error.OutOfMemory,
             .layer = layer,
         };
         try p.layers.append(gpa, l);
@@ -681,15 +682,15 @@ const LayerSurface = struct {
         const out = l.ls.output orelse return;
         if (l.ls.current.layer != l.layer) {
             l.layer = l.ls.current.layer;
-            c.wlr_scene_node_reparent(&l.scene.*.tree.*.node, l.p.server.level(layerLevel(l.layer)));
+            l.scene.tree().node().reparent(l.p.server.level(layerLevel(l.layer)));
         }
         if (l.ls.initial_commit or l.ls.current.committed != 0) l.p.arrange(out);
         // Popups follow their surface.
-        const n = &l.scene.*.tree.*.node;
+        const n = l.scene.tree().node();
         var lx: c_int = 0;
         var ly: c_int = 0;
-        _ = c.wlr_scene_node_coords(n, &lx, &ly);
-        c.wlr_scene_node_set_position(&l.popups.*.node, lx, ly);
+        _ = n.coords(&lx, &ly);
+        l.popups.node().setPosition(lx, ly);
     }
 
     fn onMap(l: *LayerSurface, _: ?*anyopaque) void {
@@ -711,7 +712,7 @@ const LayerSurface = struct {
             _ = list.orderedRemove(i);
             break;
         };
-        c.wlr_scene_node_destroy(&l.popups.*.node);
+        l.popups.node().destroy();
         if (l.ls.output) |o| l.p.arrange(o);
         gpa.destroy(l);
     }
@@ -828,8 +829,8 @@ const LockSurface = struct {
         l.* = .{ .p = p, .ls = ls };
         var box: c.struct_wlr_box = .{};
         c.wlr_output_layout_get_box(p.server.output_layout, ls.output, &box);
-        const st = c.wlr_scene_subsurface_tree_create(tree, ls.surface) orelse return error.OutOfMemory;
-        c.wlr_scene_node_set_position(&st.*.node, box.x, box.y);
+        const st = scene.subsurfaceTree(tree, ls.surface) orelse return error.OutOfMemory;
+        st.node().setPosition(box.x, box.y);
         _ = c.wlr_session_lock_surface_v1_configure(ls, @intCast(box.width), @intCast(box.height));
         p.lock_surfaces.appendAssumeCapacity(l);
         wl.connect(&ls.surface.*.events.map, LockSurface, "map", l, onMap);

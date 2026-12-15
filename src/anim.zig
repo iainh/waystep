@@ -14,6 +14,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const Server = @import("server.zig").Server;
 const iconyard = @import("wm/iconyard.zig");
 const moveres = @import("wm/moveres.zig");
@@ -308,7 +309,7 @@ pub fn animateResize(v: *View, style: iconyard.Style, from: iconyard.Rect, to: i
 /// i-th offset by i * ICON_SIZE, then `done`.
 const Slide = struct {
     server: *Server,
-    nodes: [max_nodes]*c.struct_wlr_scene_node,
+    nodes: [max_nodes]*scene.Node,
     n: usize,
     slide: wsmap.Slide,
     to_x: i32,
@@ -326,7 +327,7 @@ const Slide = struct {
     const icon_size = 64;
 
     fn place(sl: *Slide, x: i32, y: i32) void {
-        for (sl.nodes[0..sl.n], 0..) |nd, i| c.wlr_scene_node_set_position(nd, x + @as(i32, @intCast(i)) * icon_size, y);
+        for (sl.nodes[0..sl.n], 0..) |nd, i| nd.setPosition(x + @as(i32, @intCast(i)) * icon_size, y);
     }
 
     fn step(p: *anyopaque) ?u32 {
@@ -349,15 +350,15 @@ const Slide = struct {
 };
 
 /// slide_windows with the IconSlideSpeed preference.
-pub fn slideNodes(s: *Server, nodes: []const *c.struct_wlr_scene_node, from_x: i32, from_y: i32, to_x: i32, to_y: i32, done: ?Done, ctx: ?*anyopaque) void {
+pub fn slideNodes(s: *Server, nodes: []const *scene.Node, from_x: i32, from_y: i32, to_x: i32, to_y: i32, done: ?Done, ctx: ?*anyopaque) void {
     slideNodesMoved(s, nodes, from_x, from_y, to_x, to_y, done, ctx, null);
 }
 
 /// slideNodes, with `moved` run once the first step moved them.
-pub fn slideNodesMoved(s: *Server, nodes: []const *c.struct_wlr_scene_node, from_x: i32, from_y: i32, to_x: i32, to_y: i32, done: ?Done, ctx: ?*anyopaque, moved: ?Done) void {
+pub fn slideNodesMoved(s: *Server, nodes: []const *scene.Node, from_x: i32, from_y: i32, to_x: i32, to_y: i32, done: ?Done, ctx: ?*anyopaque, moved: ?Done) void {
     s.anim.finishNow();
     const sl = gpa.create(Slide) catch {
-        for (nodes, 0..) |nd, i| c.wlr_scene_node_set_position(nd, to_x + @as(i32, @intCast(i)) * Slide.icon_size, to_y);
+        for (nodes, 0..) |nd, i| nd.setPosition(to_x + @as(i32, @intCast(i)) * Slide.icon_size, to_y);
         if (done) |d| d(ctx);
         return;
     };
@@ -417,7 +418,7 @@ const Shade = struct {
     bar_y: i32,
     delay_us: u32,
     started: bool = false,
-    bg: ?*c.struct_wlr_scene_buffer = null,
+    bg: ?*scene.Buffer = null,
     done: *const fn (*View) void,
 
     fn step(p: *anyopaque) ?u32 {
@@ -434,7 +435,7 @@ const Shade = struct {
         // What the screen shows under the core before it is resized.
         const bw = v.frame.borderWidth();
         if (srv.snapshot(v.frame_x + bw, v.frame_y + bw, v.frame.width, sh.h)) |pb| {
-            if (sh.bg == null) sh.bg = c.wlr_scene_buffer_create(v.frame.tree, null);
+            if (sh.bg == null) sh.bg = scene.Buffer.create(v.frame.tree, null);
             if (sh.bg) |b| pb.showOn(b);
             pb.drop();
         }
@@ -444,7 +445,7 @@ const Shade = struct {
 
     fn finish(p: *anyopaque) void {
         const sh: *Shade = @ptrCast(@alignCast(p));
-        if (sh.bg) |b| c.wlr_scene_node_destroy(&b.node);
+        if (sh.bg) |b| b.node().destroy();
         sh.v.shadeStepsEnd();
         sh.v.server.anim.shade_view = null;
         const v = sh.v;
