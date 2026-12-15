@@ -26,7 +26,8 @@
  * and prints "shortcuts active" and "shortcuts inactive" as the
  * inhibitor changes. -E exports the first window (xdg-foreign-v2) and
  * prints "handle HANDLE"; -P HANDLE makes the windows children of the
- * window exported as HANDLE, as a portal's dialogs are.
+ * window exported as HANDLE, as a portal's dialogs are. -L MS waits MS
+ * milliseconds before taking each new size, as a slow program does.
  * Runs until the compositor closes every window.
  */
 #define _GNU_SOURCE
@@ -74,11 +75,13 @@ static int open_count;
 static int margin;
 /* -m: a press minimizes the window instead of inverting it. */
 static int minimize_on_press;
+/* -L: how long each new size takes. */
+static int latency_ms;
 
 static void usage(void)
 {
 	fprintf(stderr, "usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a APP_ID] [-k]\n"
-			"               [-T WxH] [-I SIZES] [-A] [-M MARGIN] [-C] [-m] [-D] [-S] [-E] [-P HANDLE]\n");
+			"               [-T WxH] [-I SIZES] [-A] [-M MARGIN] [-C] [-m] [-D] [-S] [-E] [-P HANDLE] [-L MS]\n");
 	exit(2);
 }
 
@@ -161,9 +164,12 @@ static struct wl_buffer *make_buffer_with(int w, int h, uint32_t colour, int ico
 static void xdg_surface_configure(void *data, struct xdg_surface *xdg, uint32_t serial)
 {
 	struct win *win = data;
+	int resize = win->pending_w > 0 && win->pending_h > 0 &&
+		     (win->pending_w != win->width || win->pending_h != win->height || !win->buffer);
+	if (resize && win->buffer && latency_ms > 0)
+		usleep((useconds_t)latency_ms * 1000);
 	xdg_surface_ack_configure(xdg, serial);
-	if (win->pending_w > 0 && win->pending_h > 0 &&
-	    (win->pending_w != win->width || win->pending_h != win->height || !win->buffer)) {
+	if (resize) {
 		win->width = win->pending_w;
 		win->height = win->pending_h;
 		if (win->buffer)
@@ -417,7 +423,11 @@ int main(int argc, char **argv)
 				usage();
 		} else if (!strcmp(argv[i], "-I"))
 			icon_spec = argv[++i];
-		else if (!strcmp(argv[i], "-M")) {
+		else if (!strcmp(argv[i], "-L")) {
+			latency_ms = atoi(argv[++i]);
+			if (latency_ms < 0)
+				usage();
+		} else if (!strcmp(argv[i], "-M")) {
 			margin = atoi(argv[++i]);
 			if (margin < 0)
 				usage();
