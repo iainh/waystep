@@ -1,7 +1,9 @@
 //! PixelBuffer: a wlr_buffer over an opaque RGBA canvas (font.Canvas
 //! layout: R, G, B, A bytes, rows packed), which is DRM_FORMAT_XBGR8888 in
 //! memory. Frame parts and dock tiles paint into one and show it with a
-//! scene.Buffer.
+//! scene.Buffer. A buffer with transparent parts is DRM_FORMAT_ABGR8888 in
+//! memory but reaches wlroots as DRM_FORMAT_ARGB8888 (B, G, R, A): wlroots'
+//! Vulkan renderer on the Asahi driver draws nothing for ABGR8888.
 
 const std = @import("std");
 const c = @import("c");
@@ -29,6 +31,9 @@ pub const PixelBuffer = struct {
     /// For chrome painted at a scale: the text and lines painted on it, drawn again
     /// at device pixels when it is shown.
     log: ?*font.DeviceLog = null,
+    /// The ARGB8888 copy of an ABGR8888 buffer that wlroots reads, made
+    /// again on each read so that it follows later painting.
+    argb: []u8 = &.{},
 
     const impl: c.struct_wlr_buffer_impl = .{
         .destroy = destroy,
@@ -170,6 +175,7 @@ pub const PixelBuffer = struct {
             l.deinit();
             gpa.destroy(l);
         }
+        gpa.free(b.argb);
         gpa.free(b.pixels);
         gpa.destroy(b);
     }
@@ -180,6 +186,15 @@ pub const PixelBuffer = struct {
         data.* = b.pixels.ptr;
         format.* = b.format;
         stride.* = @as(usize, b.width) * 4;
+        if (b.format == c.DRM_FORMAT_ABGR8888) {
+            if (b.argb.len == 0) b.argb = gpa.alloc(u8, b.pixels.len) catch return true;
+            for (0..b.pixels.len / 4) |i| {
+                const p = b.pixels[i * 4 ..][0..4];
+                b.argb[i * 4 ..][0..4].* = .{ p[2], p[1], p[0], p[3] };
+            }
+            data.* = b.argb.ptr;
+            format.* = c.DRM_FORMAT_ARGB8888;
+        }
         return true;
     }
 
