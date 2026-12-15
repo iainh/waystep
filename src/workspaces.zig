@@ -692,25 +692,10 @@ pub const Workspaces = struct {
         srv.background.node().setEnabled(true);
         if (!built or state.buffer == null) return null;
 
-        var ptr: ?*anyopaque = null;
-        var format: u32 = 0;
-        var stride: usize = 0;
-        if (!c.wlr_buffer_begin_data_ptr_access(state.buffer, c.WLR_BUFFER_DATA_PTR_ACCESS_READ, &ptr, &format, &stride)) return null;
-        defer c.wlr_buffer_end_data_ptr_access(state.buffer);
-        if (format != c.DRM_FORMAT_XRGB8888 and format != c.DRM_FORMAT_ARGB8888) return null;
         if (dw == 0 or dh == 0) return null;
-        const px = gpa.alloc(u32, @as(usize, dw) * dh) catch return null;
-        const base: [*]const u8 = @ptrCast(ptr.?);
         const ox: usize = @intCast(x - ob.x);
         const oy: usize = @intCast(y - ob.y);
         const scale = out.*.scale;
-        if (scale == 1 and dw == w and dh == h) {
-            for (0..dh) |row| {
-                const line: [*]align(1) const u32 = @ptrCast(base + (oy + row) * stride + ox * 4);
-                for (0..dw) |col| px[row * dw + col] = line[col] & 0xffffff;
-            }
-            return px;
-        }
         // Sample i of n over a logical span of `len` from `o`, in the
         // output's device pixels.
         const at = struct {
@@ -719,9 +704,19 @@ pub const Workspaces = struct {
                 return @min(@as(usize, @intCast(limit - 1)), @as(usize, @intFromFloat(logical * s)));
             }
         }.f;
+        // The device pixels the samples come from.
+        const x0 = at(ox, 0, dw, w, scale, state.buffer.*.width);
+        const y0 = at(oy, 0, dh, h, scale, state.buffer.*.height);
+        const aw = at(ox, dw - 1, dw, w, scale, state.buffer.*.width) + 1 - x0;
+        const ah = at(oy, dh - 1, dh, h, scale, state.buffer.*.height) + 1 - y0;
+        const area = gpa.alloc(u32, aw * ah) catch return null;
+        defer gpa.free(area);
+        const box: c.struct_wlr_box = .{ .x = @intCast(x0), .y = @intCast(y0), .width = @intCast(aw), .height = @intCast(ah) };
+        if (!srv.readRendered(state.buffer, box, area)) return null;
+        const px = gpa.alloc(u32, @as(usize, dw) * dh) catch return null;
         for (0..dh) |row| {
-            const line: [*]align(1) const u32 = @ptrCast(base + at(oy, row, dh, h, scale, state.buffer.*.height) * stride);
-            for (0..dw) |col| px[row * dw + col] = line[at(ox, col, dw, w, scale, state.buffer.*.width)] & 0xffffff;
+            const line = area[(at(oy, row, dh, h, scale, state.buffer.*.height) - y0) * aw ..];
+            for (0..dw) |col| px[row * dw + col] = line[at(ox, col, dw, w, scale, state.buffer.*.width) - x0] & 0xffffff;
         }
         return px;
     }

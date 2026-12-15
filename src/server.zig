@@ -1782,25 +1782,24 @@ pub const Server = struct {
             pb.logical_w = @intCast(w);
             pb.logical_h = @intCast(h);
         }
-        var ptr: ?*anyopaque = null;
-        var format: u32 = 0;
-        var stride: usize = 0;
-        if (!c.wlr_buffer_begin_data_ptr_access(state.buffer, c.WLR_BUFFER_DATA_PTR_ACCESS_READ, &ptr, &format, &stride)) return pb;
-        defer c.wlr_buffer_end_data_ptr_access(state.buffer);
-        const src: [*]const u8 = @ptrCast(ptr.?);
-        const bw = state.buffer.*.width;
-        const bh = state.buffer.*.height;
         const ox: i32 = if (sc == 1) x - o.scene_output.pos().x else @intFromFloat(@round(@as(f32, @floatFromInt(x - o.scene_output.pos().x)) * sc));
         const oy: i32 = if (sc == 1) y - o.scene_output.pos().y else @intFromFloat(@round(@as(f32, @floatFromInt(y - o.scene_output.pos().y)) * sc));
-        for (0..@intCast(dh)) |row| {
-            const sy = oy + @as(i32, @intCast(row));
-            if (sy < 0 or sy >= bh) continue;
-            for (0..@intCast(dw)) |col| {
-                const sx = ox + @as(i32, @intCast(col));
-                if (sx < 0 or sx >= bw) continue;
-                const p = src + @as(usize, @intCast(sy)) * stride + @as(usize, @intCast(sx)) * 4;
-                // XRGB8888 in memory: B, G, R, X.
-                pb.pixels[(row * @as(usize, @intCast(dw)) + col) * 4 ..][0..4].* = .{ p[2], p[1], p[0], 0xff };
+        // Only the part on the output; the rest stays black.
+        const x0 = @max(0, ox);
+        const y0 = @max(0, oy);
+        const x1 = @min(state.buffer.*.width, ox + dw);
+        const y1 = @min(state.buffer.*.height, oy + dh);
+        if (x1 <= x0 or y1 <= y0) return pb;
+        const box: c.struct_wlr_box = .{ .x = x0, .y = y0, .width = x1 - x0, .height = y1 - y0 };
+        const px = gpa.alloc(u32, @intCast(box.width * box.height)) catch return pb;
+        defer gpa.free(px);
+        if (!s.readRendered(state.buffer, box, px)) return pb;
+        for (0..@intCast(box.height)) |row| {
+            const dst_row: usize = @intCast(y0 - oy + @as(i32, @intCast(row)));
+            for (0..@intCast(box.width)) |col| {
+                const p = px[row * @as(usize, @intCast(box.width)) + col];
+                const i = dst_row * @as(usize, @intCast(dw)) + @as(usize, @intCast(x0 - ox)) + col;
+                pb.pixels[i * 4 ..][0..4].* = .{ @truncate(p >> 16), @truncate(p >> 8), @truncate(p), 0xff };
             }
         }
         return pb;
@@ -1829,37 +1828,14 @@ pub const Server = struct {
             s.capture_pixels = gpa.alloc(u32, @intCast(s.capture_w * s.capture_h)) catch &.{};
             @memset(s.capture_pixels, 0);
         }
-        // In a block of its own, so the buffer is let go before the commit.
         if (s.capture_pixels.len > 0) {
-            var ptr: ?*anyopaque = null;
-            var format: u32 = 0;
-            var stride: usize = 0;
-            // A GPU renderer's buffers cannot be mapped: they are read back
-            // through a texture instead.
-            const mapped = c.wlr_buffer_begin_data_ptr_access(state.buffer, c.WLR_BUFFER_DATA_PTR_ACCESS_READ, &ptr, &format, &stride);
-            defer if (mapped) c.wlr_buffer_end_data_ptr_access(state.buffer);
-            var read_back: []u32 = &.{};
-            defer gpa.free(read_back);
-            if (!mapped) if (c.wlr_texture_from_buffer(s.renderer, state.buffer)) |tex| {
-                defer c.wlr_texture_destroy(tex);
-                const bw: usize = @intCast(state.buffer.*.width);
-                read_back = gpa.alloc(u32, bw * @as(usize, @intCast(state.buffer.*.height))) catch &.{};
-                var opts = std.mem.zeroes(c.struct_wlr_texture_read_pixels_options);
-                opts.data = read_back.ptr;
-                opts.format = c.DRM_FORMAT_XRGB8888;
-                opts.stride = @intCast(bw * 4);
-                if (read_back.len > 0 and c.wlr_texture_read_pixels(tex, &opts)) {
-                    ptr = read_back.ptr;
-                    format = opts.format;
-                    stride = opts.stride;
-                }
-            };
-            if (ptr != null and (format == c.DRM_FORMAT_XRGB8888 or format == c.DRM_FORMAT_ARGB8888)) {
+            const bw = state.buffer.*.width;
+            const bh = state.buffer.*.height;
+            const src: []u32 = gpa.alloc(u32, @intCast(bw * bh)) catch &.{};
+            defer gpa.free(src);
+            if (src.len > 0 and s.readRendered(state.buffer, .{ .x = 0, .y = 0, .width = bw, .height = bh }, src)) {
                 const ox: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(o.scene_output.pos().x - layout.x)) * scale));
                 const oy: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(o.scene_output.pos().y - layout.y)) * scale));
-                const src: [*]const u8 = @ptrCast(ptr);
-                const bw = state.buffer.*.width;
-                const bh = state.buffer.*.height;
                 const dw: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(bw)) * f));
                 const dh: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(bh)) * f));
                 var y: i32 = 0;
@@ -1867,7 +1843,7 @@ pub const Server = struct {
                     const dy = oy + y;
                     if (dy < 0 or dy >= s.capture_h) continue;
                     const sy = @min(bh - 1, @as(i32, @intFromFloat(@as(f32, @floatFromInt(y)) / f)));
-                    const row: [*]const u32 = @ptrCast(@alignCast(src + @as(usize, @intCast(sy)) * stride));
+                    const row = src[@as(usize, @intCast(sy * bw))..];
                     var x: i32 = 0;
                     while (x < dw) : (x += 1) {
                         const dx = ox + x;
@@ -1888,6 +1864,37 @@ pub const Server = struct {
         c.wlr_output_lock_attach_render(output, true);
         defer c.wlr_output_lock_attach_render(output, false);
         return so.buildState(state, null) and state.buffer != null;
+    }
+
+    /// Copies the `box` part of rendered buffer `buf`, in its pixels, into
+    /// `dst` as XRGB8888 rows of box.width pixels; false when it cannot be
+    /// read. A buffer drawn in memory is read as it is, one on the GPU
+    /// through a texture.
+    pub fn readRendered(s: *Server, buf: *c.struct_wlr_buffer, box: c.struct_wlr_box, dst: []u32) bool {
+        std.debug.assert(box.x >= 0 and box.y >= 0 and box.x + box.width <= buf.width and box.y + box.height <= buf.height);
+        std.debug.assert(dst.len == @as(usize, @intCast(box.width)) * @as(usize, @intCast(box.height)));
+        var ptr: ?*anyopaque = null;
+        var format: u32 = 0;
+        var stride: usize = 0;
+        if (c.wlr_buffer_begin_data_ptr_access(buf, c.WLR_BUFFER_DATA_PTR_ACCESS_READ, &ptr, &format, &stride)) {
+            defer c.wlr_buffer_end_data_ptr_access(buf);
+            if (format != c.DRM_FORMAT_XRGB8888 and format != c.DRM_FORMAT_ARGB8888) return false;
+            const base: [*]const u8 = @ptrCast(ptr.?);
+            const w: usize = @intCast(box.width);
+            for (0..@intCast(box.height)) |row| {
+                const line: [*]align(1) const u32 = @ptrCast(base + (@as(usize, @intCast(box.y)) + row) * stride + @as(usize, @intCast(box.x)) * 4);
+                @memcpy(dst[row * w ..][0..w], line[0..w]);
+            }
+            return true;
+        }
+        const tex = c.wlr_texture_from_buffer(s.renderer, buf) orelse return false;
+        defer c.wlr_texture_destroy(tex);
+        var opts = std.mem.zeroes(c.struct_wlr_texture_read_pixels_options);
+        opts.data = dst.ptr;
+        opts.format = c.DRM_FORMAT_XRGB8888;
+        opts.stride = @intCast(box.width * 4);
+        opts.src_box = box;
+        return c.wlr_texture_read_pixels(tex, &opts);
     }
 
     /// Writes the capture to `path` and frees it.
