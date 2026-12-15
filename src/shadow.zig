@@ -1,13 +1,10 @@
 //! Window shadows, after KDE's Breeze decoration a size smaller: two
 //! blurred boxes a little inside the frame and moved down, drawn once per
 //! focus state into a texture with the frame's place cut out, and shown
-//! around each frame by eight scene buffers. The corners come from the
-//! texture's corners and the sides stretch one row or column of it.
-//!
-//! Each texture is uploaded once and shared by every shadow's scene
-//! buffers: they show it as a wlr_client_buffer, whose texture wlroots
-//! keeps for all of them. A plain buffer would be uploaded again by each
-//! scene buffer, and again each time one is set.
+//! around each frame in eight pieces by one scene node. The corners come
+//! from the texture's corners and the sides stretch one row or column of
+//! it. Each texture is a scene.Image, uploaded once and shared by every
+//! shadow.
 
 const std = @import("std");
 const c = @import("c");
@@ -42,9 +39,8 @@ const inactive: [2]Box = .{
 /// along their length.
 const Texture = struct {
     pb: *PixelBuffer,
-    /// `pb` uploaded, holding one reference; null when the renderer could
-    /// not make its texture, and the scene buffers show `pb` itself.
-    cb: ?*c.struct_wlr_client_buffer = null,
+    /// `pb` as the shadows show it; holds one reference.
+    image: *scene.Image = undefined,
     scale: f32,
     left: i32,
     top: i32,
@@ -55,22 +51,10 @@ const Texture = struct {
     fn side(t: *const Texture) i32 {
         return 2 * t.reach + 1;
     }
-
-    /// The buffer the scene buffers show.
-    fn shown(t: *const Texture) *c.struct_wlr_buffer {
-        return if (t.cb) |cb| &cb.base else &t.pb.base;
-    }
 };
 
-/// The renderer that uploads the textures (Server.create sets it).
-pub var renderer: ?*c.struct_wlr_renderer = null;
-
-// Exported by wlroots 0.20 but declared only in its private
-// types/wlr_buffer.h; wlr_compositor uploads surfaces with it.
-extern fn wlr_client_buffer_create(buffer: *c.struct_wlr_buffer, renderer: *c.struct_wlr_renderer) ?*c.struct_wlr_client_buffer;
-
 /// The textures for inactive and active windows, made again when the
-/// chrome scale changes. Scene buffers keep the ones they show.
+/// chrome scale changes. Shadows keep the images they show.
 var textures: [2]?Texture = .{ null, null };
 
 fn texture(is_active: bool) ?*const Texture {
@@ -80,20 +64,22 @@ fn texture(is_active: bool) ?*const Texture {
         release(slot);
     }
     var t = render(if (is_active) &active else &inactive, buffer.chrome_scale) catch return null;
-    if (renderer) |r| t.cb = wlr_client_buffer_create(&t.pb.base, r);
+    t.image = scene.Image.create(&t.pb.base) orelse {
+        t.pb.drop();
+        return null;
+    };
     slot.* = t;
     return &slot.*.?;
 }
 
 fn release(slot: *?Texture) void {
     const t = slot.* orelse return;
-    if (t.cb) |cb| c.wlr_buffer_unlock(&cb.base);
+    t.image.unref();
     t.pb.drop();
     slot.* = null;
 }
 
-/// Lets the textures go, once the scene no longer shows them and before
-/// the renderer that uploaded them is destroyed.
+/// Lets the textures go, once the scene no longer shows them.
 pub fn deinit() void {
     for (&textures) |*slot| release(slot);
 }
@@ -161,40 +147,22 @@ fn erf(x: f32) f32 {
     return if (x < 0) -r else r;
 }
 
-fn noInput(_: *scene.Buffer, _: *f64, _: *f64) callconv(.c) bool {
-    return false;
-}
-
 /// The shadow of one frame: its corners and sides, below the frame's
 /// other parts. Clicks go through it.
 pub const Shadow = struct {
-    /// The parts' own tree, turned off while `update` changes them: each
-    /// change to a shown node makes wlroots work out the whole scene's
-    /// visibility again, and a node in a disabled tree skips that.
-    tree: *scene.Tree,
-    parts: [8]*scene.Buffer,
-    /// The parts `update` gave a piece of the texture. A part's buffer
-    /// cannot tell: once a GPU renderer has uploaded the texture, wlroots
-    /// lets the buffer go and clears it.
-    filled: [8]bool = @splat(false),
+    pieces: *scene.Pieces,
     enabled: bool = true,
     /// What it shows now, to skip updates that change nothing.
     shown: ?struct { tex: *PixelBuffer, w: i32, h: i32 } = null,
 
     pub fn init(parent: *scene.Tree) !Shadow {
-        const tree = scene.Tree.create(parent) orelse return error.OutOfMemory;
-        errdefer tree.node().destroy();
-        var s: Shadow = .{ .tree = tree, .parts = undefined };
-        for (&s.parts) |*p| {
-            p.* = scene.Buffer.create(tree, null) orelse return error.OutOfMemory;
-            p.*.setInputFilter(noInput);
-        }
-        return s;
+        const p = scene.Pieces.create(parent) orelse return error.OutOfMemory;
+        return .{ .pieces = p };
     }
 
     pub fn setEnabled(s: *Shadow, on: bool) void {
         s.enabled = on;
-        for (s.parts, s.filled) |p, f| p.node().setEnabled(on and f);
+        s.pieces.node().setEnabled(on);
     }
 
     /// Puts the shadow around a frame `w` x `h` with its corner at the
@@ -203,8 +171,6 @@ pub const Shadow = struct {
         const t = texture(is_active) orelse return;
         if (s.shown) |o| if (o.tex == t.pb and o.w == w and o.h == h) return;
         s.shown = .{ .tex = t.pb, .w = w, .h = h };
-        s.tree.node().setEnabled(false);
-        defer s.tree.node().setEnabled(true);
         // How far each corner reaches into the frame: less on a frame too
         // small for two whole corners.
         const kl = @min(t.reach, @divTrunc(w, 2));
@@ -217,31 +183,26 @@ pub const Shadow = struct {
         const ys = [3][2]i32{ .{ 0, t.top + kt }, .{ t.top + t.reach, 1 }, .{ t.top + sd - kb, kb + t.bottom } };
         const xd = [3][2]i32{ .{ -t.left, t.left + kl }, .{ kl, w - kl - kr }, .{ w - kr, kr + t.right } };
         const yd = [3][2]i32{ .{ -t.top, t.top + kt }, .{ kt, h - kt - kb }, .{ h - kb, kb + t.bottom } };
+        // The node's box starts at the texture's corner.
+        var list: [scene.Pieces.max]scene.Pieces.Piece = undefined;
         var n: usize = 0;
         for (0..3) |row| for (0..3) |col| {
             if (row == 1 and col == 1) continue;
-            const p = s.parts[n];
             const dw = xd[col][1];
             const dh = yd[row][1];
-            const filled = dw > 0 and dh > 0;
-            s.filled[n] = filled;
-            n += 1;
-            if (!filled) {
-                p.setBuffer(null);
-                p.node().setEnabled(false);
-                continue;
-            }
-            const src: c.struct_wlr_fbox = .{
-                .x = @as(f64, @floatFromInt(xs[col][0])) * t.scale,
-                .y = @as(f64, @floatFromInt(ys[row][0])) * t.scale,
-                .width = @as(f64, @floatFromInt(xs[col][1])) * t.scale,
-                .height = @as(f64, @floatFromInt(ys[row][1])) * t.scale,
+            if (dw <= 0 or dh <= 0) continue;
+            list[n] = .{
+                .dst = .{ .x = xd[col][0] + t.left, .y = yd[row][0] + t.top, .width = dw, .height = dh },
+                .src = .{
+                    .x = @as(f64, @floatFromInt(xs[col][0])) * t.scale,
+                    .y = @as(f64, @floatFromInt(ys[row][0])) * t.scale,
+                    .width = @as(f64, @floatFromInt(xs[col][1])) * t.scale,
+                    .height = @as(f64, @floatFromInt(ys[row][1])) * t.scale,
+                },
             };
-            p.setBuffer(t.shown());
-            p.setSourceBox(&src);
-            p.setDestSize(dw, dh);
-            p.node().setPosition(xd[col][0], yd[row][0]);
-            p.node().setEnabled(s.enabled);
+            n += 1;
         };
+        s.pieces.node().setPosition(-t.left, -t.top);
+        s.pieces.set(t.image, @max(0, t.left + w + t.right), @max(0, t.top + h + t.bottom), list[0..n]);
     }
 };

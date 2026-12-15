@@ -80,7 +80,7 @@ pub const Node = struct {
     /// Emitted first when the node is destroyed.
     events_destroy: c.struct_wl_signal = undefined,
 
-    pub const Kind = enum { tree, rect, buffer };
+    pub const Kind = enum { tree, rect, buffer, pieces };
 
     fn init(n: *Node, k: Kind, parent_tree: ?*Tree) void {
         n.* = .{ .kind_ = k, .parent_tree = parent_tree };
@@ -103,7 +103,7 @@ pub const Node = struct {
         switch (n.kind_) {
             .buffer => if (n.asBuffer().surface_) |ss| ss.finish(),
             .tree => if (n.asTree().subsurface) |st| st.finish(),
-            .rect => {},
+            .rect, .pieces => {},
         }
         n.setEnabled(false);
 
@@ -128,6 +128,7 @@ pub const Node = struct {
                     child.destroy();
                 }
             },
+            .pieces => if (n.asPieces().image_) |img| img.unref(),
             .rect => {},
         }
 
@@ -140,6 +141,7 @@ pub const Node = struct {
             },
             .rect => gpa.destroy(n.asRect()),
             .buffer => gpa.destroy(n.asBuffer()),
+            .pieces => gpa.destroy(n.asPieces()),
         }
     }
 
@@ -277,6 +279,8 @@ pub const Node = struct {
             fn visit(d: *@This(), node: *Node, x: i32, y: i32) bool {
                 var rx = d.lx - @as(f64, @floatFromInt(x));
                 var ry = d.ly - @as(f64, @floatFromInt(y));
+                // Pieces are decoration: clicks go through them.
+                if (node.kind_ == .pieces) return false;
                 if (node.kind_ == .buffer) {
                     const b = node.asBuffer();
                     if (b.input_filter) |f| if (!f(b, &rx, &ry)) return false;
@@ -314,7 +318,7 @@ pub const Node = struct {
                 var l = t.children.next;
                 while (l != &t.children) : (l = l.*.next) forEachBufferAt(linkNode(l), lx, ly, iterator, data);
             },
-            .rect => {},
+            .rect, .pieces => {},
         }
     }
 
@@ -340,6 +344,11 @@ pub const Node = struct {
         return @fieldParentPtr("node_", n);
     }
 
+    pub fn asPieces(n: *Node) *Pieces {
+        std.debug.assert(n.kind_ == .pieces);
+        return @fieldParentPtr("node_", n);
+    }
+
     fn root(n: *Node) *Scene {
         var t: *Tree = if (n.kind_ == .tree) n.asTree() else n.parent_tree.?;
         while (t.node_.parent_tree) |p| t = p;
@@ -362,6 +371,10 @@ pub const Node = struct {
                 c.wlr_output_transform_coords(b.transform_, &w, &h);
                 return .{ .w = w, .h = h };
             },
+            .pieces => {
+                const p = n.asPieces();
+                return .{ .w = p.width, .h = p.height };
+            },
         }
     }
 
@@ -370,7 +383,7 @@ pub const Node = struct {
     fn opaqueAt(n: *Node, x: i32, y: i32, out: *Region) void {
         const s = n.size();
         switch (n.kind_) {
-            .tree => return,
+            .tree, .pieces => return,
             .rect => if (n.asRect().color_[3] != 1) return,
             .buffer => {
                 const b = n.asBuffer();
@@ -408,7 +421,7 @@ fn nodesInBoxAt(n: *Node, box: *const Box, lx: i32, ly: i32, ctx: anytype) bool 
                 if (nodesInBoxAt(child, box, lx + child.x, ly + child.y, ctx)) return true;
             }
         },
-        .rect, .buffer => {
+        .rect, .buffer, .pieces => {
             const s = n.size();
             var nb = Box{ .x = lx, .y = ly, .width = s.w, .height = s.h };
             if (c.wlr_box_intersection(&nb, &nb, box) and ctx.visit(n, lx, ly)) return true;
@@ -706,6 +719,113 @@ pub const Rect = struct {
     /// Premultiplied RGBA.
     pub fn color(r: *const Rect) [4]f32 {
         return r.color_;
+    }
+};
+
+/// A picture any number of Pieces nodes draw: a buffer each renderer
+/// uploads once, kept until the last node and owner let it go.
+pub const Image = struct {
+    /// Locked by the image.
+    buf: *c.struct_wlr_buffer,
+    tex: ?*c.struct_wlr_texture = null,
+    refs: u32 = 1,
+    renderer_destroy: c.struct_wl_listener = .{},
+
+    /// An image of `buf` with one reference, the caller's.
+    pub fn create(buf: *c.struct_wlr_buffer) ?*Image {
+        const img = gpa.create(Image) catch return null;
+        img.* = .{ .buf = c.wlr_buffer_lock(buf) };
+        return img;
+    }
+
+    pub fn ref(img: *Image) *Image {
+        img.refs += 1;
+        return img;
+    }
+
+    pub fn unref(img: *Image) void {
+        img.refs -= 1;
+        if (img.refs > 0) return;
+        img.dropTexture();
+        c.wlr_buffer_unlock(img.buf);
+        gpa.destroy(img);
+    }
+
+    /// The buffer it shows.
+    pub fn buffer(img: *const Image) *c.struct_wlr_buffer {
+        return img.buf;
+    }
+
+    fn texture(img: *Image, renderer: *c.struct_wlr_renderer) ?*c.struct_wlr_texture {
+        if (img.tex) |t| if (t.renderer == renderer) return t;
+        img.dropTexture();
+        const t: *c.struct_wlr_texture = c.wlr_texture_from_buffer(renderer, img.buf) orelse return null;
+        img.tex = t;
+        wl.connect(&renderer.events.destroy, Image, "renderer_destroy", img, onRendererDestroy);
+        return t;
+    }
+
+    fn dropTexture(img: *Image) void {
+        wl.disconnect(&img.renderer_destroy);
+        if (img.tex) |t| c.wlr_texture_destroy(t);
+        img.tex = null;
+    }
+
+    fn onRendererDestroy(img: *Image, _: ?*anyopaque) void {
+        img.dropTexture();
+    }
+};
+
+/// A node that draws pieces of one Image, each stretched over its own
+/// box. Clicks go through it.
+pub const Pieces = struct {
+    node_: Node,
+    image_: ?*Image = null,
+    /// The box the pieces lie in, from the node's position.
+    width: i32 = 0,
+    height: i32 = 0,
+    pieces: [max]Piece = undefined,
+    count: usize = 0,
+
+    pub const max = 8;
+
+    pub const Piece = struct {
+        /// Where it is drawn, from the node's position.
+        dst: Box,
+        /// The part of the image shown, in buffer pixels.
+        src: FBox,
+    };
+
+    pub fn create(parent_tree: *Tree) ?*Pieces {
+        const p = gpa.create(Pieces) catch return null;
+        p.* = .{ .node_ = undefined };
+        p.node_.init(.pieces, parent_tree);
+        return p;
+    }
+
+    pub fn node(p: *const Pieces) *Node {
+        return @constCast(&p.node_);
+    }
+
+    /// Draws `pieces` of `img` (null: nothing), inside a box `w` x `h`.
+    pub fn set(p: *Pieces, img: ?*Image, w: i32, h: i32, pieces: []const Piece) void {
+        std.debug.assert(pieces.len <= max and w >= 0 and h >= 0);
+        if (img) |i| _ = i.ref();
+        if (p.image_) |old| old.unref();
+        p.image_ = img;
+        p.width = w;
+        p.height = h;
+        @memcpy(p.pieces[0..pieces.len], pieces);
+        p.count = pieces.len;
+        update(&p.node_, null);
+    }
+
+    pub fn image(p: *const Pieces) ?*Image {
+        return p.image_;
+    }
+
+    pub fn list(p: *const Pieces) []const Piece {
+        return p.pieces[0..p.count];
     }
 };
 
@@ -1766,7 +1886,7 @@ fn frameDoneUnder(n: *Node, o: *Output, now: *const c.struct_timespec) void {
             var l = t.children.next;
             while (l != &t.children) : (l = l.*.next) frameDoneUnder(linkNode(l), o, now);
         },
-        .rect => {},
+        .rect, .pieces => {},
     }
 }
 
@@ -2018,6 +2138,7 @@ pub const Output = struct {
                     const b = n.asBuffer();
                     if (b.buffer_ == null and b.texture_ == null) return false;
                 },
+                .pieces => if (n.asPieces().image_ == null) return false,
             }
             // The output starts black, so black opaque rects need no
             // drawing; with a fractional scale only the bottom one, which
@@ -2030,7 +2151,7 @@ pub const Output = struct {
                         const px = b.single_pixel_color;
                         if (b.is_single_pixel and px[0] == 0 and px[1] == 0 and px[2] == 0 and px[3] == std.math.maxInt(u32) and b.opacity_ == 1) return false;
                     },
-                    .tree => {},
+                    .tree, .pieces => {},
                 }
             }
             var inter: Region = undefined;
@@ -2304,6 +2425,32 @@ pub const Output = struct {
                 opts.luminance_multiplier = &luminance;
                 c.wlr_render_pass_add_texture(rd.pass, &opts);
                 if (b.surface_) |ss| ss.sampled(o, false);
+            },
+            .pieces => {
+                const p = n.asPieces();
+                const tex = p.image_.?.texture(o.wlr_output.renderer) orelse {
+                    o.damage(&region);
+                    return;
+                };
+                // Drawn as a buffer node would draw each piece: never
+                // opaque, so blended.
+                const alpha: f32 = 1;
+                const luminance: f32 = 1;
+                for (p.list()) |piece| {
+                    var d = Box{ .x = x + piece.dst.x, .y = y + piece.dst.y, .width = piece.dst.width, .height = piece.dst.height };
+                    rd.transformBox(&d);
+                    var opts = std.mem.zeroes(c.struct_wlr_render_texture_options);
+                    opts.texture = tex;
+                    opts.src_box = piece.src;
+                    opts.dst_box = d;
+                    opts.transform = c.wlr_output_transform_compose(c.WL_OUTPUT_TRANSFORM_NORMAL, rd.transform);
+                    opts.clip = &region;
+                    opts.alpha = &alpha;
+                    opts.filter_mode = c.WLR_SCALE_FILTER_BILINEAR;
+                    opts.blend_mode = c.WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
+                    opts.luminance_multiplier = &luminance;
+                    c.wlr_render_pass_add_texture(rd.pass, &opts);
+                }
             },
         }
     }

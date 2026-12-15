@@ -267,6 +267,24 @@ const Copy = struct {
                     _ = c.pixman_region32_copy(&l.solid, b.opaqueRegion());
                 }
             },
+            // A shadow: each piece is a leaf of its own, never opaque.
+            .pieces => {
+                const p: *scene.Pieces = node.asPieces();
+                const img = p.image() orelse return;
+                for (p.list()) |piece| {
+                    var pl: Leaf = .{
+                        .x = x + piece.dst.x,
+                        .y = y + piece.dst.y,
+                        .w = piece.dst.width,
+                        .h = piece.dst.height,
+                        .kind = .{ .buffer = .{ .buf = c.wlr_buffer_lock(img.buffer()), .src = piece.src, .transform = c.WL_OUTPUT_TRANSFORM_NORMAL, .opacity = 1 } },
+                        .solid = undefined,
+                    };
+                    c.pixman_region32_init(&pl.solid);
+                    leaves.append(gpa, pl) catch pl.deinit();
+                }
+                return;
+            },
         }
         leaves.append(gpa, l) catch l.deinit();
     }
