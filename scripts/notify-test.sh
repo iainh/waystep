@@ -1,0 +1,110 @@
+#!/bin/sh
+# Clicks on notifications, headless, and checks what each click does.
+#
+# Usage: scripts/notify-test.sh
+#
+# Runs waystep 800x600 with a fresh HOME under its own session bus, so
+# that it owns org.freedesktop.Notifications, and this script's checks as
+# its startup command. Each check sends one notification with notify-send
+# -A, which prints the key of the action run and exits once the
+# notification closes, clicks it with tools/wlproto, and compares what
+# notify-send printed. Prints one line per check and exits 1 if any
+# failed. A capture of a notification goes to
+# .amp/in/artifacts/notify-shown.png.
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+. "$ROOT/scripts/homes.sh"
+T=$ROOT/tools
+ART=$ROOT/.amp/in/artifacts
+CTL=$ROOT/zig-out/bin/waystepctl
+
+if [ "${1:-}" != --inner ]; then
+	[ -x "$ROOT/zig-out/bin/waystep" ] || { echo "missing zig-out/bin/waystep; run zig build" >&2; exit 2; }
+	[ -x "$T/wlproto" ] || { echo "missing tools/wlproto; run make -C tools" >&2; exit 2; }
+	for t in notify-send dbus-run-session; do
+		command -v "$t" >/dev/null || { echo "missing $t" >&2; exit 2; }
+	done
+	mkdir -p "$ART"
+	TMP=$(mktemp -d "$ROOT/.amp/in/notify.XXXXXX")
+	trap 'rm -rf "${TMP:?}"' EXIT
+	mkdir "$TMP/home"
+	ours_home "$TMP/home"
+	env -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS HOME="$TMP/home" NOTIFY_TMP="$TMP" timeout 60 \
+		dbus-run-session -- "$ROOT/zig-out/bin/waystep" --headless 800x600 \
+		--system-fontconfig --no-xwayland -s "exec sh '$0' --inner" >"$TMP/waystep.log" 2>&1 || true
+	if [ ! -f "$TMP/result" ]; then
+		tail -n 30 "$TMP/waystep.log" >&2
+		echo "waystep stopped before the checks finished" >&2
+		exit 2
+	fi
+	cat "$TMP/result"
+	if [ ! -f "$TMP/finished" ]; then
+		tail -n 30 "$TMP/waystep.log" >&2
+		echo "FAIL the checks stopped early (did waystep crash?)"
+		exit 1
+	fi
+	grep -q '^FAIL' "$TMP/result" && exit 1
+	exit 0
+fi
+
+# ---- inside waystep ----
+TMP=${NOTIFY_TMP:?}
+OUT=$TMP/out
+: >"$OUT"
+trap '"$CTL" quit >/dev/null 2>&1 || true; mv "$OUT" "$TMP/result"' EXIT
+
+check() { # check NAME EXPECTED ACTUAL
+	if [ "$2" = "$3" ]; then
+		echo "ok   $1" >>"$OUT"
+	else
+		printf 'FAIL %s\n  expected: %s\n  actual:   %s\n' "$1" "$2" "$3" >>"$OUT"
+	fi
+}
+
+# The only notification sits in the top right corner of the 800x600
+# head, 340 pixels wide from x 388, its top at y 8: its title bar is the
+# row from y 9 with the close box at its right end, its body starts
+# below y 30, and its one button spans y 76 to 100.
+CLOSE_X=719
+CLOSE_Y=16
+BODY_X=560
+BODY_Y=50
+
+# click NAME X Y [BUTTON]: sends a notification with a default action and
+# a Reply button, clicks at X Y, and prints what notify-send printed, or
+# "open" if the notification is still up a second later.
+click() {
+	notify-send -a Test -A default=Open -A reply=Reply "Iain Heggie" "Lunch tomorrow?" >"$TMP/$1" 2>&1 &
+	NS=$!
+	sleep 0.8
+	[ "$1" != body ] || "$CTL" capture "$ART/notify-shown.png" >/dev/null
+	"$T/wlproto" click "$2" "$3" ${4:-}
+	i=0
+	while kill -0 "$NS" 2>/dev/null; do
+		i=$((i + 1))
+		if [ $i -ge 10 ]; then
+			kill "$NS"
+			echo open
+			return
+		fi
+		sleep 0.1
+	done
+	tr '\n' ' ' <"$TMP/$1" | sed 's/ $//'
+}
+
+sleep 1
+
+# 1. The close box dismisses it without running the default action.
+check "close box dismisses only" "" "$(click close "$CLOSE_X" "$CLOSE_Y")"
+# 2. A left click on the body runs the default action.
+check "body runs default action" "default" "$(click body "$BODY_X" "$BODY_Y")"
+# 3. A right click on the body dismisses it without an action.
+check "right click dismisses only" "" "$(click right "$BODY_X" "$BODY_Y" right)"
+# 4. A click on the Reply button, under the text, runs its action.
+check "button runs its action" "reply" "$(click button 560 88)"
+# 5. A click outside it leaves it up.
+check "click outside leaves it" "open" "$(click outside 100 300)"
+
+touch "$TMP/finished"

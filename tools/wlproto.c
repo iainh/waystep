@@ -19,6 +19,8 @@
  *       SCALE also sets its scale
  *   wlproto pointer DX DY
  *       moves a virtual pointer by DX DY
+ *   wlproto click X Y [left|right]
+ *       moves a virtual pointer to X Y in the layout and clicks there
  *   wlproto power on|off
  *       turns the first output on or off and prints the mode it reports
  *   wlproto gamma
@@ -689,6 +691,35 @@ static void cmd_pointer(int argc, char **argv)
 	exit(0);
 }
 
+/* Linux's BTN_LEFT and BTN_RIGHT. */
+#define BTN_LEFT 0x110
+#define BTN_RIGHT 0x111
+
+static void cmd_click(int argc, char **argv)
+{
+	if (argc < 2)
+		usage();
+	uint32_t button = argc > 2 && !strcmp(argv[2], "right") ? BTN_RIGHT : BTN_LEFT;
+	if (!vptr_mgr)
+		die("no virtual pointer manager");
+	struct zwlr_virtual_pointer_v1 *p = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(vptr_mgr, seat);
+	wl_display_roundtrip(display);
+	/* The cursor stops at the layout's edge: far up and left puts it at
+	 * the top-left corner, then it moves to X Y. */
+	zwlr_virtual_pointer_v1_motion(p, 0, wl_fixed_from_int(-100000), wl_fixed_from_int(-100000));
+	zwlr_virtual_pointer_v1_frame(p);
+	zwlr_virtual_pointer_v1_motion(p, 1, wl_fixed_from_int(atoi(argv[0])), wl_fixed_from_int(atoi(argv[1])));
+	zwlr_virtual_pointer_v1_frame(p);
+	zwlr_virtual_pointer_v1_button(p, 2, button, WL_POINTER_BUTTON_STATE_PRESSED);
+	zwlr_virtual_pointer_v1_frame(p);
+	zwlr_virtual_pointer_v1_button(p, 3, button, WL_POINTER_BUTTON_STATE_RELEASED);
+	zwlr_virtual_pointer_v1_frame(p);
+	wl_display_roundtrip(display);
+	zwlr_virtual_pointer_v1_destroy(p);
+	wl_display_roundtrip(display);
+	exit(0);
+}
+
 /* ---- output power and gamma ---- */
 
 /* The last mode reported, or -1 for failed. */
@@ -800,6 +831,8 @@ int main(int argc, char **argv)
 		cmd_outputs(argc, argv);
 	else if (!strcmp(cmd, "pointer"))
 		cmd_pointer(argc, argv);
+	else if (!strcmp(cmd, "click"))
+		cmd_click(argc, argv);
 	else if (!strcmp(cmd, "power"))
 		cmd_power(argc, argv);
 	else if (!strcmp(cmd, "gamma"))
