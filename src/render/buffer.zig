@@ -69,7 +69,7 @@ pub const PixelBuffer = struct {
                 b.drop();
                 return error.OutOfMemory;
             };
-            l.* = .{ .gpa = gpa };
+            l.* = .{ .gpa = gpa, .scale = chrome_scale };
             b.log = l;
         }
         return b;
