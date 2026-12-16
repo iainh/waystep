@@ -18,10 +18,6 @@ const system_libs = [_][]const u8{
     "glesv2",
 };
 
-/// The image decoders' libraries besides libpng and libjpeg, which only
-/// wstk's src/render/raster/codec.c uses.
-const codec_libs = [_][]const u8{ "libtiff-4", "libwebp", "librsvg-2.0" };
-
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -75,13 +71,8 @@ pub fn build(b: *std.Build) void {
 
     // The toolkit, with the same "c" module so that both see the same C
     // types.
-    const wstk_mod = b.createModule(.{
-        .root_source_file = wstk.path("src/wstk.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "c", .module = c_mod }},
-    });
+    const wstk_mod = wstk.module("wstk");
+    wstk_mod.addImport("c", c_mod);
 
     // The compiled-in paths are where the files are deployed (the prefix
     // without DESTDIR), made absolute, and known only when the build runs.
@@ -95,7 +86,7 @@ pub fn build(b: *std.Build) void {
     });
     const build_options_mod = b.createModule(.{ .root_source_file = build_options });
 
-    const exe_mod = appModule(b, wstk, wstk_mod, "src/main.zig", target, optimize, c_mod, build_options_mod);
+    const exe_mod = appModule(b, wstk_mod, "src/main.zig", target, optimize, c_mod, build_options_mod);
     exe_mod.addIncludePath(.{ .cwd_relative = wlr_include });
     exe_mod.addIncludePath(proto_dir.getDirectory());
     exe_mod.addLibraryPath(.{ .cwd_relative = wlr.libdir });
@@ -148,7 +139,7 @@ pub fn build(b: *std.Build) void {
 
     // The unit tests have their own root (src/tests.zig) and do not link
     // wlroots, so they paint into plain canvases.
-    const tests = b.addTest(.{ .root_module = appModule(b, wstk, wstk_mod, "src/tests.zig", target, optimize, c_mod, build_options_mod) });
+    const tests = b.addTest(.{ .root_module = appModule(b, wstk_mod, "src/tests.zig", target, optimize, c_mod, build_options_mod) });
     b.step("test", "Run unit tests").dependOn(&b.addRunArtifact(tests).step);
 }
 
@@ -162,7 +153,7 @@ const tool_libs = [_]struct { []const u8, []const []const u8 }{
 };
 
 /// A module of the compositor or of its unit tests, with what both link.
-fn appModule(b: *std.Build, wstk: *std.Build.Dependency, wstk_mod: *std.Build.Module, root: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, c_mod: *std.Build.Module, build_options: *std.Build.Module) *std.Build.Module {
+fn appModule(b: *std.Build, wstk_mod: *std.Build.Module, root: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, c_mod: *std.Build.Module, build_options: *std.Build.Module) *std.Build.Module {
     const mod = b.createModule(.{
         .root_source_file = b.path(root),
         .target = target,
@@ -174,8 +165,7 @@ fn appModule(b: *std.Build, wstk: *std.Build.Dependency, wstk_mod: *std.Build.Mo
             .{ .name = "wstk", .module = wstk_mod },
         },
     });
-    for (system_libs ++ codec_libs) |lib| mod.linkSystemLibrary(lib, .{});
-    mod.addCSourceFile(.{ .file = wstk.path("src/render/raster/codec.c") });
+    for (system_libs) |lib| mod.linkSystemLibrary(lib, .{});
     return mod;
 }
 
