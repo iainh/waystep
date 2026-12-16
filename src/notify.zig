@@ -1,10 +1,13 @@
 //! The desktop notification server (org.freedesktop.Notifications 1.2 on
-//! the session bus), drawn in WINGs' look: each notification is a raised
-//! gray panel with its icon, summary, body and action buttons, stacked
-//! from a corner of the primary head (NotificationPosition), newest
-//! nearest the corner. A click on a notification runs its default action
-//! and dismisses it, a click on a button runs that action, and another
-//! button dismisses it. A notification goes after NotificationTimeout
+//! the session bus), drawn as a flat, light take on NeXTSTEP's panels:
+//! each notification is a light gray panel with a hairline edge and a
+//! shadow, a quiet title bar naming the program (muted red for a critical
+//! one) with a close box, then its icon, summary, body and action
+//! buttons. They stack from a corner of the primary head
+//! (NotificationPosition), newest nearest the corner. A click on a
+//! notification runs its default action and dismisses it, a click on a
+//! button runs that action, and a click on the close box or with another
+//! button only dismisses it. A notification goes after NotificationTimeout
 //! seconds unless it asks for its own timeout or is critical.
 //! NotificationDoNotDisturb shows only critical ones. With Notifications
 //! = NO, WayStep gives up the name so that another server can take it.
@@ -28,6 +31,8 @@ const config = @import("config/defaults.zig");
 const toplevelicon = @import("toplevelicon.zig");
 const Server = @import("server.zig").Server;
 const placement = @import("wm/placement.zig");
+const Shadow = @import("shadow.zig").Shadow;
+const Rgb = wings.Rgb;
 
 const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.notify);
@@ -45,6 +50,22 @@ const gap = 8;
 const button_h = 24;
 /// The body is cut after this many pixels.
 const max_body_h = 140;
+
+/// The colours.
+const edge = Rgb.hex(0x9a9a9a);
+const body_back = Rgb.hex(0xe8e8e8);
+const title_back = Rgb.hex(0xb8b8b8);
+const title_text = Rgb.hex(0x333333);
+const critical_back = Rgb.hex(0xc98a8a);
+const critical_text = Rgb.hex(0x4a1010);
+const summary_text = Rgb.hex(0x111111);
+const body_text = Rgb.hex(0x333333);
+const button_back = Rgb.hex(0xf5f5f5);
+const track_back = Rgb.hex(0xc8c8c8);
+const track_edge = Rgb.hex(0xa8a8a8);
+const level_fill = Rgb.hex(0x2b2b2b);
+const knob_back = Rgb.hex(0xfafafa);
+const knob_edge = Rgb.hex(0x6e6e6e);
 
 /// NotificationClosed's reasons.
 const Reason = enum(u32) { expired = 1, dismissed = 2, closed = 3 };
@@ -66,11 +87,16 @@ const Note = struct {
     tag: []u8 = &.{},
     icon: ?*raster.Image = null,
     timer: ?*c.struct_wl_event_source = null,
-    node: ?*scene.Buffer = null,
-    /// Where it is, in layout coordinates, and its height.
+    /// Holds the shadow and, above it, the buffer.
+    tree: ?*scene.Tree = null,
+    buffer: *scene.Buffer = undefined,
+    shadow: Shadow = undefined,
+    /// Where it is, in layout coordinates, its height and its title
+    /// bar's height (0 for a level popup).
     x: i32 = 0,
     y: i32 = 0,
     h: i32 = 0,
+    title_h: i32 = 0,
 
     fn clear(n: *Note) void {
         gpa.free(n.app);
@@ -91,7 +117,7 @@ const Note = struct {
         n.clear();
         n.actions.deinit(gpa);
         if (n.timer) |t| _ = c.wl_event_source_remove(t);
-        if (n.node) |b| b.node().destroy();
+        if (n.tree) |t| t.node().destroy();
         gpa.destroy(n);
     }
 
@@ -125,10 +151,17 @@ const Note = struct {
         return null;
     }
 
+    /// Button `b`, in a row under the text.
     fn buttonRect(n: *const Note, b: usize) wings.Rect {
         const count: i32 = @intCast(n.buttonCount());
-        const bw = @divTrunc(n.popupWidth() - 2 * pad - (count - 1) * 6, count);
-        return .{ .x = pad + @as(i32, @intCast(b)) * (bw + 6), .y = n.h - pad - button_h, .w = bw, .h = button_h };
+        const x0 = n.textX();
+        const bw = @divTrunc(n.popupWidth() - x0 - pad - (count - 1) * gap, count);
+        return .{ .x = x0 + @as(i32, @intCast(b)) * (bw + gap), .y = n.h - pad - button_h, .w = bw, .h = button_h };
+    }
+
+    /// The close box: a square at the title bar's right end.
+    fn closeRect(n: *const Note) wings.Rect {
+        return .{ .x = n.popupWidth() - 1 - n.title_h, .y = 1, .w = n.title_h, .h = n.title_h };
     }
 
     fn popupWidth(n: *const Note) i32 {
@@ -432,43 +465,80 @@ pub const Notifications = struct {
         const tx = note.textX();
         const tw = width - tx - pad;
         const small_h: i32 = @intCast(small.height);
-        const sum_h = paintWrapped(null, bold, 0, 0, tw, note.summary);
-        const body_h = @min(paintWrapped(null, normal, 0, 0, tw, note.body), max_body_h);
-        var h = pad + small_h + 4 + sum_h + (if (body_h > 0) 4 + body_h else 0) + pad;
-        if (note.icon != null) h = @max(h, pad + small_h + 4 + icon_size + pad);
-        if (note.buttonCount() > 0) h += button_h + 4;
+        const normal_h: i32 = @intCast(normal.height);
+        const sum_h = paintWrapped(null, bold, summary_text, 0, 0, tw, note.summary);
+        const body_h = @min(paintWrapped(null, normal, body_text, 0, 0, tw, note.body), max_body_h);
+        note.title_h = small_h + 6;
+        // The border, the title bar and the hairline under it.
+        const top = 1 + note.title_h + 1 + pad;
+        var inner = sum_h + (if (body_h > 0) 2 + body_h else 0);
+        if (note.icon != null) inner = @max(inner, icon_size);
+        var h = top + inner + pad + 1;
+        if (note.buttonCount() > 0) h += button_h + gap;
         note.h = h;
 
         const pb = PixelBuffer.createChrome(width, @intCast(h)) catch return;
         defer pb.drop();
         const cv = pb.canvas();
-        wings.fill(cv, 0, 0, width, h, wings.gray);
-        wings.drawRelief(cv, &.default, 1, 1, width - 2, h - 2, .raised);
-        wings.rectangle(cv, 0, 0, width, h, wings.black);
-        // A critical one has a red stripe down its left side.
-        if (note.critical) wings.fill(cv, 1, 1, 4, h - 2, .{ .r = 0xb0, .g = 0x10, .b = 0x10 });
+        wings.fill(cv, 0, 0, width, h, body_back);
+        wings.rectangle(cv, 0, 0, width - 1, h - 1, edge);
 
-        wings.drawString(cv, small, wings.dark_gray, pad, pad, if (note.app.len > 0) note.app else "Notification");
-        const top = pad + small_h + 4;
+        // The title bar: the program's name centred, the close box at the
+        // right, muted red for a critical one.
+        const tb = if (note.critical) critical_back else title_back;
+        const tt = if (note.critical) critical_text else title_text;
+        wings.fill(cv, 1, 1, width - 2, note.title_h, tb);
+        wings.fill(cv, 1, 1 + note.title_h, width - 2, 1, edge);
+        const app = if (note.app.len > 0) note.app else "Notification";
+        const name = app[0..lineLength(small, app, width - 2 * (note.title_h + pad))];
+        wings.drawString(cv, small, tt, @divTrunc(width - wings.textWidth(small, name), 2), 4, name);
+        const cr = note.closeRect();
+        const cross = "\u{00d7}";
+        wings.drawString(cv, normal, Rgb.mix(tt, tb, 1, 3), cr.x + @divTrunc(cr.w - wings.textWidth(normal, cross), 2), cr.y + 1 + @divTrunc(cr.h - normal_h, 2), cross);
+
         if (note.icon) |img| drawImage(cv, img, pad + @divTrunc(icon_size - @as(i32, @intCast(img.width)), 2), top + @divTrunc(icon_size - @as(i32, @intCast(img.height)), 2));
-        _ = paintWrapped(cv, bold, tx, top, tw, note.summary);
+        _ = paintWrapped(cv, bold, summary_text, tx, top, tw, note.summary);
         if (body_h > 0) {
-            const body = cv.view(.{ .x = tx, .y = top + sum_h + 4, .w = tw, .h = body_h });
-            wings.fill(body, 0, 0, tw, body_h, wings.gray);
-            _ = paintWrapped(body, normal, 0, 0, tw, note.body);
+            const body = cv.view(.{ .x = tx, .y = top + sum_h + 2, .w = tw, .h = body_h });
+            _ = paintWrapped(body, normal, body_text, 0, 0, tw, note.body);
         }
+        // Flat buttons: a light face in a hairline.
         for (0..note.buttonCount()) |i| {
+            const r = note.buttonRect(i);
+            wings.fill(cv, r.x, r.y, r.w, r.h, button_back);
+            wings.rectangle(cv, r.x, r.y, r.w - 1, r.h - 1, edge);
             const label = labelOf(note, i);
-            var btn: wings.Button = .{ .rect = note.buttonRect(i), .text = label };
-            btn.paint(scr, &.default, cv);
+            const lw = wings.textWidth(normal, label[0..lineLength(normal, label, r.w - 8)]);
+            wings.drawString(cv, normal, body_text, r.x + @divTrunc(r.w - lw, 2), r.y + @divTrunc(r.h - normal_h, 2), label[0..lineLength(normal, label, r.w - 8)]);
         }
+        n.show(note, pb);
+    }
 
-        if (note.node == null) note.node = scene.Buffer.create(n.server.level(.popup), null);
-        if (note.node) |b| pb.present(b);
+    /// Shows the drawing on the notification's buffer, with a shadow
+    /// fitted around it.
+    fn show(n: *Notifications, note: *Note, pb: *PixelBuffer) void {
+        if (note.tree == null) {
+            const tree = scene.Tree.create(n.server.level(.popup)) orelse return;
+            const shadow = Shadow.init(tree) catch {
+                tree.node().destroy();
+                return;
+            };
+            note.buffer = scene.Buffer.create(tree, null) orelse {
+                tree.node().destroy();
+                return;
+            };
+            note.shadow = shadow;
+            note.tree = tree;
+        }
+        pb.present(note.buffer);
+        // Popups cast the smaller shadow of windows without the focus.
+        note.shadow.setEnabled(n.server.theme.window_shadows);
+        note.shadow.update(note.popupWidth(), note.h, false, .{});
     }
 
     /// A level popup: the icon, the summary with the level in percent,
-    /// and a bar under them.
+    /// and a thin track under them filled to the level, with a knob at
+    /// its end.
     fn paintLevel(n: *Notifications, note: *Note) void {
         const scr = &n.server.ui.fonts;
         const bold = scr.bold;
@@ -476,32 +546,35 @@ pub const Notifications = struct {
         const bold_h: i32 = @intCast(bold.height);
         const block = bold_h + 6 + bar_h;
         const inner = if (note.icon != null) @max(icon_size, block) else block;
-        const h = pad + inner + pad;
+        const h = 1 + pad + inner + pad + 1;
         note.h = h;
+        note.title_h = 0;
         const w = level_width;
         const pb = PixelBuffer.createChrome(w, @intCast(h)) catch return;
         defer pb.drop();
         const cv = pb.canvas();
-        wings.fill(cv, 0, 0, w, h, wings.gray);
-        wings.drawRelief(cv, &.default, 1, 1, w - 2, h - 2, .raised);
-        wings.rectangle(cv, 0, 0, w, h, wings.black);
-        if (note.icon) |img| drawImage(cv, img, pad + @divTrunc(icon_size - @as(i32, @intCast(img.width)), 2), pad + @divTrunc(inner - @as(i32, @intCast(img.height)), 2));
+        wings.fill(cv, 0, 0, w, h, body_back);
+        wings.rectangle(cv, 0, 0, w - 1, h - 1, edge);
+        if (note.icon) |img| drawImage(cv, img, pad + @divTrunc(icon_size - @as(i32, @intCast(img.width)), 2), 1 + pad + @divTrunc(inner - @as(i32, @intCast(img.height)), 2));
         const tx = note.textX();
         const tw = w - tx - pad;
-        const top = pad + @divTrunc(inner - block, 2);
+        const top = 1 + pad + @divTrunc(inner - block, 2);
         var buf: [8]u8 = undefined;
         const pct = std.fmt.bufPrint(&buf, "{d}%", .{value}) catch "";
         const pct_w = wings.textWidth(bold, pct);
-        wings.drawString(cv, bold, wings.black, tx, top, note.summary[0..lineLength(bold, note.summary, tw - pct_w - 8)]);
-        wings.drawString(cv, bold, wings.black, tx + tw - pct_w, top, pct);
-        // The bar: a white well filled to the level in the accent colour.
+        wings.drawString(cv, bold, summary_text, tx, top, note.summary[0..lineLength(bold, note.summary, tw - pct_w - 8)]);
+        wings.drawString(cv, bold, summary_text, tx + tw - pct_w, top, pct);
+        // The track, 6 pixels tall in the middle of the bar's band, and
+        // the knob, the band's height, centred on the level.
         const by = top + bold_h + 6;
-        wings.fill(cv, tx, by, tw, bar_h, wings.white);
-        const fw = @divTrunc((tw - 4) * value, 100);
-        if (fw > 0) wings.gradient(cv, tx + 2, by + 2, fw, bar_h - 4, wings.accent_top, wings.accent_bottom, .vertical);
-        wings.well(cv, &.default, tx, by, tw, bar_h, false);
-        if (note.node == null) note.node = scene.Buffer.create(n.server.level(.popup), null);
-        if (note.node) |b| pb.present(b);
+        const track_y = by + @divTrunc(bar_h - 6, 2);
+        wings.fill(cv, tx, track_y, tw, 6, track_back);
+        wings.rectangle(cv, tx, track_y, tw - 1, 5, track_edge);
+        const fw = @divTrunc((tw - bar_h) * value, 100);
+        if (fw > 0) wings.fill(cv, tx, track_y, fw + @divTrunc(bar_h, 2), 6, level_fill);
+        wings.fill(cv, tx + fw, by, bar_h, bar_h, knob_back);
+        wings.rectangle(cv, tx + fw, by, bar_h - 1, bar_h - 1, knob_edge);
+        n.show(note, pb);
     }
 
     fn labelOf(note: *const Note, b: usize) []const u8 {
@@ -534,7 +607,7 @@ pub const Notifications = struct {
         while (i > 0) {
             i -= 1;
             const note = n.notes.items[i];
-            const node = note.node orelse continue;
+            const node = note.tree orelse continue;
             // A level sits apart, at the bottom centre, a little up.
             if (note.value != null) {
                 note.x = a.x1 + @divTrunc(a.x2 - a.x1 - level_width, 2);
@@ -559,7 +632,7 @@ pub const Notifications = struct {
 
     fn noteAt(n: *Notifications, lx: i32, ly: i32) ?*Note {
         for (n.notes.items) |note| {
-            const node = note.node orelse continue;
+            const node = note.tree orelse continue;
             if (!node.node().isEnabled()) continue;
             if (lx >= note.x and lx < note.x + note.popupWidth() and ly >= note.y and ly < note.y + note.h) return note;
         }
@@ -569,7 +642,7 @@ pub const Notifications = struct {
     /// Pointer button `xb` (X numbering) at the cursor. Returns true when
     /// a notification took it: the left button runs the action under it
     /// (a button, else the default action) and dismisses the notification,
-    /// another button only dismisses it.
+    /// on the close box or with another button it only dismisses it.
     pub fn button(n: *Notifications, xb: u32, pressed: bool) bool {
         if (!pressed) {
             defer n.holding = false;
@@ -580,9 +653,10 @@ pub const Notifications = struct {
         const ly: i32 = @intFromFloat(@floor(s.cursor.y));
         const note = n.noteAt(lx, ly) orelse return false;
         n.holding = true;
-        if (xb == 1) {
-            const px = lx - note.x;
-            const py = ly - note.y;
+        const px = lx - note.x;
+        const py = ly - note.y;
+        const on_close = note.title_h > 0 and note.closeRect().contains(.{ .x = px, .y = py });
+        if (xb == 1 and !on_close) {
             const key: ?[]const u8 = for (0..note.buttonCount()) |i| {
                 if (note.buttonRect(i).contains(.{ .x = px, .y = py })) break note.buttonKey(i);
             } else if (note.hasDefault()) "default" else null;
@@ -637,13 +711,13 @@ fn lineLength(f: *font.WMFont, text: []const u8, w: i32) usize {
 
 /// Draws `text` word-wrapped to `w` pixels at (x, y), or only measures it
 /// without a canvas, and returns its height.
-fn paintWrapped(cv: ?font.Canvas, f: *font.WMFont, x: i32, y: i32, w: i32, text: []const u8) i32 {
+fn paintWrapped(cv: ?font.Canvas, f: *font.WMFont, col: Rgb, x: i32, y: i32, w: i32, text: []const u8) i32 {
     const fh: i32 = @intCast(f.height);
     var h: i32 = 0;
     var rest = text;
     while (rest.len > 0) {
         const n = lineLength(f, rest, w);
-        if (cv) |cvs| wings.drawString(cvs, f, wings.black, x, y + h, std.mem.trimEnd(u8, rest[0..n], " "));
+        if (cv) |cvs| wings.drawString(cvs, f, col, x, y + h, std.mem.trimEnd(u8, rest[0..n], " "));
         h += fh;
         rest = rest[n..];
         // The break: spaces, or the newline.
