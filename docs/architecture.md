@@ -9,16 +9,18 @@ runtime modules that talk to wlroots and libraries that do not.
 | Directory | What lives there | Links wlroots |
 | --- | --- | --- |
 | `src/` | The running compositor: the server, windows, input, docks, menus, workspaces and protocols | yes |
-| `src/ui/` | Window Maker's own panels (dialogs, Inspector, switch panel, balloons) and the WINGs widgets they draw with | yes |
-| `src/wm/` | Window manager logic ported from Window Maker without the display: placement, move and resize, maximize, menus, icons, the pager's geometry, themes | no |
-| `src/config/` | Property lists, the defaults domains and where they live | no |
-| `src/render/` | Raster images (wrlib), Xft-compatible text, and `PixelBuffer`, the one wlroots buffer type | only `buffer.zig` |
-| `src/tools/` | The configuration tools (`waystep-setstyle` and the rest, Window Maker's util/), built from `src/wtools.zig` once per tool | no |
+| `src/ui/` | Window Maker's own panels (dialogs, Inspector, switch panel, balloons) | yes |
+| `src/wm/` | Window manager logic ported from Window Maker without the display: placement, move and resize, maximize, menus, icons, the pager's geometry | no |
+| `src/config/defaults/` | The global defaults WayStep installs besides wstk's: State and Global | no |
+| `src/render/` | `PixelBuffer`, the one wlroots buffer type, and the GLES and XBM helpers | only `buffer.zig` |
+| `src/tools/` | The configuration tools that need WayStep's own code (`waystep-seticons`, `waystep-volume` and the like); `src/wtools.zig` builds every tool once per name | no |
+| wstk (`../wstk`) | The toolkit, imported as `@import("wstk")`: the WINGs widgets, raster images (wrlib), Xft-compatible text, property lists and the defaults domains, textures and themes, and the code of the other configuration tools | no |
 
 A library module takes an allocator from its caller and never imports a
-runtime module, so `zig build test` runs it without wlroots. A runtime
-module draws on a library: `menus.zig` puts `wm/menu.zig`'s menus on
-screen, `workspaces.zig` wraps `wm/workspace.zig`, `interact.zig` runs
+runtime module, so `zig build test` runs it without wlroots; wstk's own
+`zig build test` runs the toolkit's tests. A runtime module draws on a
+library: `menus.zig` puts `wm/menu.zig`'s menus on screen,
+`workspaces.zig` wraps `wm/workspace.zig`, `interact.zig` runs
 `wm/moveres.zig`, and `pager.zig` animates `wm/wsmap.zig`.
 
 `src/c.h` lists every C header. The build translates it once and modules

@@ -8,12 +8,12 @@
 const std = @import("std");
 const c = @import("c");
 const scene = @import("scene.zig");
-const raster = @import("render/raster.zig");
-const font = @import("render/font.zig");
+const raster = @import("wstk").raster;
+const font = @import("wstk").font;
 const buffer = @import("render/buffer.zig");
 const PixelBuffer = buffer.PixelBuffer;
-const wm_theme = @import("wm/theme.zig");
-const texture = @import("wm/texture.zig");
+const wm_theme = @import("wstk").theme;
+const texture = @import("wstk").texture;
 const Shadow = @import("shadow.zig").Shadow;
 
 const gpa = @import("alloc.zig").gpa;

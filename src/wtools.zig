@@ -8,24 +8,24 @@
 const std = @import("std");
 const build_options = @import("build_options");
 const tool = @import("tool_options").tool;
-const common = @import("tools/common.zig");
+const common = @import("wstk").tools.common;
 
 const run = if (std.mem.eql(u8, tool, "setstyle"))
-    @import("tools/setstyle.zig").run
+    @import("wstk").tools.setstyle.run
 else if (std.mem.eql(u8, tool, "getstyle"))
-    @import("tools/getstyle.zig").run
+    @import("wstk").tools.getstyle.run
 else if (std.mem.eql(u8, tool, "seticons"))
     @import("tools/iconsets.zig").seticons
 else if (std.mem.eql(u8, tool, "geticonset"))
     @import("tools/iconsets.zig").geticonset
 else if (std.mem.eql(u8, tool, "wdwrite"))
-    @import("tools/wdefaults.zig").wdwrite
+    @import("wstk").tools.wdefaults.wdwrite
 else if (std.mem.eql(u8, tool, "wdread"))
-    @import("tools/wdefaults.zig").wdread
+    @import("wstk").tools.wdefaults.wdread
 else if (std.mem.eql(u8, tool, "setbg"))
-    @import("tools/setbg.zig").run
+    @import("wstk").tools.setbg.run
 else if (std.mem.eql(u8, tool, "default"))
-    @import("tools/default.zig").run
+    @import("wstk").tools.default.run
 else if (std.mem.eql(u8, tool, "volume"))
     @import("tools/volume.zig").run
 else if (std.mem.eql(u8, tool, "brightness"))

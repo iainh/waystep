@@ -13,10 +13,10 @@ const scene = @import("scene.zig");
 const wsmap = @import("wm/wsmap.zig");
 const Server = @import("server.zig").Server;
 const keybind = @import("keybind.zig");
-const font = @import("render/font.zig");
-const raster = @import("render/raster.zig");
+const font = @import("wstk").font;
+const raster = @import("wstk").raster;
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
-const config = @import("config/defaults.zig");
+const config = @import("wstk").defaults;
 
 const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.pager);

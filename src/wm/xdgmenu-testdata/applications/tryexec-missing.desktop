@@ -1,5 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Missing Program
-TryExec=/nonexistent/bin/missing
-Exec=missing

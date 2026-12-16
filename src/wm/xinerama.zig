@@ -8,7 +8,7 @@
 
 const std = @import("std");
 const moveres = @import("moveres.zig");
-const defaults = @import("../config/defaults.zig");
+const defaults = @import("wstk").defaults;
 
 pub const Rect = moveres.Rect;
 pub const Area = moveres.Area;

@@ -18,11 +18,11 @@ const Level = server_mod.Level;
 const View = @import("view.zig").View;
 const client = @import("wm/client.zig");
 const moveres = @import("wm/moveres.zig");
-const config = @import("config/defaults.zig");
+const config = @import("wstk").defaults;
 const session = @import("session.zig");
 const dockapps = @import("dockapps.zig");
 const xdnd = @import("xdnd.zig");
-const raster = @import("render/raster.zig");
+const raster = @import("wstk").raster;
 const clienticon = @import("clienticon.zig");
 
 const gpa = @import("alloc.zig").gpa;

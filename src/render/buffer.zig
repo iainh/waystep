@@ -9,7 +9,7 @@
 const std = @import("std");
 const c = @import("c");
 const scene = @import("../scene.zig");
-const font = @import("font.zig");
+const font = @import("wstk").font;
 
 const gpa = @import("../alloc.zig").gpa;
 

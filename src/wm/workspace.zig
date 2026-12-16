@@ -4,7 +4,7 @@
 //! hideWorkspaceName): its picture, position and fade.
 
 const std = @import("std");
-const font = @import("../render/font.zig");
+const font = @import("wstk").font;
 const Allocator = std.mem.Allocator;
 
 /// MAX_WORKSPACES in wconfig.h.

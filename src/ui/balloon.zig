@@ -5,13 +5,13 @@
 const std = @import("std");
 const c = @import("c");
 const scene = @import("../scene.zig");
-const font = @import("../render/font.zig");
+const font = @import("wstk").font;
 const PixelBuffer = @import("../render/buffer.zig").PixelBuffer;
 const frame_mod = @import("../frame.zig");
 const View = @import("../view.zig").View;
-const wings = @import("wings.zig");
+const wings = @import("wstk").wings;
 const Ui = @import("ui.zig").Ui;
-const raster = @import("../render/raster.zig");
+const raster = @import("wstk").raster;
 
 const gpa = @import("../alloc.zig").gpa;
 

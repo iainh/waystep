@@ -9,11 +9,11 @@ const build_options = @import("build_options");
 const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
 const Icons = @import("icons.zig").Icons;
-const PropList = @import("config/proplist.zig").PropList;
-const proplist = @import("config/proplist.zig");
-const config = @import("config/defaults.zig");
-const gnustep_paths = @import("config/gnustep_paths.zig");
-const xdg_paths = @import("config/xdg_paths.zig");
+const PropList = @import("wstk").proplist.PropList;
+const proplist = @import("wstk").proplist;
+const config = @import("wstk").defaults;
+const gnustep_paths = @import("wstk").gnustep_paths;
+const xdg_paths = @import("wstk").xdg_paths;
 const dock = @import("dock.zig");
 const settings_mod = @import("settings.zig");
 

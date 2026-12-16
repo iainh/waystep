@@ -7,7 +7,7 @@
 
 const std = @import("std");
 const c = @import("c");
-const raster = @import("render/raster.zig");
+const raster = @import("wstk").raster;
 const Image = raster.Image;
 const icon_paint = @import("wm/icon.zig");
 

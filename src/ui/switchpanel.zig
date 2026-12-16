@@ -7,13 +7,13 @@
 const std = @import("std");
 const c = @import("c");
 const scene = @import("../scene.zig");
-const raster = @import("../render/raster.zig");
-const font = @import("../render/font.zig");
+const raster = @import("wstk").raster;
+const font = @import("wstk").font;
 const PixelBuffer = @import("../render/buffer.zig").PixelBuffer;
 const View = @import("../view.zig").View;
 const dock = @import("../dock.zig");
-const PropList = @import("../config/proplist.zig").PropList;
-const wings = @import("wings.zig");
+const PropList = @import("wstk").proplist.PropList;
+const wings = @import("wstk").wings;
 const Ui = @import("ui.zig").Ui;
 const session = @import("../session.zig");
 

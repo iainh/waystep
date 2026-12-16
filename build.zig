@@ -19,12 +19,15 @@ const system_libs = [_][]const u8{
 };
 
 /// The image decoders' libraries besides libpng and libjpeg, which only
-/// src/render/raster/codec.c uses.
+/// wstk's src/render/raster/codec.c uses.
 const codec_libs = [_][]const u8{ "libtiff-4", "libwebp", "librsvg-2.0" };
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    // wstk, the WayStep Toolkit: the widgets, text, raster images,
+    // defaults domains and themes, built from its source tree.
+    const wstk = b.dependency("wstk", .{ .target = target, .optimize = optimize });
     const wlr = findWlroots(b);
     const wlr_include = b.pathJoin(&.{ wlr.includedir, "wlroots-0.20" });
 
@@ -37,7 +40,7 @@ pub fn build(b: *std.Build) void {
     const pkgdatadir = b.pathJoin(&.{ datadir, "waystep" });
     const pkgconfdir = b.pathJoin(&.{ sysconfdir, "waystep" });
     const pixmapdir = b.pathJoin(&.{ datadir, "pixmaps" });
-    installData(b, pkgdatadir, pkgconfdir, pixmapdir, datadir);
+    installData(b, wstk, pkgdatadir, pkgconfdir, pixmapdir, datadir);
 
     // Server-side protocol headers that wlroots' public headers include.
     const proto_dir = b.addWriteFiles();
@@ -62,12 +65,23 @@ pub fn build(b: *std.Build) void {
     tc.addIncludePath(.{ .cwd_relative = wlr_include });
     tc.addIncludePath(proto_dir.getDirectory());
     tc.addIncludePath(b.path("src"));
+    tc.addIncludePath(wstk.path("src"));
     tc.defineCMacro("WLR_USE_UNSTABLE", null);
     for (system_libs) |lib| tc.linkSystemLibrary(lib, .{});
     // libpulse's headers, for waystep-volume and the toolkit's sound.zig;
     // only waystep-volume links the library.
     tc.linkSystemLibrary("libpulse", .{});
     const c_mod = tc.createModule();
+
+    // The toolkit, with the same "c" module so that both see the same C
+    // types.
+    const wstk_mod = b.createModule(.{
+        .root_source_file = wstk.path("src/wstk.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "c", .module = c_mod }},
+    });
 
     // The compiled-in paths are where the files are deployed (the prefix
     // without DESTDIR), made absolute, and known only when the build runs.
@@ -81,7 +95,7 @@ pub fn build(b: *std.Build) void {
     });
     const build_options_mod = b.createModule(.{ .root_source_file = build_options });
 
-    const exe_mod = appModule(b, "src/main.zig", target, optimize, c_mod, build_options_mod);
+    const exe_mod = appModule(b, wstk, wstk_mod, "src/main.zig", target, optimize, c_mod, build_options_mod);
     exe_mod.addIncludePath(.{ .cwd_relative = wlr_include });
     exe_mod.addIncludePath(proto_dir.getDirectory());
     exe_mod.addLibraryPath(.{ .cwd_relative = wlr.libdir });
@@ -116,8 +130,9 @@ pub fn build(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "build_options", .module = build_options_mod },
                 .{ .name = "tool_options", .module = opts.createModule() },
-                // waystep-default reads desktop entries with src/wm/xdgmenu.zig.
+                // waystep-default reads desktop entries with wstk's xdgmenu.zig.
                 .{ .name = "c", .module = c_mod },
+                .{ .name = "wstk", .module = wstk_mod },
             },
         }) });
         // waystep-volume and waystep-brightness talk to the sound server
@@ -133,7 +148,7 @@ pub fn build(b: *std.Build) void {
 
     // The unit tests have their own root (src/tests.zig) and do not link
     // wlroots, so they paint into plain canvases.
-    const tests = b.addTest(.{ .root_module = appModule(b, "src/tests.zig", target, optimize, c_mod, build_options_mod) });
+    const tests = b.addTest(.{ .root_module = appModule(b, wstk, wstk_mod, "src/tests.zig", target, optimize, c_mod, build_options_mod) });
     b.step("test", "Run unit tests").dependOn(&b.addRunArtifact(tests).step);
 }
 
@@ -147,7 +162,7 @@ const tool_libs = [_]struct { []const u8, []const []const u8 }{
 };
 
 /// A module of the compositor or of its unit tests, with what both link.
-fn appModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, c_mod: *std.Build.Module, build_options: *std.Build.Module) *std.Build.Module {
+fn appModule(b: *std.Build, wstk: *std.Build.Dependency, wstk_mod: *std.Build.Module, root: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, c_mod: *std.Build.Module, build_options: *std.Build.Module) *std.Build.Module {
     const mod = b.createModule(.{
         .root_source_file = b.path(root),
         .target = target,
@@ -156,10 +171,11 @@ fn appModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget, 
         .imports = &.{
             .{ .name = "c", .module = c_mod },
             .{ .name = "build_options", .module = build_options },
+            .{ .name = "wstk", .module = wstk_mod },
         },
     });
     for (system_libs ++ codec_libs) |lib| mod.linkSystemLibrary(lib, .{});
-    mod.addCSourceFile(.{ .file = b.path("src/render/raster/codec.c") });
+    mod.addCSourceFile(.{ .file = wstk.path("src/render/raster/codec.c") });
     return mod;
 }
 
@@ -244,7 +260,7 @@ const generated_menus = [_][]const u8{
 
 /// What `make install` puts in Window Maker's PKGDATADIR and PKGCONFDIR,
 /// and the wayland-sessions entry.
-fn installData(b: *std.Build, pkgdatadir: []const u8, pkgconfdir: []const u8, pixmapdir: []const u8, datadir: []const u8) void {
+fn installData(b: *std.Build, wstk: *std.Build.Dependency, pkgdatadir: []const u8, pkgconfdir: []const u8, pixmapdir: []const u8, datadir: []const u8) void {
     const replacements: []const Replacement = &.{
         .{ "#pkgdatadir#", deployed(b, pkgdatadir) },
         .{ "#wmdatadir#", deployed(b, pkgdatadir) },
@@ -271,8 +287,10 @@ fn installData(b: *std.Build, pkgdatadir: []const u8, pkgconfdir: []const u8, pi
             install.dependOn(&b.addInstallFileWithDir(out, .{ .custom = pkgconfdir }, "RootMenu").step);
     }
 
-    for ([_][]const u8{ "Settings", "WindowAttributes", "State" }) |name| {
-        const out = subst(b, b.path(b.fmt("src/config/defaults/{s}.in", .{name})), name, replacements);
+    // wstk has the defaults it builds in (Settings and WindowAttributes);
+    // State is WayStep's own.
+    for ([_]std.Build.LazyPath{ wstk.path("src/config/defaults/Settings.in"), wstk.path("src/config/defaults/WindowAttributes.in"), b.path("src/config/defaults/State.in") }, [_][]const u8{ "Settings", "WindowAttributes", "State" }) |in, name| {
+        const out = subst(b, in, name, replacements);
         install.dependOn(&b.addInstallFileWithDir(out, .{ .custom = pkgconfdir }, name).step);
         if (std.mem.eql(u8, name, "WindowAttributes")) {
             // IconSets/Makefile.am: the Icon lines of WindowAttributes.

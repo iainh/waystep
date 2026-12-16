@@ -13,9 +13,9 @@
 
 const std = @import("std");
 const c = @import("c");
-const common = @import("common.zig");
+const common = @import("wstk").tools.common;
 const Ctx = common.Ctx;
-const sound = @import("../sound.zig");
+const sound = @import("wstk").sound;
 const osd = @import("osd.zig");
 
 const usage =

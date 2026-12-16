@@ -2,7 +2,7 @@
 //! GetShortcutKey).
 
 const std = @import("std");
-const defaults = @import("../config/defaults.zig");
+const defaults = @import("wstk").defaults;
 const Allocator = std.mem.Allocator;
 const Mod = defaults.Mod;
 

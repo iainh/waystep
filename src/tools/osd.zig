@@ -8,7 +8,7 @@
 const std = @import("std");
 const c = @import("c");
 const build_options = @import("build_options");
-const common = @import("common.zig");
+const common = @import("wstk").tools.common;
 
 /// How long the popup stays, in milliseconds.
 const timeout_ms = 1500;

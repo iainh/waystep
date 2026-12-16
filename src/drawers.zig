@@ -15,10 +15,10 @@ const Icons = icons_mod.Icons;
 const AppIcon = icons_mod.AppIcon;
 const docks = @import("docks.zig");
 const Dock = docks.Dock;
-const PropList = @import("config/proplist.zig").PropList;
+const PropList = @import("wstk").proplist.PropList;
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const icon_paint = @import("wm/icon.zig");
-const raster = @import("render/raster.zig");
+const raster = @import("wstk").raster;
 const fill = @import("frame.zig").fill;
 
 const gpa = @import("alloc.zig").gpa;

@@ -16,8 +16,8 @@
 //! (wm/notch.zig).
 
 const std = @import("std");
-const PropList = @import("../config/proplist.zig").PropList;
-const outputscale = @import("outputscale.zig");
+const PropList = @import("wstk").proplist.PropList;
+const outputscale = @import("wstk").outputscale;
 const notch = @import("notch.zig");
 
 pub const Mode = struct {
@@ -144,7 +144,7 @@ pub fn pickMode(modes: []const Mode, want: Mode) ?usize {
 }
 
 const testing = std.testing;
-const proplist = @import("../config/proplist.zig");
+const proplist = @import("wstk").proplist;
 
 var warned: usize = 0;
 fn countWarning(_: []const u8) void {

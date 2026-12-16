@@ -7,7 +7,7 @@
 //! pointer and key events, as moveres.c's event loops do.
 
 const std = @import("std");
-const defaults = @import("../config/defaults.zig");
+const defaults = @import("wstk").defaults;
 
 pub const Display = defaults.GeometryDisplay;
 pub const DragMaximized = defaults.DragMaximized;
@@ -1621,7 +1621,7 @@ test "geometry view text and placement" {
 test "the stock defaults give the stock preferences" {
     var d = try defaults.Defaults.init(testing.allocator, .{ .screen_width = 640, .screen_height = 480 });
     defer d.deinit();
-    defer @import("../config/proplist.zig").setCaseSensitive(true);
+    defer @import("wstk").proplist.setCaseSensitive(true);
     try d.readStatic(null);
     _ = try d.read(null);
     try testing.expectEqual(Prefs{}, Prefs.fromDefaults(&d));

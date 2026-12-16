@@ -12,8 +12,8 @@
 const std = @import("std");
 const c = @import("c");
 const wl = @import("wl.zig");
-const config = @import("config/defaults.zig");
-const PropList = @import("config/proplist.zig").PropList;
+const config = @import("wstk").defaults;
+const PropList = @import("wstk").proplist.PropList;
 
 const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.input);

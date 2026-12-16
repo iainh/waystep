@@ -9,7 +9,7 @@ const c = @import("c");
 const wl = @import("wl.zig");
 const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
-const raster = @import("render/raster.zig");
+const raster = @import("wstk").raster;
 const clienticon = @import("clienticon.zig");
 
 const gpa = @import("alloc.zig").gpa;

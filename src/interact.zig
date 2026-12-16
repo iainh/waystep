@@ -20,11 +20,11 @@ const cursors = @import("cursors.zig");
 const maximize = @import("wm/maximize.zig");
 const xinerama = @import("wm/xinerama.zig");
 const tiling = @import("wm/tiling.zig");
-const font = @import("render/font.zig");
+const font = @import("wstk").font;
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const gles = @import("render/gles.zig");
-const look = @import("ui/look.zig");
-const defaults = @import("config/defaults.zig");
+const look = @import("wstk").ui.look;
+const defaults = @import("wstk").defaults;
 
 const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.interact);

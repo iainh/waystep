@@ -4,7 +4,7 @@
 //! A user domain that does not exist yet reads as the global one.
 
 const std = @import("std");
-const common = @import("common.zig");
+const common = @import("wstk").tools.common;
 const Ctx = common.Ctx;
 const PropList = common.PropList;
 

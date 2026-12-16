@@ -9,7 +9,7 @@ const scene = @import("scene.zig");
 const gpa = @import("alloc.zig").gpa;
 const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
-const config = @import("config/defaults.zig");
+const config = @import("wstk").defaults;
 
 /// What the pointer is in, as X crossing events see it: the root window,
 /// a window's frame, or another of Window Maker's windows (menus, icons,

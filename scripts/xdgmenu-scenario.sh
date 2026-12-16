@@ -1,9 +1,9 @@
 #!/bin/sh
 # The root menu's Applications submenu generated from desktop entries,
 # headless, with a fresh HOME and XDG_DATA_DIRS pointing at the fixtures
-# in src/wm/xdgmenu-testdata. waystep reads the installed default
-# RootMenu (zig-out/etc/waystep), so this also checks that it uses
-# XDG_MENU.
+# in wstk's src/wm/xdgmenu-testdata (../wstk). waystep reads the
+# installed default RootMenu (zig-out/etc/waystep), so this also checks
+# that it uses XDG_MENU.
 #
 # Usage: scripts/xdgmenu-scenario.sh
 #
@@ -84,7 +84,7 @@ rm -f "$ART/xdgmenu-first.png" "$ART/xdgmenu-refreshed.png"
 status=0
 ours_home "$TMP/home"
 env -u DISPLAY -u XDG_DATA_HOME -u XDG_CURRENT_DESKTOP HOME="$TMP/home" \
-	XDG_DATA_DIRS="$ROOT/src/wm/xdgmenu-testdata" PATH="$TMP/bin:$PATH" \
+	XDG_DATA_DIRS="$ROOT/../wstk/src/wm/xdgmenu-testdata" PATH="$TMP/bin:$PATH" \
 	timeout 60 "$ROOT/zig-out/bin/waystep" --headless 1024x768 --system-fontconfig --no-xwayland \
 	-s "exec '$TMP/steps.sh' >'$TMP/steps.log' 2>&1" >"$TMP/waystep.log" 2>&1 || status=$?
 cp "$TMP/waystep.log" "$ART/xdgmenu.log"

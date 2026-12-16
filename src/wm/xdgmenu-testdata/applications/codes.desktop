@@ -1,5 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Codes App
-Icon=utilities-terminal
-Exec=xdgmark codes %i %c %k

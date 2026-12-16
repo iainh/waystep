@@ -3,8 +3,8 @@
 //! labels it is made of, which workspaces it shows, and its painting.
 
 const std = @import("std");
-const font = @import("../render/font.zig");
-const raster = @import("../render/raster.zig");
+const font = @import("wstk").font;
+const raster = @import("wstk").raster;
 const Allocator = std.mem.Allocator;
 
 pub const WORKSPACE_MAP_RATIO = 10;

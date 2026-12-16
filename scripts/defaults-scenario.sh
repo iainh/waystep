@@ -79,7 +79,7 @@ run() {
 	(
 		ours_home "$TMP/$1"
 		env -u DISPLAY -u XDG_DATA_HOME -u XDG_CURRENT_DESKTOP HOME="$TMP/$1" TERMINAL=myterm \
-			XDG_DATA_DIRS="$ROOT/src/wm/xdgmenu-testdata" PATH="$TMP/bin:$ROOT/zig-out/bin:$PATH" \
+			XDG_DATA_DIRS="$ROOT/../wstk/src/wm/xdgmenu-testdata" PATH="$TMP/bin:$ROOT/zig-out/bin:$PATH" \
 			timeout 60 "$ROOT/zig-out/bin/waystep" --headless 1024x768 --system-fontconfig --no-xwayland \
 			-s "exec '$2' >'$TMP/$1-steps.log' 2>&1" >"$TMP/$1.log" 2>&1
 	) || status=$?

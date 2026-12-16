@@ -6,7 +6,7 @@
 //! (wtokensplit, wtokenjoin).
 
 const std = @import("std");
-const defaults = @import("../config/defaults.zig");
+const defaults = @import("wstk").defaults;
 const Allocator = std.mem.Allocator;
 
 /// IconPosition: IY_VERT, IY_TOP and IY_RIGHT.

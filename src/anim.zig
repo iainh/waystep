@@ -379,7 +379,7 @@ pub fn slideNodesMoved(s: *Server, nodes: []const *scene.Node, from_x: i32, from
 }
 
 fn slideSpeed(s: *Server) wsmap.Speed {
-    const config = @import("config/defaults.zig");
+    const config = @import("wstk").defaults;
     const v = s.settings.defaults.enumeration("IconSlideSpeed", config.Speed);
     return switch (v) {
         .ultra_fast => .ultra_fast,
@@ -460,7 +460,7 @@ const Shade = struct {
 pub fn shade(v: *View, shading: bool, done: *const fn (*View) void) void {
     const s = v.server;
     if (v.skip_next_animation or disabled(s) or !v.mapped or !v.isVisible() or !s.icons.ready) return done(v);
-    const config = @import("config/defaults.zig");
+    const config = @import("wstk").defaults;
     const speed = @backingInt(s.settings.defaults.enumeration("ShadeSpeed", config.Speed));
     const pars = shade_pars[if (speed < shade_pars.len) speed else 1];
     const f = &v.frame;

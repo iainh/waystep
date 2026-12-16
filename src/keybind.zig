@@ -14,7 +14,7 @@
 
 const std = @import("std");
 const c = @import("c");
-const config = @import("config/defaults.zig");
+const config = @import("wstk").defaults;
 const Mod = config.Mod;
 const server_mod = @import("server.zig");
 const Server = server_mod.Server;

@@ -5,10 +5,10 @@
 //! compositor shows the canvas on a scene buffer.
 
 const std = @import("std");
-const raster = @import("../render/raster.zig");
-const font = @import("../render/font.zig");
-const texture = @import("texture.zig");
-const theme_mod = @import("theme.zig");
+const raster = @import("wstk").raster;
+const font = @import("wstk").font;
+const texture = @import("wstk").texture;
+const theme_mod = @import("wstk").theme;
 const Allocator = std.mem.Allocator;
 
 /// TILE_NORMAL, TILE_CLIP and TILE_DRAWER.

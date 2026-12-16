@@ -8,8 +8,8 @@ const Options = @import("server.zig").Options;
 const HeadlessOutput = @import("server.zig").HeadlessOutput;
 const session = @import("session.zig");
 const wmaker_inst = @import("wmaker_inst.zig");
-const xdg_paths = @import("config/xdg_paths.zig");
-const gnustep_paths = @import("config/gnustep_paths.zig");
+const xdg_paths = @import("wstk").xdg_paths;
+const gnustep_paths = @import("wstk").gnustep_paths;
 
 const alloc = @import("alloc.zig");
 const gpa = alloc.gpa;

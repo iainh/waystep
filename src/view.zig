@@ -15,7 +15,7 @@ const placement = @import("wm/placement.zig");
 const maximize_mod = @import("wm/maximize.zig");
 const morph = @import("morph.zig");
 const moveres = @import("wm/moveres.zig");
-const wattr = @import("config/defaults.zig").window_attributes;
+const wattr = @import("wstk").defaults.window_attributes;
 const Level = @import("server.zig").Level;
 const client = @import("wm/client.zig");
 const XView = @import("xwayland.zig").XView;
@@ -121,7 +121,7 @@ pub const View = struct {
     hint_flags: client.ClientFlags = .{},
     /// net_icon_image: the icon the client supplies (_NET_WM_ICON, or
     /// xdg-toplevel-icon or the app_id's desktop icon), owned.
-    net_icon: ?*@import("render/raster.zig").Image = null,
+    net_icon: ?*@import("wstk").raster.Image = null,
 
     map: c.struct_wl_listener = .{},
     unmap: c.struct_wl_listener = .{},
@@ -374,7 +374,7 @@ pub const View = struct {
                 return session.applySaved(v, st);
             }
             const owner = v.transientOwner();
-            const manual = v.server.settings.defaults.enumeration("WindowPlacement", @import("config/defaults.zig").Placement) == .manual;
+            const manual = v.server.settings.defaults.enumeration("WindowPlacement", @import("wstk").defaults.Placement) == .manual;
             if (owner) |o| if (o.mapped) {
                 // Over its mapped owner, inside the owner's head.
                 const pt = v.server.transientPosition(o, v.client_w, v.client_h);

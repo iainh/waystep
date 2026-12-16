@@ -15,7 +15,7 @@
 const std = @import("std");
 const Io = std.Io;
 const c = @import("c");
-const common = @import("common.zig");
+const common = @import("wstk").tools.common;
 const Ctx = common.Ctx;
 const osd = @import("osd.zig");
 

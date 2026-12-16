@@ -21,6 +21,9 @@ General Public License, version 2 or later, like Window Maker. See
 You need:
 
 - Zig 0.17.1
+- [wstk](https://github.com/iainh/wstk), the WayStep Toolkit, checked
+  out beside this tree as `../wstk`: the widgets, text, raster images,
+  defaults domains and themes WayStep and its programs share
 - wlroots 0.20 (headers and library)
 - wayland-server and `wayland-scanner`, xkbcommon, pixman, libdrm,
   FreeType, fontconfig, libpng, libjpeg (or libjpeg-turbo), libtiff,

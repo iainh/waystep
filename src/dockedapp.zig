@@ -9,9 +9,9 @@ const icons_mod = @import("icons.zig");
 const Icons = icons_mod.Icons;
 const AppIcon = icons_mod.AppIcon;
 const filechooser = @import("filechooser.zig");
-const window_attributes = @import("config/defaults.zig").window_attributes;
-const raster = @import("render/raster.zig");
-const wings = @import("ui/wings.zig");
+const window_attributes = @import("wstk").defaults.window_attributes;
+const raster = @import("wstk").raster;
+const wings = @import("wstk").wings;
 const dialog = @import("ui/dialog.zig");
 const Dialog = dialog.Dialog;
 

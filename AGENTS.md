@@ -3,6 +3,11 @@
 A Zig 0.17.1 Wayland compositor on wlroots 0.20, derived from Window Maker
 0.96.0. Licence: GPL-2.0-or-later, like Window Maker.
 
+The toolkit (widgets, text, raster images, defaults domains, themes and
+the configuration tools' code) is wstk, in ../wstk, which the compositor
+imports as @import("wstk") and WayStep's other programs share. A change to
+it belongs in that repository.
+
 Pixel parity with Window Maker is no longer a goal. The comparison scripts
 (scripts/compare-*.sh) are regression checks: when a change is intended,
 mark the scenario as an intended difference instead of matching Window Maker.

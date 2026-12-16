@@ -1,5 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Other Desktop Tool
-Exec=xdgmark not-waystep
-NotShowIn=waystep;

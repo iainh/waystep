@@ -3,7 +3,10 @@
     .version = "0.1.0",
     .fingerprint = 0xe1344eba8f140a42,
     .minimum_zig_version = "0.17.1",
-    .dependencies = .{},
+    .dependencies = .{
+        // wstk, the WayStep Toolkit, built from its source tree.
+        .wstk = .{ .path = "../wstk" },
+    },
     .paths = .{
         "build.zig",
         "build.zig.zon",

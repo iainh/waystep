@@ -10,11 +10,11 @@
 //! is under it, stacking and timers).
 
 const std = @import("std");
-const raster = @import("../render/raster.zig");
-const font = @import("../render/font.zig");
-const texture = @import("texture.zig");
-const pixmaps = @import("pixmaps.zig");
-const defaults = @import("../config/defaults.zig");
+const raster = @import("wstk").raster;
+const font = @import("wstk").font;
+const texture = @import("wstk").texture;
+const pixmaps = @import("wstk").pixmaps;
+const defaults = @import("wstk").defaults;
 const Allocator = std.mem.Allocator;
 const Color = raster.Color;
 
@@ -2053,7 +2053,7 @@ const testing = std.testing;
 
 pub const TestEnv = struct {
     lib: font.Library,
-    theme: @import("theme.zig").Theme,
+    theme: @import("wstk").theme.Theme,
     ctx: Context,
     pointer: Point = .{ .x = 0, .y = 0 },
     menus: [8]?*Menu = @splat(null),
@@ -2110,7 +2110,7 @@ pub const TestEnv = struct {
         env.menus = @splat(null);
         env.pointer = .{ .x = 0, .y = 0 };
         env.lib = try font.Library.init(gpa, .{ .system_config_only = true });
-        env.theme = try @import("theme.zig").Theme.initDefaults(gpa);
+        env.theme = try @import("wstk").theme.Theme.initDefaults(gpa);
         const t = &env.theme;
         env.ctx = .{
             .gpa = gpa,

@@ -14,8 +14,8 @@
 
 const std = @import("std");
 const c = @import("c");
-const gnustep_paths = @import("config/gnustep_paths.zig");
-const xdg_paths = @import("config/xdg_paths.zig");
+const gnustep_paths = @import("wstk").gnustep_paths;
+const xdg_paths = @import("wstk").xdg_paths;
 const session = @import("session.zig");
 
 const gpa = @import("alloc.zig").gpa;

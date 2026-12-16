@@ -6,7 +6,7 @@
 const std = @import("std");
 const c = @import("c");
 const Server = @import("server.zig").Server;
-const config = @import("config/defaults.zig");
+const config = @import("wstk").defaults;
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const xbm = @import("render/xbm.zig");
 

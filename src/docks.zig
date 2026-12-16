@@ -9,7 +9,7 @@ const scene = @import("scene.zig");
 const icons_mod = @import("icons.zig");
 const Icons = icons_mod.Icons;
 const AppIcon = icons_mod.AppIcon;
-const PropList = @import("config/proplist.zig").PropList;
+const PropList = @import("wstk").proplist.PropList;
 const iconyard = @import("wm/iconyard.zig");
 const dialog = @import("ui/dialog.zig");
 

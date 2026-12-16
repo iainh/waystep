@@ -9,7 +9,7 @@ const scene = @import("../scene.zig");
 const Server = @import("../server.zig").Server;
 const frame_mod = @import("../frame.zig");
 const PixelBuffer = @import("../render/buffer.zig").PixelBuffer;
-const wings = @import("wings.zig");
+const wings = @import("wstk").wings;
 
 const gpa = @import("../alloc.zig").gpa;
 

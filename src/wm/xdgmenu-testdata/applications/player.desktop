@@ -1,5 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Media Player
-Exec=xdgmark player %U
-Categories=Audio;Video;AudioVideo;Player;

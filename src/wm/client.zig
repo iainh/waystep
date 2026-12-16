@@ -6,7 +6,7 @@
 //! size and position from its properties.
 
 const std = @import("std");
-const wattr = @import("../config/defaults/window_attributes.zig");
+const wattr = @import("wstk").defaults.window_attributes;
 
 /// MIN_WINDOW_SIZE in wconfig.h.
 pub const MIN_WINDOW_SIZE = 5;

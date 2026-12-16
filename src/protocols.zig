@@ -8,7 +8,7 @@
 
 const std = @import("std");
 const xinerama = @import("wm/xinerama.zig");
-const outputscale = @import("wm/outputscale.zig");
+const outputscale = @import("wstk").outputscale;
 const c = @import("c");
 const scene = @import("scene.zig");
 const wl = @import("wl.zig");
