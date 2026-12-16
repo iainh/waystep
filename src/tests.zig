@@ -37,6 +37,7 @@ test {
     _ = @import("ui/widgets.zig");
     _ = @import("ui/keys.zig");
     _ = @import("ui/Theme.zig");
+    _ = @import("ui/Palette.zig");
     _ = @import("ui/Layout.zig");
     _ = @import("ui/Paint.zig");
     _ = @import("ui/look.zig");

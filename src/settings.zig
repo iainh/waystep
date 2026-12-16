@@ -59,9 +59,11 @@ pub const Changed = struct {
     /// The Settings options whose value changed, when it was reloaded.
     window_maker: ?config.Changes = null,
     window_attributes: bool = false,
+    /// The user's Global domain changed, such as the accent colour.
+    global: bool = false,
 
     pub fn any(ch: Changed) bool {
-        return ch.window_maker != null or ch.window_attributes;
+        return ch.window_maker != null or ch.window_attributes or ch.global;
     }
 };
 
@@ -74,6 +76,10 @@ pub const Settings = struct {
     attributes: ?*PropList = null,
     window_maker: Domain,
     window_attr: Domain,
+    /// The user's Global domain (the toolkit's settings, such as the
+    /// accent colour), watched for its time only.
+    global_path: []u8 = &.{},
+    global_stamp: i96 = 0,
     /// IconPath and PixmapPath with the XDG data directories around them
     /// (xdg_paths.searchPath), made again when Settings reloads.
     icon_path: []u8 = &.{},
@@ -102,6 +108,9 @@ pub const Settings = struct {
 
         s.window_maker.stamp = s.mtime(s.window_maker.user_path) orelse 0;
         s.window_attr.stamp = s.mtime(s.window_attr.user_path) orelse 0;
+        s.global_path = try xdg_paths.userDefaultsPath(gpa, env, home_dir, "Global");
+        errdefer gpa.free(s.global_path);
+        s.global_stamp = s.mtime(s.global_path) orelse 0;
         s.defaults = try config.Defaults.load(gpa, io, .{
             .screen_width = 0x7fff,
             .screen_height = 0x7fff,
@@ -148,6 +157,7 @@ pub const Settings = struct {
         s.defaults.deinit();
         s.window_maker.deinit();
         s.window_attr.deinit();
+        gpa.free(s.global_path);
         gpa.destroy(s);
     }
 
@@ -324,6 +334,10 @@ pub const Settings = struct {
             s.window_attr.stamp = t;
             ch.window_attributes = s.reloadAttributes();
         };
+        if (s.mtime(s.global_path)) |t| if (t > s.global_stamp) {
+            s.global_stamp = t;
+            ch.global = true;
+        };
         return ch;
     }
 
@@ -475,6 +489,7 @@ pub fn apply(srv: *Server, ch: Changed) void {
     // with no file does nothing); create_logo_image reloads the panels'
     // logo.
     if (ch.window_attributes and ch.window_maker == null) srv.ui.reload();
+    if (ch.global) srv.ui.reloadAccent();
 }
 
 /// Rebuilds the theme and the title fonts from the defaults, then

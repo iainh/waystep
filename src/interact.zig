@@ -24,7 +24,6 @@ const font = @import("render/font.zig");
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const gles = @import("render/gles.zig");
 const look = @import("ui/look.zig");
-const Palette = @import("ui/Palette.zig");
 const defaults = @import("config/defaults.zig");
 
 const gpa = @import("alloc.zig").gpa;
@@ -635,7 +634,7 @@ pub const Interact = struct {
         if (self.band_painted == null or !std.mem.eql(i32, &self.band_painted.?, &r)) {
             const pb = PixelBuffer.createChromeAlpha(@intCast(r[2]), @intCast(r[3])) catch return;
             defer pb.drop();
-            look.selectionBand(pb.canvas(), &Palette.default, .{ .w = r[2], .h = r[3] });
+            look.selectionBand(pb.canvas(), &self.server.ui.palette, .{ .w = r[2], .h = r[3] });
             pb.present(self.band_node);
             self.band_painted = r;
         }

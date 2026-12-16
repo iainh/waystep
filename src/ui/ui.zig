@@ -18,6 +18,7 @@ const dock = @import("../dock.zig");
 const keybind = @import("../keybind.zig");
 const session = @import("../session.zig");
 const wings = @import("wings.zig");
+const widgets = @import("widgets.zig");
 const dialog = @import("dialog.zig");
 const Dialog = dialog.Dialog;
 const clipboard = @import("clipboard.zig");
@@ -124,6 +125,9 @@ pub const Ui = struct {
     /// dialogs and fields still drawing with them.
     retired: std.ArrayList(*font.WMFont) = .empty,
     prefs: Prefs,
+    /// What the panels are drawn in: the default palette with the
+    /// user's accent colour.
+    palette: wings.Palette = .default,
     /// SwitchPanelImages, read when the switch panel first opens.
     sw_images: ?switchpanel.Images = null,
     sw_images_read: bool = false,
@@ -175,6 +179,7 @@ pub const Ui = struct {
         errdefer ui.fonts.deinit();
         ui.info_font = try ui.fonts.boldOfSize(ui.fonts.scaleY(12));
         ui.loadImages();
+        ui.palette = .withAccent(widgets.readAccent(gpa, s.opts.io, s.opts.env));
         ui.gtk = .init(gpa, s.opts.io, s.opts.env, gnustep_paths.homeDir(s.opts.env));
         if (ui.gtk.fd >= 0) ui.gtk_source = c.wl_event_loop_add_fd(s.loop, ui.gtk.fd, c.WL_EVENT_READABLE, onGtkSettings, ui);
         return ui;
@@ -205,6 +210,15 @@ pub const Ui = struct {
         ui.info_font = info;
         s.notifications.reloadFont();
         log.info("using the desktop font {s} at {d} pixels", .{ scr.config.system_font, scr.config.default_font_size });
+    }
+
+    /// The user's Global domain changed: the panels take its accent
+    /// colour, and the open dialogs are drawn in it again.
+    pub fn reloadAccent(ui: *Ui) void {
+        const p: wings.Palette = .withAccent(widgets.readAccent(gpa, ui.server.opts.io, ui.server.opts.env));
+        if (std.meta.eql(p, ui.palette)) return;
+        ui.palette = p;
+        for (ui.dialogs.items) |d| d.paint();
     }
 
     /// The application icon, from the defaults.

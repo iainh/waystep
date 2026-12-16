@@ -163,13 +163,13 @@ pub const Dialog = struct {
         const pb = d.win.begin() catch return;
         const cv = pb.canvas();
         const scr = &d.ui.fonts;
-        for (d.frames.items) |*f| if (!f.hidden) f.paint(&.default, cv);
-        for (d.labels.items) |*l| if (!l.hidden) l.paint(scr, &.default, cv);
-        for (d.buttons.items) |*b| if (!b.hidden) b.paint(scr, &.default, cv);
+        for (d.frames.items) |*f| if (!f.hidden) f.paint(&d.ui.palette, cv);
+        for (d.labels.items) |*l| if (!l.hidden) l.paint(scr, &d.ui.palette, cv);
+        for (d.buttons.items) |*b| if (!b.hidden) b.paint(scr, &d.ui.palette, cv);
         const active = d.activeField();
-        if (d.text) |*t| look.textField(cv, &.default, t, d.fieldState(t, active));
-        for (d.fields.items) |*t| if (!t.hidden) look.textField(cv, &.default, t, d.fieldState(t, active));
-        for (d.popups.items) |*p| if (!p.hidden) p.paint(scr, &.default, cv);
+        if (d.text) |*t| look.textField(cv, &d.ui.palette, t, d.fieldState(t, active));
+        for (d.fields.items) |*t| if (!t.hidden) look.textField(cv, &d.ui.palette, t, d.fieldState(t, active));
+        for (d.popups.items) |*p| if (!p.hidden) p.paint(scr, &d.ui.palette, cv);
         d.win.show(pb);
     }
 
@@ -475,7 +475,7 @@ pub const Dialog = struct {
         const pb = &d.popups.items[m.popup];
         const buf = PixelBuffer.createChrome(@intCast(pb.rect.w), @intCast(pb.menuHeight())) catch return;
         defer buf.drop();
-        pb.paintMenu(&d.ui.fonts, &.default, buf.canvas(), if (m.lit) m.highlighted else null);
+        pb.paintMenu(&d.ui.fonts, &d.ui.palette, buf.canvas(), if (m.lit) m.highlighted else null);
         buf.present(m.node);
     }
 
