@@ -1,24 +1,15 @@
-/* C headers for @import("c"), translated by build.zig. */
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-#include <time.h>
+/* C headers for @import("c"), translated by build.zig. The toolkit
+ * uses the same module; wstk.h has the headers it needs. */
+#include "wstk.h"
 #include <signal.h>
 #include <setjmp.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <dirent.h>
 #include <malloc.h>
-#include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <dlfcn.h>
 #include <sys/socket.h>
 #include <sys/un.h>
-#include <linux/input-event-codes.h>
 #include <wayland-server-core.h>
-#include <xkbcommon/xkbcommon.h>
 #include <pixman.h>
 #include <drm_fourcc.h>
 #include <wlr/backend.h>
@@ -94,14 +85,4 @@
 #include <wlr/xwayland.h>
 #include <dbus/dbus.h>
 #include <pulse/pulseaudio.h>
-#include <ft2build.h>
-#include FT_FREETYPE_H
-#include FT_LCD_FILTER_H
-#include FT_SYNTHESIS_H
-#include FT_GLYPH_H
-#include <fontconfig/fontconfig.h>
-#include <fontconfig/fcfreetype.h>
-#include <png.h>
-#include <jpeglib.h>
 #include "shim.h"
-#include "render/raster/codec.h"
