@@ -81,6 +81,24 @@ screen sharing. Copy it to `~/.config/xdg-desktop-portal/` and edit it to
 choose others. With a prefix whose `share` is not on `XDG_DATA_DIRS`,
 copy it to `/usr/share/xdg-desktop-portal` instead.
 
+### Authentication prompts
+
+Programs that need polkit's authorization, such as mounting a disk,
+changing a network connection, enrolling a fingerprint or `pkexec`, need
+an authentication agent in the session to ask for the password. Without
+one they fail with "Not Authorized" or "Request dismissed". WayStep does
+not include one: `waystep-polkit-agent`, built from its own source tree,
+is WayStep's, and installs a user unit that `waystep-session.target`
+starts once it is enabled:
+
+```sh
+systemctl --user enable waystep-polkit-agent.service
+```
+
+Another desktop's agent, such as polkit-gnome or lxqt-policykit, works
+too; start it from the `autostart` script. polkit allows one agent per
+session.
+
 ## Files WayStep uses
 
 Your files follow the XDG Base Directory Specification. Each variable
