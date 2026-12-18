@@ -500,6 +500,26 @@ runs down it warns again.
 | `CriticalBatteryAction` | `Suspend`, `Hibernate`, `PowerOff`, `Lock` or `Nothing` | `Suspend` |
 | `PowerSaverOnLowBattery` | `YES` or `NO` | `YES` |
 
+### The keyboard's backlight
+
+On a laptop with a lit keyboard, as a MacBook has, WayStep lights it at
+`KeyboardBacklight` percent while the keyboard is in use, turns it off
+after `KeyboardBacklightIdleDelay` seconds without input and while the
+screen is blanked, and fades between levels. With `KeyboardBacklightAuto`
+and a light sensor, it lights the keyboard only in low light: below 20
+lux it comes on, above 60 it goes off, and in between it stays as it was.
+Without a sensor the keyboard stays lit while in use. The backlight is the
+first LED in `/sys/class/leds` with `kbd_backlight` in its name, as UPower
+finds it, and logind sets it; the sensor is the first IIO device with an
+illuminance reading, read every two seconds while the keyboard is in use.
+Running nested or headless, WayStep leaves the backlight alone.
+
+| Option | Value | Default |
+| --- | --- | --- |
+| `KeyboardBacklight` | Percent; `0` keeps it off | `50` |
+| `KeyboardBacklightAuto` | `YES` or `NO` | `YES` |
+| `KeyboardBacklightIdleDelay` | Seconds; `0` never turns it off | `30` |
+
 ### Window shadows
 
 Framed windows cast a soft drop shadow, a size smaller than KDE Breeze's

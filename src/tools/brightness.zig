@@ -107,7 +107,7 @@ fn readValue(io: Io, d: Io.Dir, name: []const u8, file: []const u8, buf: []u8) ?
     return std.mem.trim(u8, buf[0..n], " \n");
 }
 
-fn readNumber(io: Io, d: Io.Dir, name: []const u8, file: []const u8) ?u32 {
+pub fn readNumber(io: Io, d: Io.Dir, name: []const u8, file: []const u8) ?u32 {
     var buf: [16]u8 = undefined;
     return std.fmt.parseInt(u32, readValue(io, d, name, file, &buf) orelse return null, 10) catch null;
 }

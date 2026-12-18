@@ -13,6 +13,7 @@ test {
     _ = @import("cursortheme.zig");
     _ = @import("input.zig");
     _ = @import("idle.zig");
+    _ = @import("kbdlight.zig");
     _ = @import("tools/brightness.zig");
     _ = @import("wm/client.zig");
     _ = @import("render/xbm.zig");

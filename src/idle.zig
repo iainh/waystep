@@ -22,7 +22,8 @@
 //! CriticalBatteryLevel, where it does CriticalBatteryAction a minute
 //! later unless the charger is plugged in; with PowerSaverOnLowBattery,
 //! power-profiles-daemon holds Power Saver until then. Nested or headless,
-//! WayStep does none of these either.
+//! WayStep does none of these either. The keyboard's backlight, which
+//! goes off with idleness too, is kbdlight.zig's.
 
 const std = @import("std");
 const c = @import("c");
@@ -32,6 +33,7 @@ const config = @import("wstk").defaults;
 const docks = @import("docks.zig");
 const brightness = @import("tools/brightness.zig");
 const session_mod = @import("session.zig");
+const KbdLight = @import("kbdlight.zig").KbdLight;
 const Server = @import("server.zig").Server;
 
 const gpa = @import("alloc.zig").gpa;
@@ -108,6 +110,7 @@ pub const Idle = struct {
     /// and power-profiles-daemon's cookie for it when it holds it.
     saver_asked: bool = false,
     saver_hold: ?u32 = null,
+    kbd: KbdLight = undefined,
 
     const BatteryLevel = enum { ok, low, critical };
 
@@ -119,10 +122,12 @@ pub const Idle = struct {
         i.critical_timer = c.wl_event_loop_add_timer(s.loop, onCriticalTimer, i);
         i.initLogin();
         i.takeKeys();
+        i.kbd.init(i);
         i.applySettings();
     }
 
     pub fn deinit(i: *Idle) void {
+        i.kbd.deinit();
         i.undim();
         i.releasePowerSaver();
         i.unblankOutputs();
@@ -153,6 +158,7 @@ pub const Idle = struct {
         if (i.server.settings.defaults.boolean("LockOnSuspend") and i.lockCommandFound()) i.takeInhibitor() else i.releaseInhibitor();
         i.armSuspend();
         i.checkBattery();
+        i.kbd.apply();
     }
 
     /// Waits from now for the screen to dim, or else to blank.
@@ -169,6 +175,7 @@ pub const Idle = struct {
     /// again.
     pub fn activity(i: *Idle) void {
         i.last = nowMs();
+        i.kbd.activity();
         if (i.dimmed != null) i.undim();
         if (i.stage == .active) return;
         i.stage = .active;
@@ -235,7 +242,7 @@ pub const Idle = struct {
         var name: [256]u8 = undefined;
         const bl = brightness.find(i.server.opts.io, backlight_dir, &name) orelse return;
         const value = dimmedValue(bl.brightness, bl.max);
-        if (value >= bl.brightness or !i.setBacklight(bl.name, value)) return;
+        if (value >= bl.brightness or !i.setBrightness("backlight", bl.name, value)) return;
         i.dimmed = .{ .name = name, .len = bl.name.len, .before = bl.brightness, .value = value };
     }
 
@@ -247,12 +254,12 @@ pub const Idle = struct {
         var name: [256]u8 = undefined;
         const bl = brightness.find(i.server.opts.io, backlight_dir, &name) orelse return;
         if (!std.mem.eql(u8, bl.name, d.name[0..d.len]) or bl.brightness != d.value) return;
-        _ = i.setBacklight(bl.name, d.before);
+        _ = i.setBrightness("backlight", bl.name, d.before);
     }
 
-    /// Asks logind to set the backlight, without waiting: the user may
-    /// not write it.
-    fn setBacklight(i: *Idle, name: []const u8, value: u32) bool {
+    /// Asks logind to set a backlight or LED (`subsystem` "backlight" or
+    /// "leds"), without waiting: the user may not write it.
+    pub fn setBrightness(i: *Idle, subsystem: [:0]const u8, name: []const u8, value: u32) bool {
         const b = i.login orelse return false;
         const session = i.session_path orelse return false;
         var buf: [257]u8 = undefined;
@@ -261,7 +268,7 @@ pub const Idle = struct {
         defer c.dbus_message_unref(m);
         var it: c.DBusMessageIter = undefined;
         c.dbus_message_iter_init_append(m, &it);
-        dbus.appendString(&it, "backlight");
+        dbus.appendString(&it, subsystem);
         dbus.appendString(&it, z);
         dbus.append(&it, c.DBUS_TYPE_UINT32, value);
         b.send(m);
@@ -274,11 +281,13 @@ pub const Idle = struct {
             i.blanked.ensureUnusedCapacity(gpa, 1) catch return;
             if (turnOff(o.wlr_output)) |b| i.blanked.appendAssumeCapacity(b);
         }
+        i.kbd.setBlanked(true);
     }
 
     fn unblankOutputs(i: *Idle) void {
         for (i.blanked.items) |b| i.turnOn(b);
         i.blanked.clearRetainingCapacity();
+        i.kbd.setBlanked(false);
     }
 
     /// wlr-output-power-management: an output a program turns off stays
