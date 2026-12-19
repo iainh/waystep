@@ -39,7 +39,8 @@
  *       button press on it starts xdg_toplevel.move. With "menu" a right
  *       click opens a grabbing 100x60 popup at the pointer, which may
  *       slide and flip, and prints "menu X Y" with the place it is given
- *       (relative to the item), and "closed" once it is dismissed.
+ *       (relative to the item); keys reaching the popup print "key N",
+ *       and Escape closes it ("closed").
  *
  * Long-running commands print "ready" once set up and run until killed.
  */
@@ -440,6 +441,24 @@ static void menu_done(void *data, struct xdg_popup *p)
 
 static const struct xdg_popup_listener menu_listener = { .configure = menu_configure, .popup_done = menu_done };
 
+static void dock_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t key, uint32_t state)
+{
+	(void)data;
+	(void)k;
+	(void)serial;
+	(void)time;
+	if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !dock.menu_popup)
+		return;
+	printf("key %u\n", key);
+	fflush(stdout);
+	if (key == 1) /* KEY_ESC */
+		menu_close();
+}
+
+static const struct wl_keyboard_listener dock_keyboard_listener = {
+	.keymap = IGNORE, .enter = IGNORE, .leave = IGNORE, .key = dock_key, .modifiers = IGNORE, .repeat_info = IGNORE,
+};
+
 static void dock_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y)
 {
 	(void)data;
@@ -513,6 +532,8 @@ static void cmd_dock(int argc, char **argv)
 	dock.w = dock.h = 64;
 	if (seat)
 		wl_pointer_add_listener(wl_seat_get_pointer(seat), &dock_pointer_listener, NULL);
+	if (seat)
+		wl_keyboard_add_listener(wl_seat_get_keyboard(seat), &dock_keyboard_listener, NULL);
 	dock.surface = wl_compositor_create_surface(compositor);
 	struct xdg_surface *xs = dock.dock_xs = xdg_wm_base_get_xdg_surface(wm_base, dock.surface);
 	xdg_surface_add_listener(xs, &dock_surface_listener, NULL);

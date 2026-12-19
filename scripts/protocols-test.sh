@@ -391,7 +391,12 @@ sleep 0.5
 check "dock: xdg_toplevel.move" "0,1" "$(slot docka)"
 capture dock-client-move
 # A menu opened from a dock item at the screen's right edge flips to the
-# left, onto the screen.
+# left, onto the screen. While it grabs it has the keyboard, which the
+# focused window gets back once Escape closes it; clicking the item does
+# not take the focus.
+"$T/wlsolid" -g 200x120 -t focused -S >"$TMP/focused" 2>&1 &
+F=$!
+wait_for "$TMP/focused" "shortcuts active"
 dock_item M dockm ffffff menu
 M=$P
 exec 9>"$TMP/M.in"
@@ -403,8 +408,16 @@ wait_for "$TMP/M" "^menu"
 sleep 0.3
 capture dock-menu
 check "dock menu: flipped onto the screen" "menu -55 22" "$(grep '^menu' "$TMP/M")"
+check "dock menu: has the keyboard" "shortcuts inactive" "$(tail -n 1 "$TMP/focused")"
+"$CTL" key Escape >/dev/null
+wait_for "$TMP/M" closed
+check "dock menu: Escape reaches it" "key 1|closed" "$(grep -E '^(key|closed)' "$TMP/M" | tr '\n' '|' | sed 's/|$//')"
+sleep 0.3
+capture dock-menu-closed
+check "dock menu: keyboard back to the window" "shortcuts active" "$(tail -n 1 "$TMP/focused")"
+check "dock menu: window keeps the focus" "activated" "$(state focused)"
 exec 9>&-
-kill "$M"
+kill "$M" "$F"
 sleep 0.3
 echo undock >&7
 sleep 0.5

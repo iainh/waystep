@@ -262,12 +262,14 @@ pub const Keyboard = struct {
     }
 };
 
-/// An xdg popup, kept on its parent's output.
+/// An xdg popup: kept on its parent's output, and given the keyboard
+/// while it grabs on a dock item, which never has the keyboard itself.
 const Popup = struct {
     server: *Server,
     xdg_popup: *c.struct_wlr_xdg_popup,
     commit: c.struct_wl_listener = .{},
     reposition: c.struct_wl_listener = .{},
+    map: c.struct_wl_listener = .{},
     destroy: c.struct_wl_listener = .{},
 
     fn onCommit(p: *Popup, _: ?*anyopaque) void {
@@ -324,8 +326,37 @@ const Popup = struct {
         c.wlr_xdg_popup_unconstrain_from_box(p.xdg_popup, &box);
     }
 
+    /// A popup that grabs on a dock item gets the keyboard, so its
+    /// program sees Escape and the arrow keys. wlroots' grab ignores
+    /// focus changes, so the keyboard enters directly.
+    fn onMap(p: *Popup, _: ?*anyopaque) void {
+        const s = p.server;
+        if (p.xdg_popup.seat == null) return;
+        const root = p.rootToplevel() orelse return;
+        if (s.dock_items.forSurface(root.surface) == null) return;
+        const surface = p.xdg_popup.base.*.surface;
+        if (!s.protocols.allowKeyboard(surface)) return;
+        s.popup_keyboard.append(gpa, p) catch return;
+        s.keyboardEnterDirect(surface);
+    }
+
     fn onDestroy(p: *Popup, _: ?*anyopaque) void {
-        inline for (.{ "commit", "reposition", "destroy" }) |f| wl.disconnect(&@field(p, f));
+        inline for (.{ "commit", "reposition", "map", "destroy" }) |f| wl.disconnect(&@field(p, f));
+        const s = p.server;
+        const list = &s.popup_keyboard;
+        if (std.mem.indexOfScalar(*Popup, list.items, p)) |i| {
+            const top = i == list.items.len - 1;
+            _ = list.orderedRemove(i);
+            // The keyboard goes to the popup below, else back to the
+            // focused window.
+            if (top) {
+                if (list.items.len > 0) {
+                    s.keyboardEnterDirect(list.items[list.items.len - 1].xdg_popup.base.*.surface);
+                } else if (s.focused) |v| {
+                    if (v.surface()) |surf| s.keyboardEnterDirect(surf) else c.wlr_seat_keyboard_clear_focus(s.seat);
+                } else c.wlr_seat_keyboard_clear_focus(s.seat);
+            }
+        }
         gpa.destroy(p);
     }
 };
@@ -470,6 +501,9 @@ pub const Server = struct {
     reply_buf: [4000]u8 = undefined,
     capture_path: ?[:0]u8 = null,
     capture_waiters: std.ArrayList(*ipc_mod.Client) = .empty,
+    /// Grabbing popups on dock items that took the keyboard, the last
+    /// one having it.
+    popup_keyboard: std.ArrayList(*Popup) = .empty,
     /// The outputs (bit per index in `outputs`) still to capture, and the
     /// image they go into.
     capture_pending: u32 = 0,
@@ -769,6 +803,7 @@ pub const Server = struct {
         s.keyboards.deinit(gpa);
         input.Pointer.removeAll(&s.pointers);
         s.capture_waiters.deinit(gpa);
+        s.popup_keyboard.deinit(gpa);
         wm_session.deinit();
         gpa.destroy(s);
     }
@@ -1600,6 +1635,7 @@ pub const Server = struct {
         p.* = .{ .server = s, .xdg_popup = xdg_popup };
         xdg_popup.base.*.data = scene.xdgSurfaceTree(parent_tree, xdg_popup.base);
         wl.connect(&xdg_popup.base.*.surface.*.events.commit, Popup, "commit", p, Popup.onCommit);
+        wl.connect(&xdg_popup.base.*.surface.*.events.map, Popup, "map", p, Popup.onMap);
         wl.connect(&xdg_popup.events.reposition, Popup, "reposition", p, Popup.onReposition);
         wl.connect(&xdg_popup.events.destroy, Popup, "destroy", p, Popup.onDestroy);
     }
@@ -1725,6 +1761,18 @@ pub const Server = struct {
             c.wlr_seat_keyboard_notify_enter(s.seat, surface, &kb.*.keycodes, kb.*.num_keycodes, &kb.*.modifiers);
         } else {
             c.wlr_seat_keyboard_notify_enter(s.seat, surface, null, 0, null);
+        }
+    }
+
+    /// Gives `surface` the keyboard past a popup grab, which ignores
+    /// keyboardEnter.
+    fn keyboardEnterDirect(s: *Server, surface: *c.struct_wlr_surface) void {
+        if (!s.protocols.allowKeyboard(surface)) return;
+        const kb = c.wlr_seat_get_keyboard(s.seat);
+        if (kb != null) {
+            c.wlr_seat_keyboard_enter(s.seat, surface, &kb.*.keycodes, kb.*.num_keycodes, &kb.*.modifiers);
+        } else {
+            c.wlr_seat_keyboard_enter(s.seat, surface, null, 0, null);
         }
     }
 
