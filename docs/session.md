@@ -202,7 +202,8 @@ level. A panel's exclusive zone shrinks the usable area, so window
 placement and maximize keep clear of it, and X programs see the same area
 as `_NET_WORKAREA`.
 
-A program using waystep-dock-v1 (`protocol/waystep-dock-v1.xml`) lives on
+A program using waystep-dock-v1 (`protocol/waystep-dock-v1.xml` in
+wstk, which generates its client code) lives on
 tiles in the Dock instead of in a window, as a dockapp does. It takes the
 first free Dock slot, and as many free slots below it as it asks for. Move
 it by dragging with the modifier held, as you move a dockapp; the Dock

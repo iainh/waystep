@@ -9,6 +9,10 @@ TOPLEVEL_ICON = $(PROTO_DIR)/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml
 TEXT_INPUT = $(PROTO_DIR)/unstable/text-input/text-input-unstable-v3.xml
 SYSTEM_BELL = $(PROTO_DIR)/staging/xdg-system-bell/xdg-system-bell-v1.xml
 INPUT_METHOD = ../protocol/input-method-unstable-v2.xml
+# wstk, which holds WayStep's own protocol: the release build.zig.zon
+# pins, as zig build fetched it into ../zig-pkg (run zig build first),
+# or WSTK=../../wstk for a checkout.
+WSTK ?= ../zig-pkg/$(shell sed -n 's/.*\.hash = "\(wstk-[^"]*\)".*/\1/p' ../build.zig.zon)
 SHORTCUTS_INHIBIT = $(PROTO_DIR)/unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml
 XDG_FOREIGN = $(PROTO_DIR)/unstable/xdg-foreign/xdg-foreign-unstable-v2.xml
 XDG_DIALOG = $(PROTO_DIR)/staging/xdg-dialog/xdg-dialog-v1.xml
@@ -39,7 +43,7 @@ XML_wlr-output-management-unstable-v1 = ../protocol/wlr-output-management-unstab
 XML_wlr-virtual-pointer-unstable-v1 = ../protocol/wlr-virtual-pointer-unstable-v1.xml
 XML_wlr-output-power-management-unstable-v1 = ../protocol/wlr-output-power-management-unstable-v1.xml
 XML_wlr-gamma-control-unstable-v1 = ../protocol/wlr-gamma-control-unstable-v1.xml
-XML_waystep-dock-v1 = ../protocol/waystep-dock-v1.xml
+XML_waystep-dock-v1 = $(WSTK)/protocol/waystep-dock-v1.xml
 WLPROTO_GEN = $(foreach n,$(WLPROTO_NAMES),$(n)-client-protocol.h $(n)-protocol.c)
 
 all: $(PROGS) nograb.so slowsleep.so animcap.so fakexinerama.so

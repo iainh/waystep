@@ -1,4 +1,4 @@
-//! waystep-dock-v1 (protocol/waystep-dock-v1.xml): Wayland programs that
+//! waystep-dock-v1 (wstk's protocol/waystep-dock-v1.xml): Wayland programs that
 //! live on tiles in the Dock, as the system tray does.
 //!
 //! A dock item is an xdg toplevel that is not a window. Like an X

@@ -39,16 +39,17 @@ pub fn build(b: *std.Build) void {
     installData(b, wstk, pkgdatadir, pkgconfdir, pixmapdir, datadir);
 
     // Server-side protocol headers that wlroots' public headers include,
-    // and WayStep's own protocol.
+    // and WayStep's own protocol, which wstk holds with its client side.
+    const dock_xml = wstk.path("protocol/waystep-dock-v1.xml");
     const proto_dir = b.addWriteFiles();
     inline for (.{
-        .{ "protocol/xdg-shell.xml", "xdg-shell-protocol.h" },
-        .{ "protocol/wlr-layer-shell-unstable-v1.xml", "wlr-layer-shell-unstable-v1-protocol.h" },
-        .{ "protocol/wlr-output-power-management-unstable-v1.xml", "wlr-output-power-management-unstable-v1-protocol.h" },
-        .{ "protocol/waystep-dock-v1.xml", "waystep-dock-v1-protocol.h" },
+        .{ b.path("protocol/xdg-shell.xml"), "xdg-shell-protocol.h" },
+        .{ b.path("protocol/wlr-layer-shell-unstable-v1.xml"), "wlr-layer-shell-unstable-v1-protocol.h" },
+        .{ b.path("protocol/wlr-output-power-management-unstable-v1.xml"), "wlr-output-power-management-unstable-v1-protocol.h" },
+        .{ dock_xml, "waystep-dock-v1-protocol.h" },
     }) |p| {
         const scanner = b.addSystemCommand(&.{ "wayland-scanner", "server-header" });
-        scanner.addFileArg(b.path(p[0]));
+        scanner.addFileArg(p[0]);
         const out = scanner.addOutputFileArg(p[1]);
         _ = proto_dir.addCopyFile(out, p[1]);
     }
@@ -56,7 +57,7 @@ pub fn build(b: *std.Build) void {
     // xdg_toplevel_interface it refers to comes from wstk's protocol
     // library (wlroots keeps its own private).
     const dock_code = b.addSystemCommand(&.{ "wayland-scanner", "private-code" });
-    dock_code.addFileArg(b.path("protocol/waystep-dock-v1.xml"));
+    dock_code.addFileArg(dock_xml);
     const dock_glue = dock_code.addOutputFileArg("waystep-dock-v1-protocol.c");
 
     // Zig 0.17 has no @cImport: C headers are translated once here and
