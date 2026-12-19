@@ -2096,6 +2096,12 @@ pub const Icons = struct {
                 pid = xv.xs.pid;
             },
         }
+        return commandForPid(pid);
+    }
+
+    /// A process's /proc/PID/cmdline, joined as wtokenjoin joins
+    /// WM_COMMAND.
+    pub fn commandForPid(pid: c.pid_t) ?[]u8 {
         if (pid <= 0) return null;
         var path_buf: [64]u8 = undefined;
         const path = std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}/cmdline", .{pid}, 0) catch return null;
