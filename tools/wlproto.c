@@ -36,7 +36,10 @@
  *       lines from stdin: "tiles N" asks for N tiles, "popup" opens a
  *       40x40 RRGGBB popup left of the first tile, and "undock" destroys
  *       the dock item, which makes the toplevel a window. With "move" a
- *       button press on it starts xdg_toplevel.move.
+ *       button press on it starts xdg_toplevel.move. With "menu" a right
+ *       click opens a grabbing 100x60 popup at the pointer, which may
+ *       slide and flip, and prints "menu X Y" with the place it is given
+ *       (relative to the item), and "closed" once it is dismissed.
  *
  * Long-running commands print "ready" once set up and run until killed.
  */
@@ -326,7 +329,12 @@ static struct {
 	struct xdg_toplevel *toplevel;
 	struct waystep_dock_item_v1 *item;
 	uint32_t colour;
-	int w, h, mapped, move;
+	int w, h, mapped, move, menu;
+	double px, py;
+	struct wl_surface *menu_surface;
+	struct xdg_surface *menu_xs;
+	struct xdg_popup *menu_popup;
+	struct xdg_surface *dock_xs;
 } dock;
 
 static void dock_draw(void)
@@ -401,8 +409,82 @@ static void dock_surface_configure(void *data, struct xdg_surface *xs, uint32_t 
 static const struct xdg_toplevel_listener dock_toplevel_listener = { .configure = dock_toplevel_configure, .close = IGNORE };
 static const struct xdg_surface_listener dock_surface_listener = { dock_surface_configure };
 
+static void menu_configure(void *data, struct xdg_popup *p, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+	(void)data;
+	(void)p;
+	(void)w;
+	(void)h;
+	printf("menu %d %d\n", x, y);
+	fflush(stdout);
+}
+
+static void menu_close(void)
+{
+	if (!dock.menu_popup)
+		return;
+	xdg_popup_destroy(dock.menu_popup);
+	xdg_surface_destroy(dock.menu_xs);
+	wl_surface_destroy(dock.menu_surface);
+	dock.menu_popup = NULL;
+	printf("closed\n");
+	fflush(stdout);
+}
+
+static void menu_done(void *data, struct xdg_popup *p)
+{
+	(void)data;
+	(void)p;
+	menu_close();
+}
+
+static const struct xdg_popup_listener menu_listener = { .configure = menu_configure, .popup_done = menu_done };
+
+static void dock_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y)
+{
+	(void)data;
+	(void)p;
+	(void)time;
+	dock.px = wl_fixed_to_double(x);
+	dock.py = wl_fixed_to_double(y);
+}
+
+static void dock_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y)
+{
+	(void)serial;
+	(void)s;
+	dock_motion(data, p, 0, x, y);
+}
+
+static void menu_open(uint32_t serial)
+{
+	struct xdg_positioner *pos = xdg_wm_base_create_positioner(wm_base);
+	xdg_positioner_set_size(pos, 100, 60);
+	xdg_positioner_set_anchor_rect(pos, (int)dock.px, (int)dock.py, 1, 1);
+	xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+	xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+	xdg_positioner_set_constraint_adjustment(pos, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+		XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X |
+		XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y);
+	popup_surface = dock.menu_surface = wl_compositor_create_surface(compositor);
+	popup_colour = 0xffffffffu;
+	popup_w = 100;
+	popup_h = 60;
+	dock.menu_xs = xdg_wm_base_get_xdg_surface(wm_base, dock.menu_surface);
+	xdg_surface_add_listener(dock.menu_xs, &popup_surface_listener, NULL);
+	dock.menu_popup = xdg_surface_get_popup(dock.menu_xs, dock.dock_xs, pos);
+	xdg_popup_add_listener(dock.menu_popup, &menu_listener, NULL);
+	xdg_popup_grab(dock.menu_popup, seat, serial);
+	wl_surface_commit(dock.menu_surface);
+	xdg_positioner_destroy(pos);
+}
+
 static void dock_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state)
 {
+	if (state == WL_POINTER_BUTTON_STATE_PRESSED && dock.menu && button == 0x111 && !dock.menu_popup) {
+		menu_open(serial);
+		return;
+	}
 	(void)data;
 	(void)p;
 	(void)time;
@@ -415,7 +497,7 @@ static void dock_button(void *data, struct wl_pointer *p, uint32_t serial, uint3
 }
 
 static const struct wl_pointer_listener dock_pointer_listener = {
-	.enter = IGNORE, .leave = IGNORE, .motion = IGNORE, .button = dock_button, .axis = IGNORE,
+	.enter = dock_enter, .leave = IGNORE, .motion = dock_motion, .button = dock_button, .axis = IGNORE,
 };
 
 static void cmd_dock(int argc, char **argv)
@@ -427,11 +509,12 @@ static void cmd_dock(int argc, char **argv)
 	xdg_wm_base_add_listener(wm_base, &wm_base_listener, NULL);
 	dock.colour = parse_colour(argv[1]);
 	dock.move = argc > 2 && !strcmp(argv[2], "move");
+	dock.menu = argc > 2 && !strcmp(argv[2], "menu");
 	dock.w = dock.h = 64;
 	if (seat)
 		wl_pointer_add_listener(wl_seat_get_pointer(seat), &dock_pointer_listener, NULL);
 	dock.surface = wl_compositor_create_surface(compositor);
-	struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, dock.surface);
+	struct xdg_surface *xs = dock.dock_xs = xdg_wm_base_get_xdg_surface(wm_base, dock.surface);
 	xdg_surface_add_listener(xs, &dock_surface_listener, NULL);
 	dock.toplevel = xdg_surface_get_toplevel(xs);
 	xdg_toplevel_add_listener(dock.toplevel, &dock_toplevel_listener, NULL);

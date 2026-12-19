@@ -262,18 +262,70 @@ pub const Keyboard = struct {
     }
 };
 
+/// An xdg popup, kept on its parent's output.
 const Popup = struct {
+    server: *Server,
     xdg_popup: *c.struct_wlr_xdg_popup,
     commit: c.struct_wl_listener = .{},
+    reposition: c.struct_wl_listener = .{},
     destroy: c.struct_wl_listener = .{},
 
     fn onCommit(p: *Popup, _: ?*anyopaque) void {
-        if (p.xdg_popup.base.*.initial_commit) _ = c.wlr_xdg_surface_schedule_configure(p.xdg_popup.base);
+        if (!p.xdg_popup.base.*.initial_commit) return;
+        p.unconstrain();
+        _ = c.wlr_xdg_surface_schedule_configure(p.xdg_popup.base);
+    }
+
+    /// xdg_popup.reposition: wlroots configures the new place, which is
+    /// unconstrained first.
+    fn onReposition(p: *Popup, _: ?*anyopaque) void {
+        p.unconstrain();
+    }
+
+    /// The xdg toplevel the popup (or the popup it is on) belongs to.
+    fn rootToplevel(p: *const Popup) ?*c.struct_wlr_xdg_surface {
+        var parent = p.xdg_popup.parent;
+        while (parent) |surf| {
+            const xs: *c.struct_wlr_xdg_surface = c.wlr_xdg_surface_try_from_wlr_surface(surf) orelse return null;
+            if (xs.role == c.WLR_XDG_SURFACE_ROLE_TOPLEVEL) return xs;
+            if (xs.role != c.WLR_XDG_SURFACE_ROLE_POPUP) return null;
+            parent = xs.unnamed_0.popup.*.parent;
+        }
+        return null;
+    }
+
+    /// Slides and flips the popup, as its positioner allows, onto the
+    /// output that holds most of its toplevel. Popups of layer surfaces
+    /// are placed as their positioner says.
+    fn unconstrain(p: *Popup) void {
+        const s = p.server;
+        const root = p.rootToplevel() orelse return;
+        const tree: *scene.Tree = @ptrCast(@alignCast(root.data orelse return));
+        // The surface tree's origin is the toplevel's window geometry.
+        var lx: c_int = 0;
+        var ly: c_int = 0;
+        _ = tree.node().coords(&lx, &ly);
+        const geo = root.geometry;
+        const cx: f64 = @floatFromInt(lx + @divTrunc(geo.width, 2));
+        const cy: f64 = @floatFromInt(ly + @divTrunc(geo.height, 2));
+        var out = c.wlr_output_layout_output_at(s.output_layout, cx, cy);
+        if (out == null) {
+            var x: f64 = 0;
+            var y: f64 = 0;
+            c.wlr_output_layout_closest_point(s.output_layout, null, cx, cy, &x, &y);
+            out = c.wlr_output_layout_output_at(s.output_layout, x, y);
+        }
+        var box: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(s.output_layout, out, &box);
+        if (box.width <= 0 or box.height <= 0) return;
+        // In the toplevel surface's coordinates.
+        box.x -= lx - geo.x;
+        box.y -= ly - geo.y;
+        c.wlr_xdg_popup_unconstrain_from_box(p.xdg_popup, &box);
     }
 
     fn onDestroy(p: *Popup, _: ?*anyopaque) void {
-        wl.disconnect(&p.commit);
-        wl.disconnect(&p.destroy);
+        inline for (.{ "commit", "reposition", "destroy" }) |f| wl.disconnect(&@field(p, f));
         gpa.destroy(p);
     }
 };
@@ -1543,11 +1595,12 @@ pub const Server = struct {
     }
 
     /// Shows `xdg_popup` in `parent_tree`.
-    pub fn addPopup(_: *Server, xdg_popup: *c.struct_wlr_xdg_popup, parent_tree: *scene.Tree) void {
+    pub fn addPopup(s: *Server, xdg_popup: *c.struct_wlr_xdg_popup, parent_tree: *scene.Tree) void {
         const p = gpa.create(Popup) catch return;
-        p.* = .{ .xdg_popup = xdg_popup };
+        p.* = .{ .server = s, .xdg_popup = xdg_popup };
         xdg_popup.base.*.data = scene.xdgSurfaceTree(parent_tree, xdg_popup.base);
         wl.connect(&xdg_popup.base.*.surface.*.events.commit, Popup, "commit", p, Popup.onCommit);
+        wl.connect(&xdg_popup.events.reposition, Popup, "reposition", p, Popup.onReposition);
         wl.connect(&xdg_popup.events.destroy, Popup, "destroy", p, Popup.onDestroy);
     }
 

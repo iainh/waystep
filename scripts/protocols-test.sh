@@ -390,6 +390,22 @@ for y in 300 200 96; do "$CTL" motion 600 $y >/dev/null; done
 sleep 0.5
 check "dock: xdg_toplevel.move" "0,1" "$(slot docka)"
 capture dock-client-move
+# A menu opened from a dock item at the screen's right edge flips to the
+# left, onto the screen.
+dock_item M dockm ffffff menu
+M=$P
+exec 9>"$TMP/M.in"
+wait_for "$TMP/M" ready
+check "dock menu: next free slot" "0,2" "$(slot dockm)"
+"$CTL" motion 620 150 >/dev/null
+"$CTL" button 3 click >/dev/null
+wait_for "$TMP/M" "^menu"
+sleep 0.3
+capture dock-menu
+check "dock menu: flipped onto the screen" "menu -55 22" "$(grep '^menu' "$TMP/M")"
+exec 9>&-
+kill "$M"
+sleep 0.3
 echo undock >&7
 sleep 0.5
 check "dock: undocked is a window" "Untitled|docka|activated" "$("$T/wlproto" toplevels)"
