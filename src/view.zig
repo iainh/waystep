@@ -291,18 +291,23 @@ pub const View = struct {
         };
     }
 
+    /// The first configure: the client chooses its size, within the
+    /// usable area less the frame (xdg_toplevel.configure_bounds), with
+    /// server-side decorations. Returns its serial.
+    fn configureInitial(v: *View) u32 {
+        _ = c.wlr_xdg_toplevel_set_size(v.shell.xdg, 0, 0);
+        const a = v.server.usableArea();
+        const st = &v.server.style;
+        const border = 2 * st.borderWidth();
+        const serial = c.wlr_xdg_toplevel_set_bounds(v.shell.xdg, @max(1, a.x2 - a.x1 - border), @max(1, a.y2 - a.y1 - st.titleHeight() - frame_mod.RESIZEBAR_HEIGHT - border));
+        v.applyDecorationMode();
+        return serial;
+    }
+
     fn onCommit(v: *View, _: ?*anyopaque) void {
         const base = v.shell.xdg.base;
         if (base.*.initial_commit) {
-            // Let the client choose its size, within the usable area less
-            // the frame (xdg_toplevel.configure_bounds); force server-side
-            // decorations.
-            _ = c.wlr_xdg_toplevel_set_size(v.shell.xdg, 0, 0);
-            const a = v.server.usableArea();
-            const st = &v.server.style;
-            const border = 2 * st.borderWidth();
-            _ = c.wlr_xdg_toplevel_set_bounds(v.shell.xdg, @max(1, a.x2 - a.x1 - border), @max(1, a.y2 - a.y1 - st.titleHeight() - frame_mod.RESIZEBAR_HEIGHT - border));
-            v.applyDecorationMode();
+            _ = v.configureInitial();
             return;
         }
         if (!v.mapped) return;
