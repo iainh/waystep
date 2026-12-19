@@ -141,9 +141,10 @@ wlsolid: wlsolid.c $(GENERATED)
 		xdg-foreign-unstable-v2-protocol.c xdg-dialog-v1-protocol.c \
 		$$(pkg-config --cflags --libs wayland-client)
 
-$(foreach n,$(WLPROTO_NAMES),$(n)-client-protocol.h): %-client-protocol.h:
+.SECONDEXPANSION:
+$(foreach n,$(WLPROTO_NAMES),$(n)-client-protocol.h): %-client-protocol.h: $$(XML_$$*)
 	wayland-scanner client-header $(XML_$*) $@
-$(foreach n,$(WLPROTO_NAMES),$(n)-protocol.c): %-protocol.c:
+$(foreach n,$(WLPROTO_NAMES),$(n)-protocol.c): %-protocol.c: $$(XML_$$*)
 	wayland-scanner private-code $(XML_$*) $@
 
 wlproto: wlproto.c $(WLPROTO_GEN) xdg-shell-protocol.c
