@@ -29,6 +29,14 @@
  *   wlproto popup RRGGBB
  *       a 30-pixel top panel with a 100x60 popup below it, made the way
  *       waybar makes its tooltips; prints "shown" once the popup is up
+ *   wlproto dock APP_ID RRGGBB [move]
+ *       a waystep-dock-v1 dock item drawing each tile in RRGGBB with a
+ *       black edge; prints "tile_size N", "orientation N" and
+ *       "configure WxH" as they come and "ready" once mapped. Reads
+ *       lines from stdin: "tiles N" asks for N tiles, "popup" opens a
+ *       40x40 RRGGBB popup left of the first tile, and "undock" destroys
+ *       the dock item, which makes the toplevel a window. With "move" a
+ *       button press on it starts xdg_toplevel.move.
  *
  * Long-running commands print "ready" once set up and run until killed.
  */
@@ -37,6 +45,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
@@ -51,6 +60,7 @@
 #include "wlr-output-management-unstable-v1-client-protocol.h"
 #include "wlr-output-power-management-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
+#include "waystep-dock-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 static struct wl_display *display;
@@ -69,6 +79,7 @@ static struct zwlr_virtual_pointer_manager_v1 *vptr_mgr;
 static struct zwlr_output_power_manager_v1 *power_mgr;
 static struct zwlr_gamma_control_manager_v1 *gamma_mgr;
 static struct xdg_wm_base *wm_base;
+static struct waystep_dock_manager_v1 *dock_mgr;
 
 static void die(const char *msg)
 {
@@ -78,7 +89,7 @@ static void die(const char *msg)
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: wlproto panel|lock|idle|inhibit|toplevels|outputs|pointer|power|gamma|popup ... (see wlproto.c)\n");
+	fprintf(stderr, "usage: wlproto panel|lock|idle|inhibit|toplevels|outputs|pointer|power|gamma|popup|dock ... (see wlproto.c)\n");
 	exit(2);
 }
 
@@ -138,6 +149,8 @@ static void global(void *data, struct wl_registry *r, uint32_t name, const char 
 		gamma_mgr = wl_registry_bind(r, name, &zwlr_gamma_control_manager_v1_interface, 1);
 	else if (!strcmp(iface, xdg_wm_base_interface.name))
 		wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
+	else if (!strcmp(iface, waystep_dock_manager_v1_interface.name))
+		dock_mgr = wl_registry_bind(r, name, &waystep_dock_manager_v1_interface, 1);
 }
 
 static void global_remove(void *data, struct wl_registry *r, uint32_t name)
@@ -259,13 +272,14 @@ static const struct xdg_wm_base_listener wm_base_listener = { wm_base_ping };
 
 static struct wl_surface *popup_surface;
 static uint32_t popup_colour;
+static int popup_w = 100, popup_h = 60;
 
 static void popup_surface_configure(void *data, struct xdg_surface *xs, uint32_t serial)
 {
 	(void)data;
 	xdg_surface_ack_configure(xs, serial);
-	wl_surface_attach(popup_surface, make_buffer(100, 60, popup_colour), 0, 0);
-	wl_surface_damage(popup_surface, 0, 0, 100, 60);
+	wl_surface_attach(popup_surface, make_buffer(popup_w, popup_h, popup_colour), 0, 0);
+	wl_surface_damage(popup_surface, 0, 0, popup_w, popup_h);
 	wl_surface_commit(popup_surface);
 }
 
@@ -303,6 +317,164 @@ static void cmd_popup(int argc, char **argv)
 	printf("shown\n");
 	fflush(stdout);
 	run();
+}
+
+/* ---- a dock item ---- */
+
+static struct {
+	struct wl_surface *surface;
+	struct xdg_toplevel *toplevel;
+	struct waystep_dock_item_v1 *item;
+	uint32_t colour;
+	int w, h, mapped, move;
+} dock;
+
+static void dock_draw(void)
+{
+	int stride = dock.w * 4, size = stride * dock.h;
+	int fd = memfd_create("wlproto-dock", MFD_CLOEXEC);
+	if (fd < 0 || ftruncate(fd, size) < 0)
+		die("memfd");
+	uint32_t *px = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (px == MAP_FAILED)
+		die("mmap");
+	/* Each square tile with a 2-pixel black edge, so the tiles show. */
+	int tile = dock.w < dock.h ? dock.w : dock.h;
+	for (int y = 0; y < dock.h; y++)
+		for (int x = 0; x < dock.w; x++) {
+			int tx = x % tile, ty = y % tile;
+			int edge = tx < 2 || ty < 2 || tx >= tile - 2 || ty >= tile - 2;
+			px[y * dock.w + x] = edge ? 0xff000000u : dock.colour;
+		}
+	munmap(px, size);
+	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
+	struct wl_buffer *buf = wl_shm_pool_create_buffer(pool, 0, dock.w, dock.h, stride, WL_SHM_FORMAT_XRGB8888);
+	wl_shm_pool_destroy(pool);
+	close(fd);
+	wl_surface_attach(dock.surface, buf, 0, 0);
+	wl_surface_damage(dock.surface, 0, 0, dock.w, dock.h);
+	wl_surface_commit(dock.surface);
+}
+
+static void dock_tile_size(void *data, struct waystep_dock_item_v1 *i, uint32_t size)
+{
+	(void)data;
+	(void)i;
+	printf("tile_size %u\n", size);
+	fflush(stdout);
+}
+
+static void dock_orientation(void *data, struct waystep_dock_item_v1 *i, uint32_t o)
+{
+	(void)data;
+	(void)i;
+	printf("orientation %u\n", o);
+	fflush(stdout);
+}
+
+static const struct waystep_dock_item_v1_listener dock_item_listener = { dock_tile_size, dock_orientation };
+
+static void dock_toplevel_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states)
+{
+	(void)data;
+	(void)t;
+	(void)states;
+	printf("configure %dx%d\n", w, h);
+	fflush(stdout);
+	if (w > 0 && h > 0) {
+		dock.w = w;
+		dock.h = h;
+	}
+}
+
+static void dock_surface_configure(void *data, struct xdg_surface *xs, uint32_t serial)
+{
+	(void)data;
+	xdg_surface_ack_configure(xs, serial);
+	dock_draw();
+	if (!dock.mapped) {
+		dock.mapped = 1;
+		ready();
+	}
+}
+
+static const struct xdg_toplevel_listener dock_toplevel_listener = { .configure = dock_toplevel_configure, .close = IGNORE };
+static const struct xdg_surface_listener dock_surface_listener = { dock_surface_configure };
+
+static void dock_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state)
+{
+	(void)data;
+	(void)p;
+	(void)time;
+	(void)button;
+	if (state == WL_POINTER_BUTTON_STATE_PRESSED && dock.move) {
+		xdg_toplevel_move(dock.toplevel, seat, serial);
+		printf("move\n");
+		fflush(stdout);
+	}
+}
+
+static const struct wl_pointer_listener dock_pointer_listener = {
+	.enter = IGNORE, .leave = IGNORE, .motion = IGNORE, .button = dock_button, .axis = IGNORE,
+};
+
+static void cmd_dock(int argc, char **argv)
+{
+	if (argc < 2)
+		usage();
+	if (!dock_mgr || !wm_base)
+		die("no waystep_dock_manager_v1 or xdg-shell");
+	xdg_wm_base_add_listener(wm_base, &wm_base_listener, NULL);
+	dock.colour = parse_colour(argv[1]);
+	dock.move = argc > 2 && !strcmp(argv[2], "move");
+	dock.w = dock.h = 64;
+	if (seat)
+		wl_pointer_add_listener(wl_seat_get_pointer(seat), &dock_pointer_listener, NULL);
+	dock.surface = wl_compositor_create_surface(compositor);
+	struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, dock.surface);
+	xdg_surface_add_listener(xs, &dock_surface_listener, NULL);
+	dock.toplevel = xdg_surface_get_toplevel(xs);
+	xdg_toplevel_add_listener(dock.toplevel, &dock_toplevel_listener, NULL);
+	xdg_toplevel_set_app_id(dock.toplevel, argv[0]);
+	dock.item = waystep_dock_manager_v1_get_dock_item(dock_mgr, dock.toplevel);
+	waystep_dock_item_v1_add_listener(dock.item, &dock_item_listener, NULL);
+	wl_surface_commit(dock.surface);
+	struct pollfd fds[2] = { { wl_display_get_fd(display), POLLIN, 0 }, { 0, POLLIN, 0 } };
+	char line[64];
+	for (;;) {
+		wl_display_flush(display);
+		if (poll(fds, 2, -1) < 0)
+			die("poll");
+		if (fds[0].revents & POLLIN && wl_display_dispatch(display) == -1)
+			exit(0);
+		if (fds[1].revents & (POLLIN | POLLHUP)) {
+			if (!fgets(line, sizeof line, stdin)) {
+				fds[1].fd = -1;
+				continue;
+			}
+			unsigned n;
+			if (sscanf(line, "tiles %u", &n) == 1 && dock.item) {
+				waystep_dock_item_v1_set_tile_count(dock.item, n);
+				wl_surface_commit(dock.surface);
+			} else if (!strncmp(line, "undock", 6) && dock.item) {
+				waystep_dock_item_v1_destroy(dock.item);
+				dock.item = NULL;
+			} else if (!strncmp(line, "popup", 5)) {
+				struct xdg_positioner *pos = xdg_wm_base_create_positioner(wm_base);
+				xdg_positioner_set_size(pos, 40, 40);
+				xdg_positioner_set_anchor_rect(pos, 0, 0, 1, 1);
+				xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+				xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_LEFT);
+				popup_surface = wl_compositor_create_surface(compositor);
+				popup_colour = dock.colour;
+				popup_w = popup_h = 40;
+				struct xdg_surface *pxs = xdg_wm_base_get_xdg_surface(wm_base, popup_surface);
+				xdg_surface_add_listener(pxs, &popup_surface_listener, NULL);
+				xdg_surface_get_popup(pxs, xs, pos);
+				wl_surface_commit(popup_surface);
+			}
+		}
+	}
 }
 
 static void cmd_inhibit(void)
@@ -839,5 +1011,7 @@ int main(int argc, char **argv)
 		cmd_gamma();
 	else if (!strcmp(cmd, "popup"))
 		cmd_popup(argc, argv);
+	else if (!strcmp(cmd, "dock"))
+		cmd_dock(argc, argv);
 	usage();
 }

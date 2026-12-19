@@ -324,4 +324,75 @@ kill "$P"
 sleep 0.3
 capture popup-gone
 check "panel popup" "shown differs" "$(cat "$TMP/popup") $(same popup popup-gone "10,30,100,60")"
+
+# 19. waystep-dock-v1: a dock item takes a free Dock slot instead of a
+#     window, grows by the free slots below it, moves with the modifier
+#     held or by xdg_toplevel.move, and the Dock remembers its slot by
+#     app_id. Destroying the item makes the toplevel a window.
+dock_item() { # dock_item NAME APP_ID RRGGBB [move]: reads NAME.in; sets P
+	rm -f "$TMP/$1.in"
+	mkfifo "$TMP/$1.in"
+	"$T/wlproto" dock "$2" "$3" ${4:-} <"$TMP/$1.in" >"$TMP/$1" 2>&1 &
+	P=$!
+}
+last() { tail -n 1 "$TMP/$1"; }
+slot() { # slot APP_ID: its Dock position in State
+	"$CTL" icons save >/dev/null
+	grep -A12 "Name = \"\\?$1\.$1\"\\?;" "$WM_STATE/State" | sed -n 's/.*Position = "\(.*\)";/\1/p' | head -n 1
+}
+drag() { # drag X Y1 Y2: Dock icon from (X, Y1) to Y2, pressed with the modifier
+	"$CTL" motion "$1" "$2" >/dev/null
+	"$CTL" mods alt >/dev/null
+	"$CTL" button 1 press >/dev/null
+	"$CTL" mods none >/dev/null
+	for y in $(($2 + 10)) $((($2 + $3) / 2)) "$3"; do "$CTL" motion "$1" "$y" >/dev/null; done
+	"$CTL" button 1 release >/dev/null
+	sleep 0.5
+}
+dock_item A docka 3366cc
+A=$P
+exec 7>"$TMP/A.in"
+wait_for "$TMP/A" ready
+check "dock: one tile" "tile_size 64|orientation 0|configure 64x64|ready" "$(tr '\n' '|' <"$TMP/A" | sed 's/|$//')"
+check "dock: first free slot" "0,1" "$(slot docka)"
+check "dock: not a window" "" "$("$T/wlproto" toplevels)"
+echo "tiles 2" >&7
+wait_for "$TMP/A" 64x128
+capture dock-two
+# B takes the next free slot, 3, so A cannot have a third tile.
+dock_item B dockb cc6633
+B=$P
+exec 8>"$TMP/B.in"
+wait_for "$TMP/B" ready
+check "dock: next free slot" "0,3" "$(slot dockb)"
+echo "tiles 3" >&7
+sleep 0.3
+check "dock: fewer tiles granted" "configure 64x128" "$(last A)"
+drag 608 96 352
+check "dock: moved with the modifier" "0,5" "$(slot docka)"
+capture dock-moved
+# Started again, A goes back to its slot; a press it turns into
+# xdg_toplevel.move takes it up to slot 1.
+exec 7>&-
+kill "$A"
+sleep 0.3
+check "dock: slot kept" "0,5" "$(slot docka)"
+dock_item A docka 3366cc move
+A=$P
+exec 7>"$TMP/A.in"
+wait_for "$TMP/A" ready
+check "dock: back in its slot" "0,5" "$(slot docka)"
+"$CTL" motion 608 352 >/dev/null
+"$CTL" button 1 press >/dev/null
+wait_for "$TMP/A" move
+for y in 300 200 96; do "$CTL" motion 600 $y >/dev/null; done
+"$CTL" button 1 release >/dev/null
+sleep 0.5
+check "dock: xdg_toplevel.move" "0,1" "$(slot docka)"
+capture dock-client-move
+echo undock >&7
+sleep 0.5
+check "dock: undocked is a window" "Untitled|docka|activated" "$("$T/wlproto" toplevels)"
+exec 7>&- 8>&-
+kill "$A" "$B"
 : >"$TMP/finished"

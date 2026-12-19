@@ -29,7 +29,7 @@ GENERATED = xdg-shell-client-protocol.h xdg-shell-protocol.c \
 WLPROTO_NAMES = ext-session-lock-v1 ext-idle-notify-v1 idle-inhibit-unstable-v1 \
 	wlr-layer-shell-unstable-v1 wlr-foreign-toplevel-management-unstable-v1 \
 	wlr-output-management-unstable-v1 wlr-virtual-pointer-unstable-v1 \
-	wlr-output-power-management-unstable-v1 wlr-gamma-control-unstable-v1
+	wlr-output-power-management-unstable-v1 wlr-gamma-control-unstable-v1 waystep-dock-v1
 XML_ext-session-lock-v1 = $(PROTO_DIR)/staging/ext-session-lock/ext-session-lock-v1.xml
 XML_ext-idle-notify-v1 = $(PROTO_DIR)/staging/ext-idle-notify/ext-idle-notify-v1.xml
 XML_idle-inhibit-unstable-v1 = $(PROTO_DIR)/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml
@@ -39,6 +39,7 @@ XML_wlr-output-management-unstable-v1 = ../protocol/wlr-output-management-unstab
 XML_wlr-virtual-pointer-unstable-v1 = ../protocol/wlr-virtual-pointer-unstable-v1.xml
 XML_wlr-output-power-management-unstable-v1 = ../protocol/wlr-output-power-management-unstable-v1.xml
 XML_wlr-gamma-control-unstable-v1 = ../protocol/wlr-gamma-control-unstable-v1.xml
+XML_waystep-dock-v1 = ../protocol/waystep-dock-v1.xml
 WLPROTO_GEN = $(foreach n,$(WLPROTO_NAMES),$(n)-client-protocol.h $(n)-protocol.c)
 
 all: $(PROGS) nograb.so slowsleep.so animcap.so fakexinerama.so
