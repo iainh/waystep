@@ -106,6 +106,9 @@ pub const DockItem = struct {
     /// Holds the toplevel's surface tree, beside the tile it shows on.
     tree: *scene.Tree,
     surface_tree: *scene.Tree,
+    /// Its popups, on the popup level above windows, kept at the
+    /// surface's place.
+    popups: *scene.Tree,
     /// The tile count set_tile_count asked for since the last commit, and
     /// the one the commits applied.
     pending_tiles: ?u32 = null,
@@ -136,12 +139,15 @@ pub const DockItem = struct {
         errdefer tree.node().destroy();
         tree.node().setEnabled(false);
         const surface_tree = scene.xdgSurfaceTree(tree, toplevel.base) orelse return error.OutOfMemory;
+        const popups = scene.Tree.create(s.level(.popup)) orelse return error.OutOfMemory;
+        errdefer popups.node().destroy();
         // The window WayStep made for the toplevel goes: the toplevel is
         // shown on tiles instead.
         if (View.fromToplevel(toplevel)) |v| v.release();
-        d.* = .{ .m = m, .resource = res, .toplevel = toplevel, .tree = tree, .surface_tree = surface_tree };
-        // Popups find their parent's tree here.
-        toplevel.base.*.data = surface_tree;
+        d.* = .{ .m = m, .resource = res, .toplevel = toplevel, .tree = tree, .surface_tree = surface_tree, .popups = popups };
+        // Popups find their parent's tree here: menus open over windows,
+        // whatever level the Dock is on.
+        toplevel.base.*.data = popups;
         m.items.appendAssumeCapacity(d);
         c.wl_resource_set_implementation(res, &item_impl, d, onResourceDestroy);
         const surf = toplevel.base.*.surface;
@@ -216,14 +222,22 @@ pub const DockItem = struct {
         const tiles = if (ai) |x| docks.grantTiles(ic, x, @intCast(@min(d.wanted_tiles, 64))) else 1;
         d.configure(t, ic.iconSize(), if (in_drawer) horizontal else vertical, tiles);
         const n = d.tree.node();
-        const x = ai orelse return n.setEnabled(false);
+        const x = ai orelse {
+            n.setEnabled(false);
+            return d.popups.node().setEnabled(false);
+        };
         const tile = x.icon.buf.node();
         if (n.parent() != tile.parent()) n.reparent(tile.parent().?);
         n.setPosition(x.icon.x, x.icon.y);
         n.placeAbove(tile);
         n.setEnabled(x.icon.mapped and d.mapped);
+        var lx: c_int = 0;
+        var ly: c_int = 0;
+        const shown = n.coords(&lx, &ly);
+        d.popups.node().setPosition(lx, ly);
+        d.popups.node().setEnabled(shown);
         // Only the granted tiles show, in the surface's own coordinates;
-        // popups, which come after the surface's tree, are not clipped.
+        // popups, in their own tree, are not clipped.
         const size = ic.iconSize();
         const geo = t.base.*.geometry;
         var clip: c.struct_wlr_box = .{ .x = geo.x, .y = geo.y, .width = size, .height = size * d.granted };
@@ -303,7 +317,8 @@ pub const DockItem = struct {
         d.mapped = false;
         d.end();
         inline for (.{ "toplevel_destroy", "request_move", "commit", "map", "unmap" }) |f| wl.disconnect(&@field(d, f));
-        if (t.base.*.data == @as(?*anyopaque, d.surface_tree)) t.base.*.data = null;
+        if (t.base.*.data == @as(?*anyopaque, d.popups)) t.base.*.data = null;
+        d.popups.node().destroy();
         d.tree.node().destroy();
         d.toplevel = null;
     }
