@@ -4,3 +4,7 @@ Documentation=man:systemd.special(7)
 BindsTo=graphical-session.target
 Wants=graphical-session-pre.target
 After=graphical-session-pre.target
+# The XDG autostart entries, from ~/.config/autostart and /etc/xdg/autostart,
+# which systemd-xdg-autostart-generator turns into units of this target.
+Wants=xdg-desktop-autostart.target
+Before=xdg-desktop-autostart.target

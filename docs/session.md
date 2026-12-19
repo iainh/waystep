@@ -99,6 +99,26 @@ Another desktop's agent, such as polkit-gnome or lxqt-policykit, works
 too; start it from the `autostart` script. polkit allows one agent per
 session.
 
+### Programs that open at login
+
+`waystep-session.target` pulls in systemd's `xdg-desktop-autostart.target`,
+so the freedesktop autostart entries open with the session, as they do in
+GNOME and KDE Plasma: the desktop files in `~/.config/autostart` and in
+`autostart` under each directory of `$XDG_CONFIG_DIRS` (`/etc/xdg`), a
+user's file hiding a system one of the same name.
+`systemd-xdg-autostart-generator` turns each into a unit, skipping those
+with `Hidden=true`, whose `OnlyShowIn` leaves out `waystep` or whose
+`NotShowIn` names it, and those whose program is not installed. It does
+not read GNOME's `X-GNOME-Autostart-enabled`, so an entry GNOME shows as
+off still opens here. The units log to the journal and stop when the
+session ends.
+
+The WayStep Control Centre's Login Items page lists these entries and
+turns them on and off, and lists the user services the session target
+starts, such as `waystep-tray`. Window Maker's own ways of starting
+programs still work beside them: the `autostart` script, the `-s`
+commands, the Dock's AutoLaunch and the saved session.
+
 ## Files WayStep uses
 
 Your files follow the XDG Base Directory Specification. Each variable
