@@ -97,6 +97,9 @@ pub const View = struct {
     /// A live resize in progress: the frame follows the sizes the client
     /// commits, placed so the edges not being dragged stay put.
     live_anchor: ?ResizeAnchor = null,
+    /// A dock item that became a window again: the window maps once the
+    /// client commits after acknowledging this configure.
+    remap_serial: ?u32 = null,
     /// The latest size asked for while another was unacknowledged.
     live_next: ?[2]i32 = null,
     /// The size a live resize last sent, which the window shows once it
@@ -304,10 +307,31 @@ pub const View = struct {
         return serial;
     }
 
+    /// A window for a toplevel that was a dock item (dockitems.zig). Its
+    /// surface may still have the item's buffer, so the window maps only
+    /// once the client committed after the configure it gets now.
+    pub fn createRemapped(server: *Server, toplevel: *c.struct_wlr_xdg_toplevel) !void {
+        const v = try create(server, toplevel);
+        if (toplevel.base.*.initialized) v.remap_serial = v.configureInitial();
+    }
+
+    /// The toplevel is shown as something other than a window (a dock
+    /// item): the view goes as if the toplevel were destroyed.
+    pub fn release(v: *View) void {
+        v.onDestroy(null);
+    }
+
     fn onCommit(v: *View, _: ?*anyopaque) void {
         const base = v.shell.xdg.base;
         if (base.*.initial_commit) {
             _ = v.configureInitial();
+            return;
+        }
+        if (v.remap_serial) |ser| {
+            if (base.*.surface.*.mapped and @as(i32, @bitCast(base.*.current.configure_serial -% ser)) >= 0) {
+                v.remap_serial = null;
+                v.onMap(null);
+            }
             return;
         }
         if (!v.mapped) return;
@@ -354,6 +378,7 @@ pub const View = struct {
     }
 
     fn onMap(v: *View, _: ?*anyopaque) void {
+        v.remap_serial = null;
         // map fires before the commit listener sees the size: read it here.
         const geo = v.geometry();
         v.client_w = geo.width;
@@ -428,6 +453,11 @@ pub const View = struct {
     }
 
     fn onUnmap(v: *View, _: ?*anyopaque) void {
+        // Never shown since it was a dock item.
+        if (v.remap_serial != null) {
+            v.remap_serial = null;
+            return;
+        }
         v.unmapped();
     }
 

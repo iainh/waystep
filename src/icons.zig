@@ -39,6 +39,7 @@ pub const docks = @import("docks.zig");
 pub const drawers = @import("drawers.zig");
 pub const dockedapp = @import("dockedapp.zig");
 const DockApp = @import("dockapps.zig").DockApp;
+const DockItem = @import("dockitems.zig").DockItem;
 const filechooser = @import("filechooser.zig");
 const anim = @import("anim.zig");
 const clienticon = @import("clienticon.zig");
@@ -75,6 +76,9 @@ pub const Icon = struct {
     borrowed: bool = false,
     /// The dockapp whose icon window this tile shows (icon->icon_win).
     dockapp: ?*DockApp = null,
+    /// The Wayland dock item drawn over this tile and the tiles after it
+    /// (dockitems.zig).
+    dock_item: ?*DockItem = null,
     /// icon->mini_preview: the window scaled to MiniPreviewSize less the
     /// border, taken when it was miniaturized.
     preview: ?*raster.Image = null,
@@ -149,7 +153,14 @@ pub const AppIcon = struct {
     pub fn hasOwner(ai: *const AppIcon) bool {
         if (ai.owner != null) return true;
         const a = ai.app orelse return false;
-        return a.dockapp != null and a.app_icon == ai;
+        return (a.dockapp != null or a.dock_item != null) and a.app_icon == ai;
+    }
+
+    /// The dock slots the icon takes: a dock item's granted tiles, else
+    /// one.
+    pub fn span(ai: *const AppIcon) i32 {
+        const d = ai.icon.dock_item orelse return 1;
+        return d.granted;
     }
 };
 
@@ -168,6 +179,8 @@ pub const Application = struct {
     /// dockapp, whose main window is withdrawn.
     leader: ?*View,
     dockapp: ?*DockApp = null,
+    /// A Wayland dock item, which has no window either.
+    dock_item: ?*DockItem = null,
     hidden: bool = false,
     last_focused: ?*View = null,
     last_workspace: usize = 0,
@@ -395,7 +408,8 @@ pub const Icons = struct {
         }
         for (ic.appicons.items) |ai| {
             if (ai.icon.borrowed) continue;
-            if (ai.kind == .app or ai.kind == .dock_main or ai.kind == .drawer_main) {
+            // A dock item draws its own tile.
+            if ((ai.kind == .app or ai.kind == .dock_main or ai.kind == .drawer_main) and ai.icon.dock_item == null) {
                 setImage(&ai.icon, null);
                 ic.setUserImage(&ai.icon, ai.wm_instance, ai.wm_class, appIconOwner(ai));
             }
@@ -407,6 +421,8 @@ pub const Icons = struct {
             ic.setUserImage(m, id[0], id[1], Owner.ofView(v));
             ic.repaint(m);
         };
+        // Dock items get the new tile size.
+        s.dock_items.syncAll();
     }
 
     fn modMask(ic: *Icons) u32 {
@@ -463,7 +479,7 @@ pub const Icons = struct {
     /// application runs. A dockapp's icon window stands in for an image.
     fn appIconOwner(ai: *const AppIcon) ?Owner {
         const a = ai.app orelse return null;
-        if (a.app_icon != ai or a.dockapp != null) return null;
+        if (a.app_icon != ai or a.dockapp != null or a.dock_item != null) return null;
         return a.owner();
     }
 
@@ -539,10 +555,12 @@ pub const Icons = struct {
     }
 
     /// Keeps the tile's X windows with the tile: a dockapp's tile window
-    /// and the drop window.
+    /// and the drop window. Dock items follow their tiles, and may get
+    /// tiles a moved icon left free.
     pub fn syncDockApp(ai: *AppIcon) void {
         if (ai.icon.dockapp) |d| d.sync();
         const ic = the_icons orelse return;
+        ic.server.dock_items.syncAll();
         if (ic.xdnd()) |x| x.sync(ai, ic.iconSize());
     }
 
@@ -569,8 +587,8 @@ pub const Icons = struct {
     /// dropped file names (` "path"` each).
     pub fn receiveDrop(ic: *Icons, btn: *AppIcon, names: []const u8) void {
         if (!ic.takesDrops(btn)) return;
-        // A drop on a dockapp is the application's.
-        if (btn.icon.dockapp != null) return;
+        // A drop on a dockapp or dock item is the application's.
+        if (btn.icon.dockapp != null or btn.icon.dock_item != null) return;
         const cmd = btn.dnd_command orelse return;
         if (!btn.forced_dock) {
             btn.relaunching = btn.running;
@@ -937,6 +955,7 @@ pub const Icons = struct {
         };
         if (ic.server.last_click_window == @as(?*const anyopaque, ai)) ic.server.last_click_window = null;
         if (ai.icon.dockapp) |d| d.releaseIcon();
+        if (ai.icon.dock_item) |d| d.releaseIcon();
         if (ic.xdnd()) |x| x.forget(ai);
         if (!ai.icon.borrowed) ai.icon.node().destroy();
         ic.server.ui.balloon.forget(ai);
@@ -1193,10 +1212,27 @@ pub const Icons = struct {
         // The WM_COMMAND PropertyNotify fixLeaderProperties causes
         // (client.c) gives an undocked icon its main window's command.
         if (a.leader) |l| ai.command = ic.commandForView(l);
-        if (a.dockapp != null and a.dockapp.?.icon_window != 0) {
+        if (a.dock_item) |d| {
+            // A dock item lives in the Dock: it takes a free slot there,
+            // else it is an application icon like any other.
+            ai.command = d.command();
+            d.setIcon(ai);
+            ic.dockItemToDock(ai, d);
+        } else if (a.dockapp != null and a.dockapp.?.icon_window != 0) {
             a.dockapp.?.setIcon(ai);
         } else ic.setUserImage(&ai.icon, a.instance, a.class, a.owner());
         ic.paintAppIconFor(a);
+    }
+
+    /// Docks a new dock item's tile in the Dock's first free slot with
+    /// room for the tiles it wants, else in the first free one.
+    fn dockItemToDock(ic: *Icons, ai: *AppIcon, d: *DockItem) void {
+        const dock = ic.dock orelse return;
+        if (ai.wm_instance == null and ai.wm_class == null) return;
+        const y = docks.freeDockSlot(ic, dock, @intCast(@min(d.wanted_tiles, 64))) orelse return;
+        if (!docks.attachIcon(ic, dock, ai, 0, y, true)) return;
+        ic.addToList(ai);
+        ic.setIconMapped(ai, !dock.collapsed);
     }
 
     const DockedFound = struct { ic: *Icons, a: *Application, ai: *AppIcon };
@@ -1218,8 +1254,12 @@ pub const Icons = struct {
             ai.app = a;
             ai.running = true;
             ai.owner = a.leader;
-            // A dockapp's tile is the bare tile under its icon window.
-            if (a.dockapp != null and a.dockapp.?.icon_window != 0) {
+            // A dockapp's tile is the bare tile under its icon window, and
+            // a dock item draws its own.
+            if (a.dock_item) |d| {
+                setImage(&ai.icon, null);
+                d.setIcon(ai);
+            } else if (a.dockapp != null and a.dockapp.?.icon_window != 0) {
                 setImage(&ai.icon, null);
                 a.dockapp.?.setIcon(ai);
             } else ic.updateIcon(&ai.icon, a.owner());
@@ -1269,7 +1309,7 @@ pub const Icons = struct {
     /// the same instance and class takes the new application, preferring
     /// one whose command matches the window's.
     fn trackWindowLaunch(ic: *Icons, d: *Dock, a: *Application) void {
-        const command = if (a.dockapp) |da| da.command() else if (a.leader) |l| ic.commandForView(l) else null;
+        const command = if (a.dockapp) |da| da.command() else if (a.dock_item) |di| di.command() else if (a.leader) |l| ic.commandForView(l) else null;
         defer if (command) |cm| gpa.free(cm);
         var first = true;
         while (true) : (first = false) {
@@ -1381,6 +1421,7 @@ pub const Icons = struct {
             break;
         };
         if (a.dockapp) |d| d.app = null;
+        if (a.dock_item) |d| d.app = null;
         freeApp(a);
     }
 
@@ -1412,18 +1453,53 @@ pub const Icons = struct {
         if (!ic.server.settings.windowAttributes(a.instance, a.class).contains(.no_appicon)) ic.createAppIconFor(a);
     }
 
+    /// wApplicationCreate for a Wayland dock item, which has no window: an
+    /// application of its own, named by the toplevel's app_id as an xdg
+    /// window's is, then create_appicon_for_application.
+    pub fn dockItemStarted(ic: *Icons, d: *DockItem, app_id: ?[]const u8) void {
+        if (d.app != null) return;
+        const a = gpa.create(Application) catch return;
+        a.* = .{
+            .key = std.fmt.allocPrint(gpa, "dock:{x}", .{@intFromPtr(d)}) catch {
+                gpa.destroy(a);
+                return;
+            },
+            .instance = dupe(app_id),
+            .class = dupe(app_id),
+            .leader = null,
+            .dock_item = d,
+            .last_workspace = ic.server.workspaces.current,
+        };
+        ic.apps.append(gpa, a) catch {
+            freeApp(a);
+            return;
+        };
+        d.app = a;
+        if (ic.ready) ic.createAppIconFor(a);
+    }
+
+    /// xdg_toplevel.move on a dock item: its tile moves as when dragged
+    /// with the button the program saw pressed.
+    pub fn clientMove(ic: *Icons, ai: *AppIcon) void {
+        if (ic.grabbing() or ic.server.interact.active()) return;
+        ic.beginAppIconMove(ai, 0, ic.server.interact.last_button);
+    }
+
     /// The command of an icon's application: its main window's, from
     /// WM_COMMAND for a dockapp.
     pub fn ownerCommand(ic: *Icons, ai: *AppIcon) ?[]u8 {
         if (ai.owner) |o| return ic.commandForView(o);
         if (!ai.hasOwner()) return null;
         if (ai.app.?.dockapp) |d| return d.command();
+        if (ai.app.?.dock_item) |d| return d.command();
         return null;
     }
 
     /// Whether Window Maker gets a press on a surface: true only for a
-    /// dockapp's icon window whose press goes to its tile.
+    /// dockapp's icon window whose press goes to its tile, and for a press
+    /// with the modifier on a dock item.
     pub fn takesSurfacePress(ic: *Icons, surface: *c.struct_wlr_surface, xb: u32, mods: u32) bool {
+        if (ic.server.dock_items.forSurface(surface)) |d| return d.ai != null and mods & ic.modMask() != 0;
         for (ic.appicons.items) |ai| if (ai.icon.dockapp) |d| {
             // The tile window gets the presses on the icon window.
             const xv = d.tile_xv orelse continue;
@@ -1449,6 +1525,7 @@ pub const Icons = struct {
         ai.icon.p.highlighted = false;
         if (ai.docked and !ai.attracted) {
             if (ai.icon.dockapp) |d| d.releaseIcon();
+            if (ai.icon.dock_item) |d| d.releaseIcon();
             ai.running = false;
             ai.icon.p.shadowed = false;
             ai.app = null;
@@ -1620,8 +1697,9 @@ pub const Icons = struct {
         const n = ic.server.scene.tree().node().at(lx, ly, &sx, &sy) orelse return false;
         const size = ic.iconSize();
         for (ic.appicons.items) |ai| {
-            // A dockapp's own window has no balloon.
+            // A dockapp's or dock item's own drawing has no balloon.
             if (ai.icon.dockapp) |d| if (d.owns(n)) return false;
+            if (ai.icon.dock_item) |d| if (d.owns(n)) return false;
             if (ai.icon.node() != n) continue;
             const kind: balloon.Kind = if (ai.dock != null or ai == ic.clip_icon) .dock_icon else .appicon;
             const node = ai.icon.node();
@@ -2227,6 +2305,7 @@ pub const Icons = struct {
         for (ic.server.views.items) |v| if (v.mapped) ic.viewMapped(v);
         for (ic.apps.items) |a| if (a.dockapp != null and a.app_icon == null and
             !ic.server.settings.windowAttributes(a.instance, a.class).contains(.no_appicon)) ic.createAppIconFor(a);
+        for (ic.apps.items) |a| if (a.dock_item != null and a.app_icon == null) ic.createAppIconFor(a);
         if (ic.autolaunch_pending) ic.autoLaunchAll();
     }
 
@@ -2488,6 +2567,7 @@ pub const Icons = struct {
         for (ic.appicons.items) |ai| {
             if (ai.icon.node() == n) return .{ .appicon = ai };
             if (ai.icon.dockapp) |d| if (d.owns(n)) return .{ .appicon = ai };
+            if (ai.icon.dock_item) |d| if (d.owns(n)) return .{ .appicon = ai };
         }
         for (ic.server.views.items) |v| if (v.iconic.mini) |m| if (m.node() == n) return .{ .mini = v };
         return null;

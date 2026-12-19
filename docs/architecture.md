@@ -40,6 +40,7 @@ part of the window manager:
 | `xwayland` | `xwayland.zig` | X clients and Window Maker's X hints |
 | `workspaces` | `workspaces.zig` | The workspace list, switching, the Clip's workspace tile |
 | `icons` | `icons.zig` | Application icons, miniwindows, the Dock, Clips and drawers (`docks.zig`, `drawers.zig`, `dockapps.zig`, `iconmenus.zig`) |
+| `dock_items` | `dockitems.zig` | waystep-dock-v1, which WayStep implements itself: Wayland programs shown on Dock tiles |
 | `menus` | `menus.zig` | The root, window list, window and workspace menus |
 | `interact` | `interact.zig` | Interactive move, resize and selection |
 | `pager` | `pager.zig` | The workspace pager |

@@ -23,6 +23,7 @@ const shortcuts_mod = @import("shortcuts.zig");
 const Protocols = @import("protocols.zig").Protocols;
 const Notches = @import("notches.zig").Notches;
 const toplevelicon = @import("toplevelicon.zig");
+const dockitems = @import("dockitems.zig");
 const textinput = @import("textinput.zig");
 const bell_mod = @import("bell.zig");
 const Interact = @import("interact.zig").Interact;
@@ -360,6 +361,8 @@ pub const Server = struct {
     media_keys: MediaKeys = undefined,
     /// xdg-toplevel-icon-v1 and desktop entry icons.
     toplevel_icons: toplevelicon.Manager = undefined,
+    /// waystep-dock-v1: Wayland programs on Dock tiles.
+    dock_items: dockitems.Manager = undefined,
     /// Interactive move, resize, placement and selection.
     interact: Interact = undefined,
     /// The animation running, if any.
@@ -529,6 +532,7 @@ pub const Server = struct {
         s.idle.init(s);
         s.media_keys.init(s);
         try s.toplevel_icons.init(s);
+        try s.dock_items.init(s);
         try s.menus.init(s);
         try s.icons.init(s);
 
@@ -678,6 +682,7 @@ pub const Server = struct {
         s.idle.deinit();
         s.notifications.deinit();
         s.toplevel_icons.deinit();
+        s.dock_items.deinit();
         s.icons.deinit();
         s.notches.deinit();
         s.interact.deinit();
@@ -1278,8 +1283,8 @@ pub const Server = struct {
             }
         } else if (hit.surface != null and !s.icons.takesSurfacePress(hit.surface.?, xb, mods)) {
             // A surface without a frame: a layer-shell surface, a lock
-            // surface, an override-redirect window or a dockapp's icon
-            // window that gets the press itself.
+            // surface, an override-redirect window, or a dockapp's icon
+            // window or a dock item that gets the press itself.
             s.protocols.surfaceClicked(hit.surface.?);
         } else if (s.protocols.locked) {
             // The lock covers the Clip and the root window.

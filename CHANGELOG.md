@@ -30,6 +30,9 @@ Window Maker and now changes where Wayland calls for it.
   and macros, pipe menus and property list menus.
 - Application icons, miniwindows, the Dock, Clips, drawers and X dockapps,
   with their menus, balloons and animations, and the window inspector.
+- Wayland programs on Dock tiles through WayStep's own protocol,
+  waystep-dock-v1, as waystep-tray uses it: a program takes one or more
+  tiles, moves like a dockapp and keeps its slot by app_id.
 - Themes, styles, icon sets and workspace backgrounds from Window Maker's
   files; PNG, JPEG, TIFF, WebP, SVG, XPM and PNM images. Docked
   applications' icons are cached as PNG.

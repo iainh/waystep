@@ -271,7 +271,7 @@ fn wrapIndex(icons: *Icons, d: *const Dock, ai: *const AppIcon, span: i32) ?i32 
     const new_y = @rem(ai.y_pos + span, span);
     const new_index = @divTrunc(new_y - d.y_pos, icons.iconSize());
     if (!onScreen(icons, ai.x_pos, new_y)) return null;
-    for (d.icon_array) |slot| if (slot) |o| if (o.yindex == new_index) return null;
+    if (occupant(d, 0, new_index) != null) return null;
     if (icons.drawerAt(new_index) != null) return null;
     return new_index;
 }
@@ -503,11 +503,7 @@ pub fn snapIcon(icons: *Icons, d: *Dock, ai: *AppIcon, req_x: i32, req_y: i32, r
             if (ai.dock != d and ex_x != 0 and !from_drawer_main) return null;
             if (!redocking and ex_x != 0) return null;
             if (icons.drawerAt(ex_y) != null) return null;
-            var at: ?*AppIcon = null;
-            for (d.icon_array) |slot| if (slot) |n| if (n.yindex == ex_y) {
-                at = n;
-                break;
-            };
+            const at = occupant(d, 0, ex_y);
             if (redocking) {
                 if (@abs(ex_x) > detach_threshold) return null;
                 if (at == ai or at == null) return .{ 0, ex_y };
@@ -519,9 +515,8 @@ pub fn snapIcon(icons: *Icons, d: *Dock, ai: *AppIcon, req_x: i32, req_y: i32, r
                     done = true;
                     closest = sig * @divTrunc(i, 2) + ex_y;
                     if (onScreen(icons, dx, dy + closest * size)) {
-                        for (d.icon_array) |slot| if (slot) |n| if (n.yindex == closest) {
-                            if (n != ai) done = false;
-                            break;
+                        if (occupant(d, 0, closest)) |n| if (n != ai) {
+                            done = false;
                         };
                         done = done and icons.drawerAt(closest) == null;
                     } else done = false;
@@ -552,6 +547,57 @@ pub fn snapIcon(icons: *Icons, d: *Dock, ai: *AppIcon, req_x: i32, req_y: i32, r
         },
         .drawer => return icons_mod.drawers.snap(icons, d, ai, ex_x, ex_y, redocking),
     }
+}
+
+/// Whether `ai` takes slot (x, y) of its dock: a dock item takes the
+/// slots below its own for the further tiles it was granted.
+pub fn covers(ai: *const AppIcon, x: i32, y: i32) bool {
+    return ai.xindex == x and y >= ai.yindex and y < ai.yindex + ai.span();
+}
+
+/// The icon in slot (x, y) of `d`.
+pub fn occupant(d: *const Dock, x: i32, y: i32) ?*AppIcon {
+    for (d.icon_array) |slot| if (slot) |n| if (covers(n, x, y)) return n;
+    return null;
+}
+
+/// The tiles a dock item at `ai`'s slot gets of the `wanted`: in the
+/// Dock, as many free slots below it as are on the screen; elsewhere
+/// one.
+pub fn grantTiles(icons: *Icons, ai: *const AppIcon, wanted: i32) i32 {
+    const d = ai.dock orelse return 1;
+    if (d.kind != .dock or !ai.docked) return 1;
+    const size = icons.iconSize();
+    var n: i32 = 1;
+    while (n < wanted) : (n += 1) {
+        const y = ai.yindex + n;
+        if (!onScreen(icons, d.x_pos, d.y_pos + y * size) or icons.drawerAt(y) != null) break;
+        if (occupant(d, 0, y)) |o| if (o != ai) break;
+    }
+    return n;
+}
+
+/// The first free Dock slot below its tile, else above it, with `tiles`
+/// free slots from it down; else the first free slot.
+pub fn freeDockSlot(icons: *Icons, d: *const Dock, tiles: i32) ?i32 {
+    const size = icons.iconSize();
+    const max: i32 = @intCast(d.maxIcons());
+    const free = struct {
+        fn f(ic: *Icons, dk: *const Dock, y: i32, sz: i32) bool {
+            return onScreen(ic, dk.x_pos, dk.y_pos + y * sz) and occupant(dk, 0, y) == null and ic.drawerAt(y) == null;
+        }
+    }.f;
+    for ([_]i32{ tiles, 1 }) |want| {
+        for ([_]i32{ 1, -1 }) |dir| {
+            var y: i32 = dir;
+            while (@abs(y) < max) : (y += dir) {
+                var k: i32 = 0;
+                while (k < want and free(icons, d, y + k, size)) k += 1;
+                if (k == want) return y;
+            }
+        }
+    }
+    return null;
 }
 
 /// wDockFindFreeSlot.

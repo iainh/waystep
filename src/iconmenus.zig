@@ -681,8 +681,10 @@ fn killApplication(ic: *Icons, a: *Application) void {
     const list = gpa.dupe(*@import("view.zig").View, ic.server.views.items) catch return;
     defer gpa.free(list);
     for (list) |v| if (v.iconic.app == a) v.kill();
-    // wClientKill of the main window, which a dockapp does not show.
+    // wClientKill of the main window, which a dockapp does not show, or
+    // of a dock item's program.
     if (a.dockapp) |d| d.kill();
+    if (a.dock_item) |d| d.kill();
 }
 
 fn killCb(_: *Menu, e: *Entry) void {

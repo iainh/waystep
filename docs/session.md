@@ -193,6 +193,7 @@ protocols other programs use:
 | Pointer shapes | cursor-shape | GTK 4, Qt 6 |
 | Input methods | text-input-v3, input-method-v2 | IBus, fcitx5; GTK, Qt and foot as applications |
 | The bell | xdg-system-bell-v1 | foot, GTK 4, Qt 6 |
+| Programs on Dock tiles | waystep-dock-v1 (WayStep's own) | waystep-tray |
 
 Layer-shell surfaces sit on Window Maker's stacking levels: background
 surfaces on the desktop level, bottom surfaces on the sunken level, top
@@ -200,6 +201,13 @@ surfaces on the Dock level, and overlay surfaces on the screen-saver
 level. A panel's exclusive zone shrinks the usable area, so window
 placement and maximize keep clear of it, and X programs see the same area
 as `_NET_WORKAREA`.
+
+A program using waystep-dock-v1 (`protocol/waystep-dock-v1.xml`) lives on
+tiles in the Dock instead of in a window, as a dockapp does. It takes the
+first free Dock slot, and as many free slots below it as it asks for. Move
+it by dragging with the modifier held, as you move a dockapp; the Dock
+remembers its slot by the program's app_id, and it goes back there when
+it starts again. In a drawer, the Clip or the icon yard it gets one tile.
 
 A display that a program turns off stays off through input and blanking
 until a program turns it back on. Night-light programs need a display

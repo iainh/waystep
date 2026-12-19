@@ -77,7 +77,10 @@ pub fn add(ic: *Icons) bool {
     defer gpa.free(can_be_here);
     @memset(can_be_here, true);
     for (dock.icon_array) |slot| if (slot) |ai| {
-        can_be_here[@intCast(ai.yindex + max - 1)] = false;
+        var y = ai.yindex;
+        while (y < ai.yindex + ai.span()) : (y += 1) {
+            if (y + max - 1 >= 0 and y + max - 1 < can_be_here.len) can_be_here[@intCast(y + max - 1)] = false;
+        }
     };
     for (ic.drawers.items) |dr| can_be_here[@intCast(@divTrunc(dr.y_pos - dock.y_pos, size(ic)) + max - 1)] = false;
     var found: ?i32 = null;

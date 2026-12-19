@@ -38,18 +38,26 @@ pub fn build(b: *std.Build) void {
     const pixmapdir = b.pathJoin(&.{ datadir, "pixmaps" });
     installData(b, wstk, pkgdatadir, pkgconfdir, pixmapdir, datadir);
 
-    // Server-side protocol headers that wlroots' public headers include.
+    // Server-side protocol headers that wlroots' public headers include,
+    // and WayStep's own protocol.
     const proto_dir = b.addWriteFiles();
     inline for (.{
         .{ "protocol/xdg-shell.xml", "xdg-shell-protocol.h" },
         .{ "protocol/wlr-layer-shell-unstable-v1.xml", "wlr-layer-shell-unstable-v1-protocol.h" },
         .{ "protocol/wlr-output-power-management-unstable-v1.xml", "wlr-output-power-management-unstable-v1-protocol.h" },
+        .{ "protocol/waystep-dock-v1.xml", "waystep-dock-v1-protocol.h" },
     }) |p| {
         const scanner = b.addSystemCommand(&.{ "wayland-scanner", "server-header" });
         scanner.addFileArg(b.path(p[0]));
         const out = scanner.addOutputFileArg(p[1]);
         _ = proto_dir.addCopyFile(out, p[1]);
     }
+    // The interfaces of the protocol WayStep implements itself. The
+    // xdg_toplevel_interface it refers to comes from wstk's protocol
+    // library (wlroots keeps its own private).
+    const dock_code = b.addSystemCommand(&.{ "wayland-scanner", "private-code" });
+    dock_code.addFileArg(b.path("protocol/waystep-dock-v1.xml"));
+    const dock_glue = dock_code.addOutputFileArg("waystep-dock-v1-protocol.c");
 
     // Zig 0.17 has no @cImport: C headers are translated once here and
     // imported as @import("c").
@@ -93,6 +101,7 @@ pub fn build(b: *std.Build) void {
     if (wlr.private) exe_mod.addRPath(.{ .cwd_relative = wlr.libdir });
     exe_mod.linkSystemLibrary("wlroots-0.20", .{ .use_pkg_config = .no });
     exe_mod.addCSourceFile(.{ .file = b.path("src/shim.c"), .flags = &.{"-DWLR_USE_UNSTABLE"} });
+    exe_mod.addCSourceFile(.{ .file = dock_glue });
     const exe = b.addExecutable(.{ .name = "waystep", .root_module = exe_mod });
     // Only a private wlroots needs a RUNPATH, added above.
     exe.each_lib_rpath = false;
