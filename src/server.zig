@@ -887,7 +887,12 @@ pub const Server = struct {
     /// the first screen.
     fn screenReady(s: *Server) void {
         if (s.outputs.items.len == 0) return;
-        buffer_mod.chrome_scale = s.chromeScale();
+        const sc = s.chromeScale();
+        if (sc != buffer_mod.chrome_scale) {
+            buffer_mod.chrome_scale = sc;
+            // Drawn when the output came, before its scale counted.
+            s.workspaces.redrawBack();
+        }
         var box: c.struct_wlr_box = undefined;
         c.wlr_output_layout_get_box(s.output_layout, null, &box);
         s.icons.scr_width = box.width;

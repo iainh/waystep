@@ -702,12 +702,15 @@ pub const Workspaces = struct {
         const box = self.layoutBox();
         // The miniature at the device pixels the pager paints at.
         const sc = buffer.chrome_scale;
-        const mw = buffer.devicePixels(@intCast(@max(1, @divTrunc(box.width, ws.WORKSPACE_MAP_RATIO))), sc);
-        const mh = buffer.devicePixels(@intCast(@max(1, @divTrunc(box.height, ws.WORKSPACE_MAP_RATIO))), sc);
-        // Four samples a side for each miniature pixel are enough for the
-        // filter; the whole screen's took most of a switch's time.
-        const sw = @min(4 * mw, buffer.devicePixels(@intCast(box.width), sc));
-        const sh = @min(4 * mh, buffer.devicePixels(@intCast(box.height), sc));
+        const lw: u32 = @intCast(@max(1, @divTrunc(box.width, ws.WORKSPACE_MAP_RATIO)));
+        const lh: u32 = @intCast(@max(1, @divTrunc(box.height, ws.WORKSPACE_MAP_RATIO)));
+        const mw = buffer.devicePixels(lw, sc);
+        const mh = buffer.devicePixels(lh, sc);
+        // Four samples a side for each logical pixel of it are enough for
+        // the filter at any scale; the whole screen's took most of a
+        // switch's time.
+        const sw = @max(mw, @min(4 * lw, @as(u32, @intCast(box.width))));
+        const sh = @max(mh, @min(4 * lh, @as(u32, @intCast(box.height))));
         const px = self.snapshot(box.x, box.y, box.width, box.height, sw, sh) orelse return;
         defer gpa.free(px);
         const img = raster.Image.create(gpa, sw, sh, false) catch return;
@@ -886,19 +889,32 @@ pub const Workspaces = struct {
         }
         const buf = b.cached(spec) orelse blk: {
             const srv = self.server;
+            // Drawn at the chrome's device pixels, shown at the screen's
+            // logical size.
+            const sc = buffer.chrome_scale;
+            const dev = struct {
+                fn f(v: i32, k: f32) i32 {
+                    return @intFromFloat(@round(@as(f32, @floatFromInt(v)) * k));
+                }
+            }.f;
             var heads: std.ArrayList(wsback.Rect) = .empty;
             defer heads.deinit(gpa);
             for (srv.outputs.items) |o| {
                 var ob: c.struct_wlr_box = .{};
                 c.wlr_output_layout_get_box(srv.output_layout, o.wlr_output, &ob);
-                if (ob.width > 0) heads.append(gpa, .{ .x = ob.x - box.x, .y = ob.y - box.y, .width = ob.width, .height = ob.height }) catch {};
+                if (ob.width > 0) {
+                    const x = dev(ob.x - box.x, sc);
+                    const y = dev(ob.y - box.y, sc);
+                    heads.append(gpa, .{ .x = x, .y = y, .width = dev(ob.x - box.x + ob.width, sc) - x, .height = dev(ob.y - box.y + ob.height, sc) - y }) catch {};
+                }
             }
             const r = wsback.render(gpa, spec, .{
-                .width = @intCast(box.width),
-                .height = @intCast(box.height),
+                .width = @intCast(dev(box.width, sc)),
+                .height = @intCast(dev(box.height, sc)),
                 .heads = heads.items,
                 .smooth = b.smooth,
                 .loader = srv.settings.imageLoader(),
+                .scale = sc,
             }) orelse return;
             defer r.release();
             const nb = backBuffer(r) catch return;

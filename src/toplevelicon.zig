@@ -79,12 +79,14 @@ fn bestOf(s: *Server, data: []const u32) ?*raster.Image {
 
 /// The icon's buffers as a _NET_WM_ICON set, else its theme icon.
 fn iconImage(s: *Server, icon: *c.struct_wlr_xdg_toplevel_icon_v1) ?*raster.Image {
+    // The scale 1 buffers pick the icon's size; the buffers at every
+    // scale are sources for drawing it on a scaled output.
     var data: std.ArrayList(u32) = .empty;
     defer data.deinit(gpa);
+    var all: std.ArrayList(u32) = .empty;
+    defer all.deinit(gpa);
     var it = wl.ListIter(c.struct_wlr_xdg_toplevel_icon_v1_buffer, "link").init(&icon.buffers);
     while (it.next()) |b| {
-        // Each size once: the scale 1 buffer, as Window Maker draws at 1.
-        if (b.scale != 1) continue;
         var ptr: ?*anyopaque = null;
         var format: u32 = 0;
         var stride: usize = 0;
@@ -93,11 +95,13 @@ fn iconImage(s: *Server, icon: *c.struct_wlr_xdg_toplevel_icon_v1) ?*raster.Imag
         if (format != c.DRM_FORMAT_ARGB8888 and format != c.DRM_FORMAT_XRGB8888) continue;
         const w: u32 = @intCast(b.buffer.*.width);
         const h: u32 = @intCast(b.buffer.*.height);
-        clienticon.appendArgb(gpa, &data, w, h, stride, @ptrCast(ptr.?), format == c.DRM_FORMAT_XRGB8888) catch return null;
+        const opaque_ = format == c.DRM_FORMAT_XRGB8888;
+        clienticon.appendArgb(gpa, &all, w, h, stride, @ptrCast(ptr.?), opaque_) catch return null;
+        if (b.scale == 1) clienticon.appendArgb(gpa, &data, w, h, stride, @ptrCast(ptr.?), opaque_) catch return null;
     }
-    if (data.items.len >= 2) {
-        const img = bestOf(s, data.items) orelse return null;
-        clienticon.keepLargest(gpa, img, data.items);
+    if (all.items.len >= 2) {
+        const img = bestOf(s, if (data.items.len >= 2) data.items else all.items) orelse return null;
+        clienticon.keepLargest(gpa, img, all.items);
         return img;
     }
     const name = icon.name orelse return null;

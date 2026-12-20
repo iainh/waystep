@@ -122,10 +122,11 @@ pub const Frame = struct {
     /// The system bell flashes the title bar: it is drawn in the other
     /// state's texture and colours.
     flashing: bool = false,
-    /// The titlebar texture last rendered, at device pixels, kept while
-    /// the titlebar and its buttons are painted from it.
-    title_tex: ?*raster.Image = null,
-    title_tex_key: TexKey = undefined,
+    /// The titlebar texture of each state last rendered, at device
+    /// pixels, kept so that the titlebar and its buttons, and a change of
+    /// focus, paint from it.
+    title_tex: [3]?*raster.Image = @splat(null),
+    title_tex_key: [3]TexKey = undefined,
     /// Everything is painted on the next `configure`, not only what the
     /// size changed: the decorations or the theme changed.
     stale: bool = true,
@@ -173,7 +174,7 @@ pub const Frame = struct {
     }
 
     pub fn deinit(f: *Frame) void {
-        if (f.title_tex) |t| t.release();
+        f.dropTitleTextures();
         if (f.title) |t| gpa.free(t);
         f.tree.node().destroy();
     }
@@ -197,8 +198,7 @@ pub const Frame = struct {
     pub fn setDecorations(f: *Frame, d: Decorations) void {
         f.decorations = d;
         // The theme may have changed under the same texture.
-        if (f.title_tex) |t| t.release();
-        f.title_tex = null;
+        f.dropTitleTextures();
         f.stale = true;
         f.top_width = if (d.titlebar) f.style.titleHeight() else 0;
         f.bottom_width = if (d.resizebar) RESIZEBAR_HEIGHT else 0;
@@ -471,18 +471,26 @@ pub const Frame = struct {
 
     /// renderTexture: the titlebar texture of the current state rendered
     /// at the core width + 1, at device pixels: rendered once for the
-    /// titlebar and both buttons, and again only when the state, the
-    /// size or the scale changes.
+    /// titlebar and both buttons, and again only when the size or the
+    /// scale changes.
     fn titleTextureImage(f: *Frame) ?*raster.Image {
+        const i = @backingInt(f.titleState());
         const key: TexKey = .{ .tex = f.titleTexture(), .width = f.width + 1, .height = f.top_width, .scale = buffer.chrome_scale };
-        if (f.title_tex) |t| {
-            if (std.meta.eql(f.title_tex_key, key)) return t;
+        if (f.title_tex[i]) |t| {
+            if (std.meta.eql(f.title_tex_key[i], key)) return t;
             t.release();
-            f.title_tex = null;
+            f.title_tex[i] = null;
         }
-        f.title_tex = key.tex.renderAt(gpa, @intCast(key.width), @intCast(key.height), .flat, key.scale) catch return null;
-        f.title_tex_key = key;
-        return f.title_tex;
+        f.title_tex[i] = key.tex.renderAt(gpa, @intCast(key.width), @intCast(key.height), .flat, key.scale) catch return null;
+        f.title_tex_key[i] = key;
+        return f.title_tex[i];
+    }
+
+    fn dropTitleTextures(f: *Frame) void {
+        for (&f.title_tex) |*t| {
+            if (t.*) |img| img.release();
+            t.* = null;
+        }
     }
 
     /// The part of the titlebar texture from logical x, `w` wide, with a
