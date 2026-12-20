@@ -46,9 +46,10 @@ pub fn gridStep(scale: f32) i32 {
 }
 
 /// (x, y) moved onto the device pixel grid, where a tree of chrome shows
-/// each part unresampled at a fractional scale. Rounded away from `from`,
-/// where the thing stands now, so that a move shorter than the grid step
-/// still goes the way it was asked to; to the nearest point otherwise.
+/// each part unresampled at a fractional scale: to the nearest point, and
+/// halfway between two to the side of `from`, where the thing stands now.
+/// A thing dragged one way never steps back, as it would if snapping
+/// rounded away from where it stands.
 pub fn snap(from: [2]i32, x: i32, y: i32) [2]i32 {
     return .{ snapAxis(x, from[0], grid_x), snapAxis(y, from[1], grid_y) };
 }
@@ -63,10 +64,9 @@ pub fn place(n: *scene.Node, x: i32, y: i32) void {
 fn snapAxis(v: i32, from: i32, origin: i32) i32 {
     const k = grid_step;
     const below = origin + @divFloor(v - origin, k) * k;
-    if (below == v) return v;
-    if (v > from) return below + k;
-    if (v < from) return below;
-    return if (v - below < below + k - v) below else below + k;
+    const up = below + k - v;
+    if (v - below != up) return if (v - below < up) below else below + k;
+    return if (from >= v) below + k else below;
 }
 
 test snap {
@@ -78,13 +78,23 @@ test snap {
     try std.testing.expectEqual(2, grid_step);
     // On the grid, from the output's corner.
     try std.testing.expectEqual([2]i32{ 683, 0 }, snap(.{ 0, 0 }, 683, 0));
-    // A one-pixel move goes the way it was asked to on each axis.
-    try std.testing.expectEqual([2]i32{ 685, -2 }, snap(.{ 683, 0 }, 684, -1));
-    try std.testing.expectEqual([2]i32{ 681, 2 }, snap(.{ 683, 0 }, 682, 1));
-    // Staying put, an off-grid point goes to the nearer side.
-    try std.testing.expectEqual(4, gridStep(1.25));
+    // Halfway between two points: the side it stands on.
+    try std.testing.expectEqual([2]i32{ 683, 0 }, snap(.{ 683, 0 }, 684, -1));
+    try std.testing.expectEqual([2]i32{ 685, -2 }, snap(.{ 685, -2 }, 684, -1));
+    // Elsewhere the nearer point, whichever side it stands on.
+    try std.testing.expectEqual(4, gridStep(1.75));
     grid_step = 4;
     try std.testing.expectEqual([2]i32{ 683, 4 }, snap(.{ 681, 5 }, 681, 5));
+    try std.testing.expectEqual([2]i32{ 687, 4 }, snap(.{ 683, 0 }, 686, 3));
+    // Dragged right a pixel at a time, from what it showed last: it
+    // never steps back.
+    var at: i32 = 683;
+    var x: i32 = 683;
+    while (x < 700) : (x += 1) {
+        const next = snap(.{ at, 0 }, x, 0)[0];
+        try std.testing.expect(next >= at);
+        at = next;
+    }
     try std.testing.expectEqual(1, gridStep(2));
 }
 
