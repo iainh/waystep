@@ -41,6 +41,7 @@ const atom_names = [_][]const u8{
     "_NET_WM_STATE",
     "_NET_WM_STATE_ABOVE",
     "_NET_WM_STATE_BELOW",
+    "_NET_WM_STATE_FULLSCREEN",
     "_NET_WM_WINDOW_TYPE",
     "_MOTIF_WM_HINTS",
     "_NET_WM_ICON",
@@ -55,6 +56,7 @@ const Atom = enum {
     net_wm_state,
     net_wm_state_above,
     net_wm_state_below,
+    net_wm_state_fullscreen,
     net_wm_window_type,
     motif_wm_hints,
     net_wm_icon,
@@ -191,6 +193,7 @@ pub const XWayland = struct {
         window_type: ?client.WindowType = null,
         state_above: bool = false,
         state_below: bool = false,
+        state_fullscreen: bool = false,
         mwm: ?client.MWMHints = null,
         client_leader: c.xcb_window_t = 0,
         title: ?[:0]u8 = null,
@@ -231,8 +234,9 @@ pub const XWayland = struct {
         const wh_ck = c.xcb_icccm_get_wm_hints(xc, window);
         const tf_ck = c.xcb_icccm_get_wm_transient_for(xc, window);
         const class_ck = c.xcb_icccm_get_wm_class(xc, window);
-        // wmaker reads one item of _NET_WM_STATE and _NET_WM_WINDOW_TYPE.
-        const state_ck = getProperty(xc, window, self.atom(.net_wm_state), c.XCB_ATOM_ATOM, 1);
+        // wmaker reads one item of _NET_WM_WINDOW_TYPE. _NET_WM_STATE is a
+        // set, and fullscreen need not be its first item, so read it all.
+        const state_ck = getProperty(xc, window, self.atom(.net_wm_state), c.XCB_ATOM_ATOM, 32);
         const type_ck = getProperty(xc, window, self.atom(.net_wm_window_type), c.XCB_ATOM_ATOM, 1);
         const mwm_ck = getProperty(xc, window, self.atom(.motif_wm_hints), self.atom(.motif_wm_hints), 5);
         const leader_ck = getProperty(xc, window, self.atom(.wm_client_leader), c.XCB_ATOM_WINDOW, 1);
@@ -289,6 +293,7 @@ pub const XWayland = struct {
             for (items32(r, c.XCB_ATOM_ATOM)) |a| {
                 if (a == self.atom(.net_wm_state_above)) p.state_above = true;
                 if (a == self.atom(.net_wm_state_below)) p.state_below = true;
+                if (a == self.atom(.net_wm_state_fullscreen)) p.state_fullscreen = true;
             }
         }
         if (c.xcb_get_property_reply(xc, type_ck, null)) |r| {
@@ -480,6 +485,7 @@ pub const XView = struct {
     request_configure: c.struct_wl_listener = .{},
     request_activate: c.struct_wl_listener = .{},
     request_minimize: c.struct_wl_listener = .{},
+    request_fullscreen: c.struct_wl_listener = .{},
     request_close: c.struct_wl_listener = .{},
     set_title: c.struct_wl_listener = .{},
     set_geometry: c.struct_wl_listener = .{},
@@ -501,6 +507,7 @@ pub const XView = struct {
         wl.connect(&e.request_configure, XView, "request_configure", self, onRequestConfigure);
         wl.connect(&e.request_activate, XView, "request_activate", self, onRequestActivate);
         wl.connect(&e.request_minimize, XView, "request_minimize", self, onRequestMinimize);
+        wl.connect(&e.request_fullscreen, XView, "request_fullscreen", self, onRequestFullscreen);
         wl.connect(&e.request_close, XView, "request_close", self, onRequestClose);
         wl.connect(&e.set_title, XView, "set_title", self, onSetTitle);
         wl.connect(&e.set_geometry, XView, "set_geometry", self, onSetGeometry);
@@ -526,7 +533,7 @@ pub const XView = struct {
         self.unmanage();
         dockapps.destroyed(self);
         _ = self.dropUnmanaged();
-        inline for (.{ "destroy_l", "associate", "dissociate", "map_request", "request_configure", "request_activate", "request_minimize", "request_close", "set_title", "set_geometry", "set_hints", "set_icon", "surface_map", "surface_unmap" }) |f|
+        inline for (.{ "destroy_l", "associate", "dissociate", "map_request", "request_configure", "request_activate", "request_minimize", "request_fullscreen", "request_close", "set_title", "set_geometry", "set_hints", "set_icon", "surface_map", "surface_unmap" }) |f|
             wl.disconnect(&@field(self, f));
         const list = &self.xw.xviews;
         for (list.items, 0..) |x, i| if (x == self) {
@@ -830,6 +837,9 @@ pub const XView = struct {
             return session.applySaved(v, st);
         }
         v.show();
+        // wNETWMCheckInitialClientState: games and players set
+        // _NET_WM_STATE_FULLSCREEN before they map.
+        if (p.state_fullscreen) v.setFullscreen(true);
     }
 
     /// wClientSetState(WithdrawnState) and the unmap of wUnmanageWindow.
@@ -889,6 +899,13 @@ pub const XView = struct {
         if (!ev.minimize) {
             self.server().icons.deiconify(v);
         } else if (v.miniaturizable()) v.iconify();
+    }
+
+    /// _NET_WM_STATE_FULLSCREEN from a _NET_WM_STATE client message; wlroots
+    /// has already updated xs.fullscreen.
+    fn onRequestFullscreen(self: *XView, _: ?*anyopaque) void {
+        const v = self.view orelse return;
+        if (v.mapped) v.setFullscreen(self.xs.fullscreen);
     }
 
     /// _NET_CLOSE_WINDOW.

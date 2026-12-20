@@ -37,7 +37,8 @@ Window Maker and now changes where Wayland calls for it.
   files; PNG, JPEG, TIFF, WebP, SVG, XPM and PNM images. Docked
   applications' icons are cached as PNG.
 - X programs through Xwayland, with Window Maker's X hints and XDND drops
-  on Dock and Clip tiles.
+  on Dock and Clip tiles. X games and players go fullscreen when they set
+  `_NET_WM_STATE_FULLSCREEN`, before mapping or with a client message.
 - Wayland windows that draw shadows around themselves sit inside their
   frames, and windows that draw their own title bar, such as Firefox and
   GTK windows with a header bar, get no frame unless their
