@@ -279,19 +279,24 @@ fn wrapIndex(icons: *Icons, d: *const Dock, ai: *const AppIcon, span: i32) ?i32 
 /// wDockSwap: the Dock moved to the other side of the screen.
 pub fn swap(icons: *Icons, d: *Dock) void {
     const x = dockXPosition(icons, d.on_right_side);
+    // A display that does not reach the edge would leave it on none.
+    const size = icons.iconSize();
+    const dy = icons.server.heads().sidewaysY(.{ .x = d.x_pos, .y = d.y_pos, .w = size, .h = size }, x) - d.y_pos;
     icons.look.setDockSide(d.on_right_side) catch {};
-    for (icons.drawers.items) |dr| swapDrawer(icons, dr, x);
+    for (icons.drawers.items) |dr| swapDrawer(icons, dr, x, dy);
     d.x_pos = x;
-    for (d.icon_array) |slot| if (slot) |ai| icons.moveAppIcon(ai, x, ai.y_pos);
+    d.y_pos += dy;
+    for (d.icon_array) |slot| if (slot) |ai| icons.moveAppIcon(ai, x, ai.y_pos + dy);
 }
 
-fn swapDrawer(icons: *Icons, dr: *Dock, new_x: i32) void {
+fn swapDrawer(icons: *Icons, dr: *Dock, new_x: i32, dy: i32) void {
     dr.on_right_side = icons.dock.?.on_right_side;
     dr.x_pos = new_x;
+    dr.y_pos += dy;
     for (dr.icon_array, 0..) |slot, i| if (slot) |ai| {
         ai.xindex = if (dr.on_right_side) -@as(i32, @intCast(@abs(ai.xindex))) else @intCast(@abs(ai.xindex));
         if (i == 0) icons.paintAppIcon(ai);
-        icons.moveAppIcon(ai, new_x + ai.xindex * icons.iconSize(), ai.y_pos);
+        icons.moveAppIcon(ai, new_x + ai.xindex * icons.iconSize(), ai.y_pos + dy);
     };
 }
 

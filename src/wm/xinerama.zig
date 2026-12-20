@@ -127,6 +127,31 @@ pub const Heads = struct {
         return intersectionArea(r, h.rectFor(head)) != 0;
     }
 
+    /// The y for `tile` moved across to `x`, as the Dock moves to the
+    /// screen's edge: where it is when that is wholly on a head, else as
+    /// far down the head at x nearest it, in proportion, as it was on the
+    /// head it was on, or inside that head when it was on none.
+    pub fn sidewaysY(h: Heads, tile: Rect, x: i32) i32 {
+        var moved = tile;
+        moved.x = x;
+        const f = h.placementInfo(moved).flags;
+        if (!f.dead and !f.partial) return tile.y;
+        var to: ?Rect = null;
+        var distance: i32 = std.math.maxInt(i32);
+        for (h.rects) |r| {
+            if (x < r.x or x + tile.w > r.x + r.w) continue;
+            const d = @max(0, @max(r.y - (tile.y + tile.h), tile.y - (r.y + r.h)));
+            if (d < distance) {
+                distance = d;
+                to = r;
+            }
+        }
+        const t = to orelse return tile.y;
+        for (h.rects) |r| if (intersectionArea(tile, r) > 0)
+            return Follow.proportional(tile.y, tile.h, r.y, r.h, t.y, t.h);
+        return std.math.clamp(tile.y, t.y, @max(t.y, t.y + t.h - tile.h));
+    }
+
     /// wGetHeadRelativeToCurrentHead: the nearest head in `dir` from
     /// `current`, or null. Its distances add the other axis' positions
     /// and keep the last distance for heads in other directions, as the C
@@ -396,6 +421,22 @@ test "placement info flags rectangles across, partly off and off the heads" {
     // One head: measured against the whole screen.
     const one: Heads = .{ .rects = two[0..1], .scr_w = 1024, .scr_h = 768 };
     try testing.expect(one.placementInfo(.{ .x = 1000, .y = 0, .w = 64, .h = 64 }).flags.partial);
+}
+
+test "a tile moved across to the screen's edge stays on a head" {
+    // A 1920x1080 display above a 1728x1117 laptop panel; the Dock's
+    // column at the right edge, x=1856, is beside the panel, on no head.
+    const heads = [_]Rect{ .{ .x = 0, .y = 0, .w = 1920, .h = 1080 }, .{ .x = 0, .y = 1080, .w = 1728, .h = 1117 } };
+    const h: Heads = .{ .rects = &heads, .scr_w = 1920, .scr_h = 2197 };
+    // At the top of the panel: to the top of the display above.
+    try testing.expectEqual(@as(i32, 0), h.sidewaysY(.{ .x = 1664, .y = 1080, .w = 64, .h = 64 }, 1856));
+    // Partway down it: as far down the display, in proportion
+    // (500 * 1016 / 1053).
+    try testing.expectEqual(@as(i32, 482), h.sidewaysY(.{ .x = 1664, .y = 1580, .w = 64, .h = 64 }, 1856));
+    // Already off every head: inside the display at that edge.
+    try testing.expectEqual(@as(i32, 1016), h.sidewaysY(.{ .x = 1856, .y = 1080, .w = 64, .h = 64 }, 1856));
+    // On a head at the new x: stays.
+    try testing.expectEqual(@as(i32, 1500), h.sidewaysY(.{ .x = 1856, .y = 1500, .w = 64, .h = 64 }, 0));
 }
 
 test "relative heads follow the C code's distances" {
