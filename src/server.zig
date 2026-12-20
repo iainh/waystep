@@ -1189,12 +1189,14 @@ pub const Server = struct {
         const d = s.protocols.pointerMotion(ev);
         c.wlr_cursor_move(s.cursor, &ev.pointer.*.base, d[0], d[1]);
         s.processMotion(ev.time_msec);
+        s.protocols.updateConstraint();
     }
 
     fn onCursorMotionAbsolute(s: *Server, data: ?*anyopaque) void {
         const ev: *c.struct_wlr_pointer_motion_absolute_event = @ptrCast(@alignCast(data));
         c.wlr_cursor_warp_absolute(s.cursor, &ev.pointer.*.base, ev.x, ev.y);
         s.processMotion(ev.time_msec);
+        s.protocols.updateConstraint();
     }
 
     fn onCursorButton(s: *Server, data: ?*anyopaque) void {

@@ -209,7 +209,7 @@ protocols other programs use:
 | Modal dialogs | xdg-dialog-v1 | GTK 4 |
 | Focus requests | xdg-activation | launchers, notifications |
 | Remote and scripted input | virtual keyboard and pointer | wtype, wayvnc |
-| Games and 3D programs | pointer constraints, relative pointer | most SDL programs |
+| Games and 3D programs | pointer constraints (held only while the program has the keyboard focus), relative pointer | most SDL programs |
 | GPU synchronization, where the GPU driver supports it | linux-drm-syncobj-v1 (explicit sync) | Xwayland, Vulkan programs; needed by NVIDIA's driver |
 | Lower latency in fullscreen games | tearing-control-v1 | Xwayland, Vulkan programs with vsync off |
 | Pointer shapes | cursor-shape | GTK 4, Qt 6 |

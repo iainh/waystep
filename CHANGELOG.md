@@ -55,6 +55,13 @@ Window Maker and now changes where Wayland calls for it.
   session.
 - Wayland programs that ask for fullscreen before their window maps, as
   SDL games do, start fullscreen.
+- Pointer locks and confinement take effect as soon as the pointer is on
+  the program's surface and in its region, not on the next motion. A
+  confined pointer slides along the region's edge instead of stopping
+  short of it. A lock or confinement holds only while its program has
+  the keyboard focus, so switching away from a game frees the pointer,
+  and a lock that ends leaves the cursor where the program said its own
+  cursor was.
 - A fullscreen window, or one without decorations that fills its
   display as older games make, stays above the Dock and other windows
   only while it has the focus, or while the focus is on another display.

@@ -80,6 +80,7 @@ pub const Protocols = struct {
     set_gamma: c.struct_wl_listener = .{},
     new_shortcuts_inhibitor: c.struct_wl_listener = .{},
     keyboard_focus: c.struct_wl_listener = .{},
+    pointer_focus: c.struct_wl_listener = .{},
     layout_change: c.struct_wl_listener = .{},
     ws_created: c.struct_wl_listener = .{},
     ws_destroyed: c.struct_wl_listener = .{},
@@ -129,6 +130,7 @@ pub const Protocols = struct {
         wl.connect(&p.gamma_mgr.events.set_gamma, Protocols, "set_gamma", p, onSetGamma);
         wl.connect(&p.shortcuts_inhibit.events.new_inhibitor, Protocols, "new_shortcuts_inhibitor", p, onNewShortcutsInhibitor);
         wl.connect(&s.seat.keyboard_state.events.focus_change, Protocols, "keyboard_focus", p, onKeyboardFocus);
+        wl.connect(&s.seat.pointer_state.events.focus_change, Protocols, "pointer_focus", p, onPointerFocus);
         wl.connect(&s.output_layout.events.change, Protocols, "layout_change", p, onLayoutChange);
         // _NET_WORKAREA repeats the area for each workspace.
         wl.connect(&s.workspaces.events.created, Protocols, "ws_created", p, onWorkspaceCount);
@@ -140,7 +142,7 @@ pub const Protocols = struct {
     }
 
     pub fn deinit(p: *Protocols) void {
-        inline for (.{ "new_layer", "new_inhibitor", "new_lock", "lock_new_surface", "lock_unlock", "lock_destroy", "request_activate", "request_shape", "new_constraint", "new_vkbd", "new_vptr", "output_apply", "output_test", "power_set_mode", "set_gamma", "new_shortcuts_inhibitor", "keyboard_focus", "layout_change", "ws_created", "ws_destroyed", "cursor_button", "cursor_axis", "cursor_motion_absolute" }) |f|
+        inline for (.{ "new_layer", "new_inhibitor", "new_lock", "lock_new_surface", "lock_unlock", "lock_destroy", "request_activate", "request_shape", "new_constraint", "new_vkbd", "new_vptr", "output_apply", "output_test", "power_set_mode", "set_gamma", "new_shortcuts_inhibitor", "keyboard_focus", "pointer_focus", "layout_change", "ws_created", "ws_destroyed", "cursor_button", "cursor_axis", "cursor_motion_absolute" }) |f|
             wl.disconnect(&@field(p, f));
         p.layers.deinit(gpa);
         p.usable.deinit(gpa);
@@ -497,6 +499,11 @@ pub const Protocols = struct {
     fn onKeyboardFocus(p: *Protocols, _: ?*anyopaque) void {
         var it = wl.ListIter(c.struct_wlr_keyboard_shortcuts_inhibitor_v1, "link").init(&p.shortcuts_inhibit.inhibitors);
         while (it.next()) |inh| p.syncInhibitor(inh);
+        p.updateConstraint();
+    }
+
+    fn onPointerFocus(p: *Protocols, _: ?*anyopaque) void {
+        p.updateConstraint();
     }
 
     // ---- cursor shape, pointer constraints, relative pointer ----
@@ -515,39 +522,79 @@ pub const Protocols = struct {
         const con: *c.struct_wlr_pointer_constraint_v1 = @ptrCast(@alignCast(data));
         const k = gpa.create(Constraint) catch return;
         k.* = .{ .p = p, .con = con };
-        Constraint.all.append(gpa, k) catch {};
+        Constraint.all.append(gpa, k) catch return gpa.destroy(k);
         wl.connect(&con.events.destroy, Constraint, "destroy", k, Constraint.onDestroy);
+        wl.connect(&con.events.set_region, Constraint, "set_region", k, Constraint.onSetRegion);
+        p.updateConstraint();
     }
 
     /// Relative pointer motion and idle activity for a motion event, and
-    /// the motion the cursor may make under the focused surface's pointer
-    /// constraint: none when locked, none out of a confining region.
+    /// the motion the cursor may make under the active pointer constraint:
+    /// none when locked, up to the region's edge when confined.
     pub fn pointerMotion(p: *Protocols, ev: *c.struct_wlr_pointer_motion_event) [2]f64 {
         const s = p.server;
         p.activity();
         c.wlr_relative_pointer_manager_v1_send_relative_motion(p.relative, s.seat, @as(u64, ev.time_msec) * 1000, ev.delta_x, ev.delta_y, ev.unaccel_dx, ev.unaccel_dy);
-        const focus = s.seat.pointer_state.focused_surface;
-        const con: ?*c.struct_wlr_pointer_constraint_v1 = if (focus != null) c.wlr_pointer_constraints_v1_constraint_for_surface(p.constraints, focus, s.seat) else null;
-        p.activateConstraint(con);
-        const k = con orelse return .{ ev.delta_x, ev.delta_y };
+        const k = (p.active_constraint orelse return .{ ev.delta_x, ev.delta_y }).con;
         if (k.type == c.WLR_POINTER_CONSTRAINT_V1_LOCKED) return .{ 0, 0 };
-        const sx = s.seat.pointer_state.sx + ev.delta_x;
-        const sy = s.seat.pointer_state.sy + ev.delta_y;
-        if (c.pixman_region32_contains_point(&k.region, @intFromFloat(@floor(sx)), @intFromFloat(@floor(sy)), null) == 0) return .{ 0, 0 };
-        return .{ ev.delta_x, ev.delta_y };
+        const sx = s.seat.pointer_state.sx;
+        const sy = s.seat.pointer_state.sy;
+        var cx: f64 = sx;
+        var cy: f64 = sy;
+        if (!c.wlr_region_confine(&k.region, sx, sy, sx + ev.delta_x, sy + ev.delta_y, &cx, &cy)) return .{ 0, 0 };
+        return .{ cx - sx, cy - sy };
+    }
+
+    /// Activates the pointer constraint of the surface under the pointer
+    /// once the pointer is inside its region, while the surface's client
+    /// has the keyboard focus (as in Mutter and sway, so that switching
+    /// away from a game frees the pointer), and deactivates it otherwise.
+    /// Runs on every change to those and after each pointer motion.
+    pub fn updateConstraint(p: *Protocols) void {
+        const st = &p.server.seat.pointer_state;
+        const focus = st.focused_surface;
+        const kb = p.server.seat.keyboard_state.focused_surface;
+        const con: ?*c.struct_wlr_pointer_constraint_v1 = blk: {
+            if (focus == null or kb == null) break :blk null;
+            if (c.wl_resource_get_client(kb.*.resource) != c.wl_resource_get_client(focus.*.resource)) break :blk null;
+            break :blk c.wlr_pointer_constraints_v1_constraint_for_surface(p.constraints, focus, p.server.seat);
+        };
+        if (con) |k| if (p.active_constraint == null or p.active_constraint.?.con != k) {
+            if (c.pixman_region32_contains_point(&k.region, @intFromFloat(@floor(st.sx)), @intFromFloat(@floor(st.sy)), null) == 0)
+                return p.activateConstraint(null);
+        };
+        p.activateConstraint(con);
     }
 
     fn activateConstraint(p: *Protocols, con: ?*c.struct_wlr_pointer_constraint_v1) void {
         const cur: ?*c.struct_wlr_pointer_constraint_v1 = if (p.active_constraint) |a| a.con else null;
         if (cur == con) return;
-        if (cur) |old| c.wlr_pointer_constraint_v1_send_deactivated(old);
+        // Cleared first: deactivating a oneshot constraint destroys it.
         p.active_constraint = null;
+        if (cur) |old| {
+            p.warpToHint(old);
+            c.wlr_pointer_constraint_v1_send_deactivated(old);
+        }
         const new = con orelse return;
-        c.wlr_pointer_constraint_v1_send_activated(new);
-        const k: ?*Constraint = for (Constraint.all.items) |x| {
+        const k: *Constraint = for (Constraint.all.items) |x| {
             if (x.con == new) break x;
-        } else null;
+        } else return;
+        c.wlr_pointer_constraint_v1_send_activated(new);
         p.active_constraint = k;
+    }
+
+    /// A lock ends with the cursor where the client last said its own
+    /// cursor was (set_cursor_position_hint), such as where a game drew
+    /// it or where Xwayland's emulated pointer is.
+    fn warpToHint(p: *Protocols, con: *c.struct_wlr_pointer_constraint_v1) void {
+        const s = p.server;
+        const st = &s.seat.pointer_state;
+        if (con.type != c.WLR_POINTER_CONSTRAINT_V1_LOCKED or !con.current.cursor_hint.enabled) return;
+        if (st.focused_surface != con.surface) return;
+        const hx = con.current.cursor_hint.x;
+        const hy = con.current.cursor_hint.y;
+        c.wlr_cursor_warp_closest(s.cursor, null, s.cursor.*.x - st.sx + hx, s.cursor.*.y - st.sy + hy);
+        c.wlr_seat_pointer_warp(s.seat, hx, hy);
     }
 
     // ---- virtual input ----
@@ -803,12 +850,23 @@ const Constraint = struct {
     p: *Protocols,
     con: *c.struct_wlr_pointer_constraint_v1,
     destroy: c.struct_wl_listener = .{},
+    set_region: c.struct_wl_listener = .{},
 
     var all: std.ArrayList(*Constraint) = .empty;
 
+    /// The region is known from the surface's next commit when the
+    /// request gave none, and may now take in the pointer.
+    fn onSetRegion(k: *Constraint, _: ?*anyopaque) void {
+        k.p.updateConstraint();
+    }
+
     fn onDestroy(k: *Constraint, _: ?*anyopaque) void {
         wl.disconnect(&k.destroy);
-        if (k.p.active_constraint == k) k.p.active_constraint = null;
+        wl.disconnect(&k.set_region);
+        if (k.p.active_constraint == k) {
+            k.p.active_constraint = null;
+            k.p.warpToHint(k.con);
+        }
         for (all.items, 0..) |x, i| if (x == k) {
             _ = all.swapRemove(i);
             break;
