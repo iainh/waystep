@@ -267,7 +267,8 @@ pub const Menu = struct {
     /// For the compositor: which menu this is, and its scene node.
     tag: usize = 0,
     node: ?*anyopaque = null,
-    /// Bumped whenever the menu looks different.
+    /// Bumped whenever the menu looks different, other than which entry
+    /// is selected.
     version: u32 = 0,
 
     /// wMenuCreate: a menu and its brother. A null title makes an
@@ -605,8 +606,9 @@ pub const Menu = struct {
         if (entry_no >= m.count()) return;
         const old = m.selected;
         m.selected = entry_no;
+        // The selection is painted apart from `version`: only the two
+        // entries change.
         if (old == entry_no) return;
-        m.changed();
         if (old >= 0) {
             const e = m.entry(old);
             if (m.cascadeOf(e)) |c| {
@@ -1016,7 +1018,24 @@ pub fn render(m: *Menu, cv: font.Canvas) void {
     all.fill(0, 0, ow, oh, pixel(s.border_color));
     const core = all.sub(bw, bw, m.width, m.coreHeight());
     if (m.titled) paintTitle(m, core);
-    if (!m.shaded) paintEntries(m, core.sub(0, m.top_width, m.width, m.count() * m.entry_height - 1));
+    if (!m.shaded) paintEntries(m, entriesWin(m, all), 0, m.count());
+}
+
+/// The entries' window in the frame `all`.
+fn entriesWin(m: *Menu, all: Win) Win {
+    const bw = m.ctx.style.border_width;
+    return all.sub(bw, bw, m.width, m.coreHeight()).sub(0, m.top_width, m.width, m.count() * m.entry_height - 1);
+}
+
+/// Paints entry `index` again, its background included, on `cv` that
+/// `render` painted; returns the rectangle it painted, in `cv`'s
+/// coordinates (empty when the entry is not shown).
+pub fn renderEntry(m: *Menu, cv: font.Canvas, index: i32) font.Rect {
+    if (m.shaded or index < 0 or index >= m.count()) return .{};
+    const all: Win = .{ .gpa = m.ctx.gpa, .cv = cv.view(.{ .x = 0, .y = 0, .w = m.outerWidth(), .h = m.outerHeight() }) };
+    paintEntries(m, entriesWin(m, all), index, index + 1);
+    const bw = m.ctx.style.border_width;
+    return .{ .x = bw, .y = bw + m.top_width + index * m.entry_height, .w = m.width, .h = m.entry_height };
 }
 
 /// The title bar background images of a textured title (framewin.c's
@@ -1144,7 +1163,9 @@ fn paintCloseButton(m: *Menu, win: Win, back: ?*raster.Image) void {
 
 const FrameType = enum { normal, top, bottom, none };
 
-fn paintEntries(m: *Menu, win: Win) void {
+/// Paints entries `first` up to `end` of the entries' window, their
+/// background first.
+fn paintEntries(m: *Menu, entries_win: Win, first: i32, end: i32) void {
     const s = &m.ctx.style;
     const tex = s.item_texture;
     const w = m.width;
@@ -1157,7 +1178,7 @@ fn paintEntries(m: *Menu, win: Win) void {
     defer if (tile) |t| t.release();
     var tile_h = eh;
     if (!tex.isSolid() and w > 0 and eh > 0) {
-        const sc = win.cv.scale;
+        const sc = entries_win.cv.scale;
         if (s.menu_style == .normal) {
             tile = tex.renderAt(m.ctx.gpa, @intCast(w), @intCast(eh), .menu_entry, sc) catch null;
         } else {
@@ -1167,13 +1188,13 @@ fn paintEntries(m: *Menu, win: Win) void {
                 const light = Color{ .red = 80, .green = 80, .blue = 80, .alpha = 0 };
                 const dark = Color{ .red = 0, .green = 0, .blue = 0, .alpha = 255 };
                 const mid = Color{ .red = 40, .green = 40, .blue = 40, .alpha = 0 };
-                const t = win.cv.hairline();
+                const t = entries_win.cv.hairline();
                 const right: i32 = @as(i32, @intCast(img.width)) - 1;
                 var i: i32 = 1;
                 while (i < n) : (i += 1) {
                     // The separator above entry i: a band a hairline
                     // thick each, ending where the entry starts.
-                    const ly = win.cv.dev(i * eh);
+                    const ly = entries_win.cv.dev(i * eh);
                     raster.operateRectangle(img, .subtract, 0, ly - 2 * t, right, ly - t - 1, mid);
                     raster.operateRectangle(img, .copy, 0, ly - t, right, ly - 1, dark);
                     raster.operateRectangle(img, .add, 0, ly, right, ly + t - 1, light);
@@ -1181,12 +1202,14 @@ fn paintEntries(m: *Menu, win: Win) void {
             };
         }
     }
+    // Only those entries' band.
+    const win: Win = .{ .gpa = entries_win.gpa, .cv = entries_win.cv.within(.{ .x = 0, .y = first * eh, .w = w, .h = (end - first) * eh }) };
     if (tile) |img| {
-        var ty: i32 = 0;
-        while (ty < n * eh) : (ty += tile_h) win.image(img, 0, ty, w, tile_h);
-    } else win.fill(0, 0, w, n * eh, tex.normal);
-    var i: i32 = 0;
-    while (i < n) : (i += 1) paintEntry(m, win, i, i == m.selected);
+        var ty: i32 = if (tile_h == eh) first * eh else 0;
+        while (ty < end * eh) : (ty += tile_h) win.image(img, 0, ty, w, tile_h);
+    } else win.fill(0, first * eh, w, (end - first) * eh, tex.normal);
+    var i = first;
+    while (i < end) : (i += 1) paintEntry(m, win, i, i == m.selected);
 }
 
 /// drawFrame: the entry's bevel, each line a hairline at the entry's

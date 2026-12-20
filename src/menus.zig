@@ -13,7 +13,8 @@ const rootmenu = @import("wm/rootmenu.zig");
 const menucmd = @import("wm/menucmd.zig");
 const texture = @import("wstk").texture;
 const font = @import("wstk").font;
-const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const buffer = @import("render/buffer.zig");
+const PixelBuffer = buffer.PixelBuffer;
 const Shadow = @import("shadow.zig").Shadow;
 const config = @import("wstk").defaults;
 const gnustep_paths = @import("wstk").gnustep_paths;
@@ -55,8 +56,23 @@ const Node = struct {
     version: u32 = 0,
     width: i32 = 0,
     height: i32 = 0,
+    /// The entry painted selected, and the buffer shown: a new selection
+    /// repaints only the entries it changes on a copy of it.
+    selected: i32 = -1,
+    last: ?*PixelBuffer = null,
     /// Lowered to the normal level (ChangeStackingLevel).
     lowered: bool = false,
+
+    fn keep(n: *Node, pb: *PixelBuffer) void {
+        if (n.last) |l| l.drop();
+        n.last = pb;
+    }
+
+    fn destroy(n: *Node) void {
+        if (n.last) |l| l.drop();
+        n.tree.node().destroy();
+        gpa.destroy(n);
+    }
 };
 
 /// The window menu's entries (winmenu.c MC_*).
@@ -176,10 +192,7 @@ pub const Menus = struct {
         for (m.timers) |t| if (t) |src| {
             _ = c.wl_event_source_remove(src);
         };
-        for (m.nodes.items) |n| {
-            n.tree.node().destroy();
-            gpa.destroy(n);
-        }
+        for (m.nodes.items) |n| n.destroy();
         m.nodes.deinit(gpa);
         m.releaseFonts();
     }
@@ -358,14 +371,14 @@ pub const Menus = struct {
             return null;
         };
         const shadow = Shadow.init(tree) catch null;
-        const buffer = if (shadow != null) scene.Buffer.create(tree, null) else null;
-        if (buffer == null) {
+        const content = if (shadow != null) scene.Buffer.create(tree, null) else null;
+        if (content == null) {
             tree.node().destroy();
             gpa.destroy(n);
             return null;
         }
         tree.node().setEnabled(false);
-        n.* = .{ .menu = mm, .tree = tree, .buffer = buffer.?, .shadow = shadow.? };
+        n.* = .{ .menu = mm, .tree = tree, .buffer = content.?, .shadow = shadow.? };
         m.nodes.append(gpa, n) catch {
             tree.node().destroy();
             gpa.destroy(n);
@@ -439,8 +452,7 @@ pub const Menus = struct {
                 _ = m.nodes.orderedRemove(i);
                 break;
             };
-            n.tree.node().destroy();
-            gpa.destroy(n);
+            n.destroy();
             mm.node = null;
         }
         if (m.last_click_menu == mm) m.last_click_menu = null;
@@ -464,18 +476,33 @@ pub const Menus = struct {
             }
             const w = mm.outerWidth();
             const h = mm.outerHeight();
-            if (!n.painted or n.version != mm.version or w != n.width or h != n.height) {
+            const stale = if (n.last) |l| l.scale != buffer.chrome_scale else true;
+            if (!n.painted or stale or n.version != mm.version or w != n.width or h != n.height) {
                 if (w > 0 and h > 0) {
                     const pb = PixelBuffer.createChrome(@intCast(w), @intCast(h)) catch continue;
-                    defer pb.drop();
                     menu.render(mm, pb.canvas());
                     pb.present(n.buffer);
+                    n.keep(pb);
                 }
                 n.painted = true;
                 n.version = mm.version;
                 n.width = w;
                 n.height = h;
+            } else if (n.selected != mm.selected) {
+                // The entries selected before and now, on the rest.
+                const pb = n.last.?.copy() catch continue;
+                const cv = pb.canvas();
+                var d: ?font.Canvas.Clip = null;
+                for ([2]i32{ n.selected, mm.selected }) |i| {
+                    const r = menu.renderEntry(mm, cv, i);
+                    if (r.w <= 0) continue;
+                    const e = cv.deviceRect(r);
+                    d = if (d) |o| .{ .x0 = @min(o.x0, e.x0), .y0 = @min(o.y0, e.y0), .x1 = @max(o.x1, e.x1), .y1 = @max(o.y1, e.y1) } else e;
+                }
+                if (d) |dd| pb.presentDamaged(n.buffer, dd) else pb.present(n.buffer);
+                n.keep(pb);
             }
+            n.selected = mm.selected;
             // Menus cast the smaller shadow of windows without the focus.
             n.shadow.setEnabled(m.server.theme.window_shadows);
             n.shadow.update(w, h, false, .{});

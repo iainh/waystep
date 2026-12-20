@@ -15,7 +15,8 @@ const Server = @import("server.zig").Server;
 const keybind = @import("keybind.zig");
 const font = @import("wstk").font;
 const raster = @import("wstk").raster;
-const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const buffer = @import("render/buffer.zig");
+const PixelBuffer = buffer.PixelBuffer;
 const config = @import("wstk").defaults;
 
 const gpa = @import("alloc.zig").gpa;
@@ -77,6 +78,8 @@ pub const Pager = struct {
     /// wswidth x wsheight, true where the alpha is over 250. Everything
     /// outside it, the bottom BORDER_WIDTH rows too, is cut away.
     back_mask: ?[]bool = null,
+    /// The shape at the window's device pixels, for its buffer.
+    back_shape: ?[]bool = null,
     /// The entry under the pointer and the one Button1 went down on.
     hover: ?u32 = null,
     pressed: ?u32 = null,
@@ -151,21 +154,33 @@ pub const Pager = struct {
         const srv = self.server;
         const t = &srv.theme;
         const g = self.geo;
-        self.frame = try t.title_textures[0].render(gpa, @intCast(g.wswidth), wsmap.BORDER_WIDTH, .flat);
-        self.label_bg[0] = try t.title_textures[0].render(gpa, @intCast(g.mini_w), @intCast(g.font_h), .flat);
-        self.label_bg[1] = try t.title_textures[1].render(gpa, @intCast(g.mini_w), @intCast(g.font_h), .flat);
+        // At the device pixels the window is painted at.
+        const sc = buffer.chrome_scale;
+        self.frame = try t.title_textures[0].renderAt(gpa, @intCast(g.wswidth), wsmap.BORDER_WIDTH, .flat, sc);
+        self.label_bg[0] = try t.title_textures[0].renderAt(gpa, @intCast(g.mini_w), @intCast(g.font_h), .flat, sc);
+        self.label_bg[1] = try t.title_textures[1].renderAt(gpa, @intCast(g.mini_w), @intCast(g.font_h), .flat, sc);
         const back = &t.workspace_map_back;
         switch (back.kind) {
             .solid => self.back_color = back.normal,
             .pixmap => {
                 self.back_color = wsmap.gray;
-                const img = try back.render(gpa, @intCast(g.wswidth), @intCast(g.wsheight), .flat);
+                const img = try back.renderAt(gpa, @intCast(g.wswidth), @intCast(g.wsheight), .flat, sc);
                 self.back_image = img;
-                // RConvertImageMask(..., 250).
+                // RConvertImageMask(..., 250), per device pixel for the
+                // window's shape and per logical pixel for what it covers.
                 if (img.hasAlpha()) {
                     const n: usize = @as(usize, img.width) * img.height;
-                    const mask = try gpa.alloc(bool, n);
-                    for (mask, 0..) |*m, i| m.* = img.data[i * 4 + 3] > 250;
+                    const shape = try gpa.alloc(bool, n);
+                    for (shape, 0..) |*m, i| m.* = img.data[i * 4 + 3] > 250;
+                    self.back_shape = shape;
+                    const lw: usize = @intCast(g.wswidth);
+                    const lh: usize = @intCast(g.wsheight);
+                    const mask = try gpa.alloc(bool, lw * lh);
+                    for (0..lh) |y| for (0..lw) |x| {
+                        const dx = @min(img.width - 1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(x)) * sc))));
+                        const dy = @min(img.height - 1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(y)) * sc))));
+                        mask[y * lw + x] = shape[@as(usize, dy) * img.width + dx];
+                    };
                     self.back_mask = mask;
                 }
             },
@@ -188,6 +203,8 @@ pub const Pager = struct {
         self.back_image = null;
         if (self.back_mask) |m| gpa.free(m);
         self.back_mask = null;
+        if (self.back_shape) |m| gpa.free(m);
+        self.back_shape = null;
         if (self.info_font) |f| f.release();
         self.info_font = null;
     }
@@ -202,7 +219,8 @@ pub const Pager = struct {
     fn step(self: *Pager) void {
         const pos = self.slide.next() orelse return self.slideDone();
         self.y = pos[1];
-        self.place();
+        // Painted once; each step only moves it.
+        if (self.node == null) self.paint() else self.move();
         const delay = self.step_delay_ms orelse self.slide.delay_ms;
         if (self.timer) |t| _ = c.wl_event_source_timer_update(t, @intCast(@max(delay, 1)));
     }
@@ -244,19 +262,19 @@ pub const Pager = struct {
             if (srv.fonts.getFont(name)) |bold| {
                 defer bold.release();
                 const back = srv.theme.title_textures[1].normal;
-                if (wsmap.questionImage(gpa, self.geo, back, bold)) |q| {
+                if (wsmap.questionImage(gpa, self.geo, back, bold, buffer.chrome_scale)) |q| {
                     defer q.release();
                     self.state.focusIn(srv.workspaces.count(), Images{ .pager = self }, q);
                 } else |_| {}
             } else |_| {}
         } else |_| {}
-        self.updateHover();
-        self.place();
+        _ = self.updateHover();
+        self.paint();
         srv.workspaces.paintClip();
     }
 
-    /// Moves the window to its slide position and paints it.
-    fn place(self: *Pager) void {
+    /// Paints the window and puts it at its slide position.
+    fn paint(self: *Pager) void {
         const srv = self.server;
         const g = self.geo;
         const buf = (if (self.back_mask != null)
@@ -279,17 +297,23 @@ pub const Pager = struct {
             .info_font = self.info_font.?,
             .names = names[0..n],
         }, self.exposed);
-        if (self.back_mask) |mask| {
+        if (self.back_shape) |shape| {
             for (0..buf.width * buf.height) |i| {
-                if (i >= mask.len or !mask[i]) buf.pixels[i * 4 ..][0..4].* = .{ 0, 0, 0, 0 };
+                if (i >= shape.len or !shape[i]) buf.pixels[i * 4 ..][0..4].* = .{ 0, 0, 0, 0 };
             }
         }
         if (self.node == null) {
             self.node = scene.Buffer.create(srv.level(.overlay), null);
         }
-        if (self.node) |sb| buf.present(sb);
         const node = self.node orelse return;
+        buf.present(node);
         node.node().raiseToTop();
+        self.move();
+    }
+
+    /// Puts the window at its slide position.
+    fn move(self: *Pager) void {
+        const node = self.node orelse return;
         node.node().setPosition(self.origin[0], self.origin[1] + self.y);
     }
 
@@ -326,15 +350,16 @@ pub const Pager = struct {
         return null;
     }
 
-    /// Enter and Leave on the buttons.
-    fn updateHover(self: *Pager) void {
+    /// Enter and Leave on the buttons. Returns whether a button's look
+    /// changed, so the pager needs painting.
+    fn updateHover(self: *Pager) bool {
         const now = self.entryAt(self.pointer());
-        if (now == self.hover) return;
+        if (now == self.hover) return false;
         var repaint = false;
         if (self.hover) |h| repaint = self.state.entries[h].button.leave() or repaint;
         if (now) |h| repaint = self.state.entries[h].button.enter() or repaint;
         self.hover = now;
-        if (repaint) self.place();
+        return repaint;
     }
 
     /// Motion while the pager is up: confined to its window. Returns true
@@ -349,7 +374,7 @@ pub const Pager = struct {
             const x = std.math.clamp(srv.cursor.x, x0, x0 + @as(f64, @floatFromInt(self.geo.wswidth - 1)));
             const y = std.math.clamp(srv.cursor.y, y0, y0 + @as(f64, @floatFromInt(self.geo.height() - 1)));
             if (x != srv.cursor.x or y != srv.cursor.y) c.wlr_cursor_warp_closest(srv.cursor, null, x, y);
-            self.updateHover();
+            if (self.updateHover()) self.paint();
         }
         return true;
     }
@@ -362,14 +387,14 @@ pub const Pager = struct {
             const i = self.entryAt(self.pointer()) orelse return true;
             self.pressed = i;
             self.state.entries[i].button.press();
-            self.place();
+            self.paint();
         } else if (self.pressed) |i| {
             self.pressed = null;
             const e = &self.state.entries[i];
             if (e.button.release()) {
-                self.place();
+                self.paint();
                 self.close(e.workspace);
-            } else self.place();
+            } else self.paint();
         }
         return true;
     }
@@ -386,8 +411,8 @@ pub const Pager = struct {
         const wss = &self.server.workspaces;
         self.state.page(bulk, wss.count(), wss.current, Images{ .pager = self });
         self.hover = null;
-        self.updateHover();
-        self.place();
+        _ = self.updateHover();
+        self.paint();
     }
 
     /// Keys while the pager is up: Escape or WorkspaceMapKey closes it,

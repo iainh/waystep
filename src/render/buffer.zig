@@ -98,6 +98,31 @@ pub const PixelBuffer = struct {
         images.sweep();
     }
 
+    /// A new buffer like `b`, with its pixels, to change part of and show
+    /// with `presentDamaged`.
+    pub fn copy(b: *const PixelBuffer) !*PixelBuffer {
+        const n = try create(b.width, b.height);
+        @memcpy(n.pixels, b.pixels);
+        n.format = b.format;
+        n.logical_w = b.logical_w;
+        n.logical_h = b.logical_h;
+        n.scale = b.scale;
+        return n;
+    }
+
+    /// Shows the buffer on `sb` in place of the copy it was made from,
+    /// changed only in `d` (device pixels).
+    pub fn presentDamaged(b: *PixelBuffer, sb: *scene.Buffer, d: font.Canvas.Clip) void {
+        const x0 = @max(d.x0, 0);
+        const y0 = @max(d.y0, 0);
+        const x1 = @min(d.x1, @as(i32, @intCast(b.width)));
+        const y1 = @min(d.y1, @as(i32, @intCast(b.height)));
+        if (x1 <= x0 or y1 <= y0) return b.present(sb);
+        sb.setBufferDamaged(&b.base, x0, y0, @intCast(x1 - x0), @intCast(y1 - y0));
+        sb.setDestSize(@intCast(b.logical_w), @intCast(b.logical_h));
+        images.sweep();
+    }
+
     /// Like `create`, cleared to transparent, with the alpha bytes used.
     pub fn createAlpha(width: u32, height: u32) !*PixelBuffer {
         const b = try create(width, height);

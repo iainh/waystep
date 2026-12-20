@@ -21,363 +21,81 @@ const SPACE = 12;
 const BOTTOM = 1;
 const RIGHT = 2;
 
-/// A 1-bit mask and a pixmap of the same size, as drawBalloon draws them.
-const Surface = struct {
-    w: i32,
-    h: i32,
-    mask: []bool,
-    pix: []wings.Rgb,
+/// drawBalloon's shape on a transparent canvas: a w x h box at (x, y)
+/// with rounded corners and a tail SPACE long on the side `side` names,
+/// white inside a black edge one logical pixel wide, antialiased and
+/// drawn at device pixels with its coverage in the alpha.
+fn drawBalloon(cv: font.Canvas, x: i32, y: i32, w: i32, h: i32, side: u8) void {
+    const s = cv.scale;
+    const fx: f32 = @floatFromInt(x);
+    const fy: f32 = @floatFromInt(y);
+    const fw: f32 = @floatFromInt(w);
+    const fh: f32 = @floatFromInt(h);
+    // XFillArc of rad x rad at the corners: a radius of rad / 2.
+    const r: f32 = @as(f32, @floatFromInt(@divTrunc(h * 3, 10))) / 2 * s;
+    const hx = fw * s / 2;
+    const hy = fh * s / 2;
+    const cx = (fx + fw / 2) * s;
+    const cy = (fy + fh / 2) * s;
 
-    fn init(w: i32, h: i32) !Surface {
-        const n: usize = @intCast(w * h);
-        const mask = try gpa.alloc(bool, n);
-        @memset(mask, false);
-        const pix = try gpa.alloc(wings.Rgb, n);
-        @memset(pix, wings.black);
-        return .{ .w = w, .h = h, .mask = mask, .pix = pix };
+    // The tail: its tip SPACE beyond the box's edge, its base on the
+    // edge where drawBalloon puts it, carried on into the box so that
+    // the two join without an edge between them.
+    const bottom = side & BOTTOM != 0;
+    const edge_y: f32 = if (bottom) fy + fh else fy;
+    const dir: f32 = if (bottom) 1 else -1;
+    const w1: f32 = @floatFromInt(@max(h, 21));
+    const base = if (side & RIGHT != 0)
+        [2]f32{ fx + fw - w1 + 2 * w1 / 16, fx + fw - w1 + 7 * w1 / 16 }
+    else
+        [2]f32{ fx + w1 - 2 * w1 / 16, fx + w1 - 7 * w1 / 16 };
+    const tip_x = if (side & RIGHT != 0) fx + fw - w1 + 11 * w1 / 16 else fx + w1 - 11 * w1 / 16;
+    const tip: [2]f32 = .{ tip_x * s, (edge_y + dir * SPACE) * s };
+    const reach: f32 = @as(f32, SPACE + 4) / SPACE;
+    var tri: [3][2]f32 = undefined;
+    tri[0] = tip;
+    for (base, 1..) |bx, i| {
+        const b: [2]f32 = .{ bx * s, edge_y * s };
+        tri[i] = .{ tip[0] + (b[0] - tip[0]) * reach, tip[1] + (b[1] - tip[1]) * reach };
+    }
+    // The edges' outward normals, with the triangle's winding either way.
+    var normals: [3][3]f32 = undefined;
+    const area = (tri[1][0] - tri[0][0]) * (tri[2][1] - tri[0][1]) - (tri[1][1] - tri[0][1]) * (tri[2][0] - tri[0][0]);
+    const wind: f32 = if (area > 0) 1 else -1;
+    for (0..3) |i| {
+        const a = tri[i];
+        const b = tri[(i + 1) % 3];
+        const ex = b[0] - a[0];
+        const ey = b[1] - a[1];
+        const len = @sqrt(ex * ex + ey * ey);
+        const nx = wind * ey / len;
+        const ny = -wind * ex / len;
+        normals[i] = .{ nx, ny, -(nx * a[0] + ny * a[1]) };
     }
 
-    fn deinit(s: *Surface) void {
-        gpa.free(s.mask);
-        gpa.free(s.pix);
-    }
-
-    fn setMask(s: *Surface, x: i32, y: i32) void {
-        if (x < 0 or y < 0 or x >= s.w or y >= s.h) return;
-        s.mask[@intCast(y * s.w + x)] = true;
-    }
-
-    fn setPix(s: *Surface, x: i32, y: i32, col: wings.Rgb) void {
-        if (x < 0 or y < 0 or x >= s.w or y >= s.h) return;
-        s.pix[@intCast(y * s.w + x)] = col;
-    }
-
-    fn plot(s: *Surface, which: Which, x: i32, y: i32, col: wings.Rgb) void {
-        if (which == .mask) s.setMask(x, y) else s.setPix(x, y, col);
-    }
-};
-
-const Which = enum { mask, pix };
-
-/// XFillRectangle.
-fn fillRect(s: *Surface, which: Which, x: i32, y: i32, w: i32, h: i32, col: wings.Rgb) void {
-    var py = y;
-    while (py < y + h) : (py += 1) {
-        var px = x;
-        while (px < x + w) : (px += 1) s.plot(which, px, py, col);
-    }
-}
-
-/// XFillArc of one quadrant (90 degrees from `quadrant` * 90) of the w x h
-/// ellipse at (x, y), in the default ArcPieSlice mode: miFillArcSliceI
-/// with miFillArcSetup and miFillArcSliceSetup for axis-aligned angles.
-fn fillQuarter(s: *Surface, which: Which, x: i32, y: i32, w: i32, h: i32, quadrant: u2, col: wings.Rgb) void {
-    // miFillArcEmpty
-    if (w <= 0 or h <= 0 or (w == 1 and h & 1 != 0)) return;
-    // miFillArcSetup
-    var iy: i32 = h >> 1;
-    const dy: i32 = h & 1;
-    const yorg = y + iy;
-    var dx: i32 = w & 1;
-    const xorg = x + (w >> 1) + dx;
-    dx = 1 - dx;
-    var ym: i32 = undefined;
-    var xm: i32 = undefined;
-    var yk: i32 = undefined;
-    var xk: i32 = undefined;
-    var e: i32 = undefined;
-    if (w == h) {
-        ym = 8;
-        xm = 8;
-        yk = iy << 3;
-        if (dx == 0) {
-            xk = 0;
-            e = -1;
-        } else {
-            iy += 1;
-            yk += 4;
-            xk = -4;
-            e = -(iy << 3);
-        }
-    } else {
-        ym = (w * w) << 3;
-        xm = (h * h) << 3;
-        yk = iy * ym;
-        if (dy == 0) yk -= ym >> 1;
-        if (dx == 0) {
-            xk = 0;
-            e = -(xm >> 3);
-        } else {
-            iy += 1;
-            yk += ym;
-            xk = -(xm >> 1);
-            e = xk - yk;
+    const ew = s;
+    for (0..cv.height) |py| {
+        const qy = @abs(@as(f32, @floatFromInt(py)) + 0.5 - cy) - (hy - r);
+        for (0..cv.width) |px| {
+            const pxf = @as(f32, @floatFromInt(px)) + 0.5;
+            const pyf = @as(f32, @floatFromInt(py)) + 0.5;
+            // The pixel centre's distance outside the shape, negative
+            // inside it: the rounded box's, or the tail's when nearer.
+            const qx = @abs(pxf - cx) - (hx - r);
+            const ox = @max(qx, 0);
+            const oy = @max(qy, 0);
+            var d = @sqrt(ox * ox + oy * oy) + @min(@max(qx, qy), 0) - r;
+            var dt: f32 = -std.math.inf(f32);
+            for (normals) |n| dt = @max(dt, n[0] * pxf + n[1] * pyf + n[2]);
+            d = @min(d, dt);
+            const outer = std.math.clamp(0.5 - d, 0, 1);
+            if (outer == 0) continue;
+            const inner = std.math.clamp(0.5 - (d + ew), 0, 1);
+            // Premultiplied: white inside, black along the edge.
+            const v: u8 = @intFromFloat(@round(inner * 255));
+            cv.pixels[(py * cv.width + px) * 4 ..][0..4].* = .{ v, v, v, @intFromFloat(@round(outer * 255)) };
         }
     }
-    // miFillArcSliceSetup, ArcPieSlice, for angle1 = quadrant * 90 and
-    // angle2 = angle1 + 90.
-    const a1: u32 = quadrant;
-    const a2: u32 = (a1 + 1) % 4;
-    var min_top_y: i32 = 0;
-    const max_top_y: i32 = h >> 1;
-    var min_bot_y: i32 = 1 - (h & 1);
-    const max_bot_y: i32 = max_top_y - 1;
-    const edge1_top = a1 < 2;
-    const edge2_top = a2 <= 2;
-    if (a2 == 0 or a1 == 2) {
-        const top = if (a2 != 0) edge2_top else edge1_top;
-        min_top_y = if (top) min_bot_y else h;
-        min_bot_y = 0;
-    } else if (a1 == 0 or a2 == 2) {
-        min_top_y = min_bot_y;
-        const top = if (a1 != 0) edge1_top else edge2_top;
-        min_bot_y = if (top) h else 0;
-    }
-    const e1x = pieEdge(x, w, a1, !edge1_top);
-    const e2x = pieEdge(x, w, a2, edge2_top);
-
-    var ix: i32 = 0;
-    while (iy > 0) {
-        // MIFILLARCSTEP
-        e += yk;
-        while (e >= 0) {
-            ix += 1;
-            xk -= xm;
-            e += xk;
-        }
-        iy -= 1;
-        yk -= ym;
-        var slw = (ix << 1) + dx;
-        if (e == xk and slw > 1) slw -= 1;
-        if (iy >= min_top_y and iy <= max_top_y) {
-            var xl = xorg - ix;
-            var xr = xl + slw - 1;
-            if (edge1_top and e1x < xr) xr = e1x;
-            if (edge2_top and e2x > xl) xl = e2x;
-            fillSpan(s, which, xl, xr, yorg - iy, col);
-        }
-        if (iy >= min_bot_y and iy <= max_bot_y) {
-            var xl = xorg - ix;
-            var xr = xl + slw - 1;
-            if (!edge1_top and e1x > xl) xl = e1x;
-            if (!edge2_top and e2x < xr) xr = e2x;
-            fillSpan(s, which, xl, xr, yorg + iy + dy, col);
-        }
-    }
-}
-
-/// miGetPieEdge for an angle on an axis (0 east, 1 north, 2 west, 3
-/// south): the x the edge clips spans at.
-fn pieEdge(x: i32, w: i32, angle: u32, left: bool) i32 {
-    if (angle % 2 == 0) return if (left) -65536 else 65536;
-    var ex = x + (w >> 1);
-    if (left and w & 1 != 0) {
-        ex += 1;
-    } else if (!left and w & 1 == 0) ex -= 1;
-    return ex;
-}
-
-fn fillSpan(s: *Surface, which: Which, xl: i32, xr: i32, y: i32, col: wings.Rgb) void {
-    var px = xl;
-    while (px <= xr) : (px += 1) s.plot(which, px, y, col);
-}
-
-const Pt = struct { x: i32, y: i32 };
-
-/// BRESINITPGON and BRESINCRPGON: one edge of miFillConvexPoly.
-const PolyEdge = struct {
-    x: i32 = 0,
-    d: i32 = 0,
-    m: i32 = 0,
-    m1: i32 = 0,
-    incr1: i32 = 0,
-    incr2: i32 = 0,
-
-    fn init(e: *PolyEdge, dy: i32, x1: i32, x2: i32) void {
-        if (dy == 0) return;
-        e.x = x1;
-        const dx = x2 - x1;
-        e.m = @divTrunc(dx, dy);
-        if (dx < 0) {
-            e.m1 = e.m - 1;
-            e.incr1 = -2 * dx + 2 * dy * e.m1;
-            e.incr2 = -2 * dx + 2 * dy * e.m;
-            e.d = 2 * e.m * dy - 2 * dx - 2 * dy;
-        } else {
-            e.m1 = e.m + 1;
-            e.incr1 = 2 * dx - 2 * dy * e.m1;
-            e.incr2 = 2 * dx - 2 * dy * e.m;
-            e.d = -2 * e.m * dy + 2 * dx;
-        }
-    }
-
-    fn step(e: *PolyEdge) void {
-        const take = if (e.m1 > 0) e.d > 0 else e.d >= 0;
-        if (take) {
-            e.x += e.m1;
-            e.d += e.incr1;
-        } else {
-            e.x += e.m;
-            e.d += e.incr2;
-        }
-    }
-};
-
-/// XFillPolygon with Convex: miFillConvexPoly.
-fn fillTriangle(s: *Surface, which: Which, pt: [3]Pt, col: wings.Rgb) void {
-    const count = pt.len;
-    var imin: usize = 0;
-    var ymax = pt[0].y;
-    for (pt, 0..) |p, i| {
-        if (p.y < pt[imin].y) imin = i;
-        if (p.y > ymax) ymax = p.y;
-    }
-    var nextleft = imin;
-    var nextright = imin;
-    var y = pt[imin].y;
-    var l: PolyEdge = .{};
-    var r: PolyEdge = .{};
-    while (true) {
-        if (pt[nextleft].y == y) {
-            const left = nextleft;
-            nextleft = (nextleft + 1) % count;
-            l.init(pt[nextleft].y - pt[left].y, pt[left].x, pt[nextleft].x);
-        }
-        if (pt[nextright].y == y) {
-            const right = nextright;
-            nextright = if (nextright == 0) count - 1 else nextright - 1;
-            r.init(pt[nextright].y - pt[right].y, pt[right].x, pt[nextright].x);
-        }
-        var i = @min(pt[nextleft].y, pt[nextright].y) - y;
-        if (i < 0) return;
-        while (i > 0) : (i -= 1) {
-            if (l.x < r.x) fillSpan(s, which, l.x, r.x - 1, y, col) else fillSpan(s, which, r.x, l.x - 1, y, col);
-            y += 1;
-            l.step();
-            r.step();
-        }
-        if (y == ymax) break;
-    }
-}
-
-/// DEFAULTZEROLINEBIAS: the octants (OCTANT2 | OCTANT3 | OCTANT4 |
-/// OCTANT5) whose ties go to the minor axis later.
-const zero_line_bias: u32 = (1 << 3) | (1 << 7) | (1 << 6) | (1 << 4);
-
-/// A zero-width line as fbSegment draws it, with the last point only when
-/// `last`.
-fn drawSegment(s: *Surface, a: Pt, b: Pt, last: bool, col: wings.Rgb) void {
-    var octant: u5 = 0;
-    var adx = b.x - a.x;
-    var ady = b.y - a.y;
-    var sx: i32 = 1;
-    var sy: i32 = 1;
-    if (adx < 0) {
-        adx = -adx;
-        sx = -1;
-        octant |= 4;
-    }
-    if (ady < 0) {
-        ady = -ady;
-        sy = -1;
-        octant |= 2;
-    }
-    const xmajor = adx > ady;
-    const major = if (xmajor) adx else ady;
-    const minor = if (xmajor) ady else adx;
-    if (!xmajor) octant |= 1;
-    const e1 = minor << 1;
-    const e2 = e1 - (major << 1);
-    var e = e1 - major;
-    e -= @intCast((zero_line_bias >> octant) & 1);
-    const e3 = e2 - e1;
-    e -= e1;
-    var len = major;
-    if (last) len += 1;
-    var x = a.x;
-    var y = a.y;
-    while (len > 0) : (len -= 1) {
-        s.setPix(x, y, col);
-        if (xmajor) x += sx else y += sy;
-        e += e1;
-        if (e >= 0) {
-            e += e3;
-            if (xmajor) y += sy else x += sx;
-        }
-    }
-}
-
-/// XDrawLines of three points with CapButt.
-fn drawLines(s: *Surface, pt: [3]Pt, col: wings.Rgb) void {
-    drawSegment(s, pt[0], pt[1], false, col);
-    drawSegment(s, pt[1], pt[2], true, col);
-}
-
-/// drawBalloon.
-fn drawBalloon(s: *Surface, x: i32, y: i32, w: i32, h: i32, side: u8) void {
-    const rad = @divTrunc(h * 3, 10);
-    const white = wings.white;
-    // outline
-    fillQuarter(s, .mask, x, y, rad, rad, 1, white);
-    fillQuarter(s, .mask, x, y + h - 1 - rad, rad, rad, 2, white);
-    fillQuarter(s, .mask, x + w - 1 - rad, y, rad, rad, 0, white);
-    fillQuarter(s, .mask, x + w - 1 - rad, y + h - 1 - rad, rad, rad, 3, white);
-    fillRect(s, .mask, x, y + @divTrunc(rad, 2), w, h - rad, white);
-    fillRect(s, .mask, x + @divTrunc(rad, 2), y, w - rad, h, white);
-    // interior
-    fillQuarter(s, .pix, x + 1, y + 1, rad, rad, 1, white);
-    fillQuarter(s, .pix, x + 1, y + h - 2 - rad, rad, rad, 2, white);
-    fillQuarter(s, .pix, x + w - 2 - rad, y + 1, rad, rad, 0, white);
-    fillQuarter(s, .pix, x + w - 2 - rad, y + h - 2 - rad, rad, rad, 3, white);
-    fillRect(s, .pix, x + 1, y + 1 + @divTrunc(rad, 2), w - 2, h - 2 - rad, white);
-    fillRect(s, .pix, x + 1 + @divTrunc(rad, 2), y + 1, w - 2 - rad, h - 2, white);
-
-    var pt: [3]Pt = undefined;
-    var ipt: [3]Pt = undefined;
-    if (side & BOTTOM != 0) {
-        pt[0].y = y + h - 1;
-        pt[1].y = y + h - 1 + SPACE;
-        pt[2].y = y + h - 1;
-        for (0..3) |i| ipt[i].y = pt[i].y - 1;
-    } else {
-        pt[0].y = y;
-        pt[1].y = y - SPACE;
-        pt[2].y = y;
-        for (0..3) |i| ipt[i].y = pt[i].y + 1;
-    }
-    const w1 = @max(h, 21);
-    const d16 = struct {
-        fn f(v: i32) i32 {
-            return @divTrunc(v, 16);
-        }
-    }.f;
-    if (side & RIGHT != 0) {
-        pt[0].x = x + w - w1 + d16(2 * w1);
-        pt[1].x = x + w - w1 + d16(11 * w1);
-        pt[2].x = x + w - w1 + d16(7 * w1);
-        ipt[0].x = x + 1 + w - w1 + d16(2 * (w1 - 1));
-        ipt[1].x = x + 1 + w - w1 + d16(11 * (w1 - 1));
-        ipt[2].x = x + 1 + w - w1 + d16(7 * (w1 - 1));
-    } else {
-        pt[0].x = x + w1 - d16(2 * w1);
-        pt[1].x = x + w1 - d16(11 * w1);
-        pt[2].x = x + w1 - d16(7 * w1);
-        ipt[0].x = x - 1 + w1 - d16(2 * (w1 - 1));
-        ipt[1].x = x - 1 + w1 - d16(11 * (w1 - 1));
-        ipt[2].x = x - 1 + w1 - d16(7 * (w1 - 1));
-    }
-    fillTriangle(s, .mask, pt, white);
-    fillTriangle(s, .pix, ipt, white);
-    // fix outline
-    drawLines(s, pt, wings.black);
-    if (side & RIGHT != 0) {
-        pt[0].x += 1;
-        pt[2].x -= 1;
-    } else {
-        pt[0].x -= 1;
-        pt[2].x += 1;
-    }
-    drawLines(s, pt, wings.black);
 }
 
 /// The kinds of object balloons tell apart (WObjDescriptor.parent_type).
@@ -591,15 +309,11 @@ pub const Balloon = struct {
         const ph: u32 = @intCast(height + 2);
         const pb = PixelBuffer.createChrome(pw, ph) catch return;
         const cv = pb.canvas();
-        @memset(cv.pixels[0 .. pw * ph * 4], 0);
         const theme = &b.ui.server.theme;
         const bg = theme.title_textures[0].normal;
-        for (1..ph - 1) |yy| for (1..pw - 1) |xx| {
-            cv.pixels[(yy * pw + xx) * 4 ..][0..4].* = .{ bg.red, bg.green, bg.blue, 0xff };
-        };
-        for (0..ph) |yy| for (0..pw) |xx| {
-            if (yy == 0 or xx == 0 or yy == ph - 1 or xx == pw - 1) cv.pixels[(yy * pw + xx) * 4 ..][0..4].* = .{ 0, 0, 0, 0xff };
-        };
+        const all: wings.Rect = .{ .w = @intCast(pw), .h = @intCast(ph) };
+        cv.fill(all, .{ .r = bg.red, .g = bg.green, .b = bg.blue });
+        cv.outline(all, wings.black);
         if (short) |s| {
             const fg = theme.title_colors[0].rgb8();
             const col: wings.Rgb = .{ .r = fg.red, .g = fg.green, .b = fg.blue };
@@ -610,22 +324,10 @@ pub const Balloon = struct {
                 ly += fh;
             }
         }
-        // XCopyArea of MiniPreviewSize - 1 - 2 * MINIPREVIEW_BORDER square.
-        const n: i32 = @min(size - 1 - minipreview_border * 2, @as(i32, @intCast(@min(preview.width, preview.height))));
-        const ch: usize = if (preview.format == .rgba) 4 else 3;
-        var py: i32 = 0;
-        while (py < n) : (py += 1) {
-            const dy = 1 + minipreview_border + title_h + py;
-            if (dy >= ph - 1) break;
-            var px: i32 = 0;
-            while (px < n) : (px += 1) {
-                const dx = 1 + minipreview_border + px;
-                if (dx >= pw - 1) break;
-                const si = (@as(usize, @intCast(py)) * preview.width + @as(usize, @intCast(px))) * ch;
-                const p = preview.data[si..][0..3];
-                cv.pixels[(@as(usize, @intCast(dy)) * pw + @as(usize, @intCast(dx))) * 4 ..][0..4].* = .{ p[0], p[1], p[2], 0xff };
-            }
-        }
+        // The preview, made at the device size of its square.
+        const n = size - minipreview_border * 2;
+        const at = 1 + minipreview_border;
+        cv.within(.{ .x = 1, .y = 1, .w = @intCast(pw - 2), .h = @intCast(ph - 2) }).image(preview, .{ .x = at, .y = at + title_h, .w = n, .h = n });
         b.map(pb, x, y);
     }
 
@@ -669,21 +371,12 @@ pub const Balloon = struct {
             by = y - (height + SPACE);
             ty = 0;
         }
-        // makePixmap: width + SPACE by height + SPACE, shown width by
-        // height + SPACE.
-        var s = Surface.init(width + SPACE, height + SPACE) catch return;
-        defer s.deinit();
-        drawBalloon(&s, 0, if (side & BOTTOM != 0) 0 else SPACE, width, height, side);
-
+        // width by height + SPACE: the box and its tail.
         const pw: u32 = @intCast(width);
         const ph: u32 = @intCast(height + SPACE);
-        const pb = PixelBuffer.createChrome(pw, ph) catch return;
-        pb.format = c.DRM_FORMAT_ABGR8888;
+        const pb = PixelBuffer.createChromeAlpha(pw, ph) catch return;
         const cv = pb.canvas();
-        for (0..ph) |yy| for (0..pw) |xx| {
-            const p = s.pix[yy * @as(usize, @intCast(s.w)) + xx];
-            cv.pixels[(yy * pw + xx) * 4 ..][0..4].* = .{ p.r, p.g, p.b, 0xff };
-        };
+        drawBalloon(cv, 0, if (side & BOTTOM != 0) 0 else SPACE, width, height, side);
         // drawMultiLineString at (8, ty + 2), W_PaintText centred.
         var ly = ty + @divTrunc(height - lines * fh, 2);
         var it2 = std.mem.splitScalar(u8, text, '\n');
@@ -691,9 +384,6 @@ pub const Balloon = struct {
             wings.drawString(cv, f, wings.black, 8, ly, l);
             ly += fh;
         }
-        for (0..ph) |yy| for (0..pw) |xx| {
-            if (!s.mask[yy * @as(usize, @intCast(s.w)) + xx]) cv.pixels[(yy * pw + xx) * 4 ..][0..4].* = .{ 0, 0, 0, 0 };
-        };
         // The window's border lies outside the shape.
         b.map(pb, bx + bw, by + bw);
     }

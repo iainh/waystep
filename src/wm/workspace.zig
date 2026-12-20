@@ -281,19 +281,6 @@ pub fn fadeOpacity(count: u32) u32 {
     return count * 255 / 10;
 }
 
-/// RCombineImagesWithOpaqueness for one RGB pixel (0xRRGGBB parts used):
-/// `text` over `back` at `op`, divided by 256 as wrlib does, so even full
-/// opacity leaves white at 254.
-pub fn combine(back: u32, text: u32, op: u32) u32 {
-    var out: u32 = 0xff000000;
-    inline for (.{ 16, 8, 0 }) |sh| {
-        const d = (back >> sh) & 0xff;
-        const s = (text >> sh) & 0xff;
-        out |= ((d * (255 - op) + s * op) / 256) << sh;
-    }
-    return out;
-}
-
 const testing = std.testing;
 
 test "relative change" {
@@ -398,8 +385,4 @@ test "name position" {
 test "fade arithmetic" {
     try testing.expectEqual(@as(u32, 255), fadeOpacity(10));
     try testing.expectEqual(@as(u32, 25), fadeOpacity(1));
-    try testing.expectEqual(@as(u32, 0xfffefefe), combine(0x505075, 0xffffff, fadeOpacity(10)));
-    // An outline pixel one step later: black over the background.
-    try testing.expectEqual(@as(u32, 0xff000000), combine(0x505075, 0x000000, 255));
-    try testing.expectEqual(@as(u32, 0xff0f0f17), combine(0x505075, 0x000000, fadeOpacity(8) + 0));
 }

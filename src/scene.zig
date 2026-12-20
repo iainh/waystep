@@ -988,6 +988,15 @@ pub const Buffer = struct {
         b.setBufferWithDamage(buf, null);
     }
 
+    /// Shows `buf`, of the shown buffer's size, which differs from it
+    /// only in the rectangle at (x, y), in buffer pixels.
+    pub fn setBufferDamaged(b: *Buffer, buf: *c.struct_wlr_buffer, x: i32, y: i32, w: u32, h: u32) void {
+        var r: Region = undefined;
+        c.pixman_region32_init_rect(&r, x, y, w, h);
+        defer c.pixman_region32_fini(&r);
+        b.setBufferWithDamage(buf, &r);
+    }
+
     /// Shows `buf`; `damage`, in buffer pixels, is the part that changed
     /// when the buffer keeps its size (null: all of it).
     fn setBufferWithDamage(b: *Buffer, buf: ?*c.struct_wlr_buffer, damage_in: ?*const Region) void {

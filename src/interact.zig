@@ -535,21 +535,12 @@ pub const Interact = struct {
         defer pb.drop();
         const cv = pb.canvas();
         const bg = moveres.GEOMVIEW_BG;
-        var i: usize = 0;
-        while (i < cv.pixels.len) : (i += 4) cv.pixels[i..][0..4].* = .{ bg[0], bg[1], bg[2], 0xff };
+        const all: font.Rect = .{ .x = 0, .y = 0, .w = self.gview_w, .h = self.gview_h };
+        cv.fill(all, .{ .r = bg[0], .g = bg[1], .b = bg[2] });
         var buf: [64]u8 = undefined;
         const text = moveres.geomViewText(&buf, self.gview.show_position, self.gview.a, self.gview.b);
         f.drawString(cv, font.Color.rgb8(0xff, 0xff, 0xff), @divTrunc(self.gview_w - self.gview_text_w, 2), @divTrunc(self.gview_h - @as(i32, @intCast(f.height)), 2), text) catch {};
-        const w: usize = @intCast(self.gview_w);
-        const h: usize = @intCast(self.gview_h);
-        for (0..w) |x| {
-            cv.pixels[x * 4 ..][0..3].* = .{ 0, 0, 0 };
-            cv.pixels[((h - 1) * w + x) * 4 ..][0..3].* = .{ 0, 0, 0 };
-        }
-        for (0..h) |y| {
-            cv.pixels[(y * w) * 4 ..][0..3].* = .{ 0, 0, 0 };
-            cv.pixels[(y * w + w - 1) * 4 ..][0..3].* = .{ 0, 0, 0 };
-        }
+        cv.outline(all, .gray(0));
         pb.present(self.gview_node);
     }
 

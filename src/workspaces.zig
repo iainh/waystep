@@ -57,15 +57,12 @@ pub const Workspace = struct {
 const NameData = struct {
     count: u32,
     pic: ws.NamePicture,
-    /// The screen under the name before it showed, 0xRRGGBB.
-    back: []u32,
     timeout: i64,
     x: i32,
     y: i32,
 
     fn deinit(d: *NameData) void {
         d.pic.deinit();
-        gpa.free(d.back);
     }
 };
 
@@ -586,20 +583,14 @@ pub const Workspaces = struct {
         const h: i32 = @intCast(pic.height);
         const pos = ws.namePosition(self.prefs.name_display_position, r(scr), r(head), w, h);
         self.name_node.node().setPosition(pos[0], pos[1]);
-        self.setNamePixels(&pic, null, null);
+        self.setNamePixels(&pic);
+        // Painted once; the fade only lowers its opacity.
+        self.name_node.setOpacity(1);
         self.name_node.node().raiseToTop();
-
-        // RGetXImage of the screen under the name, before it maps.
-        const back = self.snapshot(pos[0], pos[1], w, h, pic.dw, pic.dh, true) orelse {
-            self.name_node.node().setEnabled(true);
-            pic.deinit();
-            return self.nameError();
-        };
         self.name_node.node().setEnabled(true);
         self.name_data = .{
             .count = 10,
             .pic = pic,
-            .back = back,
             .timeout = @as(i64, c.time(null)) + 2 + (ws.WORKSPACE_NAME_DELAY + ws.WORKSPACE_NAME_FADE_DELAY * 10) / 1000,
             .x = pos[0],
             .y = pos[1],
@@ -611,9 +602,9 @@ pub const Workspaces = struct {
         if (self.name_timer) |t| _ = c.wl_event_source_timer_update(t, ws.WORKSPACE_NAME_DELAY + 10 * ws.WORKSPACE_NAME_FADE_DELAY);
     }
 
-    /// The name window's pixels: inside the shape, the text, blended over
-    /// `back` at `opacity` when given; outside it, nothing.
-    fn setNamePixels(self: *Workspaces, pic: *const ws.NamePicture, back: ?[]const u32, opacity: ?u32) void {
+    /// The name window's pixels: inside the shape, the text; outside it,
+    /// nothing.
+    fn setNamePixels(self: *Workspaces, pic: *const ws.NamePicture) void {
         const buf = PixelBuffer.createAlpha(pic.dw, pic.dh) catch return;
         defer buf.drop();
         if (pic.dw != pic.width or pic.dh != pic.height) {
@@ -622,8 +613,7 @@ pub const Workspaces = struct {
         }
         for (pic.text, pic.mask, 0..) |t, m, i| {
             if (!m) continue;
-            const p = if (back) |b| ws.combine(b[i], t, opacity.?) else t;
-            buf.pixels[i * 4 ..][0..4].* = .{ @truncate(p >> 16), @truncate(p >> 8), @truncate(p), 0xff };
+            buf.pixels[i * 4 ..][0..4].* = .{ @truncate(t >> 16), @truncate(t >> 8), @truncate(t), 0xff };
         }
         buf.showOn(self.name_node);
         c.wlr_buffer_unlock(self.name_buf);
@@ -647,7 +637,7 @@ pub const Workspaces = struct {
         }
         const nd = d.?;
         if (self.name_timer) |t| _ = c.wl_event_source_timer_update(t, ws.WORKSPACE_NAME_FADE_DELAY);
-        self.setNamePixels(&nd.pic, nd.back, ws.fadeOpacity(nd.count));
+        self.name_node.setOpacity(@as(f32, @floatFromInt(ws.fadeOpacity(nd.count))) / 255);
         nd.count -= 1;
     }
 
@@ -666,9 +656,8 @@ pub const Workspaces = struct {
 
     /// The screen's pixels in a rectangle (0xRRGGBB), rendered off screen,
     /// as `dw` x `dh` samples spread evenly over it; null when the
-    /// rectangle is not inside one output. With `hide_name`, without the
-    /// workspace name.
-    pub fn snapshot(self: *Workspaces, x: i32, y: i32, w: i32, h: i32, dw: u32, dh: u32, hide_name: bool) ?[]u32 {
+    /// rectangle is not inside one output.
+    pub fn snapshot(self: *Workspaces, x: i32, y: i32, w: i32, h: i32, dw: u32, dh: u32) ?[]u32 {
         const srv = self.server;
         const out = c.wlr_output_layout_output_at(srv.output_layout, @floatFromInt(x), @floatFromInt(y)) orelse return null;
         var ob: c.struct_wlr_box = .{};
@@ -698,11 +687,7 @@ pub const Workspaces = struct {
         const area = gpa.alloc(u32, aw * ah) catch return null;
         defer gpa.free(area);
         const box: c.struct_wlr_box = .{ .x = @intCast(x0), .y = @intCast(y0), .width = @intCast(aw), .height = @intCast(ah) };
-        const was = self.name_node.node().isEnabled();
-        if (hide_name) self.name_node.node().setEnabled(false);
-        const drawn = srv.renderArea(so, box, area);
-        self.name_node.node().setEnabled(was);
-        if (!drawn) return null;
+        if (!srv.renderArea(so, box, area)) return null;
         const px = gpa.alloc(u32, @as(usize, dw) * dh) catch return null;
         for (0..dh) |row| {
             const line = area[(at(oy, row, dh, h, scale, oh) - y0) * aw ..];
@@ -715,13 +700,15 @@ pub const Workspaces = struct {
     /// scaled to 1/WORKSPACE_MAP_RATIO.
     pub fn mapUpdate(self: *Workspaces) void {
         const box = self.layoutBox();
-        const mw: u32 = @intCast(@max(1, @divTrunc(box.width, ws.WORKSPACE_MAP_RATIO)));
-        const mh: u32 = @intCast(@max(1, @divTrunc(box.height, ws.WORKSPACE_MAP_RATIO)));
+        // The miniature at the device pixels the pager paints at.
+        const sc = buffer.chrome_scale;
+        const mw = buffer.devicePixels(@intCast(@max(1, @divTrunc(box.width, ws.WORKSPACE_MAP_RATIO))), sc);
+        const mh = buffer.devicePixels(@intCast(@max(1, @divTrunc(box.height, ws.WORKSPACE_MAP_RATIO))), sc);
         // Four samples a side for each miniature pixel are enough for the
         // filter; the whole screen's took most of a switch's time.
-        const sw = @min(4 * mw, @as(u32, @intCast(box.width)));
-        const sh = @min(4 * mh, @as(u32, @intCast(box.height)));
-        const px = self.snapshot(box.x, box.y, box.width, box.height, sw, sh, false) orelse return;
+        const sw = @min(4 * mw, buffer.devicePixels(@intCast(box.width), sc));
+        const sh = @min(4 * mh, buffer.devicePixels(@intCast(box.height), sc));
+        const px = self.snapshot(box.x, box.y, box.width, box.height, sw, sh) orelse return;
         defer gpa.free(px);
         const img = raster.Image.create(gpa, sw, sh, false) catch return;
         defer img.release();

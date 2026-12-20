@@ -7,7 +7,8 @@ const std = @import("std");
 const c = @import("c");
 const Server = @import("server.zig").Server;
 const config = @import("wstk").defaults;
-const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const buffer = @import("render/buffer.zig");
+const PixelBuffer = buffer.PixelBuffer;
 const xbm = @import("render/xbm.zig");
 
 const gpa = @import("alloc.zig").gpa;
@@ -112,15 +113,19 @@ fn showBitmap(s: *Server, bitmap_file: []const u8, mask_file: []const u8) !void 
     defer gpa.free(mask.bits);
     // XCreatePixmapCursor: both are the cursor's size.
     if (bitmap.w != mask.w or bitmap.h != mask.h) return error.SizeMismatch;
-    const buf = try PixelBuffer.createAlpha(@intCast(bitmap.w), @intCast(bitmap.h));
+    // Each bit a k x k block for the whole-number scale at or above the
+    // chrome's, so the bitmap stays sharp on a scaled output.
+    const k: usize = @intFromFloat(@max(1, @ceil(buffer.chrome_scale)));
+    const bw: usize = @intCast(bitmap.w);
+    const bh: usize = @intCast(bitmap.h);
+    const buf = try PixelBuffer.createAlpha(@intCast(bw * k), @intCast(bh * k));
     defer buf.drop();
-    for (0..@intCast(bitmap.h)) |y| for (0..@intCast(bitmap.w)) |x| {
-        if (!mask.at(x, y)) continue;
-        const v: u8 = if (bitmap.at(x, y)) 0 else 0xff;
-        const i = (y * @as(usize, @intCast(bitmap.w)) + x) * 4;
-        buf.pixels[i..][0..4].* = .{ v, v, v, 0xff };
+    for (0..bh * k) |y| for (0..bw * k) |x| {
+        if (!mask.at(x / k, y / k)) continue;
+        const v: u8 = if (bitmap.at(x / k, y / k)) 0 else 0xff;
+        buf.pixels[(y * bw * k + x) * 4 ..][0..4].* = .{ v, v, v, 0xff };
     };
-    c.wlr_cursor_set_buffer(s.cursor, &buf.base, @max(bitmap.x_hot, 0), @max(bitmap.y_hot, 0), 1);
+    c.wlr_cursor_set_buffer(s.cursor, &buf.base, @max(bitmap.x_hot, 0), @max(bitmap.y_hot, 0), @floatFromInt(k));
 }
 
 fn loadXbm(s: *Server, file: []const u8) !xbm.Bitmap {

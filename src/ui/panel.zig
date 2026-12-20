@@ -8,7 +8,8 @@ const c = @import("c");
 const scene = @import("../scene.zig");
 const Server = @import("../server.zig").Server;
 const frame_mod = @import("../frame.zig");
-const PixelBuffer = @import("../render/buffer.zig").PixelBuffer;
+const buffer = @import("../render/buffer.zig");
+const PixelBuffer = buffer.PixelBuffer;
 const wings = @import("wstk").wings;
 
 const gpa = @import("../alloc.zig").gpa;
@@ -24,6 +25,8 @@ pub const Window = struct {
     /// The client (WINGs window) size.
     width: i32,
     height: i32,
+    /// The contents shown, kept so that a small change can start from it.
+    last: ?*PixelBuffer = null,
 
     /// Creates the window centred on the head (getCenter), with `title`
     /// (null: none) and the close button when `closable`.
@@ -73,6 +76,7 @@ pub const Window = struct {
     }
 
     pub fn destroy(w: *Window) void {
+        if (w.last) |l| l.drop();
         w.frame.deinit();
         w.tree.node().destroy();
         gpa.destroy(w);
@@ -95,7 +99,27 @@ pub const Window = struct {
 
     pub fn show(w: *Window, pb: *PixelBuffer) void {
         pb.present(w.content);
-        pb.drop();
+        w.keep(pb);
+    }
+
+    /// A copy of the contents shown, to repaint part of and show with
+    /// `showChanged`; null when there are none at the window's size and
+    /// scale.
+    pub fn again(w: *Window) ?*PixelBuffer {
+        const l = w.last orelse return null;
+        if (l.scale != buffer.chrome_scale or l.logicalWidth() != w.width or l.logicalHeight() != w.height) return null;
+        return l.copy() catch null;
+    }
+
+    /// Shows a copy from `again` repainted only inside `r`.
+    pub fn showChanged(w: *Window, pb: *PixelBuffer, r: wings.Rect) void {
+        pb.presentDamaged(w.content, pb.canvas().deviceRect(r));
+        w.keep(pb);
+    }
+
+    fn keep(w: *Window, pb: *PixelBuffer) void {
+        if (w.last) |l| l.drop();
+        w.last = pb;
     }
 
     /// The point (lx, ly) in contents coordinates, if it is inside them.

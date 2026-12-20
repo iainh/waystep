@@ -219,8 +219,15 @@ pub const Dialog = struct {
         // blinkCursor: an on cursor stays off for the short delay.
         d.startBlink(if (d.cursor_on) blink_off_ms else blink_on_ms);
         d.cursor_on = !d.cursor_on;
-        d.paint();
+        d.paintField(d.activeField().?);
         return 0;
+    }
+
+    /// Paints only text field `t` over what the dialog shows.
+    fn paintField(d: *Dialog, t: *wings.TextField) void {
+        const pb = d.win.again() orelse return d.paint();
+        look.textField(pb.canvas(), &d.ui.palette, t, d.fieldState(t, d.activeField()));
+        d.win.showChanged(pb, t.rect);
     }
 
     /// Ends the panel with `result` (alertPanelOnClick, inputBoxOnClick).

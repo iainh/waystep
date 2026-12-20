@@ -383,19 +383,23 @@ pub const Icons = struct {
         };
     }
 
+    /// The tiles again, for the theme and the chrome scale.
+    fn rebuildLook(ic: *Icons) void {
+        const s = ic.server;
+        const title_font = s.fonts.getFont(s.theme.icon_title_font) catch return;
+        defer title_font.release();
+        const look = icon_paint.Look.init(gpa, &s.theme, title_font, if (ic.dock) |d| d.on_right_side else true, buffer.chrome_scale) catch return;
+        ic.look.deinit();
+        ic.look = look;
+    }
+
     /// The look or the icon database changed (a reload): the server drew
     /// a new Clip tile; every other icon is painted again here.
     pub fn lookChanged(ic: *Icons) void {
         if (!ic.ready) return;
         const s = ic.server;
         ic.readPrefs();
-        if (s.fonts.getFont(s.theme.icon_title_font)) |title_font| {
-            defer title_font.release();
-            if (icon_paint.Look.init(gpa, &s.theme, title_font, if (ic.dock) |d| d.on_right_side else true, buffer.chrome_scale)) |look| {
-                ic.look.deinit();
-                ic.look = look;
-            } else |_| {}
-        } else |_| {}
+        ic.rebuildLook();
         if (ic.def_image) |i| i.release();
         ic.def_image = null;
         if (s.tiles) |*t| {
@@ -1677,14 +1681,20 @@ pub const Icons = struct {
         if (x - ax + w > ic.scr_width) w = ic.scr_width - x + ax;
         if (y - ay + h > ic.scr_height) h = ic.scr_height - y + ay;
         if (w <= 0 or h <= 0) return null;
-        const px = ic.server.workspaces.snapshot(x, y, w, h, @intCast(w), @intCast(h), false) orelse return null;
-        defer gpa.free(px);
-        const img = raster.Image.create(gpa, @intCast(w), @intCast(h), false) catch return null;
-        defer img.release();
-        for (px, 0..) |p, i| img.data[i * 3 ..][0..3].* = .{ @truncate(p >> 16), @truncate(p >> 8), @truncate(p) };
         const n = ic.server.ui.prefs.minipreview_size - 2 * balloon.minipreview_border;
         if (n <= 0) return null;
-        return raster.smoothScaleImage(img, @intCast(n), @intCast(n), .mitchell) catch null;
+        // The window at the chrome's device pixels, shrunk to the
+        // preview's.
+        const sc = buffer.chrome_scale;
+        const sw = buffer.devicePixels(@intCast(w), sc);
+        const sh = buffer.devicePixels(@intCast(h), sc);
+        const px = ic.server.workspaces.snapshot(x, y, w, h, sw, sh) orelse return null;
+        defer gpa.free(px);
+        const img = raster.Image.create(gpa, sw, sh, false) catch return null;
+        defer img.release();
+        for (px, 0..) |p, i| img.data[i * 3 ..][0..3].* = .{ @truncate(p >> 16), @truncate(p >> 8), @truncate(p) };
+        const dn = buffer.devicePixels(@intCast(n), sc);
+        return raster.smoothScaleImage(img, dn, dn, .mitchell) catch null;
     }
 
     /// wBalloonEnteredObject for the icon at the pointer; false when there
@@ -2275,6 +2285,8 @@ pub const Icons = struct {
         if (ic.ready) return;
         ic.scr_width = width;
         ic.scr_height = height;
+        // The tiles were made before the outputs' scale was known.
+        if (ic.look.scale != buffer.chrome_scale) ic.rebuildLook();
         const st = session.loadState(ic.server) orelse return;
 
         // The Dock's tile is drawn here from now on.

@@ -18,8 +18,7 @@ const Dock = docks.Dock;
 const PropList = @import("wstk").proplist.PropList;
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const icon_paint = @import("wm/icon.zig");
-const raster = @import("wstk").raster;
-const fill = @import("frame.zig").fill;
+const font = @import("wstk").font;
 
 const gpa = @import("alloc.zig").gpa;
 const log = std.log.scoped(.drawers);
@@ -42,20 +41,14 @@ pub fn paint(ic: *Icons, ai: *AppIcon) void {
     if (ai.dock) |d| {
         const theme = &ic.server.theme;
         const col = if (d.collapsed) theme.cclip_title_color else theme.clip_title_color;
-        const ink = raster.Color.rgb(@intCast(col.red >> 8), @intCast(col.green >> 8), @intCast(col.blue >> 8));
-        const h = @divTrunc(size(ic), 2);
-        var y: i32 = h - 5;
-        // XFillPolygon of (10,h-5) (10,h+5) (5,h), outlined by XDrawLines:
-        // every row from the slanted edge to x = 10, mirrored on the left.
-        while (y <= h + 5) : (y += 1) {
-            const dy: i32 = @intCast(@abs(y - h));
-            if (d.on_right_side) {
-                fill(pb.canvas(), 5 + dy, y, 10 - (5 + dy) + 1, 1, ink);
-            } else {
-                const x0 = size(ic) - 1 - 10;
-                fill(pb.canvas(), x0, y, (size(ic) - 1 - 5 - dy) - x0 + 1, 1, ink);
-            }
-        }
+        const ink: font.Rgb = .{ .r = @intCast(col.red >> 8), .g = @intCast(col.green >> 8), .b = @intCast(col.blue >> 8) };
+        // The filled and outlined polygon (10,h-5) (10,h+5) (5,h), the
+        // pixels it covers as one antialiased triangle, mirrored on the
+        // left.
+        const h: f32 = @floatFromInt(@divTrunc(size(ic), 2));
+        const right: f32 = if (d.on_right_side) 11 else @as(f32, @floatFromInt(size(ic))) - 11;
+        const tip: f32 = if (d.on_right_side) 5 else @as(f32, @floatFromInt(size(ic))) - 5;
+        pb.canvas().triangle(.{ .{ right, h - 5 }, .{ right, h + 6 }, .{ tip, h + 0.5 } }, ink);
     }
     pb.present(ai.icon.buf);
 }

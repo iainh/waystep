@@ -25,7 +25,8 @@ const build_options = @import("build_options");
 const dbus = @import("dbus.zig");
 const font = @import("wstk").font;
 const raster = @import("wstk").raster;
-const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const buffer = @import("render/buffer.zig");
+const PixelBuffer = buffer.PixelBuffer;
 const wings = @import("wstk").wings;
 const config = @import("wstk").defaults;
 const toplevelicon = @import("toplevelicon.zig");
@@ -396,11 +397,13 @@ pub const Notifications = struct {
         const found = img orelse (if (app_icon.len > 0) n.namedIcon(app_icon) else null) orelse
             (if (hints.desktop_entry.len > 0) toplevelicon.appIdIcon(n.server, hints.desktop_entry) else null) orelse return null;
         defer found.release();
-        if (found.width == icon_size and found.height == icon_size) return found.retain();
-        // Fits it in the icon square, keeping its shape.
+        // Fits it in the icon square at the device pixels it is drawn
+        // at, keeping its shape.
+        const size = buffer.devicePixels(icon_size, buffer.chrome_scale);
         const big = @max(found.width, found.height);
-        const w: u32 = @max(1, found.width * icon_size / big);
-        const h: u32 = @max(1, found.height * icon_size / big);
+        if (big == size) return found.retain();
+        const w: u32 = @max(1, found.width * size / big);
+        const h: u32 = @max(1, found.height * size / big);
         return raster.smoothScaleImage(found, w, h, .lanczos3) catch null;
     }
 
@@ -496,7 +499,7 @@ pub const Notifications = struct {
         const cross = "\u{00d7}";
         wings.drawString(cv, normal, Rgb.mix(tt, tb, 1, 3), cr.x + @divTrunc(cr.w - wings.textWidth(normal, cross), 2), cr.y + 1 + @divTrunc(cr.h - normal_h, 2), cross);
 
-        if (note.icon) |img| drawImage(cv, img, pad + @divTrunc(icon_size - @as(i32, @intCast(img.width)), 2), top + @divTrunc(icon_size - @as(i32, @intCast(img.height)), 2));
+        if (note.icon) |img| drawIcon(cv, img, pad, top, icon_size);
         _ = paintWrapped(cv, bold, summary_text, tx, top, tw, note.summary);
         if (body_h > 0) {
             const body = cv.view(.{ .x = tx, .y = top + sum_h + 2, .w = tw, .h = body_h });
@@ -555,7 +558,7 @@ pub const Notifications = struct {
         const cv = pb.canvas();
         wings.fill(cv, 0, 0, w, h, body_back);
         wings.rectangle(cv, 0, 0, w - 1, h - 1, edge);
-        if (note.icon) |img| drawImage(cv, img, pad + @divTrunc(icon_size - @as(i32, @intCast(img.width)), 2), 1 + pad + @divTrunc(inner - @as(i32, @intCast(img.height)), 2));
+        if (note.icon) |img| drawIcon(cv, img, pad, 1 + pad, inner);
         const tx = note.textX();
         const tw = w - tx - pad;
         const top = 1 + pad + @divTrunc(inner - block, 2);
@@ -727,18 +730,13 @@ fn paintWrapped(cv: ?font.Canvas, f: *font.WMFont, col: Rgb, x: i32, y: i32, w: 
     return h;
 }
 
-/// Draws an image with alpha over the canvas.
-pub fn drawImage(cv: font.Canvas, img: *const raster.Image, x: i32, y: i32) void {
-    const ch: usize = img.channels();
-    for (0..img.height) |iy| for (0..img.width) |ix| {
-        const cx = x + @as(i32, @intCast(ix));
-        const cy = y + @as(i32, @intCast(iy));
-        if (cx < 0 or cy < 0 or cx >= cv.width or cy >= cv.height) continue;
-        const s = img.data[(iy * img.width + ix) * ch ..];
-        const a: u32 = if (ch == 4) s[3] else 255;
-        const d = cv.pixels[(@as(usize, @intCast(cy)) * cv.width + @as(usize, @intCast(cx))) * 4 ..];
-        for (0..3) |k| d[k] = @intCast((@as(u32, s[k]) * a + @as(u32, d[k]) * (255 - a)) / 255);
-    };
+/// An icon centred in the icon column at x, `band` high from y.
+fn drawIcon(cv: font.Canvas, img: *raster.Image, x: i32, y: i32, band: i32) void {
+    // Its logical size: the icon square, keeping its shape.
+    const big = @max(img.width, img.height);
+    const w: i32 = @intCast(@max(1, img.width * icon_size / big));
+    const h: i32 = @intCast(@max(1, img.height * icon_size / big));
+    cv.image(img, .{ .x = x + @divTrunc(icon_size - w, 2), .y = y + @divTrunc(band - h, 2), .w = w, .h = h });
 }
 
 /// Appends a hint to a{sv}: `key` and a value of D-Bus type `t`, whose

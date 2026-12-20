@@ -1943,11 +1943,15 @@ pub const Server = struct {
         return s.writeCapture(path);
     }
 
-    /// What the first output shows now in the w x h area at (x, y), as a
-    /// PixelBuffer (null if nothing could be rendered), drawn off screen.
+    /// What the output at (x, y) shows now in the w x h area there, as a
+    /// PixelBuffer at its device pixels (null if nothing could be
+    /// rendered), drawn off screen.
     pub fn snapshot(s: *Server, x: i32, y: i32, w: i32, h: i32) ?*PixelBuffer {
         if (s.outputs.items.len == 0 or w <= 0 or h <= 0) return null;
-        const o = s.outputs.items[0];
+        const at = c.wlr_output_layout_output_at(s.output_layout, @floatFromInt(x), @floatFromInt(y));
+        const o = for (s.outputs.items) |o| {
+            if (o.wlr_output == at) break o;
+        } else s.outputs.items[0];
         // At a scale the copy is in device pixels, shown at w x h.
         const sc = o.wlr_output.scale;
         const dw: i32 = if (sc == 1) w else @intFromFloat(@round(@as(f32, @floatFromInt(w)) * sc));

@@ -9,7 +9,9 @@ const c = @import("c");
 const scene = @import("../scene.zig");
 const raster = @import("wstk").raster;
 const font = @import("wstk").font;
-const PixelBuffer = @import("../render/buffer.zig").PixelBuffer;
+const buffer = @import("../render/buffer.zig");
+const icon_paint = @import("../wm/icon.zig");
+const PixelBuffer = buffer.PixelBuffer;
 const View = @import("../view.zig").View;
 const dock = @import("../dock.zig");
 const PropList = @import("wstk").proplist.PropList;
@@ -182,7 +184,12 @@ pub const Panel = struct {
     visible_count: i32 = 0,
     /// Null without a tile image: the panel is not drawn.
     node: ?*scene.Buffer = null,
+    /// The back image, at device pixels.
     bg: ?*raster.Image = null,
+    /// The panel's pixels before its icons and title: the back image,
+    /// shaped (empty without one).
+    base: []u8 = &.{},
+    /// The tile behind the selected icon, at device pixels.
     tile: ?*raster.Image = null,
     font: ?*font.WMFont = null,
     title: ?[]u8 = null,
@@ -238,7 +245,10 @@ pub const Panel = struct {
             return p;
         };
         const height = p.label_height + p.tile_size;
-        p.tile = raster.scaleImage(images.tile, @intCast(p.tile_size), @intCast(p.tile_size)) catch images.tile.retain();
+        // The pictures are made at the chrome's device pixels.
+        const sc = buffer.chrome_scale;
+        const dts = buffer.devicePixels(@intCast(p.tile_size), sc);
+        p.tile = raster.smoothScaleImage(images.tile, dts, dts, .mitchell) catch images.tile.retain();
         if (images.back) |*b| p.bg = assemblePuzzle(b, @intCast(width + 2 * p.border_space), @intCast(height + 2 * p.border_space));
         p.font = scr.boldOfSize(scr.scaleY(12)) catch null;
         // The panel without a back image has a label below the icons.
@@ -247,11 +257,17 @@ pub const Panel = struct {
         p.height = height + extra + 2 * p.border_space;
         p.x = area.x1 + @divTrunc(head_w - p.width, 2);
         p.y = area.y1 + @divTrunc(area.y2 - area.y1 - p.height, 2);
+        if (p.bg) |bg| p.makeBase(bg, sc);
 
         for (p.windows.items) |v| {
             const inst, const cls = session.instanceClass(v);
             var img = dock.loadIcon(ui.iconSource(), inst orelse "", cls orelse "", @intCast(p.tile_size));
             if (img) |im| img = validateIconSize(im, @intCast(p.icon_size));
+            // At device pixels, from the icon's best source.
+            if (img) |im| if (sc != 1) {
+                img = icon_paint.deviceImage(im, sc).retain();
+                im.release();
+            };
             p.images.append(gpa, img) catch {};
         }
         p.node = scene.Buffer.create(ui.server.level(.popup), null);
@@ -260,6 +276,27 @@ pub const Panel = struct {
         if (p.current >= 0) p.flags.items[@intCast(p.current)] = ICON_SELECTED;
         p.paint();
         return p;
+    }
+
+    /// The back image at the device size of the panel, and the pixels
+    /// every paint starts from: it with RConvertImageMask's threshold of
+    /// 250 applied, made once.
+    fn makeBase(p: *Panel, bg: *raster.Image, sc: f32) void {
+        const dw = buffer.devicePixels(@intCast(p.width), sc);
+        const dh = buffer.devicePixels(@intCast(p.height), sc);
+        if (bg.width != dw or bg.height != dh) {
+            const big = raster.smoothScaleImage(bg, dw, dh, .mitchell) catch return;
+            bg.release();
+            p.bg = big;
+        }
+        const img = p.bg.?;
+        const base = gpa.alloc(u8, @as(usize, dw) * dh * 4) catch return;
+        raster.toCanvas(img, base, dw, dh, 0, 0);
+        const data = img.pixels();
+        for (0..@as(usize, dw) * dh) |k| {
+            if (data[k * 4 + 3] <= 250) base[k * 4 ..][0..4].* = .{ 0, 0, 0, 0 };
+        }
+        p.base = base;
     }
 
     fn indexOf(p: *const Panel, v: *const View) ?i32 {
@@ -276,6 +313,7 @@ pub const Panel = struct {
         p.flags.deinit(gpa);
         if (p.tile) |t| t.release();
         if (p.bg) |b| b.release();
+        gpa.free(p.base);
         if (p.font) |f| f.release();
         if (p.title) |t| gpa.free(t);
         gpa.destroy(p);
@@ -386,14 +424,14 @@ pub const Panel = struct {
     }
 
     /// Paints the whole panel: the back image, each visible icon as
-    /// changeImage draws it, the title, then the shape mask.
+    /// changeImage draws it, and the title.
     fn paint(p: *Panel) void {
         const node = p.node orelse return;
         const pb = PixelBuffer.createChrome(@intCast(p.width), @intCast(p.height)) catch return;
-        if (p.bg != null) pb.format = c.DRM_FORMAT_ABGR8888;
         const cv = pb.canvas();
-        if (p.bg) |bg| {
-            raster.toCanvas(bg, cv.pixels, cv.width, cv.height, 0, 0);
+        if (p.bg != null and p.base.len == cv.pixels.len) {
+            pb.format = c.DRM_FORMAT_ABGR8888;
+            @memcpy(cv.pixels, p.base);
         } else {
             wings.fill(cv, 0, 0, p.width, p.height, wings.gray);
             wings.drawRelief(cv, &p.ui.palette, 0, 0, p.width, p.height, .simple);
@@ -401,50 +439,49 @@ pub const Panel = struct {
         var i = p.first_visible;
         while (i < p.first_visible + p.visible_count and i < @as(i32, @intCast(p.windows.items.len))) : (i += 1) p.paintIcon(cv, i);
         p.drawTitle(cv);
-        if (p.bg) |bg| {
-            // RConvertImageMask with threshold 250.
-            const data = bg.pixels();
-            for (0..cv.width * cv.height) |k| {
-                if (data[k * 4 + 3] <= 250) cv.pixels[k * 4 ..][0..4].* = .{ 0, 0, 0, 0 };
-            }
-        }
         pb.present(node);
         pb.drop();
     }
 
-    /// changeImage's drawing of icon i.
+    /// changeImage's drawing of icon i, composed at device pixels.
     fn paintIcon(p: *Panel, cv: wings.Canvas, i: i32) void {
-        const ts: u32 = @intCast(p.tile_size);
-        const back = raster.Image.create(gpa, ts, ts, true) catch return;
+        const lx = p.border_space + (i - p.first_visible) * p.tile_size;
+        const sx = cv.dev(lx);
+        const sy = cv.dev(p.border_space);
+        const tw: i32 = cv.dev(lx + p.tile_size) - sx;
+        const th: i32 = cv.dev(p.border_space + p.tile_size) - sy;
+        if (tw <= 0 or th <= 0) return;
+        const back = raster.Image.create(gpa, @intCast(tw), @intCast(th), true) catch return;
         defer back.release();
-        const sx = p.border_space + i * p.tile_size - p.first_visible * p.tile_size;
-        const sy = p.border_space;
         if (p.bg) |bg| {
-            raster.copyArea(back, bg, sx, sy, ts, ts, 0, 0);
+            raster.copyArea(back, bg, sx, sy, @intCast(tw), @intCast(th), 0, 0);
         } else {
             raster.fillImage(back, .{ .red = wings.gray.r, .green = wings.gray.g, .blue = wings.gray.b, .alpha = 255 });
         }
         const flags = p.flags.items[@intCast(i)];
         if (flags & ICON_SELECTED != 0) if (p.tile) |t| {
-            raster.combineArea(back, t, 0, 0, t.width, t.height, @divTrunc(@as(i32, @intCast(ts)) - @as(i32, @intCast(t.width)), 2), @divTrunc(@as(i32, @intCast(ts)) - @as(i32, @intCast(t.height)), 2));
+            raster.combineArea(back, t, 0, 0, t.width, t.height, @divTrunc(tw - @as(i32, @intCast(t.width)), 2), @divTrunc(th - @as(i32, @intCast(t.height)), 2));
         };
         if (p.images.items[@intCast(i)]) |img| {
             var opaq: i32 = if (flags & ICON_DIM != 0) 75 else 255;
             if (canReceiveFocus(p.at(i)) < 0) opaq = 50;
-            raster.combineAreaWithOpaqueness(back, img, 0, 0, img.width, img.height, @divTrunc(@as(i32, @intCast(ts)) - @as(i32, @intCast(img.width)), 2), @divTrunc(@as(i32, @intCast(ts)) - @as(i32, @intCast(img.height)), 2), opaq);
+            raster.combineAreaWithOpaqueness(back, img, 0, 0, img.width, img.height, @divTrunc(tw - @as(i32, @intCast(img.width)), 2), @divTrunc(th - @as(i32, @intCast(img.height)), 2), opaq);
         }
         // The icon is a child of the viewport, which clips it.
-        const vx1 = p.border_space + p.visible_count * p.tile_size;
+        const vx0 = cv.dev(p.border_space);
+        const vx1 = @min(cv.dev(p.border_space + p.visible_count * p.tile_size), @as(i32, @intCast(cv.width)));
+        const x0 = @max(sx, vx0);
+        const x1 = @min(sx + tw, vx1);
+        if (x0 >= x1) return;
         var y: i32 = 0;
-        while (y < p.tile_size) : (y += 1) {
-            var x: i32 = 0;
-            while (x < p.tile_size) : (x += 1) {
-                const dx = sx + x;
-                const dy = sy + y;
-                if (dx < p.border_space or dx >= vx1 or dx >= cv.width or dy >= cv.height) continue;
-                const s: usize = (@as(usize, @intCast(y)) * ts + @as(usize, @intCast(x))) * 4;
-                const d: usize = (@as(usize, @intCast(dy)) * cv.width + @as(usize, @intCast(dx))) * 4;
+        while (y < th and sy + y < cv.height) : (y += 1) {
+            var s: usize = (@as(usize, @intCast(y)) * back.width + @as(usize, @intCast(x0 - sx))) * 4;
+            var d: usize = (@as(usize, @intCast(sy + y)) * cv.width + @as(usize, @intCast(x0))) * 4;
+            var x = x0;
+            while (x < x1) : (x += 1) {
                 cv.pixels[d..][0..4].* = .{ back.data[s], back.data[s + 1], back.data[s + 2], 0xff };
+                s += 4;
+                d += 4;
             }
         }
     }

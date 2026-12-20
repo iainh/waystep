@@ -419,6 +419,10 @@ const Shade = struct {
     delay_us: u32,
     started: bool = false,
     bg: ?*scene.Buffer = null,
+    /// The snapshot's size: logical, and in its buffer's pixels.
+    bg_h: i32 = 0,
+    bg_dw: f64 = 0,
+    bg_dh: f64 = 0,
     done: *const fn (*View) void,
 
     fn step(p: *anyopaque) ?u32 {
@@ -432,12 +436,26 @@ const Shade = struct {
         if (!sh.shading and sh.h >= sh.end_h) return null;
         const v = sh.v;
         const srv = v.server;
-        // What the screen shows under the core before it is resized.
-        const bw = v.frame.borderWidth();
-        if (srv.snapshot(v.frame_x + bw, v.frame_y + bw, v.frame.width, sh.h)) |pb| {
-            if (sh.bg == null) sh.bg = scene.Buffer.create(v.frame.tree, null);
-            if (sh.bg) |b| pb.showOn(b);
-            pb.drop();
+        // What the screen showed under the core before it was resized:
+        // taken once, as tall as the core gets, and cut to its height at
+        // each step.
+        if (sh.bg == null) {
+            const bw = v.frame.borderWidth();
+            const tall = @max(sh.h, sh.end_h);
+            if (srv.snapshot(v.frame_x + bw, v.frame_y + bw, v.frame.width, tall)) |pb| {
+                sh.bg = scene.Buffer.create(v.frame.tree, null);
+                if (sh.bg) |b| pb.showOn(b);
+                sh.bg_h = tall;
+                sh.bg_dw = @floatFromInt(pb.width);
+                sh.bg_dh = @floatFromInt(pb.height);
+                pb.drop();
+            }
+        }
+        if (sh.bg) |b| {
+            const h = std.math.clamp(sh.h, 1, sh.bg_h);
+            const src: c.struct_wlr_fbox = .{ .x = 0, .y = 0, .width = sh.bg_dw, .height = sh.bg_dh * @as(f64, @floatFromInt(h)) / @as(f64, @floatFromInt(sh.bg_h)) };
+            b.setSourceBox(&src);
+            b.setDestSize(v.frame.width, h);
         }
         v.shadeStep(sh.h, sh.y, sh.bar_y, sh.bg);
         return sh.delay_us;

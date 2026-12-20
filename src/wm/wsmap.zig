@@ -22,7 +22,7 @@ pub const white = raster.Color.rgb(0xff, 0xff, 0xff);
 /// WMGrayColor: 0xaeba, 0xaaaa, 0xaeba.
 pub const gray = raster.Color.rgb(0xae, 0xaa, 0xae);
 
-pub const Rect = struct { x: i32, y: i32, w: i32, h: i32 };
+pub const Rect = font.Rect;
 
 /// create_workspace_map's sizes, for the bottom edge (the only one used).
 pub const Geometry = struct {
@@ -288,14 +288,19 @@ pub const State = struct {
 
 /// dummy_background_pixmap with the FocusIn handler's "?": the unfocused
 /// title texture's colour, and a black "?" in `bold` centred.
-pub fn questionImage(gpa: Allocator, g: Geometry, back: raster.Color, bold: *font.WMFont) !*raster.Image {
-    const w: u32 = @intCast(g.mini_w);
-    const h: u32 = @intCast(g.mini_h);
+pub fn questionImage(gpa: Allocator, g: Geometry, back: raster.Color, bold: *font.WMFont, scale: f32) !*raster.Image {
+    const dev = struct {
+        fn f(v: i32, s: f32) u32 {
+            return @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(v)) * s))));
+        }
+    }.f;
+    const w = dev(g.mini_w, scale);
+    const h = dev(g.mini_h, scale);
     const px = try gpa.alloc(u8, @as(usize, w) * h * 4);
     defer gpa.free(px);
     var i: usize = 0;
     while (i < px.len) : (i += 4) px[i..][0..4].* = .{ back.red, back.green, back.blue, 0xff };
-    const cv: font.Canvas = .{ .width = w, .height = h, .pixels = px };
+    const cv: font.Canvas = .{ .width = w, .height = h, .pixels = px, .scale = scale };
     const tw = try bold.widthOfString("?");
     const x = @divTrunc(g.mini_w, 2) - @divTrunc(tw, 2);
     const y = @divTrunc(g.mini_h, 2) - @divTrunc(@as(i32, @intCast(bold.height)), 2);
@@ -305,18 +310,19 @@ pub fn questionImage(gpa: Allocator, g: Geometry, back: raster.Color, bold: *fon
     return img;
 }
 
-/// What painting needs besides the state.
+/// What painting needs besides the state. The pictures are made at the
+/// canvas's device pixels for the rectangles they are drawn in.
 pub const Look = struct {
-    /// The window's background: WorkspaceMapBack's colour, or a tiled
-    /// image for a pixmap texture.
+    /// The window's background: WorkspaceMapBack's colour, or an image
+    /// of wswidth x wsheight for a pixmap texture.
     back_color: raster.Color,
-    back_image: ?*const raster.Image = null,
+    back_image: ?*raster.Image = null,
     /// The frame strip: the focused title texture, wswidth x BORDER_WIDTH.
-    frame: *const raster.Image,
+    frame: *raster.Image,
     /// Label backgrounds: the focused and unfocused title textures at the
     /// label size.
-    label_focused: *const raster.Image,
-    label_unfocused: *const raster.Image,
+    label_focused: *raster.Image,
+    label_unfocused: *raster.Image,
     title_focused: font.Color,
     title_unfocused: font.Color,
     info_font: *font.WMFont,
@@ -329,74 +335,43 @@ pub const Look = struct {
 /// frame outline.
 pub fn paint(cv: font.Canvas, g: Geometry, s: *const State, look: Look, exposed: bool) void {
     // The window.
+    const all: Rect = .{ .x = 0, .y = 0, .w = g.wswidth, .h = g.height() };
     if (look.back_image) |img| {
+        // Tiled, as the window's background pixmap is.
         var y: i32 = 0;
-        while (y < cv.height) : (y += @intCast(img.height)) {
-            var x: i32 = 0;
-            while (x < cv.width) : (x += @intCast(img.width)) raster.toCanvas(img, cv.pixels, cv.width, cv.height, x, y);
-        }
-    } else fill(cv, .{ .x = 0, .y = 0, .w = @intCast(cv.width), .h = @intCast(cv.height) }, look.back_color);
+        while (y < all.h) : (y += g.wsheight) cv.within(all).image(img, .{ .x = 0, .y = y, .w = g.wswidth, .h = g.wsheight });
+    } else cv.fill(all, rgb(look.back_color));
 
     // The frame (WMFrame, WRSimple) along the top.
-    blit(cv, look.frame, 0, 0, .{ .x = 0, .y = 0, .w = g.wswidth, .h = BORDER_WIDTH });
-    if (exposed) outline(cv, .{ .x = 0, .y = 0, .w = g.wswidth, .h = BORDER_WIDTH }, black);
+    const top: Rect = .{ .x = 0, .y = 0, .w = g.wswidth, .h = BORDER_WIDTH };
+    cv.image(look.frame, top);
+    if (exposed) cv.outline(top, rgb(black));
 
     for (s.entries[0..MAX_SHOWN], 0..) |e, i| {
         if (!e.mapped) continue;
         const l = g.label(@intCast(i), s.shown);
         // The label: its background pixmap, then the name at x + 4,
         // vertically centred, clipped to the label.
-        blit(cv, if (e.current) look.label_focused else look.label_unfocused, l.x, l.y, l);
+        cv.image(if (e.current) look.label_focused else look.label_unfocused, l);
         if (exposed and e.workspace < look.names.len) {
             const fh: i32 = @intCast(look.info_font.height);
             const color = if (e.current) look.title_focused else look.title_unfocused;
             drawClipped(cv, l, look.info_font, color, l.x + 4, l.y + @divTrunc(l.h - fh, 2), look.names[e.workspace]);
         }
-        // The button: WINGs gray, white when selected, the image centred.
+        // The button: WINGs gray, white when selected, the miniature
+        // (mini_w x mini_h) centred.
         const b = g.button(@intCast(i), s.shown);
-        fill(cv, b, if (exposed and e.button.selected) white else gray);
+        cv.fill(b, rgb(if (exposed and e.button.selected) white else gray));
         if (exposed) if (e.image) |img| {
-            const ix = b.x + @divTrunc(b.w - @as(i32, @intCast(img.width)), 2);
-            const iy = b.y + @divTrunc(b.h - @as(i32, @intCast(img.height)), 2);
-            blit(cv, img, ix, iy, b);
+            const ix = b.x + @divTrunc(b.w - g.mini_w, 2);
+            const iy = b.y + @divTrunc(b.h - g.mini_h, 2);
+            cv.within(b).image(img, .{ .x = ix, .y = iy, .w = g.mini_w, .h = g.mini_h });
         };
     }
 }
 
-fn fill(cv: font.Canvas, r: Rect, col: raster.Color) void {
-    const x0: usize = @intCast(std.math.clamp(r.x, 0, @as(i32, @intCast(cv.width))));
-    const x1: usize = @intCast(std.math.clamp(r.x + r.w, 0, @as(i32, @intCast(cv.width))));
-    const y0: usize = @intCast(std.math.clamp(r.y, 0, @as(i32, @intCast(cv.height))));
-    const y1: usize = @intCast(std.math.clamp(r.y + r.h, 0, @as(i32, @intCast(cv.height))));
-    for (y0..y1) |y| for (x0..x1) |x| {
-        cv.pixels[(y * cv.width + x) * 4 ..][0..4].* = .{ col.red, col.green, col.blue, 0xff };
-    };
-}
-
-/// XDrawRectangle(x, y, w - 1, h - 1).
-fn outline(cv: font.Canvas, r: Rect, col: raster.Color) void {
-    fill(cv, .{ .x = r.x, .y = r.y, .w = r.w, .h = 1 }, col);
-    fill(cv, .{ .x = r.x, .y = r.y + r.h - 1, .w = r.w, .h = 1 }, col);
-    fill(cv, .{ .x = r.x, .y = r.y, .w = 1, .h = r.h }, col);
-    fill(cv, .{ .x = r.x + r.w - 1, .y = r.y, .w = 1, .h = r.h }, col);
-}
-
-/// An image at (x, y), clipped to `clip`.
-fn blit(cv: font.Canvas, img: *const raster.Image, x: i32, y: i32, clip: Rect) void {
-    const ch: usize = img.channels();
-    var row: i32 = 0;
-    while (row < img.height) : (row += 1) {
-        const dy = y + row;
-        if (dy < clip.y or dy >= clip.y + clip.h or dy < 0 or dy >= cv.height) continue;
-        var col: i32 = 0;
-        while (col < img.width) : (col += 1) {
-            const dx = x + col;
-            if (dx < clip.x or dx >= clip.x + clip.w or dx < 0 or dx >= cv.width) continue;
-            const si = (@as(usize, @intCast(row)) * img.width + @as(usize, @intCast(col))) * ch;
-            const di = (@as(usize, @intCast(dy)) * cv.width + @as(usize, @intCast(dx))) * 4;
-            cv.pixels[di..][0..4].* = .{ img.data[si], img.data[si + 1], img.data[si + 2], 0xff };
-        }
-    }
+fn rgb(col: raster.Color) font.Rgb {
+    return .{ .r = col.red, .g = col.green, .b = col.blue };
 }
 
 /// Text drawn into the label's own pixmap (WINGs double-buffers), so it
