@@ -1585,21 +1585,29 @@ pub const Icons = struct {
     /// on.
     pub fn followHeads(ic: *Icons, f: xinerama.Follow) void {
         const size = ic.iconSize();
+        const S = struct {
+            fn move(fl: xinerama.Follow, x: i32, y: i32, sz: i32) [2]i32 {
+                const m = fl.move(.{ .x = x, .y = y, .w = sz, .h = sz });
+                return .{ m.x, m.y };
+            }
+        };
+        // A docked icon moves as its dock does, which keeps the dock's
+        // icons together; the Clip's tile moves with the Clip shown.
         for (ic.appicons.items) |ai| {
-            const d = f.delta(.{ .x = ai.x_pos, .y = ai.y_pos, .w = size, .h = size });
-            if (d[0] != 0 or d[1] != 0) ic.moveAppIcon(ai, ai.x_pos + d[0], ai.y_pos + d[1]);
+            const dk = ai.dock orelse if (ai == ic.clip_icon) ic.currentClip() else null;
+            const to = if (dk) |d| blk: {
+                const p = S.move(f, d.x_pos, d.y_pos, size);
+                break :blk [2]i32{ ai.x_pos + p[0] - d.x_pos, ai.y_pos + p[1] - d.y_pos };
+            } else S.move(f, ai.x_pos, ai.y_pos, size);
+            if (to[0] != ai.x_pos or to[1] != ai.y_pos) ic.moveAppIcon(ai, to[0], to[1]);
         }
         const main_dock: []const *Dock = if (ic.dock) |dk| &.{dk} else &.{};
         for ([_][]const *Dock{ main_dock, ic.drawers.items, ic.clips.items }) |list| for (list) |dk| {
-            const d = f.delta(.{ .x = dk.x_pos, .y = dk.y_pos, .w = size, .h = size });
-            dk.x_pos += d[0];
-            dk.y_pos += d[1];
+            dk.x_pos, dk.y_pos = S.move(f, dk.x_pos, dk.y_pos, size);
         };
         for (ic.server.views.items) |v| {
             const st = &v.iconic;
-            const d = f.delta(.{ .x = st.icon_x, .y = st.icon_y, .w = size, .h = size });
-            st.icon_x += d[0];
-            st.icon_y += d[1];
+            st.icon_x, st.icon_y = S.move(f, st.icon_x, st.icon_y, size);
             ic.moveMini(v);
         }
     }

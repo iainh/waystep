@@ -76,7 +76,11 @@ if [ "${1:-}" = --inner ]; then
 		check "startup layout" "HEADLESS-1 0,0 320x240; HEADLESS-2 0,240 800x600" "$(layout)"
 		# Output management lists them on once they are lit.
 		check "listed at startup" "HEADLESS-1 on,HEADLESS-2 on" "$("$T/wlproto" outputs | cut -d' ' -f1-2 | sort | paste -sd,)"
-		# A window on the lower output.
+		# A maximized window on the upper output and a window on the lower.
+		"$CTL" motion 100 100 >/dev/null
+		"$T/wlsolid" -g 200x100 -t Upper >/dev/null 2>&1 &
+		sleep 1.5
+		"$CTL" wm action maximize >/dev/null
 		"$CTL" motion 400 500 >/dev/null
 		"$T/wlsolid" -g 300x200 -t Lower >/dev/null 2>&1 &
 		sleep 1.5
@@ -90,6 +94,10 @@ if [ "${1:-}" = --inner ]; then
 		check "turned off" "HEADLESS-1 0,0 0x0; HEADLESS-2 0,0 800x600" "$(layout)"
 		set -- $("$CTL" wm geometry)
 		check "window follows its output" "$wx,$((wy - 240))" "$1,$2"
+		# The upper one's window is maximized on the lower one instead.
+		"$T/wlproto" toplevels activate Upper >/dev/null
+		sleep 0.3
+		check "window moves off a display that is off" "0 0 798 568 3" "$("$CTL" wm geometry)"
 		# ...and back on somewhere else, at its OutputScales scale.
 		wd OutputLayout '{ "HEADLESS-1" = { Position = "800,240"; }; "HEADLESS-2" = { Position = "0,240"; }; }'
 		wait_layout "HEADLESS-1 800,0 640x480; HEADLESS-2 0,0 800x600"

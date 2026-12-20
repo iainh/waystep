@@ -2653,22 +2653,26 @@ pub const Server = struct {
     }
 
     /// Windows, icons and the Dock, Clip and drawers move with the output
-    /// they were on when it moves. What was on an output that is gone
-    /// stays where it is.
+    /// they were on when it moves. What was on an output that is gone goes
+    /// to the output that was nearest it, at the same place in proportion:
+    /// maximized, tiled and fullscreen windows fill the same part of it,
+    /// and others larger than it shrink to fit.
     fn followLayout(s: *Server) void {
         var old: [xinerama.max_heads]xinerama.Rect = undefined;
-        var moved: [xinerama.max_heads][2]i32 = undefined;
+        var now: [xinerama.max_heads]?xinerama.Rect = undefined;
         const n = s.laid_out_n;
         var any = false;
         for (s.laid_out[0..n], 0..) |l, i| {
             old[i] = l.rect;
-            moved[i] = .{ 0, 0 };
+            now[i] = null;
             // Compared, not looked up: an output that is gone is freed.
             var it = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
             while (it.next()) |lo| if (lo.output == l.output) {
-                moved[i] = .{ lo.x - l.rect.x, lo.y - l.rect.y };
-                if (moved[i][0] != 0 or moved[i][1] != 0) any = true;
+                var box: c.struct_wlr_box = .{};
+                c.wlr_output_layout_get_box(s.output_layout, lo.output, &box);
+                now[i] = .{ .x = box.x, .y = box.y, .w = box.width, .h = box.height };
             };
+            if (now[i] == null or now[i].?.x != l.rect.x or now[i].?.y != l.rect.y) any = true;
         }
         s.laid_out_n = 0;
         var it = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
@@ -2679,19 +2683,41 @@ pub const Server = struct {
             s.laid_out[s.laid_out_n] = .{ .output = lo.output, .rect = .{ .x = box.x, .y = box.y, .w = box.width, .h = box.height } };
             s.laid_out_n += 1;
         }
-        if (!any) return;
-        const f: xinerama.Follow = .{ .old = old[0..n], .moved = moved[0..n] };
-        for (s.views.items) |v| {
-            const d = f.delta(.{ .x = v.frame_x, .y = v.frame_y, .w = v.frame.width, .h = v.frame.height });
-            if (d[0] == 0 and d[1] == 0) continue;
-            // Where unmaximizing and leaving fullscreen put it back.
-            v.max.old_geometry.x += d[0];
-            v.max.old_geometry.y += d[1];
-            v.bfs.x += d[0];
-            v.bfs.y += d[1];
-            v.moveTo(v.frame_x + d[0], v.frame_y + d[1]);
-        }
+        // Nowhere to go without an output; they stay until one comes.
+        if (!any or s.laid_out_n == 0) return;
+        var rects: [xinerama.max_heads]xinerama.Rect = undefined;
+        for (s.laid_out[0..s.laid_out_n], 0..) |l, i| rects[i] = l.rect;
+        const f: xinerama.Follow = .{ .old = old[0..n], .now = now[0..n], .heads = rects[0..s.laid_out_n] };
+        // The Dock first: where it is decides the area windows maximize to.
         s.icons.followHeads(f);
+        s.placeDock();
+        for (s.views.items) |v| followView(v, f);
+    }
+
+    fn followView(v: *View, f: xinerama.Follow) void {
+        const bw = v.frame.borderWidth();
+        const frame: xinerama.Rect = .{ .x = v.frame_x, .y = v.frame_y, .w = v.frame.width + 2 * bw, .h = v.frame.height + 2 * bw };
+        const m = f.move(frame);
+        if (m.x == v.frame_x and m.y == v.frame_y and m.rescued == null) return;
+        // Where unmaximizing and leaving fullscreen put it back, which may
+        // be on another output.
+        const og = &v.max.old_geometry;
+        const om = f.move(.{ .x = og.x, .y = og.y, .w = og.width, .h = og.height });
+        og.x = om.x;
+        og.y = om.y;
+        const bm = f.move(v.bfs);
+        v.bfs.x = bm.x;
+        v.bfs.y = bm.y;
+        v.moveTo(m.x, m.y);
+        const to = m.rescued orelse return;
+        if (v.fullscreen) {
+            v.fitFullscreen();
+        } else if (v.max.maximized != 0 and !v.shaded) {
+            // On the head it is on now, not the pointer's.
+            v.maximizeTo(v.max.maximized | moveres.Max.keyboard);
+        } else if (frame.w > to.w or frame.h > to.h) {
+            v.configure(m.x, m.y, v.client_w - @max(0, frame.w - to.w), v.client_h - @max(0, frame.h - to.h));
+        }
     }
 
     /// The layout changed (an output came, went, moved or changed its
@@ -2708,10 +2734,18 @@ pub const Server = struct {
         s.background.node().setPosition(box.x, box.y);
         s.background.setSize(box.width, box.height);
         s.workspaces.redrawBack();
+        s.placeDock();
+    }
+
+    /// The screen takes the layout's size, and the Dock goes back to the
+    /// screen's side, which moves when the screen's width or the outputs'
+    /// order changes.
+    fn placeDock(s: *Server) void {
+        if (s.adding_outputs or s.tiles == null) return;
+        var box: c.struct_wlr_box = undefined;
+        c.wlr_output_layout_get_box(s.output_layout, null, &box);
         s.icons.scr_width = box.width;
         s.icons.scr_height = box.height;
-        // Back to the screen's side, which moves when the screen's width
-        // or the outputs' order changes.
         if (s.icons.dock) |d| dock_mod.swap(&s.icons, d);
     }
 

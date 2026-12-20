@@ -267,26 +267,72 @@ pub fn workarea(areas: []const Usable, scr_w: i32, scr_h: i32) Area {
     return t;
 }
 
-/// How the heads moved at a layout change: a window or icon moves with the
-/// head that held most of it. One on a head that is gone, or on none,
-/// stays where it is.
+/// How the heads changed at a layout change: a window or icon moves with
+/// the head that held most of it. One on a head that is gone goes to the
+/// head that was nearest that one, at the same place in proportion and
+/// inside it. One on no head stays where it is.
 pub const Follow = struct {
     /// The heads before the change.
     old: []const Rect,
-    /// How far each moved; 0,0 for one that is gone.
-    moved: []const [2]i32,
+    /// Where each of them is now; null for one that is gone.
+    now: []const ?Rect,
+    /// The heads now, for when every old head is gone.
+    heads: []const Rect,
 
-    pub fn delta(f: Follow, r: Rect) [2]i32 {
-        var best: [2]i32 = .{ 0, 0 };
+    pub const Move = struct {
+        x: i32,
+        y: i32,
+        /// The head it went to from one that is gone.
+        rescued: ?Rect = null,
+    };
+
+    pub fn move(f: Follow, r: Rect) Move {
+        var best: ?usize = null;
         var area: i64 = 0;
-        for (f.old, f.moved) |head, m| {
+        for (f.old, 0..) |head, i| {
             const a = intersectionArea(r, head);
             if (a > area) {
                 area = a;
-                best = m;
+                best = i;
             }
         }
-        return best;
+        const i = best orelse return .{ .x = r.x, .y = r.y };
+        const from = f.old[i];
+        if (f.now[i]) |to| return .{ .x = r.x + to.x - from.x, .y = r.y + to.y - from.y };
+        const to = f.nearest(from) orelse return .{ .x = r.x, .y = r.y };
+        return .{
+            .x = proportional(r.x, r.w, from.x, from.w, to.x, to.w),
+            .y = proportional(r.y, r.h, from.y, from.h, to.y, to.h),
+            .rescued = to,
+        };
+    }
+
+    /// Where the head nearest `gone` in the old layout is now.
+    fn nearest(f: Follow, gone: Rect) ?Rect {
+        var best: ?Rect = null;
+        var distance: i64 = std.math.maxInt(i64);
+        for (f.old, f.now) |head, now| {
+            const to = now orelse continue;
+            const dx = @max(0, @max(head.x - (gone.x + gone.w), gone.x - (head.x + head.w)));
+            const dy = @max(0, @max(head.y - (gone.y + gone.h), gone.y - (head.y + head.h)));
+            const d = @as(i64, dx) + dy;
+            if (d < distance) {
+                distance = d;
+                best = to;
+            }
+        }
+        return best orelse if (f.heads.len > 0) f.heads[0] else null;
+    }
+
+    /// The position along one axis that leaves the same share of the room
+    /// before it on the new head as on the old one, kept inside the new
+    /// head where it fits.
+    fn proportional(pos: i32, size: i32, from: i32, from_len: i32, to: i32, to_len: i32) i32 {
+        const room_from = from_len - size;
+        const room_to = to_len - size;
+        if (room_to <= 0 or room_from <= 0) return to;
+        const before = std.math.clamp(pos - from, 0, room_from);
+        return to + @as(i32, @intCast(@divTrunc(@as(i64, before) * room_to, room_from)));
     }
 };
 
@@ -299,13 +345,28 @@ const two = [_]Rect{ .{ .x = 0, .y = 0, .w = 1024, .h = 768 }, .{ .x = 1024, .y 
 
 test "windows follow the head that held most of them" {
     // The first head is gone; the second moved from x=1024 to 0.
-    const f: Follow = .{ .old = &two, .moved = &.{ .{ 0, 0 }, .{ -1024, 0 } } };
+    const now = [_]Rect{.{ .x = 0, .y = 0, .w = 800, .h = 600 }};
+    const f: Follow = .{ .old = &two, .now = &.{ null, now[0] }, .heads = &now };
     // Mostly on the second head: moves with it, even the part off it.
-    try testing.expectEqual([2]i32{ -1024, 0 }, f.delta(.{ .x = 950, .y = 10, .w = 200, .h = 100 }));
-    // Mostly on the head that is gone: stays.
-    try testing.expectEqual([2]i32{ 0, 0 }, f.delta(.{ .x = 900, .y = 10, .w = 200, .h = 100 }));
+    try testing.expectEqual(Follow.Move{ .x = 950 - 1024, .y = 10 }, f.move(.{ .x = 950, .y = 10, .w = 200, .h = 100 }));
+    // Mostly on the head that is gone: to the same share of the room on
+    // the second head, which has 600 px across for it rather than 824
+    // (500 * 600 / 824) and 500 px down rather than 668 (400 * 500 / 668).
+    try testing.expectEqual(Follow.Move{ .x = 364, .y = 299, .rescued = now[0] }, f.move(.{ .x = 500, .y = 400, .w = 200, .h = 100 }));
+    // Reaching past the gone head's right edge: against the new one's.
+    try testing.expectEqual(Follow.Move{ .x = 600, .y = 299, .rescued = now[0] }, f.move(.{ .x = 900, .y = 400, .w = 200, .h = 100 }));
+    // Wider than the second head: at its left edge; down, in proportion
+    // (50 * 300 / 468).
+    try testing.expectEqual(Follow.Move{ .x = 0, .y = 32, .rescued = now[0] }, f.move(.{ .x = 50, .y = 50, .w = 900, .h = 300 }));
     // In dead space below the second head: stays.
-    try testing.expectEqual([2]i32{ 0, 0 }, f.delta(.{ .x = 1100, .y = 650, .w = 50, .h = 50 }));
+    try testing.expectEqual(Follow.Move{ .x = 1100, .y = 650 }, f.move(.{ .x = 1100, .y = 650, .w = 50, .h = 50 }));
+
+    // Of the heads left, the one that was nearest takes it, not the first.
+    const far: Rect = .{ .x = 3000, .y = 0, .w = 100, .h = 100 };
+    const near: Rect = .{ .x = 0, .y = 0, .w = 100, .h = 100 };
+    const gone: Rect = .{ .x = 100, .y = 0, .w = 100, .h = 100 };
+    const g: Follow = .{ .old = &.{ far, near, gone }, .now = &.{ far, near, null }, .heads = &.{ far, near } };
+    try testing.expectEqual(near, g.move(.{ .x = 110, .y = 10, .w = 20, .h = 20 }).rescued.?);
 }
 
 test "the head for a rectangle covers most of it, else the pointer's" {
