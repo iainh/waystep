@@ -47,6 +47,8 @@ Window Maker and now changes where Wayland calls for it.
   and tells the program when it may reuse the buffer. Xwayland and
   Vulkan programs use it, and NVIDIA's driver needs it to avoid flicker
   and frames out of order.
+- Wayland programs that ask for fullscreen before their window maps, as
+  SDL games do, start fullscreen.
 - A fullscreen window, or one without decorations that fills its
   display as older games make, stays above the Dock and other windows
   only while it has the focus, or while the focus is on another display.

@@ -404,6 +404,16 @@ pub const View = struct {
                 v.show();
                 return session.applySaved(v, st);
             }
+            // Asked for fullscreen before it mapped, as games do: it goes
+            // fullscreen on the head it would be placed on, and back to
+            // that place when it leaves fullscreen.
+            if (v.shell.xdg.requested.fullscreen) {
+                const pt = v.server.placeWindow(v, v.client_w, v.client_h);
+                v.frame_x = pt.x;
+                v.frame_y = pt.y;
+                v.show();
+                return v.setFullscreen(true);
+            }
             const owner = v.transientOwner();
             const manual = v.server.settings.defaults.enumeration("WindowPlacement", @import("wstk").defaults.Placement) == .manual;
             if (owner) |o| if (o.mapped) {
