@@ -759,7 +759,8 @@ pub const Icons = struct {
     /// save_appicon: wIconStore saves a docked icon's client image in the
     /// icon cache as "instance.class.png" (Window Maker writes XPM), unless
     /// that file exists, and wApplicationSaveIconPathFor names it in
-    /// WMWindowAttributes.
+    /// WMWindowAttributes. When the image came from a file, copies of it
+    /// at the hi-res sizes go beside it for HiDPI outputs.
     pub fn saveAppIcon(ic: *Icons, ai: *AppIcon) void {
         if (!ai.docked or ai.attracted) return;
         const o = appIconOwner(ai) orelse return;
@@ -773,17 +774,38 @@ pub const Icons = struct {
         defer gpa.free(name);
         const path = std.fmt.allocPrintSentinel(gpa, "{s}{s}", .{ dir, name }, 0) catch return;
         defer gpa.free(path);
+        const img = ic.storeImage(o);
+        defer if (img) |i| i.release();
         if (c.access(path.ptr, c.F_OK) != 0) {
-            const img = ic.storeImage(o) orelse return;
-            defer img.release();
-            if (!raster.savePng(img, path)) return;
+            if (img == null or !raster.savePng(img.?, path)) return;
         }
+        if (img) |i| if (i.source) |src| saveHiresIcons(s.io, src, path);
         s.saveIconPathFor(name, ai.wm_instance, ai.wm_class) catch |e|
             log.err("cannot save the icon setting: {t}", .{e});
     }
 
+    /// The icon file `src` at each hi-res size it is big enough for, as
+    /// SIZE/NAME beside the cached icon `path`, unless that file exists.
+    fn saveHiresIcons(io: std.Io, src: [:0]const u8, path: []const u8) void {
+        for (icon_paint.hires_sizes) |size| {
+            const out = icon_paint.hiresPath(gpa, path, size) catch continue;
+            defer gpa.free(out);
+            if (c.access(out.ptr, c.F_OK) == 0) continue;
+            const img = raster.loadImage(gpa, src, .{ .svg_size = size }) catch return;
+            defer img.release();
+            const long = @max(img.width, img.height);
+            if (long < size) return;
+            const w = @max(1, img.width * size / long);
+            const h = @max(1, img.height * size / long);
+            const scaled = raster.smoothScaleImage(img, w, h, .mitchell) catch continue;
+            defer scaled.release();
+            std.Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(out).?) catch continue;
+            _ = raster.savePng(scaled, out);
+        }
+    }
+
     /// remove_cache_icon: an icon leaving the dock deletes its image file
-    /// when it is in the icon cache.
+    /// when it is in the icon cache, and its hi-res copies.
     pub fn removeCacheIcon(ic: *Icons, ai: *AppIcon) void {
         const file = ai.icon.file orelse return;
         const dir = ic.server.settings.iconCachePath() orelse return;
@@ -792,6 +814,11 @@ pub const Icons = struct {
         const z = gpa.dupeSentinel(u8, file, 0) catch return;
         defer gpa.free(z);
         _ = c.unlink(z.ptr);
+        for (icon_paint.hires_sizes) |size| {
+            const hires = icon_paint.hiresPath(gpa, file, size) catch continue;
+            defer gpa.free(hires);
+            _ = c.unlink(hires.ptr);
+        }
     }
 
     /// The client changed its icon: wIconUpdate on the miniwindow and the

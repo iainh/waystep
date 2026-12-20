@@ -177,7 +177,15 @@ pub fn themeImage(s: *Server, name: []const u8) ?*raster.Image {
 }
 
 /// An image file as a one-icon _NET_WM_ICON set, through findBestIcon.
+/// It keeps the file's path, so HiDPI outputs draw from the file at full
+/// size instead of enlarging the small copy.
 fn fileImage(s: *Server, path: [:0]const u8) ?*raster.Image {
+    const res = fileIcon(s, path) orelse return null;
+    if (res.source == null) res.source = gpa.dupeSentinel(u8, path, 0) catch null;
+    return res;
+}
+
+fn fileIcon(s: *Server, path: [:0]const u8) ?*raster.Image {
     if (c.access(path.ptr, c.R_OK) != 0) return null;
     const img = raster.loadImage(gpa, path, .{}) catch return null;
     defer img.release();
