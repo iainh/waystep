@@ -103,6 +103,11 @@ if [ "${1:-}" = --inner ]; then
 		wd OutputLayout '{ "HEADLESS-1" = { Position = "800,240"; }; "HEADLESS-2" = { Position = "0,240"; }; }'
 		wait_layout "HEADLESS-1 800,0 640x480; HEADLESS-2 0,0 800x600"
 		check "turned on" "HEADLESS-1 800,0 640x480; HEADLESS-2 0,0 800x600" "$(layout)"
+		# The upper one's window goes back to it, maximized there.
+		sleep 0.3
+		"$T/wlproto" toplevels activate Upper >/dev/null
+		sleep 0.3
+		check "window back on its display" "800 0 638 448 3" "$("$CTL" wm geometry)"
 		# Output management still lists an output that is off, so that the
 		# control centre can turn it on again.
 		wd OutputLayout '{ "HEADLESS-1" = { Enabled = NO; }; }'
@@ -118,6 +123,22 @@ if [ "${1:-}" = --inner ]; then
 		"$CTL" output HEADLESS-1 builtin >/dev/null
 		start=$(layout)
 		check "startup layout" "HEADLESS-1 0,0 640x480; HEADLESS-2 640,0 800x600" "$start"
+		# Windows on the panel: one as it is, one maximized, and one the
+		# user moves while the lid is closed.
+		"$CTL" motion 100 100 >/dev/null
+		"$T/wlsolid" -g 200x100 -t Panel >/dev/null 2>&1 &
+		sleep 1.5
+		pg=$("$CTL" wm geometry)
+		"$CTL" motion 300 300 >/dev/null
+		"$T/wlsolid" -g 200x100 -t PanelMax >/dev/null 2>&1 &
+		sleep 1.5
+		pre=$("$CTL" wm geometry)
+		"$CTL" wm action maximize >/dev/null
+		sleep 0.3
+		pm=$("$CTL" wm geometry)
+		"$CTL" motion 400 50 >/dev/null
+		"$T/wlsolid" -g 150x80 -t Moved >/dev/null 2>&1 &
+		sleep 1.5
 		# A window on the external display.
 		"$CTL" motion 900 100 >/dev/null
 		"$T/wlsolid" -g 200x100 -t External >/dev/null 2>&1 &
@@ -133,12 +154,48 @@ if [ "${1:-}" = --inner ]; then
 		sleep 0.3
 		set -- $("$CTL" wm geometry)
 		check "window follows the external display" "$((wx - 640)),$wy" "$1,$2"
+		# The panel's windows are on the external display now; the user
+		# drags one by its titlebar.
+		"$T/wlproto" toplevels activate Moved >/dev/null
+		sleep 0.3
+		set -- $("$CTL" wm geometry)
+		bx=$1 by=$2
+		"$CTL" motion $((bx + 60)) $((by + 8)) >/dev/null
+		"$CTL" button 1 press >/dev/null
+		for d in 5 10 15 20 25 30; do
+			sleep 0.05
+			"$CTL" motion $((bx + 60 + d)) $((by + 8 + d * 2 / 3)) >/dev/null
+		done
+		sleep 0.05
+		"$CTL" button 1 release >/dev/null
+		sleep 0.3
+		set -- $("$CTL" wm geometry)
+		mx=$1 my=$2
+		check "user moved a window" "$((bx + 30)),$((by + 20))" "$mx,$my"
 		# Opening it puts the panel back where it was.
 		"$CTL" output lid open >/dev/null
 		wait_layout "$start"
 		check "lid opened" "$start" "$(layout)"
+		sleep 0.3
+		"$T/wlproto" toplevels activate External >/dev/null
+		sleep 0.3
 		set -- $("$CTL" wm geometry)
 		check "window back beside the panel" "$wx,$wy" "$1,$2"
+		# The panel's windows go back where they were, maximized again; the
+		# one the user moved stays on the external display.
+		"$T/wlproto" toplevels activate Panel >/dev/null
+		sleep 0.3
+		check "window back on the panel" "$pg" "$("$CTL" wm geometry)"
+		"$T/wlproto" toplevels activate PanelMax >/dev/null
+		sleep 0.3
+		check "maximized window back on the panel" "$pm" "$("$CTL" wm geometry)"
+		"$CTL" wm action maximize >/dev/null
+		sleep 0.3
+		check "unmaximized where it was on the panel" "$pre" "$("$CTL" wm geometry)"
+		"$T/wlproto" toplevels activate Moved >/dev/null
+		sleep 0.3
+		set -- $("$CTL" wm geometry)
+		check "moved window stays" "$((mx + 640)),$my" "$1,$2"
 		# Unplugging the external display with the lid closed leaves the
 		# panel on, and plugging one in turns it off again.
 		"$CTL" output lid close >/dev/null

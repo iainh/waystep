@@ -284,6 +284,8 @@ pub const Follow = struct {
         y: i32,
         /// The head it went to from one that is gone.
         rescued: ?Rect = null,
+        /// With `rescued`: the old head it was on, an index into `old`.
+        from: usize = 0,
     };
 
     pub fn move(f: Follow, r: Rect) Move {
@@ -304,6 +306,7 @@ pub const Follow = struct {
             .x = proportional(r.x, r.w, from.x, from.w, to.x, to.w),
             .y = proportional(r.y, r.h, from.y, from.h, to.y, to.h),
             .rescued = to,
+            .from = i,
         };
     }
 

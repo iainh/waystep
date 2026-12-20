@@ -76,8 +76,54 @@ const level_count = std.enums.values(Level).len;
 /// A scale output management set, by outputId.
 const RememberedScale = struct { id: []u8, scale: f32 };
 
-/// An output in the layout and where it was (Server.laid_out).
-const LaidOut = struct { output: *c.struct_wlr_output, rect: xinerama.Rect };
+/// An output in the layout, who it is and where it was (Server.laid_out).
+const LaidOut = struct { output: *c.struct_wlr_output, id: OutputId, rect: xinerama.Rect };
+
+/// Who an output is (outputId), kept once it is gone.
+const OutputId = struct {
+    buf: [256]u8 = undefined,
+    len: usize = 0,
+
+    fn of(o: *c.struct_wlr_output) OutputId {
+        var id: OutputId = .{};
+        const s = Server.outputId(o, &id.buf);
+        id.len = @min(s.len, id.buf.len);
+        // A connector's name is not written into `buf`.
+        if (s.ptr != &id.buf) @memcpy(id.buf[0..id.len], s[0..id.len]);
+        return id;
+    }
+
+    fn slice(id: *const OutputId) []const u8 {
+        return id.buf[0..id.len];
+    }
+};
+
+/// Where a window was on an output that went away, relative to that
+/// output's corner, to go back to when it returns (Server.returnWindows).
+pub const Home = struct {
+    output: OutputId,
+    /// The frame's corner and the client's size.
+    place: xinerama.Rect,
+    /// Where unmaximizing and leaving fullscreen put it.
+    old_geometry: @import("wm/maximize.zig").Geometry,
+    bfs: xinerama.Rect,
+    /// Where it was put instead: it goes back only while it is still
+    /// there as it was put.
+    at: Placed,
+
+    pub const Placed = struct {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        maximized: u32,
+        fullscreen: bool,
+
+        pub fn of(v: *const View) Placed {
+            return .{ .x = v.frame_x, .y = v.frame_y, .w = v.client_w, .h = v.client_h, .maximized = v.max.maximized, .fullscreen = v.fullscreen };
+        }
+    };
+};
 
 /// Server.lid_off.
 const LidOff = struct { panel: *c.struct_wlr_output, places: [xinerama.max_heads]LaidOut, n: usize };
@@ -2438,6 +2484,39 @@ pub const Server = struct {
         const s: *Server = @ptrCast(@alignCast(data));
         s.settle_source = null;
         s.settleOutputs();
+        s.returnWindows();
+    }
+
+    /// Windows followView moved off an output that went away go back to
+    /// where they were on it once it is in the layout again, as GNOME
+    /// does, unless they were moved, resized, maximized or made
+    /// fullscreen since. Runs once outputs have settled, so that an output
+    /// placed in several steps is where it ends up.
+    fn returnWindows(s: *Server) void {
+        for (s.views.items) |v| {
+            const h = v.home orelse continue;
+            if (!std.meta.eql(h.at, Home.Placed.of(v))) {
+                v.home = null;
+                continue;
+            }
+            const to = for (s.laid_out[0..s.laid_out_n]) |l| {
+                if (std.mem.eql(u8, l.id.slice(), h.output.slice())) break l.rect;
+            } else continue;
+            v.home = null;
+            const og = h.old_geometry;
+            v.max.old_geometry = .{ .x = to.x + og.x, .y = to.y + og.y, .width = og.width, .height = og.height };
+            v.bfs = .{ .x = to.x + h.bfs.x, .y = to.y + h.bfs.y, .w = h.bfs.w, .h = h.bfs.h };
+            const x = to.x + h.place.x;
+            const y = to.y + h.place.y;
+            if (v.fullscreen) {
+                v.moveTo(x, y);
+                v.fitFullscreen();
+            } else if (v.max.maximized != 0 and !v.shaded) {
+                // Maximized on that output again, keeping old_geometry.
+                v.configure(x, y, h.place.w, h.place.h);
+                v.maximizeTo(v.max.maximized | moveres.Max.keyboard);
+            } else v.configure(x, y, h.place.w, h.place.h);
+        }
     }
 
     /// Which outputs are on, after the layout or the lid changed. With
@@ -2815,13 +2894,14 @@ pub const Server = struct {
             };
             if (now[i] == null or now[i].?.x != l.rect.x or now[i].?.y != l.rect.y) any = true;
         }
+        const before = s.laid_out;
         s.laid_out_n = 0;
         var it = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
         while (it.next()) |lo| {
             if (s.laid_out_n == s.laid_out.len) break;
             var box: c.struct_wlr_box = .{};
             c.wlr_output_layout_get_box(s.output_layout, lo.output, &box);
-            s.laid_out[s.laid_out_n] = .{ .output = lo.output, .rect = .{ .x = box.x, .y = box.y, .w = box.width, .h = box.height } };
+            s.laid_out[s.laid_out_n] = .{ .output = lo.output, .id = .of(lo.output), .rect = .{ .x = box.x, .y = box.y, .w = box.width, .h = box.height } };
             s.laid_out_n += 1;
         }
         // Nowhere to go without an output; they stay until one comes.
@@ -2832,14 +2912,33 @@ pub const Server = struct {
         // The Dock first: where it is decides the area windows maximize to.
         s.icons.followHeads(f);
         s.placeDock();
-        for (s.views.items) |v| followView(v, f);
+        for (s.views.items) |v| followView(v, f, before[0..n]);
     }
 
-    fn followView(v: *View, f: xinerama.Follow) void {
+    /// `before`: the outputs `f.old` are.
+    fn followView(v: *View, f: xinerama.Follow, before: []const LaidOut) void {
         const bw = v.frame.borderWidth();
         const frame: xinerama.Rect = .{ .x = v.frame_x, .y = v.frame_y, .w = v.frame.width + 2 * bw, .h = v.frame.height + 2 * bw };
         const m = f.move(frame);
         if (m.x == v.frame_x and m.y == v.frame_y and m.rescued == null) return;
+        // Moved since it left its output: it no longer goes back.
+        if (v.home) |h| if (!std.meta.eql(h.at, Home.Placed.of(v))) {
+            v.home = null;
+        };
+        if (m.rescued != null and v.home == null) {
+            const from = f.old[m.from];
+            const g = v.max.old_geometry;
+            v.home = .{
+                .output = before[m.from].id,
+                .place = .{ .x = v.frame_x - from.x, .y = v.frame_y - from.y, .w = v.client_w, .h = v.client_h },
+                .old_geometry = .{ .x = g.x - from.x, .y = g.y - from.y, .width = g.width, .height = g.height },
+                .bfs = .{ .x = v.bfs.x - from.x, .y = v.bfs.y - from.y, .w = v.bfs.w, .h = v.bfs.h },
+                .at = undefined,
+            };
+        }
+        defer if (v.home) |*h| {
+            h.at = .of(v);
+        };
         // Where unmaximizing and leaving fullscreen put it back, which may
         // be on another output.
         const og = &v.max.old_geometry;

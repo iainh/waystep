@@ -82,6 +82,9 @@ pub const View = struct {
     foreign: ?*@import("protocols.zig").Foreign = null,
     /// bfs_geometry: the frame position and client size before fullscreen.
     bfs: moveres.Rect = .{},
+    /// Moved off an output that went away: where to go back to when it
+    /// returns.
+    home: ?@import("server.zig").Home = null,
     /// The stacking level (ChangeStackingLevel).
     level: Level = .normal,
     /// flags.selected.
@@ -347,6 +350,13 @@ pub const View = struct {
         if (geo.width != v.client_w or geo.height != v.client_h) {
             // The client resized itself, or acknowledged a size we asked for.
             const grew = geo.width > v.client_w or geo.height > v.client_h;
+            // A size the client chose, not the user, keeps a window waiting
+            // to go back to its output waiting.
+            const Placed = @import("server.zig").Home.Placed;
+            const waiting = v.live_anchor == null and if (v.home) |h| std.meta.eql(h.at, Placed.of(v)) else false;
+            defer if (waiting) {
+                v.home.?.at = .of(v);
+            };
             v.client_w = geo.width;
             v.client_h = geo.height;
             v.layoutFrame();
