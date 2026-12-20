@@ -61,16 +61,17 @@ if [ "${1:-}" = --inner ]; then
 		wait_scales "HEADLESS-1=1 HEADLESS-2=1.25"
 		check "auto" "HEADLESS-1=1 HEADLESS-2=1.25" "$(scales)"
 	fi
+	# Each output's name, position and logical size.
+	layout() { "$CTL" output | tr ';' '\n' | awk '{ printf "%s%s %s %s", sep, $1, $2, $3; sep = "; " }'; }
+	# wait_layout EXPECTED: up to 5 s for the outputs to settle.
+	wait_layout() {
+		i=0
+		while [ "$(layout)" != "$1" ] && [ $i -lt 50 ]; do
+			sleep 0.1
+			i=$((i + 1))
+		done
+	}
 	if [ "$SCALE_CASE" = layout ]; then
-		# Each output's name, position and logical size.
-		layout() { "$CTL" output | tr ';' '\n' | awk '{ printf "%s%s %s %s", sep, $1, $2, $3; sep = "; " }'; }
-		wait_layout() {
-			i=0
-			while [ "$(layout)" != "$1" ] && [ $i -lt 50 ]; do
-				sleep 0.1
-				i=$((i + 1))
-			done
-		}
 		# OutputLayout at startup places and scales both outputs.
 		check "startup scales" "HEADLESS-1=2 HEADLESS-2=1" "$(scales)"
 		check "startup layout" "HEADLESS-1 0,0 320x240; HEADLESS-2 0,240 800x600" "$(layout)"
@@ -112,6 +113,51 @@ if [ "${1:-}" = --inner ]; then
 		check "turned on by output management" "succeeded" "$("$T/wlproto" outputs 800 0 | sed -n '/succeeded\|failed\|cancelled/p')"
 		check "on again" "HEADLESS-1 0,0 640x480; HEADLESS-2 800,0 800x600" "$(layout)"
 	fi
+	if [ "$SCALE_CASE" = lid ]; then
+		# HEADLESS-1 stands in for the laptop's panel.
+		"$CTL" output HEADLESS-1 builtin >/dev/null
+		start=$(layout)
+		check "startup layout" "HEADLESS-1 0,0 640x480; HEADLESS-2 640,0 800x600" "$start"
+		# A window on the external display.
+		"$CTL" motion 900 100 >/dev/null
+		"$T/wlsolid" -g 200x100 -t External >/dev/null 2>&1 &
+		sleep 1.5
+		set -- $("$CTL" wm geometry)
+		wx=$1 wy=$2
+		# Closing the lid turns the panel off; the external display moves
+		# to the top left, and its window with it.
+		"$CTL" output lid close >/dev/null
+		wait_layout "HEADLESS-1 0,0 0x0; HEADLESS-2 0,0 800x600"
+		check "lid closed" "HEADLESS-1 0,0 0x0; HEADLESS-2 0,0 800x600" "$(layout)"
+		"$T/wlproto" toplevels activate External >/dev/null
+		sleep 0.3
+		set -- $("$CTL" wm geometry)
+		check "window follows the external display" "$((wx - 640)),$wy" "$1,$2"
+		# Opening it puts the panel back where it was.
+		"$CTL" output lid open >/dev/null
+		wait_layout "$start"
+		check "lid opened" "$start" "$(layout)"
+		set -- $("$CTL" wm geometry)
+		check "window back beside the panel" "$wx,$wy" "$1,$2"
+		# Unplugging the external display with the lid closed leaves the
+		# panel on, and plugging one in turns it off again.
+		"$CTL" output lid close >/dev/null
+		wait_layout "HEADLESS-1 0,0 0x0; HEADLESS-2 0,0 800x600"
+		"$CTL" output HEADLESS-2 remove >/dev/null
+		wait_layout "HEADLESS-1 0,0 640x480"
+		check "panel on when alone" "HEADLESS-1 0,0 640x480" "$(layout)"
+		"$CTL" output add 800x600 >/dev/null
+		wait_layout "HEADLESS-1 0,0 0x0; HEADLESS-3 0,0 800x600"
+		check "panel off when plugged in" "HEADLESS-1 0,0 0x0; HEADLESS-3 0,0 800x600" "$(layout)"
+	fi
+	if [ "$SCALE_CASE" = offalone ]; then
+		# OutputLayout turns the only display off: it stays on...
+		check "only display stays on" "HEADLESS-1 0,0 640x480" "$(layout)"
+		# ...until another one is on.
+		"$CTL" output add 800x600 >/dev/null
+		wait_layout "HEADLESS-1 0,0 0x0; HEADLESS-2 0,0 800x600"
+		check "off once another is on" "HEADLESS-1 0,0 0x0; HEADLESS-2 0,0 800x600" "$(layout)"
+	fi
 	exit 0
 fi
 
@@ -136,7 +182,7 @@ run() {
 	shift 3
 	env -u DISPLAY -u XCURSOR_THEME -u XCURSOR_SIZE HOME="${H:?}" SCALE_TMP="$H" SCALE_CASE="$c" \
 		EXPECT_THEME="$theme" EXPECT_SIZE="$size" "$@" timeout 60 "$ROOT/zig-out/bin/waystep" \
-		--headless 640x480,800x600 --system-fontconfig --no-xwayland -s "exec sh '$0' --inner" >"$H/waystep.log" 2>&1 || true
+		--headless "${OUTPUTS:-640x480,800x600}" --system-fontconfig --no-xwayland -s "exec sh '$0' --inner" >"$H/waystep.log" 2>&1 || true
 	if [ ! -f "$H/result" ]; then
 		tail -n 20 "$H/waystep.log" >&2
 		echo "FAIL $c: waystep stopped before the checks finished"
@@ -169,5 +215,14 @@ run index FromIndex 24
 home layout
 wd OutputLayout '{ "HEADLESS-1" = { Position = "0,0"; Scale = 2; }; "HEADLESS-2" = { Position = "0,240"; }; }'
 run layout default 24
+
+# 5. Closing a laptop's lid turns its panel off while another display is on.
+home lid
+run lid default 24
+
+# 6. OutputLayout turning off the only display at startup.
+home offalone
+wd OutputLayout '{ "HEADLESS-1" = { Enabled = NO; }; }'
+OUTPUTS=640x480 run offalone default 24
 
 exit $failed

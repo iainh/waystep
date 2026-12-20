@@ -466,6 +466,14 @@ pub const Idle = struct {
         i.doAction(i.server.settings.defaults.enumeration("LidCloseAction", config.PowerAction));
     }
 
+    /// The lid is closed and the built-in panel came back on as the only
+    /// display left, as when the external one is unplugged: logind may
+    /// still count that one, so its Docked is not asked.
+    pub fn lidClosedAlone(i: *Idle) void {
+        if (i.keys_fd < 0) return;
+        i.doAction(i.server.settings.defaults.enumeration("LidCloseAction", config.PowerAction));
+    }
+
     const Switch = struct {
         idle: *Idle,
         toggle: c.struct_wl_listener = .{},
@@ -474,7 +482,10 @@ pub const Idle = struct {
         fn onToggle(sw: *Switch, data: ?*anyopaque) void {
             const ev: *c.struct_wlr_switch_toggle_event = @ptrCast(@alignCast(data));
             if (ev.switch_type != c.WLR_SWITCH_TYPE_LID) return;
-            if (ev.switch_state == c.WLR_SWITCH_STATE_ON) sw.idle.lidClosed() else sw.idle.server.protocols.activity();
+            // libinput reports a lid closed at startup this way too.
+            const closed = ev.switch_state == c.WLR_SWITCH_STATE_ON;
+            sw.idle.server.setLid(closed);
+            if (closed) sw.idle.lidClosed() else sw.idle.server.protocols.activity();
         }
 
         fn onDestroy(sw: *Switch, _: ?*anyopaque) void {

@@ -79,6 +79,16 @@ const RememberedScale = struct { id: []u8, scale: f32 };
 /// An output in the layout and where it was (Server.laid_out).
 const LaidOut = struct { output: *c.struct_wlr_output, rect: xinerama.Rect };
 
+/// Server.lid_off.
+const LidOff = struct { panel: *c.struct_wlr_output, places: [xinerama.max_heads]LaidOut, n: usize };
+
+/// A laptop's own panel: eDP, or LVDS or DSI on older and smaller ones.
+fn isBuiltin(o: *c.struct_wlr_output) bool {
+    const name = std.mem.span(o.name);
+    for ([_][]const u8{ "eDP-", "LVDS-", "DSI-" }) |p| if (std.mem.startsWith(u8, name, p)) return true;
+    return false;
+}
+
 /// One headless output: its mode and scale.
 pub const HeadlessOutput = struct { w: u32, h: u32, scale: f32 = 1 };
 
@@ -165,6 +175,11 @@ pub const Output = struct {
     refused_adaptive_sync: ?bool = null,
     /// A fullscreen window was on top of it at the last syncStacking.
     fullscreen: bool = false,
+    /// The built-in panel, which closing the lid turns off.
+    builtin: bool = false,
+    /// OutputLayout turns it off, but it was the only display when it
+    /// came: it goes off once another one is on (settleOutputs).
+    left_on: bool = false,
     frame: c.struct_wl_listener = .{},
     request_state: c.struct_wl_listener = .{},
     destroy: c.struct_wl_listener = .{},
@@ -525,6 +540,13 @@ pub const Server = struct {
     /// that what is on an output moves with it (followLayout).
     laid_out: [xinerama.max_heads]LaidOut = undefined,
     laid_out_n: usize = 0,
+    /// The lid is closed: a lid switch said so, or the control socket.
+    lid_closed: bool = false,
+    /// The built-in panel closing the lid turned off, and where the
+    /// outputs were before, to put back when it opens.
+    lid_off: ?LidOff = null,
+    /// settleOutputs runs once the current event is handled.
+    settle_source: ?*c.struct_wl_event_source = null,
     /// The scales output management set in this session, by output, so an
     /// output that comes back gets the scale it had.
     scale_memory: std.ArrayList(RememberedScale) = .empty,
@@ -818,6 +840,7 @@ pub const Server = struct {
         // Saved while the docked applications still run, also when the
         // display stopped without Shutdown (quit, captures).
         s.anim.finishNow();
+        if (s.settle_source) |src| _ = c.wl_event_source_remove(src);
         wm_session.saveState(s);
         if (s.xwayland) |x| {
             s.xwayland = null;
@@ -925,7 +948,7 @@ pub const Server = struct {
             gpa.destroy(o);
             return log.err("cannot add an output to the layout", .{});
         }
-        o.* = .{ .server = s, .wlr_output = wlr_output, .scene_output = scene_output.?, .headless_scale = headless_scale, .configured = configured };
+        o.* = .{ .server = s, .wlr_output = wlr_output, .scene_output = scene_output.?, .headless_scale = headless_scale, .configured = configured, .builtin = isBuiltin(wlr_output) };
         o.applyLayoutEntry(entry);
         log.info("{s}: adaptive sync {s}", .{ std.mem.span(wlr_output.name), if (wlr_output.adaptive_sync_supported) "supported" else "not supported" });
         s.scene_layout.addOutput(l_output, scene_output.?);
@@ -934,12 +957,14 @@ pub const Server = struct {
         wl.connect(&wlr_output.events.destroy, Output, "destroy", o, Output.onDestroy);
         s.outputs.appendAssumeCapacity(o);
         s.workspaces.outputAdded(wlr_output);
-        // OutputLayout turns the display off, unless it would be the only
-        // one: it is then taken out of the layout as output management
-        // does.
-        if (entry) |e| if (!e.enabled and c.wl_list_length(&s.output_layout.outputs) > 1) {
-            unlit = false;
-            s.disableOutput(wlr_output);
+        // OutputLayout turns the display off, taking it out of the layout
+        // as output management does; the only one stays on until another
+        // comes.
+        if (entry) |e| if (!e.enabled) {
+            if (c.wl_list_length(&s.output_layout.outputs) > 1) {
+                unlit = false;
+                s.disableOutput(wlr_output);
+            } else o.left_on = true;
         };
 
         var box: c.struct_wlr_box = undefined;
@@ -2280,6 +2305,13 @@ pub const Server = struct {
             if (c.wlr_headless_add_output(s.backend, size[0], size[1]) == null) return "error: cannot add an output";
             return "ok";
         }
+        if (std.mem.eql(u8, which, "lid")) {
+            // A lid switch, for tests.
+            const v = it.next() orelse return "error: usage: output lid close|open";
+            if (!std.mem.eql(u8, v, "close") and !std.mem.eql(u8, v, "open")) return "error: usage: output lid close|open";
+            s.setLid(std.mem.eql(u8, v, "close"));
+            return "ok";
+        }
         const o = for (s.outputs.items, 0..) |o, i| {
             if (std.mem.eql(u8, which, std.mem.span(o.wlr_output.name))) break o;
             if (std.fmt.parseInt(usize, which, 10) catch null) |n| if (n == i) break o;
@@ -2291,7 +2323,12 @@ pub const Server = struct {
             c.wlr_output_destroy(o.wlr_output);
             return "ok";
         }
-        if (!std.mem.eql(u8, what, "scale")) return "error: usage: output N scale S|remove";
+        if (std.mem.eql(u8, what, "builtin")) {
+            // Headless outputs standing in for a laptop's panel, for tests.
+            o.builtin = true;
+            return "ok";
+        }
+        if (!std.mem.eql(u8, what, "scale")) return "error: usage: output N scale S|remove|builtin";
         const v = it.next() orelse return "error: usage: output N scale S";
         const scale = std.fmt.parseFloat(f32, v) catch return "error: bad scale";
         if (!(scale >= 0.25 and scale <= 8)) return "error: bad scale";
@@ -2368,6 +2405,110 @@ pub const Server = struct {
         const lo = if (pos) |p| c.wlr_output_layout_add(s.output_layout, out, p[0], p[1]) else c.wlr_output_layout_add_auto(s.output_layout, out);
         if (lo == null) return log.err("cannot add {s} to the layout", .{std.mem.span(out.name)});
         for (s.outputs.items) |o| if (o.wlr_output == out) s.scene_layout.addOutput(lo, o.scene_output);
+    }
+
+    /// Turns the output on, at OutputLayout's mode, and puts it in the
+    /// layout at `pos`, or to the right of the others when null.
+    fn enableOutput(s: *Server, out: *c.struct_wlr_output, pos: ?[2]i32) void {
+        var state: c.struct_wlr_output_state = undefined;
+        c.wlr_output_state_init(&state);
+        defer c.wlr_output_state_finish(&state);
+        c.wlr_output_state_set_enabled(&state, true);
+        const entry = s.layoutEntry(out);
+        const mode = (if (entry) |e| if (e.mode) |m| layoutMode(out, m) else null else null) orelse
+            if (out.current_mode == null) c.wlr_output_preferred_mode(out) else null;
+        if (mode) |m| c.wlr_output_state_set_mode(&state, m);
+        if (!c.wlr_output_commit_state(out, &state)) return log.err("{s} could not be turned on", .{std.mem.span(out.name)});
+        s.layoutAdd(out, pos);
+    }
+
+    /// The lid closed or opened: from a lid switch, or the control socket.
+    pub fn setLid(s: *Server, closed: bool) void {
+        s.lid_closed = closed;
+        s.settleLater();
+    }
+
+    /// Runs settleOutputs once the current event is handled, so that it
+    /// changes the layout outside a change already under way.
+    pub fn settleLater(s: *Server) void {
+        if (s.settle_source == null) s.settle_source = c.wl_event_loop_add_idle(s.loop, onSettle, s);
+    }
+
+    fn onSettle(data: ?*anyopaque) callconv(.c) void {
+        const s: *Server = @ptrCast(@alignCast(data));
+        s.settle_source = null;
+        s.settleOutputs();
+    }
+
+    /// Which outputs are on, after the layout or the lid changed. With
+    /// another display on, the built-in panel goes off while the lid is
+    /// closed, as do outputs OutputLayout turns off that were left on as
+    /// the only display. When the lid opens, the panel comes back where
+    /// it was. When no output is left on, the panel, else the first output,
+    /// comes back on, and with the lid closed LidCloseAction follows.
+    fn settleOutputs(s: *Server) void {
+        if (s.lid_off) |l| if (s.findOutput(l.panel) == null) {
+            s.lid_off = null;
+        };
+        var others: usize = 0;
+        for (s.outputs.items) |o| if (s.inLayout(o.wlr_output) and !o.left_on and !(o.builtin and s.lid_closed)) {
+            others += 1;
+        };
+        if (others > 0) for (s.outputs.items) |o| if (s.inLayout(o.wlr_output)) {
+            if (o.left_on) {
+                o.left_on = false;
+                s.disableOutput(o.wlr_output);
+            } else if (o.builtin and s.lid_closed) {
+                if (s.lid_off == null) s.lid_off = .{ .panel = o.wlr_output, .places = s.laid_out, .n = s.laid_out_n };
+                s.disableOutput(o.wlr_output);
+            }
+        };
+        if (!s.lid_closed) if (s.lid_off) |l| {
+            s.lid_off = null;
+            s.restorePanel(l);
+        };
+        if (c.wl_list_empty(&s.output_layout.outputs) == 0 or s.outputs.items.len == 0) return;
+        const o = for (s.outputs.items) |o| {
+            if (o.builtin) break o;
+        } else s.outputs.items[0];
+        if (s.lid_off) |l| if (l.panel == o.wlr_output) {
+            s.lid_off = null;
+        };
+        log.info("{s}: on, as no other display is", .{std.mem.span(o.wlr_output.name)});
+        s.enableOutput(o.wlr_output, null);
+        if (o.builtin and s.lid_closed) s.idle.lidClosedAlone();
+    }
+
+    /// The lid opened: the panel comes back, and the other outputs go back
+    /// where they were beside it, when they are the ones on before.
+    fn restorePanel(s: *Server, l: LidOff) void {
+        if (s.inLayout(l.panel)) return;
+        var same = c.wl_list_length(&s.output_layout.outputs) + 1 == l.n;
+        var it = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
+        while (it.next()) |lo| {
+            const known = for (l.places[0..l.n]) |p| {
+                if (p.output == lo.output) break true;
+            } else false;
+            if (!known) same = false;
+        }
+        if (!same) return s.enableOutput(l.panel, null);
+        s.placing_outputs = true;
+        for (l.places[0..l.n]) |p| {
+            const pos: [2]i32 = .{ p.rect.x, p.rect.y };
+            if (p.output == l.panel) s.enableOutput(p.output, pos) else s.layoutAdd(p.output, pos);
+        }
+        s.placing_outputs = false;
+        _ = s.normalizeLayout();
+    }
+
+    fn inLayout(s: *Server, out: *c.struct_wlr_output) bool {
+        return c.wlr_output_layout_get(s.output_layout, out) != null;
+    }
+
+    /// The output, compared rather than looked up, as `out` may be freed.
+    fn findOutput(s: *Server, out: *c.struct_wlr_output) ?*Output {
+        for (s.outputs.items) |o| if (o.wlr_output == out) return o;
+        return null;
     }
 
     fn disableOutput(s: *Server, o: *c.struct_wlr_output) void {
