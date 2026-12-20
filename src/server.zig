@@ -1743,6 +1743,21 @@ pub const Server = struct {
         focus.windowFocus(v, old);
         if (v.surface()) |surface| s.keyboardEnter(surface);
         s.protocols.focusChanged();
+        s.syncStacking();
+    }
+
+    /// Puts each fullscreen window above or among the others for where
+    /// the focus is (View.syncStacking), and holds notifications back
+    /// while one is above the others on the primary head, whose corner
+    /// they show in.
+    pub fn syncStacking(s: *Server) void {
+        var quiet = false;
+        const top = s.level(.fullscreen);
+        for (s.views.items) |v| {
+            v.syncStacking();
+            if (v.isVisible() and v.tree.node().parent() == top and s.viewHead(v) == 0) quiet = true;
+        }
+        s.notifications.setQuiet(quiet);
     }
 
     /// The shown transient of `owner` that xdg-dialog-v1 marks modal.
@@ -1790,6 +1805,7 @@ pub const Server = struct {
         s.icons.focusChanged(null);
         c.wlr_seat_keyboard_clear_focus(s.seat);
         s.protocols.focusChanged();
+        s.syncStacking();
     }
 
     /// Gives the keyboard back to the focused window after a surface that
@@ -1880,6 +1896,7 @@ pub const Server = struct {
                 s.setFocus(pointer_mod.viewUnderPointer(s, v));
             }
         }
+        s.syncStacking();
     }
 
     /// A window unmapped by a workspace change: grabs on it end; focus is
@@ -1899,6 +1916,7 @@ pub const Server = struct {
             if (s.clickToFocus()) s.focusNext() else s.setFocus(null);
         }
         s.protocols.syncView(v);
+        s.syncStacking();
     }
 
     pub fn viewDestroyed(s: *Server, v: *View) void {

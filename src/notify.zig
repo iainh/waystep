@@ -9,7 +9,9 @@
 //! button runs that action, and a click on the close box or with another
 //! button only dismisses it. A notification goes after NotificationTimeout
 //! seconds unless it asks for its own timeout or is critical.
-//! NotificationDoNotDisturb shows only critical ones. With Notifications
+//! NotificationDoNotDisturb shows only critical ones. While a fullscreen
+//! window is above the other windows on the primary head, the others wait
+//! hidden, their timeouts stopped, and show when it leaves. With Notifications
 //! = NO, WayStep gives up the name so that another server can take it.
 //!
 //! A notification with a `value` hint (0 to 100), as waystep-volume and
@@ -88,6 +90,8 @@ const Note = struct {
     tag: []u8 = &.{},
     icon: ?*raster.Image = null,
     timer: ?*c.struct_wl_event_source = null,
+    /// How long it shows before it expires, in ms; 0 for until closed.
+    ms: i32 = 0,
     /// Holds the shadow and, above it, the buffer.
     tree: ?*scene.Tree = null,
     buffer: *scene.Buffer = undefined,
@@ -190,6 +194,31 @@ pub const Notifications = struct {
     small_font: ?*font.WMFont = null,
     /// The press a notification took, so that its release is not passed on.
     holding: bool = false,
+    /// A fullscreen window is above the others on the primary head:
+    /// notifications wait hidden, with their timeouts stopped, except
+    /// critical ones and levels, which answer a key the user pressed.
+    quiet: bool = false,
+
+    fn heldBack(n: *const Notifications, note: *const Note) bool {
+        return n.quiet and !note.critical and note.value == null;
+    }
+
+    /// Starts the notification's timeout from the beginning, unless it
+    /// is held back or has none.
+    fn startTimer(n: *Notifications, note: *Note) void {
+        const t = note.timer orelse return;
+        _ = c.wl_event_source_timer_update(t, if (n.heldBack(note)) 0 else note.ms);
+    }
+
+    /// Holds notifications back while a fullscreen window is above the
+    /// others (Server.syncStacking), and shows them again, each for its
+    /// whole timeout, when none is.
+    pub fn setQuiet(n: *Notifications, quiet: bool) void {
+        if (n.quiet == quiet) return;
+        n.quiet = quiet;
+        for (n.notes.items) |note| if (!note.critical and note.value == null) n.startTimer(note);
+        n.layout();
+    }
 
     pub fn init(n: *Notifications, s: *Server) void {
         n.* = .{ .server = s };
@@ -370,9 +399,9 @@ pub const Notifications = struct {
         readActions(note, actions_it);
         note.icon = n.iconFor(&hints, app_icon);
 
-        const ms: i32 = if (note.critical or expire == 0) 0 else if (expire > 0) expire else std.math.clamp(d.int("NotificationTimeout"), 1, 3600) * 1000;
+        note.ms = if (note.critical or expire == 0) 0 else if (expire > 0) expire else std.math.clamp(d.int("NotificationTimeout"), 1, 3600) * 1000;
         if (note.timer == null) note.timer = c.wl_event_loop_add_timer(n.server.loop, Note.onTimer, note);
-        if (note.timer) |t| _ = c.wl_event_source_timer_update(t, ms);
+        n.startTimer(note);
         n.paint(note);
         n.layout();
         return note.id;
@@ -618,6 +647,10 @@ pub const Notifications = struct {
                 node.node().setEnabled(true);
                 buffer.place(node.node(), note.x, note.y);
                 node.node().raiseToTop();
+                continue;
+            }
+            if (n.heldBack(note)) {
+                node.node().setEnabled(false);
                 continue;
             }
             const fits = if (bottom) y - note.h >= a.y1 else y + note.h <= a.y2;

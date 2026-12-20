@@ -433,7 +433,9 @@ action. Clicking a notification runs its default action and dismisses it,
 clicking a button runs that action, and the right button only dismisses
 it. An action hands the program an activation token, so that it can raise
 its window. Critical notifications have a red edge and stay until they are
-dismissed.
+dismissed. While a fullscreen window on the first display has the focus,
+other notifications wait, and show for their whole timeout once it loses
+the focus.
 
 | Option | Value | Default |
 | --- | --- | --- |

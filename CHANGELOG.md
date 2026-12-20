@@ -39,6 +39,14 @@ Window Maker and now changes where Wayland calls for it.
 - X programs through Xwayland, with Window Maker's X hints and XDND drops
   on Dock and Clip tiles. X games and players go fullscreen when they set
   `_NET_WM_STATE_FULLSCREEN`, before mapping or with a client message.
+  A game that sets a lower resolution through RandR goes fullscreen at
+  that size, and Xwayland scales it up to fill the display; a fullscreen
+  window keeps its size when the client asks for another.
+- A fullscreen window, or one without decorations that fills its
+  display as older games make, stays above the Dock and other windows
+  only while it has the focus, or while the focus is on another display.
+  A window switched to shows over it. Notifications other than critical
+  ones wait until it loses the focus.
 - Wayland windows that draw shadows around themselves sit inside their
   frames, and windows that draw their own title bar, such as Firefox and
   GTK windows with a header bar, get no frame unless their

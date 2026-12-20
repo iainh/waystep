@@ -668,6 +668,8 @@ pub const View = struct {
             v.layoutFrame();
         }
         v.moveTo(x, y);
+        // A window without decorations may now cover its head.
+        v.server.syncStacking();
     }
 
     /// The frame edges a live resize holds still, and the frame box
@@ -1037,8 +1039,7 @@ pub const View = struct {
         if (on) {
             v.changeLevel(.fullscreen);
             v.bfs = .{ .x = v.frame_x, .y = v.frame_y, .w = v.client_w, .h = v.coreHeight() };
-            const head = s.heads().rectFor(s.viewHead(v));
-            v.configure(head.x, head.y, head.w, head.h);
+            v.fitFullscreen();
             s.interact.bfs_focused = s.focused;
             s.focusView(v);
         } else {
@@ -1050,6 +1051,22 @@ pub const View = struct {
                 if (f.isVisible()) s.focusView(f);
             }
         }
+        s.syncStacking();
+    }
+
+    /// Gives a fullscreen window the box it fills: its head, or, for an X
+    /// client that set an emulated RandR mode on that head, the mode's
+    /// size at the head's corner, which Xwayland scales up to fill the
+    /// head (Mutter's adjust_fullscreen_monitor_rect).
+    pub fn fitFullscreen(v: *View) void {
+        const head = v.server.heads().rectFor(v.server.viewHead(v));
+        var w = head.w;
+        var h = head.h;
+        if (v.shell == .xwayland) if (v.shell.xwayland.emulatedMode(head.x, head.y)) |m| {
+            w = m.w;
+            h = m.h;
+        };
+        v.configure(head.x, head.y, w, h);
     }
 
     /// ChangeStackingLevel.
@@ -1057,6 +1074,56 @@ pub const View = struct {
         v.level = l;
         v.tree.node().reparent(v.server.level(l));
         v.raise();
+    }
+
+    /// Whether the window covers its head as a fullscreen window does: it
+    /// is fullscreen, a transient on the fullscreen level, or a normal
+    /// window without decorations that fills its head exactly, as older
+    /// games make their own fullscreen windows.
+    fn fullscreenLike(v: *View) bool {
+        if (v.level == .fullscreen) return true;
+        if (v.level != .normal or v.shaded or v.transientOwner() != null) return false;
+        const d = v.frame.decorations;
+        if (d.titlebar or d.resizebar or d.border) return false;
+        const head = v.server.heads().rectFor(v.server.viewHead(v));
+        return v.clientX() == head.x and v.clientY() == head.y and v.client_w == head.w and v.client_h == head.h;
+    }
+
+    /// The window whose transient this one is, through every owner.
+    fn familyRoot(v: *View) *View {
+        var r = v;
+        for (0..8) |_| r = r.transientOwner() orelse break;
+        return r;
+    }
+
+    /// The level the window's tree is in. As in Mutter, a fullscreen-like
+    /// window is above the Dock and the other windows only while its
+    /// family has the focus, nothing has it, or the focus is on another
+    /// head; otherwise it is among the normal windows, so that a window
+    /// switched to shows over a fullscreen game.
+    fn stackLevel(v: *View) Level {
+        if (!v.fullscreenLike()) return v.level;
+        const s = v.server;
+        const f = s.focused orelse return .fullscreen;
+        const root = v.familyRoot();
+        if (f.familyRoot() == root or s.viewHead(f) != s.viewHead(root)) return .fullscreen;
+        return .normal;
+    }
+
+    /// Moves the window's tree to the level stackLevel gives: to the top
+    /// of the fullscreen level, or just below the focused window.
+    pub fn syncStacking(v: *View) void {
+        const s = v.server;
+        const want = s.level(v.stackLevel());
+        const node = v.tree.node();
+        if (node.parent() == want) return;
+        node.reparent(want);
+        if (want != s.level(.fullscreen)) if (s.focused) |f| if (f.tree.node().parent() == want) {
+            node.placeBelow(f.tree.node());
+            if (v.shell == .xwayland and f.shell == .xwayland) v.shell.xwayland.restackBelow(f.shell.xwayland);
+            return;
+        };
+        if (v.shell == .xwayland) v.shell.xwayland.restack(true);
     }
 
     /// wSelectWindow's flag and border.

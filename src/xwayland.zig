@@ -45,6 +45,7 @@ const atom_names = [_][]const u8{
     "_NET_WM_WINDOW_TYPE",
     "_MOTIF_WM_HINTS",
     "_NET_WM_ICON",
+    "_XWAYLAND_RANDR_EMU_MONITOR_RECTS",
 };
 const Atom = enum {
     wm_protocols,
@@ -60,6 +61,7 @@ const Atom = enum {
     net_wm_window_type,
     motif_wm_hints,
     net_wm_icon,
+    xwayland_randr_emu_monitor_rects,
 };
 const window_types = std.enums.values(client.WindowType);
 
@@ -584,6 +586,9 @@ pub const XView = struct {
         if (self.view == null and !self.withdrawn) self.manage();
         const v = self.view orelse return;
         self.client_tree = scene.subsurfaceTree(v.surface_tree, surf);
+        // Xwayland sets _XWAYLAND_RANDR_EMU_MONITOR_RECTS when it maps the
+        // window, after manage read the client's state.
+        if (v.fullscreen) v.fitFullscreen();
         if (v.focused) {
             self.activate(true);
             s.keyboardEnter(surf);
@@ -868,6 +873,10 @@ pub const XView = struct {
             return;
         };
         if (v.shaded) return;
+        // A fullscreen window keeps its box, as in Mutter. A game that
+        // sets an emulated mode and then resizes to it gets the mode's
+        // size, which Xwayland scales up to fill the head.
+        if (v.fullscreen) return v.fitFullscreen();
         const mask = ev.mask;
         if (mask & (c.XCB_CONFIG_WINDOW_X | c.XCB_CONFIG_WINDOW_Y | c.XCB_CONFIG_WINDOW_WIDTH | c.XCB_CONFIG_WINDOW_HEIGHT) == 0) return;
         const ofs_y = client.gravityOffsets(self.hints.win_gravity).y;
@@ -970,6 +979,37 @@ pub const XView = struct {
         if (!self.surface_mapped) return;
         c.wlr_xwayland_surface_restack(self.xs, null, if (above) c.XCB_STACK_MODE_ABOVE else c.XCB_STACK_MODE_BELOW);
     }
+
+    /// Stacks the window directly below `sibling`.
+    pub fn restackBelow(self: *XView, sibling: *XView) void {
+        if (!self.surface_mapped or !sibling.surface_mapped) return;
+        c.wlr_xwayland_surface_restack(self.xs, sibling.xs, c.XCB_STACK_MODE_BELOW);
+    }
+
+    /// The size of the RandR mode the client emulates on the head whose
+    /// corner is (x, y), from the _XWAYLAND_RANDR_EMU_MONITOR_RECTS
+    /// Xwayland sets on the windows of a client that changed the mode:
+    /// x, y, width and height for each head. Null when it emulates none
+    /// there.
+    pub fn emulatedMode(self: *XView, x: i32, y: i32) ?struct { w: i32, h: i32 } {
+        const xc = self.xw.conn() orelse return null;
+        const ck = c.xcb_get_property(xc, 0, self.xs.window_id, self.xw.atom(.xwayland_randr_emu_monitor_rects), c.XCB_ATOM_CARDINAL, 0, 64);
+        const r = c.xcb_get_property_reply(xc, ck, null) orelse return null;
+        defer c.free(r);
+        const items = XWayland.items32(r, c.XCB_ATOM_CARDINAL);
+        var i: usize = 0;
+        while (i + 4 <= items.len) : (i += 4) {
+            const rx: i32 = @bitCast(items[i]);
+            const ry: i32 = @bitCast(items[i + 1]);
+            const w: i32 = @intCast(@min(items[i + 2], max_emulated));
+            const h: i32 = @intCast(@min(items[i + 3], max_emulated));
+            if (rx == x and ry == y and w > 0 and h > 0) return .{ .w = w, .h = h };
+        }
+        return null;
+    }
+
+    /// The largest emulated mode side taken, as X sizes are 16-bit.
+    const max_emulated = std.math.maxInt(u16);
 
     /// wClientSendProtocol(WM_DELETE_WINDOW).
     pub fn close(self: *XView) void {

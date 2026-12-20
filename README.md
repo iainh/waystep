@@ -253,6 +253,11 @@ depend on them, so your Window Maker files carry over:
 - The window inspector's Browse... button opens the desktop's file
   chooser (xdg-desktop-portal, kdialog or zenity) instead of Window
   Maker's icon chooser.
+- A fullscreen window stays above the other windows only while it, or a
+  dialog of it, has the focus, or while the focus is on another display,
+  as in GNOME; a window without decorations that fills its display, as
+  older games make, does the same. In Window Maker a fullscreen window
+  stays on top when it loses the focus.
 - Not implemented yet: the icon window (WM_HINTS IconWindowHint) of an
   X client that is not a dockapp.
 - Wayland clients' icons come from the xdg-toplevel-icon protocol or the
