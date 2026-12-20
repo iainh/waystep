@@ -567,6 +567,13 @@ pub const Server = struct {
         _ = try nonNull(c.wlr_screencopy_manager_v1_create(display));
         _ = try nonNull(c.wlr_data_control_manager_v1_create(display));
         _ = try nonNull(c.wlr_presentation_create(display, backend, 2));
+        // Explicit sync, which the scene honours, where the renderer and
+        // the backend both handle DRM syncobj timelines. Xwayland and
+        // NVIDIA's driver need it.
+        const drm_fd = c.wlr_renderer_get_drm_fd(renderer);
+        if (drm_fd >= 0 and renderer.*.features.timeline and backend.*.features.timeline) {
+            if (c.wlr_linux_drm_syncobj_manager_v1_create(display, 1, drm_fd) == null) log.err("cannot offer explicit sync", .{});
+        }
         const output_layout = try nonNull(c.wlr_output_layout_create(display));
         _ = try nonNull(c.wlr_xdg_output_manager_v1_create(display, output_layout));
 

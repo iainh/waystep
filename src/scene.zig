@@ -8,10 +8,13 @@
 //! draw their damage with wlroots render passes, which every wlroots
 //! renderer (Pixman, GLES2, Vulkan) implements.
 //!
+//! Client buffers with explicit sync (linux-drm-syncobj) are waited for
+//! before they are drawn or scanned out, and released when the frame that
+//! used them is done, as wlr_scene does.
+//!
 //! Left out, because WayStep does not use them: color management, gamma
-//! LUTs applied by the scene, dmabuf feedback, explicit sync of client
-//! buffers (linux-drm-syncobj), timers and the WLR_SCENE_DEBUG_DAMAGE
-//! options.
+//! LUTs applied by the scene, dmabuf feedback, timers and the
+//! WLR_SCENE_DEBUG_DAMAGE options.
 
 const std = @import("std");
 const c = @import("c");
@@ -26,6 +29,9 @@ const Region = c.pixman_region32_t;
 const Box = c.struct_wlr_box;
 const FBox = c.struct_wlr_fbox;
 const OutputTransform = @FieldType(c.struct_wlr_output, "transform");
+
+/// A point on a DRM syncobj timeline.
+const SyncPoint = struct { timeline: *c.struct_wlr_drm_syncobj_timeline, point: u64 };
 
 // --- Regions ---------------------------------------------------------
 
@@ -113,6 +119,7 @@ pub const Node = struct {
                 const b = n.asBuffer();
                 b.setRawBuffer(null);
                 b.setTexture(null);
+                b.setWait(null);
                 c.pixman_region32_fini(&b.opaque_region);
             },
             .tree => {
@@ -873,6 +880,9 @@ pub const Buffer = struct {
     primary_output: ?*Output = null,
     /// Set when the buffer shows a client surface.
     surface_: ?*SceneSurface = null,
+    /// The point to wait for before reading the buffer: the client's
+    /// acquire point under explicit sync. Holds a reference.
+    wait: ?SyncPoint = null,
     buffer_release: c.struct_wl_listener = .{},
     renderer_destroy: c.struct_wl_listener = .{},
 
@@ -985,7 +995,13 @@ pub const Buffer = struct {
     }
 
     pub fn setBuffer(b: *Buffer, buf: ?*c.struct_wlr_buffer) void {
-        b.setBufferWithDamage(buf, null);
+        b.setBufferWithDamage(buf, null, null);
+    }
+
+    fn setWait(b: *Buffer, wait: ?SyncPoint) void {
+        const old = b.wait;
+        b.wait = if (wait) |w| .{ .timeline = c.wlr_drm_syncobj_timeline_ref(w.timeline), .point = w.point } else null;
+        if (old) |w| c.wlr_drm_syncobj_timeline_unref(w.timeline);
     }
 
     /// Shows `buf`, of the shown buffer's size, which differs from it
@@ -994,12 +1010,13 @@ pub const Buffer = struct {
         var r: Region = undefined;
         c.pixman_region32_init_rect(&r, x, y, w, h);
         defer c.pixman_region32_fini(&r);
-        b.setBufferWithDamage(buf, &r);
+        b.setBufferWithDamage(buf, &r, null);
     }
 
-    /// Shows `buf`; `damage`, in buffer pixels, is the part that changed
-    /// when the buffer keeps its size (null: all of it).
-    fn setBufferWithDamage(b: *Buffer, buf: ?*c.struct_wlr_buffer, damage_in: ?*const Region) void {
+    /// Shows `buf`, once `wait` is signalled when it is set; `damage`, in
+    /// buffer pixels, is the part that changed when the buffer keeps its
+    /// size (null: all of it).
+    fn setBufferWithDamage(b: *Buffer, buf: ?*c.struct_wlr_buffer, damage_in: ?*const Region, wait: ?SyncPoint) void {
         std.debug.assert(buf != null or damage_in == null);
         const mapped = buf != null;
         const prev_mapped = b.buffer_ != null or b.texture_ != null or b.image_ != null;
@@ -1026,6 +1043,7 @@ pub const Buffer = struct {
 
         b.setRawBuffer(buf);
         b.setTexture(null);
+        b.setWait(wait);
 
         if (full) {
             // That damages the whole node already.
@@ -1301,14 +1319,21 @@ const SceneSurface = struct {
         c.wlr_surface_set_preferred_buffer_scale(ss.surface, @intFromFloat(@ceil(scale)));
     }
 
-    /// The surface was drawn on `so`, or scanned out there.
-    fn sampled(ss: *SceneSurface, so: *Output, scanout: bool) void {
+    /// The surface was drawn on `so`, or scanned out there, by work that
+    /// signals `release` when it no longer reads the buffer (null: work
+    /// that is done when it returns).
+    fn sampled(ss: *SceneSurface, so: *Output, scanout: bool, release: ?SyncPoint) void {
         const out = so.wlr_output;
         if (ss.framePacingOutput() != out) return;
         if (scanout)
             c.wlr_presentation_surface_scanned_out_on_output(ss.surface, out)
         else
             c.wlr_presentation_surface_textured_on_output(ss.surface, out);
+        // The client's release point is signalled once every frame that
+        // read the buffer is done with it and another buffer replaced it.
+        const r = release orelse return;
+        if (c.wlr_linux_drm_syncobj_v1_get_surface_state(ss.surface)) |sync|
+            _ = c.wlr_linux_drm_syncobj_v1_state_add_release_point(sync, r.timeline, r.point, out.event_loop);
     }
 
     fn frameDone(ss: *SceneSurface, so: *Output, now: *const c.struct_timespec) void {
@@ -1381,7 +1406,11 @@ const SceneSurface = struct {
             const src: ?*c.struct_wlr_buffer = client.source;
             const single = if (src) |s| c.wlr_single_pixel_buffer_v1_try_from_buffer(s) != null else false;
             if (!single) client.WLR_PRIVATE.n_ignore_locks += 1;
-            b.setBufferWithDamage(&client.base, &surf.buffer_damage);
+            // Under explicit sync the buffer is ready at the client's
+            // acquire point, not when it is committed.
+            const sync: ?*c.struct_wlr_linux_drm_syncobj_surface_v1_state = c.wlr_linux_drm_syncobj_v1_get_surface_state(surf);
+            const wait: ?SyncPoint = if (sync) |st| if (st.acquire_timeline) |t| .{ .timeline = t, .point = st.acquire_point } else null else null;
+            b.setBufferWithDamage(&client.base, &surf.buffer_damage, wait);
         } else b.setBuffer(null);
     }
 
@@ -1962,6 +1991,9 @@ const RenderData = struct {
     pass: *c.struct_wlr_render_pass = undefined,
     /// In buffer pixels.
     damage: Region = undefined,
+    /// The point the pass signals when it is done: client buffers it
+    /// draws are released then. Null when the pass is done on return.
+    release: ?SyncPoint = null,
 
     fn logicalToBuffer(rd: *const RenderData, r: *Region, round_up: bool) void {
         scaleRegion(r, rd.scale, round_up);
@@ -2290,6 +2322,7 @@ pub const Output = struct {
         var pass_opts = std.mem.zeroes(c.struct_wlr_buffer_pass_options);
         pass_opts.signal_timeline = o.in_timeline;
         pass_opts.signal_point = o.in_point;
+        if (o.in_timeline) |t| rd.release = .{ .timeline = t, .point = o.in_point };
         const pass: *c.struct_wlr_render_pass = c.wlr_renderer_begin_buffer_pass(output.renderer, buffer, &pass_opts) orelse {
             c.wlr_buffer_unlock(buffer);
             return false;
@@ -2441,6 +2474,7 @@ pub const Output = struct {
             };
         }
         c.wlr_output_state_set_buffer(&pending, out_buf);
+        if (b.wait) |w| c.wlr_output_state_set_wait_timeline(&pending, w.timeline, w.point);
         if (o.out_timeline) |t| {
             o.out_point += 1;
             c.wlr_output_state_set_signal_timeline(&pending, t, o.out_point);
@@ -2448,7 +2482,9 @@ pub const Output = struct {
         if (!c.wlr_output_test_state(o.wlr_output, &pending)) return .candidate;
 
         _ = c.wlr_output_state_copy(state, &pending);
-        if (b.surface_) |ss| ss.sampled(o, true);
+        // Released at the point the commit signals, as in wlr_scene.
+        const release: ?SyncPoint = if (o.out_timeline) |t| .{ .timeline = t, .point = o.out_point } else null;
+        if (b.surface_) |ss| ss.sampled(o, true, release);
         return .success;
     }
 
@@ -2529,8 +2565,12 @@ pub const Output = struct {
                 opts.transfer_function = b.transfer_function;
                 opts.primaries = if (b.primaries != 0) &primaries else null;
                 opts.luminance_multiplier = &luminance;
+                if (b.wait) |w| {
+                    opts.wait_timeline = w.timeline;
+                    opts.wait_point = w.point;
+                }
                 c.wlr_render_pass_add_texture(rd.pass, &opts);
-                if (b.surface_) |ss| ss.sampled(o, false);
+                if (b.surface_) |ss| ss.sampled(o, false, rd.release);
             },
             .pieces => {
                 const p = n.asPieces();

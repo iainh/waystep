@@ -210,6 +210,7 @@ protocols other programs use:
 | Focus requests | xdg-activation | launchers, notifications |
 | Remote and scripted input | virtual keyboard and pointer | wtype, wayvnc |
 | Games and 3D programs | pointer constraints, relative pointer | most SDL programs |
+| GPU synchronization, where the GPU driver supports it | linux-drm-syncobj-v1 (explicit sync) | Xwayland, Vulkan programs; needed by NVIDIA's driver |
 | Pointer shapes | cursor-shape | GTK 4, Qt 6 |
 | Input methods | text-input-v3, input-method-v2 | IBus, fcitx5; GTK, Qt and foot as applications |
 | The bell | xdg-system-bell-v1 | foot, GTK 4, Qt 6 |

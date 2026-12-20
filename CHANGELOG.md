@@ -42,6 +42,11 @@ Window Maker and now changes where Wayland calls for it.
   A game that sets a lower resolution through RandR goes fullscreen at
   that size, and Xwayland scales it up to fill the display; a fullscreen
   window keeps its size when the client asks for another.
+- Explicit sync (linux-drm-syncobj-v1) where the GPU driver supports it:
+  WayStep draws or shows a program's frame once the GPU has finished it,
+  and tells the program when it may reuse the buffer. Xwayland and
+  Vulkan programs use it, and NVIDIA's driver needs it to avoid flicker
+  and frames out of order.
 - A fullscreen window, or one without decorations that fills its
   display as older games make, stays above the Dock and other windows
   only while it has the focus, or while the focus is on another display.
