@@ -521,9 +521,8 @@ pub const Icons = struct {
         }
         // At a scale, the icon is painted at 1x without its image and with
         // its title kept aside, made bigger, and the image and title are
-        // drawn on it at device pixels. Shadowed and highlighted icons
-        // keep their 1x image under the tint.
-        const sharp = p.image != null and !p.shadowed and !p.highlighted;
+        // drawn on it at device pixels.
+        const sharp = p.image != null;
         if (sharp) p.image = null;
         var text: font.DeviceLog = .{ .gpa = gpa };
         defer text.deinit();

@@ -250,12 +250,7 @@ pub fn render(l: *const Look, p: Paint, cv: font.Canvas) !void {
         const sy = @divTrunc(ih - h, 2);
         raster.combineArea(t, img, sx, sy, @intCast(w), @intCast(h), x, y);
     }
-    if (p.shadowed) {
-        var col = l.shadow;
-        col.alpha = 150;
-        raster.clearImage(t, col);
-    }
-    if (p.highlighted) raster.lightImage(t, .{ .red = 0, .green = 0, .blue = 0, .alpha = 160 });
+    tint(l, p, t);
     raster.toCanvas(t, cv.pixels, cv.width, cv.height, 0, 0);
 
     if (p.show_title) {
@@ -279,6 +274,17 @@ pub fn render(l: *const Look, p: Paint, cv: font.Canvas) !void {
     if (p.hidden_dot) drawDots(cv, size, 7);
     if (p.omnipresent) drawCorner(cv, l.title_tex);
     if (p.launching) stipple(cv);
+}
+
+/// A shadowed icon's shade and a highlighted one's darkening, on the
+/// tile with its image.
+fn tint(l: *const Look, p: Paint, t: *raster.Image) void {
+    if (p.shadowed) {
+        var col = l.shadow;
+        col.alpha = 150;
+        raster.clearImage(t, col);
+    }
+    if (p.highlighted) raster.lightImage(t, .{ .red = 0, .green = 0, .blue = 0, .alpha = 160 });
 }
 
 /// The icon_select_gc rectangle: LineDoubleDash with 4-pixel dashes,
@@ -480,12 +486,23 @@ pub fn deviceImage(img: *raster.Image, scale: f32) *raster.Image {
 /// (painted without the image) made bigger: inside the image's place,
 /// every device pixel whose logical pixel still shows the bare tile gets
 /// the tile with the device image blended over it, so the title, dots
-/// and other marks drawn over the image stay on top.
+/// and other marks drawn over the image stay on top. Shadowed and
+/// highlighted icons get their tint over the blend, as `render` does.
 pub fn overlayDeviceImage(l: *const Look, p: Paint, a1x: []const u8, dcv: font.Canvas) void {
     const img = p.image orelse return;
     const scale = dcv.scale;
     const size: i32 = @intCast(l.size);
     const tile = l.tile(p.tile);
+    // The bare tile as the 1x icon shows it, tinted.
+    const shown = raster.cloneImage(tile) catch return;
+    defer shown.release();
+    tint(l, p, shown);
+    // The blended device pixels, tinted before they are drawn.
+    const out = raster.Image.create(l.gpa, dcv.width, dcv.height, false) catch return;
+    defer out.release();
+    const drawn = l.gpa.alloc(bool, @as(usize, dcv.width) * dcv.height) catch return;
+    defer l.gpa.free(drawn);
+    @memset(drawn, false);
     const theight: i32 = if (p.show_title) @intCast(l.title_font.height) else 0;
     // render's placement, in logical pixels.
     const iw: i32 = @intCast(img.width);
@@ -511,17 +528,22 @@ pub fn overlayDeviceImage(l: *const Look, p: Paint, a1x: []const u8, dcv: font.C
             if (ix < 0 or ix >= dev.width or lx >= size or ly >= size) continue;
             const ao = (@as(usize, @intCast(ly)) * l.size + @as(usize, @intCast(lx))) * 4;
             const to = (@as(usize, @intCast(ly)) * tile.width + @as(usize, @intCast(lx))) * tch;
-            if (!std.mem.eql(u8, a1x[ao..][0..3], tile.data[to..][0..3])) continue;
+            if (!std.mem.eql(u8, a1x[ao..][0..3], shown.data[to..][0..3])) continue;
             const io = (@as(usize, @intCast(iy)) * dev.width + @as(usize, @intCast(ix))) * dch;
             const alpha: u32 = if (dch == 4) dev.data[io + 3] else 255;
-            const o = (@as(usize, @intCast(py)) * dcv.width + @as(usize, @intCast(px))) * 4;
+            const n = @as(usize, @intCast(py)) * dcv.width + @as(usize, @intCast(px));
+            drawn[n] = true;
             for (0..3) |k| {
                 const t: u32 = tile.data[to + k];
                 const s: u32 = dev.data[io + k];
-                dcv.pixels[o + k] = @intCast((s * alpha + t * (255 - alpha) + 127) / 255);
+                out.data[n * 3 + k] = @intCast((s * alpha + t * (255 - alpha) + 127) / 255);
             }
         }
     }
+    tint(l, p, out);
+    for (drawn, 0..) |d, n| if (d) {
+        dcv.pixels[n * 4 ..][0..3].* = out.data[n * 3 ..][0..3].*;
+    };
 }
 
 test "the smallest hi-res file that is big enough, else the biggest" {
