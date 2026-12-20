@@ -582,7 +582,7 @@ pub const Workspaces = struct {
         const w: i32 = @intCast(pic.width);
         const h: i32 = @intCast(pic.height);
         const pos = ws.namePosition(self.prefs.name_display_position, r(scr), r(head), w, h);
-        self.name_node.node().setPosition(pos[0], pos[1]);
+        buffer.place(self.name_node.node(), pos[0], pos[1]);
         self.setNamePixels(&pic);
         // Painted once; the fade only lowers its opacity.
         self.name_node.setOpacity(1);

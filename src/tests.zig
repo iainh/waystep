@@ -17,6 +17,7 @@ test {
     _ = @import("tools/brightness.zig");
     _ = @import("wm/client.zig");
     _ = @import("render/xbm.zig");
+    _ = @import("render/buffer.zig");
     _ = @import("wm/workspace.zig");
     _ = @import("wm/wsmap.zig");
     _ = @import("wm/bounce.zig");

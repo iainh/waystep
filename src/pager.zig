@@ -314,7 +314,7 @@ pub const Pager = struct {
     /// Puts the window at its slide position.
     fn move(self: *Pager) void {
         const node = self.node orelse return;
-        node.node().setPosition(self.origin[0], self.origin[1] + self.y);
+        buffer.place(node.node(), self.origin[0], self.origin[1] + self.y);
     }
 
     fn colorOf(col: config.Color) font.Color {

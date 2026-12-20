@@ -616,7 +616,7 @@ pub const Notifications = struct {
                 note.x = a.x1 + @divTrunc(a.x2 - a.x1 - level_width, 2);
                 note.y = a.y2 - @divTrunc(a.y2 - a.y1, 8) - note.h;
                 node.node().setEnabled(true);
-                node.node().setPosition(note.x, note.y);
+                buffer.place(node.node(), note.x, note.y);
                 node.node().raiseToTop();
                 continue;
             }
@@ -625,7 +625,7 @@ pub const Notifications = struct {
             if (!fits) continue;
             note.x = x;
             note.y = if (bottom) y - note.h else y;
-            node.node().setPosition(note.x, note.y);
+            buffer.place(node.node(), note.x, note.y);
             node.node().raiseToTop();
             y = if (bottom) note.y - gap else note.y + note.h + gap;
         }

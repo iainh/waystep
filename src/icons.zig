@@ -604,7 +604,7 @@ pub const Icons = struct {
         ai.y_pos = y;
         ai.icon.x = x;
         ai.icon.y = y;
-        ai.icon.node().setPosition(x, y);
+        buffer.place(ai.icon.node(), x, y);
         syncDockApp(ai);
         // XMoveWindow, for `anim capture DIR move`.
         ic.server.anim.captureExternal();
@@ -1586,7 +1586,7 @@ pub const Icons = struct {
         const m = v.iconic.mini orelse return;
         m.x = v.iconic.icon_x;
         m.y = v.iconic.icon_y;
-        m.node().setPosition(m.x, m.y);
+        buffer.place(m.node(), m.x, m.y);
     }
 
     fn setMiniMapped(m: *Icon, on: bool) void {
@@ -2829,7 +2829,7 @@ pub const Icons = struct {
             ghost(pb.canvas());
         } else @memset(pb.pixels, 0xff);
         pb.present(sh.buf);
-        sh.node().setPosition(x, y);
+        buffer.place(sh.node(), x, y);
         setMiniMapped(sh, true);
     }
 
@@ -2838,7 +2838,7 @@ pub const Icons = struct {
     }
 
     pub fn moveShadow(ic: *Icons, x: i32, y: i32) void {
-        if (ic.dock_shadow) |sh| sh.node().setPosition(x, y);
+        if (ic.dock_shadow) |sh| buffer.place(sh.node(), x, y);
     }
 
     fn ghost(cv: font.Canvas) void {
@@ -2873,7 +2873,7 @@ pub const Icons = struct {
                 }
                 g.x = p[0] - g.dx;
                 g.y = p[1] - g.dy;
-                m.node().setPosition(g.x, g.y);
+                buffer.place(m.node(), g.x, g.y);
                 m.x = g.x;
                 m.y = g.y;
             },
@@ -2937,7 +2937,7 @@ pub const Icons = struct {
             }
             g.shad_x = nd.x_pos + g.ix * ic.iconSize();
             g.shad_y = nd.y_pos + g.iy * ic.iconSize();
-            if (!g.ondock) ic.showShadow(ai, g.shad_x, g.shad_y) else if (ic.dock_shadow) |sh| sh.node().setPosition(g.shad_x, g.shad_y);
+            if (!g.ondock) ic.showShadow(ai, g.shad_x, g.shad_y) else if (ic.dock_shadow) |sh| buffer.place(sh.node(), g.shad_x, g.shad_y);
             g.ondock = true;
         } else {
             g.last = null;

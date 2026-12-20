@@ -888,6 +888,7 @@ pub const Server = struct {
     fn screenReady(s: *Server) void {
         if (s.outputs.items.len == 0) return;
         const sc = s.chromeScale();
+        s.updateGrid();
         if (sc != buffer_mod.chrome_scale) {
             buffer_mod.chrome_scale = sc;
             // Drawn when the output came, before its scale counted.
@@ -2465,8 +2466,31 @@ pub const Server = struct {
         return if (m > 0) m else 1;
     }
 
-    /// Redraws the chrome when the chrome scale changed.
+    /// Sets the device pixel grid chrome snaps to: that of the first
+    /// output at the chrome scale.
+    fn updateGrid(s: *Server) void {
+        const sc = s.chromeScale();
+        for (s.outputs.items) |o| {
+            if (o.wlr_output.scale != sc) continue;
+            var box: c.struct_wlr_box = undefined;
+            c.wlr_output_layout_get_box(s.output_layout, o.wlr_output, &box);
+            if (c.wlr_box_empty(&box)) continue;
+            buffer_mod.grid_x = box.x;
+            buffer_mod.grid_y = box.y;
+            buffer_mod.grid_step = buffer_mod.gridStep(sc);
+            return;
+        }
+        buffer_mod.grid_step = 1;
+    }
+
+    /// Redraws the chrome when the chrome scale changed, and puts the
+    /// windows back on the device pixel grid when it moved.
     fn updateScale(s: *Server) void {
+        const old = .{ buffer_mod.grid_x, buffer_mod.grid_y, buffer_mod.grid_step };
+        s.updateGrid();
+        if (!std.meta.eql(old, .{ buffer_mod.grid_x, buffer_mod.grid_y, buffer_mod.grid_step })) {
+            for (s.views.items) |v| if (v.placed) v.moveTo(v.frame_x, v.frame_y);
+        }
         const sc = s.chromeScale();
         if (sc == buffer_mod.chrome_scale) return;
         buffer_mod.chrome_scale = sc;

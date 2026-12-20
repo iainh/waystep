@@ -63,13 +63,14 @@ pub const Window = struct {
         w.content = scene.Buffer.create(tree, null) orelse return error.OutOfMemory;
         const bw = w.frame.borderWidth();
         w.content.node().setPosition(bw, bw + w.frame.top_width);
-        tree.node().setPosition(x, y);
+        w.moveTo(x, y);
         return w;
     }
 
-    /// Puts the frame's outer corner at (x, y), as wManageInternalWindow
-    /// does with the position it is given.
-    pub fn moveTo(w: *Window, x: i32, y: i32) void {
+    /// Puts the frame's outer corner at the nearest device pixel to
+    /// (x, y), so the panel shows unresampled.
+    pub fn moveTo(w: *Window, x_: i32, y_: i32) void {
+        const x, const y = buffer.snap(.{ w.x, w.y }, x_, y_);
         w.x = x;
         w.y = y;
         w.tree.node().setPosition(x, y);
@@ -92,7 +93,8 @@ pub const Window = struct {
 
     /// A gray canvas the size of the contents; paint it, then `show` it.
     pub fn begin(w: *Window) !*PixelBuffer {
-        const pb = try PixelBuffer.createChrome(@intCast(w.width), @intCast(w.height));
+        const bw = w.frame.borderWidth();
+        const pb = try PixelBuffer.createChromeAt(bw, bw + w.frame.top_width, @intCast(w.width), @intCast(w.height));
         wings.fill(pb.canvas(), 0, 0, w.width, w.height, wings.gray);
         return pb;
     }
@@ -107,7 +109,7 @@ pub const Window = struct {
     /// scale.
     pub fn again(w: *Window) ?*PixelBuffer {
         const l = w.last orelse return null;
-        if (l.scale != buffer.chrome_scale or l.logicalWidth() != w.width or l.logicalHeight() != w.height) return null;
+        if (l.scale != buffer.chrome_scale or l.base_y != w.frame.borderWidth() + w.frame.top_width or l.logicalWidth() != w.width or l.logicalHeight() != w.height) return null;
         return l.copy() catch null;
     }
 

@@ -7,6 +7,7 @@ const c = @import("c");
 const scene = @import("../scene.zig");
 const font = @import("wstk").font;
 const PixelBuffer = @import("../render/buffer.zig").PixelBuffer;
+const buffer = @import("../render/buffer.zig");
 const frame_mod = @import("../frame.zig");
 const View = @import("../view.zig").View;
 const wings = @import("wstk").wings;
@@ -270,7 +271,7 @@ pub const Balloon = struct {
         };
         pb.present(n);
         pb.drop();
-        n.node().setPosition(x, y);
+        buffer.place(n.node(), x, y);
         n.node().raiseToTop();
         n.node().setEnabled(true);
         b.mapped = true;

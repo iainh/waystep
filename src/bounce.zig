@@ -7,6 +7,7 @@
 const std = @import("std");
 const c = @import("c");
 const scene = @import("scene.zig");
+const buffer = @import("render/buffer.zig");
 const icons_mod = @import("icons.zig");
 const Icons = icons_mod.Icons;
 const Application = icons_mod.Application;
@@ -179,7 +180,7 @@ fn onLaunchTick(data: ?*anyopaque) callconv(.c) c_int {
         .top => .{ ai.x_pos, ai.y_pos + off },
         .bottom => .{ ai.x_pos, ai.y_pos - off },
     };
-    ai.icon.node().setPosition(x, y);
+    buffer.place(ai.icon.node(), x, y);
     l.ic.server.anim.captureExternal();
     return 0;
 }
@@ -192,7 +193,7 @@ fn stopLaunchNow(l: *Launcher) c_int {
 /// Ends `ai`'s launch bounce, if any, with the icon back at its place.
 pub fn stopLaunch(ai: *AppIcon) void {
     const l = ai.launch_bounce orelse return;
-    ai.icon.node().setPosition(ai.x_pos, ai.y_pos);
+    buffer.place(ai.icon.node(), ai.x_pos, ai.y_pos);
     l.ic.server.anim.captureExternal();
     if (l.timer) |t| _ = c.wl_event_source_remove(t);
     ai.launch_bounce = null;

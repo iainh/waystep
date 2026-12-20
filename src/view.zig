@@ -6,6 +6,7 @@
 const std = @import("std");
 const c = @import("c");
 const scene = @import("scene.zig");
+const buffer = @import("render/buffer.zig");
 const gpa = @import("alloc.zig").gpa;
 const wl = @import("wl.zig");
 const Server = @import("server.zig").Server;
@@ -622,7 +623,11 @@ pub const View = struct {
         };
     }
 
-    pub fn moveTo(v: *View, x: i32, y: i32) void {
+    /// Puts the frame's corner at the nearest device pixel to (x, y), so
+    /// its chrome, and a client drawing at the output's scale, show
+    /// unresampled at a fractional scale.
+    pub fn moveTo(v: *View, x_: i32, y_: i32) void {
+        const x, const y = buffer.snap(.{ v.frame_x, v.frame_y }, x_, y_);
         v.frame_x = x;
         v.frame_y = y;
         v.tree.node().setPosition(x, y);

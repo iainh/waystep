@@ -26,6 +26,68 @@ pub var argb_alpha = true;
 /// from one paint to the next.
 pub var images: raster.ImageCache = .{ .gpa = gpa };
 
+/// The device pixel grid of the output at the chrome scale, in layout
+/// coordinates: every `grid_step` logical pixels from (grid_x, grid_y) a
+/// logical pixel starts on a device pixel (Server.updateScale sets it).
+pub var grid_x: i32 = 0;
+pub var grid_y: i32 = 0;
+pub var grid_step: i32 = 1;
+
+/// The fewest logical pixels that are a whole number of device pixels at
+/// `scale`; 1 when that takes more than 8, where snapping would move
+/// things too far.
+pub fn gridStep(scale: f32) i32 {
+    var k: i32 = 1;
+    while (k <= 8) : (k += 1) {
+        const d = @as(f32, @floatFromInt(k)) * scale;
+        if (@abs(d - @round(d)) < 1e-3) return k;
+    }
+    return 1;
+}
+
+/// (x, y) moved onto the device pixel grid, where a tree of chrome shows
+/// each part unresampled at a fractional scale. Rounded away from `from`,
+/// where the thing stands now, so that a move shorter than the grid step
+/// still goes the way it was asked to; to the nearest point otherwise.
+pub fn snap(from: [2]i32, x: i32, y: i32) [2]i32 {
+    return .{ snapAxis(x, from[0], grid_x), snapAxis(y, from[1], grid_y) };
+}
+
+/// Puts a node of chrome found by the scene's hit test, not by its
+/// position, at `snap` of (x, y).
+pub fn place(n: *scene.Node, x: i32, y: i32) void {
+    const p = snap(.{ n.x, n.y }, x, y);
+    n.setPosition(p[0], p[1]);
+}
+
+fn snapAxis(v: i32, from: i32, origin: i32) i32 {
+    const k = grid_step;
+    const below = origin + @divFloor(v - origin, k) * k;
+    if (below == v) return v;
+    if (v > from) return below + k;
+    if (v < from) return below;
+    return if (v - below < below + k - v) below else below + k;
+}
+
+test snap {
+    grid_step = gridStep(1.5);
+    defer grid_step = 1;
+    grid_x = 683;
+    grid_y = 0;
+    defer grid_x = 0;
+    try std.testing.expectEqual(2, grid_step);
+    // On the grid, from the output's corner.
+    try std.testing.expectEqual([2]i32{ 683, 0 }, snap(.{ 0, 0 }, 683, 0));
+    // A one-pixel move goes the way it was asked to on each axis.
+    try std.testing.expectEqual([2]i32{ 685, -2 }, snap(.{ 683, 0 }, 684, -1));
+    try std.testing.expectEqual([2]i32{ 681, 2 }, snap(.{ 683, 0 }, 682, 1));
+    // Staying put, an off-grid point goes to the nearer side.
+    try std.testing.expectEqual(4, gridStep(1.25));
+    grid_step = 4;
+    try std.testing.expectEqual([2]i32{ 683, 4 }, snap(.{ 681, 5 }, 681, 5));
+    try std.testing.expectEqual(1, gridStep(2));
+}
+
 /// `v` logical pixels at `scale`.
 pub fn devicePixels(v: u32, scale: f32) u32 {
     if (scale == 1) return v;
@@ -47,6 +109,13 @@ pub const PixelBuffer = struct {
     /// Device pixels per logical pixel of its canvas: chrome is painted
     /// at the chrome scale, straight at device pixels.
     scale: f32 = 1,
+    /// Where its pixels' corner lies in the tree that places it, in
+    /// logical pixels: its device size and its canvas's device
+    /// coordinates are rounded from the tree's corner, as the scene
+    /// rounds them, so it shows unresampled when the tree sits on a
+    /// device pixel (`snap`).
+    base_x: i32 = 0,
+    base_y: i32 = 0,
     /// The ARGB8888 copy of an ABGR8888 buffer that wlroots reads, made
     /// again on each read so that it follows later painting.
     argb: []u8 = &.{},
@@ -75,8 +144,18 @@ pub const PixelBuffer = struct {
     /// through `canvas` straight at the device pixels of the chrome
     /// scale and shown at its logical size.
     pub fn createChrome(width: u32, height: u32) !*PixelBuffer {
-        const b = try create(devicePixels(width, chrome_scale), devicePixels(height, chrome_scale));
+        return createChromeAt(0, 0, width, height);
+    }
+
+    /// Like `createChrome`, for a part at (x, y) in the tree that places
+    /// it.
+    pub fn createChromeAt(x: i32, y: i32, width: u32, height: u32) !*PixelBuffer {
+        const dw = font.Canvas.devFrom(x, @intCast(width), chrome_scale);
+        const dh = font.Canvas.devFrom(y, @intCast(height), chrome_scale);
+        const b = try create(@intCast(@max(dw, 1)), @intCast(@max(dh, 1)));
         b.scale = chrome_scale;
+        b.base_x = x;
+        b.base_y = y;
         if (chrome_scale != 1) {
             b.logical_w = width;
             b.logical_h = height;
@@ -107,6 +186,8 @@ pub const PixelBuffer = struct {
         n.logical_w = b.logical_w;
         n.logical_h = b.logical_h;
         n.scale = b.scale;
+        n.base_x = b.base_x;
+        n.base_y = b.base_y;
         return n;
     }
 
@@ -134,7 +215,7 @@ pub const PixelBuffer = struct {
     /// The canvas to paint on: laid out in logical pixels, set at the
     /// buffer's device pixels.
     pub fn canvas(b: *PixelBuffer) font.Canvas {
-        return .{ .width = b.width, .height = b.height, .pixels = b.pixels, .scale = b.scale, .images = &images };
+        return .{ .width = b.width, .height = b.height, .pixels = b.pixels, .scale = b.scale, .images = &images, .base_x = b.base_x, .base_y = b.base_y };
     }
 
     /// The logical size it shows at.

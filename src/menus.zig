@@ -506,6 +506,10 @@ pub const Menus = struct {
             // Menus cast the smaller shadow of windows without the focus.
             n.shadow.setEnabled(m.server.theme.window_shadows);
             n.shadow.update(w, h, false, .{});
+            // On a device pixel, so the menu shows unresampled; input
+            // follows it there.
+            const at = n.tree.node();
+            mm.frame_x, mm.frame_y = buffer.snap(.{ at.x, at.y }, mm.frame_x, mm.frame_y);
             n.tree.node().setPosition(mm.frame_x, mm.frame_y);
             n.tree.node().setEnabled(true);
         }

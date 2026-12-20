@@ -159,7 +159,7 @@ pub const Tiles = struct {
             raster.toCanvas(img, pb.pixels, pb.width, pb.height, 0, 0);
             t.dock = scene.Buffer.create(tree, null);
             if (t.dock) |d| pb.present(d);
-            if (t.dock) |d| d.node().setPosition(x + width - @as(i32, @intCast(size)), y);
+            if (t.dock) |d| buffer.place(d.node(), x + width - @as(i32, @intCast(size)), y);
         }
 
         // The Clip: Logo.WMClip on the clip tile, then wClipIconPaint.
@@ -173,7 +173,7 @@ pub const Tiles = struct {
             const pb = try PixelBuffer.create(size, size);
             defer pb.drop();
             t.clip = scene.Buffer.create(tree, &pb.base);
-            if (t.clip) |cl| cl.node().setPosition(x, y);
+            if (t.clip) |cl| buffer.place(cl.node(), x, y);
             t.paintClip(.{});
         }
         return t;

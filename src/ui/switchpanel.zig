@@ -271,7 +271,7 @@ pub const Panel = struct {
             p.images.append(gpa, img) catch {};
         }
         p.node = scene.Buffer.create(ui.server.level(.popup), null);
-        if (p.node) |n| n.node().setPosition(p.x, p.y);
+        if (p.node) |n| buffer.place(n.node(), p.x, p.y);
         p.current = p.indexOf(curwin) orelse -1;
         if (p.current >= 0) p.flags.items[@intCast(p.current)] = ICON_SELECTED;
         p.paint();

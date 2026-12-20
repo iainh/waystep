@@ -338,9 +338,15 @@ pub const Frame = struct {
         f.resizebar.node().setEnabled(on);
         if (!on) return;
         f.resizebar.node().setPosition(bw, bw + bar_y);
-        // The source box is in buffer pixels: device pixels at a scale.
-        const sc = @import("render/buffer.zig").chrome_scale;
-        const src: c.struct_wlr_fbox = .{ .x = 0, .y = 0, .width = @as(f64, @floatFromInt(f.width)) * sc, .height = @as(f64, @floatFromInt(rows)) * sc };
+        // The source box is in buffer pixels: device pixels at a scale,
+        // rounded from the frame's corner as the buffer was painted.
+        const sc = buffer.chrome_scale;
+        const src: c.struct_wlr_fbox = .{
+            .x = 0,
+            .y = 0,
+            .width = @floatFromInt(font.Canvas.devFrom(bw, f.width, sc)),
+            .height = @floatFromInt(font.Canvas.devFrom(bw + bar_y, rows, sc)),
+        };
         f.resizebar.setSourceBox(&src);
         f.resizebar.setDestSize(f.width, rows);
     }
@@ -436,6 +442,13 @@ pub const Frame = struct {
         return &f.style.theme.title_textures[@backingInt(f.titleState())];
     }
 
+    /// A buffer for the part at `r`, painted at the device pixels it lands
+    /// on inside the frame tree.
+    fn createPart(f: *const Frame, r: Rect) !*PixelBuffer {
+        const bw = f.borderWidth();
+        return PixelBuffer.createChromeAt(bw + r.x, bw + r.y, @intCast(r.w), @intCast(r.h));
+    }
+
     /// Puts `pb`, painted for the part at `r` in logical pixels, into
     /// `sb`, clipped to the core: a part sticking out shows only the
     /// device pixels inside it, with nothing copied. Takes over the
@@ -457,12 +470,14 @@ pub const Frame = struct {
             sb.setSourceBox(null);
             return;
         }
-        const s: f64 = pb.scale;
+        const cv = pb.canvas();
+        const sx = cv.devX(x0 - r.x);
+        const sy = cv.devY(y0 - r.y);
         const src: c.struct_wlr_fbox = .{
-            .x = @round(@as(f64, @floatFromInt(x0 - r.x)) * s),
-            .y = @round(@as(f64, @floatFromInt(y0 - r.y)) * s),
-            .width = @round(@as(f64, @floatFromInt(x1 - x0)) * s),
-            .height = @round(@as(f64, @floatFromInt(y1 - y0)) * s),
+            .x = @floatFromInt(sx),
+            .y = @floatFromInt(sy),
+            .width = @floatFromInt(cv.devX(x1 - r.x) - sx),
+            .height = @floatFromInt(cv.devY(y1 - r.y) - sy),
         };
         sb.setSourceBox(&src);
         sb.setDestSize(x1 - x0, y1 - y0);
@@ -475,13 +490,15 @@ pub const Frame = struct {
     /// scale changes.
     fn titleTextureImage(f: *Frame) ?*raster.Image {
         const i = @backingInt(f.titleState());
-        const key: TexKey = .{ .tex = f.titleTexture(), .width = f.width + 1, .height = f.top_width, .scale = buffer.chrome_scale };
+        const key: TexKey = .{ .tex = f.titleTexture(), .width = f.width + 1, .height = f.top_width, .scale = buffer.chrome_scale, .base = f.borderWidth() };
         if (f.title_tex[i]) |t| {
             if (std.meta.eql(f.title_tex_key[i], key)) return t;
             t.release();
             f.title_tex[i] = null;
         }
-        f.title_tex[i] = key.tex.renderAt(gpa, @intCast(key.width), @intCast(key.height), .flat, key.scale) catch return null;
+        const dw = font.Canvas.devFrom(key.base, key.width, key.scale);
+        const dh = font.Canvas.devFrom(key.base, key.height, key.scale);
+        f.title_tex[i] = key.tex.renderDevice(gpa, @intCast(dw), @intCast(dh), .flat, key.scale) catch return null;
         f.title_tex_key[i] = key;
         return f.title_tex[i];
     }
@@ -499,10 +516,11 @@ pub const Frame = struct {
     /// texture.
     fn titleBack(f: *Frame, x: i32, w: i32) ?*raster.Image {
         const img = f.titleTextureImage() orelse return null;
+        const bw = f.borderWidth();
         const s = buffer.chrome_scale;
-        const dx = buffer.devicePixels(@intCast(x), s);
+        const dx: u32 = @intCast(font.Canvas.devFrom(bw, x, s));
         if (dx >= img.width) return null;
-        const dw = @min(buffer.devicePixels(@intCast(w), s), img.width - dx);
+        const dw = @min(@as(u32, @intCast(font.Canvas.devFrom(bw, x + w, s))) - dx, img.width - dx);
         const part = raster.getSubImage(img, dx, 0, dw, img.height) catch return null;
         raster.bevelImageThick(part, .raised2, hairline());
         return part;
@@ -516,7 +534,7 @@ pub const Frame = struct {
         }
         const theme = f.style.theme;
         const tex = f.titleTexture();
-        const pb = PixelBuffer.createChrome(@intCast(r.w), @intCast(r.h)) catch return;
+        const pb = f.createPart(r) catch return;
         const cv = pb.canvas();
         fill(cv, 0, 0, r.w, r.h, tex.normal);
         if (tex.isSolid()) {
@@ -572,7 +590,7 @@ pub const Frame = struct {
         }
         const theme = f.style.theme;
         const tex = f.titleTexture();
-        const pb = PixelBuffer.createChrome(@intCast(r.w), @intCast(r.h)) catch return;
+        const pb = f.createPart(r) catch return;
         const cv = pb.canvas();
         const image = if (part == .left_button) &theme.button_iconify else if (f.kill_image) &theme.button_kill else &theme.button_close;
         const pushed = f.pushed == part;
@@ -683,7 +701,7 @@ pub const Frame = struct {
             return;
         }
         const tex = &f.style.theme.resizebar_texture;
-        const pb = PixelBuffer.createChrome(@intCast(r.w), @intCast(r.h)) catch return;
+        const pb = f.createPart(r) catch return;
         const cv = pb.canvas();
         const w = r.w;
         const h = r.h;
@@ -697,7 +715,7 @@ pub const Frame = struct {
             fill(cv, cw + 1, 2, 1, h - 1, tex.light);
             fill(cv, w - cw - 2, 2, 1, h - 1, tex.dim);
             fill(cv, w - cw - 1, 2, 1, h - 1, tex.light);
-        } else if (tex.renderAt(gpa, @intCast(w), @intCast(h), .flat, pb.scale)) |img| {
+        } else if (tex.renderDevice(gpa, cv.width, cv.height, .flat, pb.scale)) |img| {
             // renderResizebarTexture, each line a hairline thick.
             defer img.release();
             const light = raster.Color{ .red = 80, .green = 80, .blue = 80, .alpha = 0 };
@@ -706,16 +724,16 @@ pub const Frame = struct {
             const dw: i32 = @intCast(img.width);
             const dh: i32 = @intCast(img.height);
             const dev = struct {
-                fn at(v: i32) i32 {
-                    return @intCast(buffer.devicePixels(@intCast(@max(v, 0)), buffer.chrome_scale));
+                fn at(k: font.Canvas, v: i32) i32 {
+                    return k.devX(@max(v, 0));
                 }
             }.at;
             band(img, .subtract, 0, 0, dw, t, dark);
             band(img, .add, 0, t, dw, 2 * t, light);
-            band(img, .subtract, dev(cw), 2 * t, dev(cw) + t, dh, dark);
-            band(img, .add, dev(cw + 1), 2 * t, dev(cw + 1) + t, dh, light);
-            if (w > 1) band(img, .subtract, dev(w - cw - 2), 2 * t, dev(w - cw - 2) + t, dh, dark);
-            band(img, .add, dev(w - cw - 1), 2 * t, dev(w - cw - 1) + t, dh, light);
+            band(img, .subtract, dev(cv, cw), 2 * t, dev(cv, cw) + t, dh, dark);
+            band(img, .add, dev(cv, cw + 1), 2 * t, dev(cv, cw + 1) + t, dh, light);
+            if (w > 1) band(img, .subtract, dev(cv, w - cw - 2), 2 * t, dev(cv, w - cw - 2) + t, dh, dark);
+            band(img, .add, dev(cv, w - cw - 1), 2 * t, dev(cv, w - cw - 1) + t, dh, light);
             raster.toCanvas(img, cv.pixels, cv.width, cv.height, 0, 0);
         } else |_| {
             fill(cv, 0, 0, w, h, tex.normal);
@@ -728,7 +746,7 @@ pub const Frame = struct {
 };
 
 /// What the titlebar texture was rendered for.
-const TexKey = struct { tex: *const texture.Texture, width: i32, height: i32, scale: f32 };
+const TexKey = struct { tex: *const texture.Texture, width: i32, height: i32, scale: f32, base: i32 };
 
 /// A one-pixel line's thickness in device pixels at the chrome scale.
 fn hairline() i32 {

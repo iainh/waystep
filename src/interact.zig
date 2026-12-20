@@ -22,6 +22,7 @@ const xinerama = @import("wm/xinerama.zig");
 const tiling = @import("wm/tiling.zig");
 const font = @import("wstk").font;
 const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const buffer_mod = @import("render/buffer.zig");
 const gles = @import("render/gles.zig");
 const look = @import("wstk").ui.look;
 const defaults = @import("wstk").defaults;
@@ -592,7 +593,7 @@ pub const Interact = struct {
         } else {
             const p = self.gview_painted;
             if (p == null or p.?.show_position != g.show_position or p.?.a != g.a or p.?.b != g.b or !p.?.mapped) self.paintGView();
-            self.gview_node.node().setPosition(g.x, g.y);
+            buffer_mod.place(self.gview_node.node(), g.x, g.y);
             self.gview_node.node().raiseToTop();
             self.gview_node.node().setEnabled(true);
         }
