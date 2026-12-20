@@ -207,6 +207,45 @@ if [ "${1:-}" = --inner ]; then
 		wait_layout "HEADLESS-1 0,0 0x0; HEADLESS-3 0,0 800x600"
 		check "panel off when plugged in" "HEADLESS-1 0,0 0x0; HEADLESS-3 0,0 800x600" "$(layout)"
 	fi
+	if [ "$SCALE_CASE" = primary ]; then
+		# The output listed as primary, and RandR's primary output in X.
+		primary() { "$CTL" output | tr ';' '\n' | awk '$NF == "primary" { print $1 }'; }
+		xprimary() {
+			i=0
+			while [ "$("$T/xprimary")" != "$1" ] && [ $i -lt 30 ]; do
+				sleep 0.1
+				i=$((i + 1))
+			done
+			"$T/xprimary"
+		}
+		# The Dock's x in the saved state.
+		dock_x() {
+			"$CTL" icons save >/dev/null
+			# The Dock's own Position, not its icons', which sit deeper.
+			sed -n '/^  Dock = {/,/^  };/s/^    Position = "\([-0-9]*\),.*/\1/p' "$WM_STATE/State"
+		}
+		check "startup layout" "HEADLESS-1 800,0 640x480; HEADLESS-2 0,0 800x600" "$(layout)"
+		# Without Primary, the first output in the layout, HEADLESS-1, on
+		# the right; KeepDockOnPrimaryHead puts the Dock on its right edge.
+		check "default primary" "HEADLESS-1" "$(primary)"
+		check "default X primary" "HEADLESS-1" "$(xprimary HEADLESS-1)"
+		check "Dock on the default primary" "1376" "$(dock_x)"
+		# Primary makes HEADLESS-2, on the left, the primary head.
+		wd OutputLayout '{ "HEADLESS-1" = { Position = "800,0"; }; "HEADLESS-2" = { Position = "0,0"; Primary = YES; }; }'
+		i=0
+		while [ "$(primary)" != HEADLESS-2 ] && [ $i -lt 50 ]; do
+			sleep 0.1
+			i=$((i + 1))
+		done
+		check "chosen primary" "HEADLESS-2" "$(primary)"
+		check "chosen X primary" "HEADLESS-2" "$(xprimary HEADLESS-2)"
+		check "Dock on the chosen primary" "736" "$(dock_x)"
+		# Turned off, it is not primary; the first output is.
+		wd OutputLayout '{ "HEADLESS-1" = { Position = "800,0"; }; "HEADLESS-2" = { Enabled = NO; Primary = YES; }; }'
+		wait_layout "HEADLESS-1 0,0 640x480; HEADLESS-2 0,0 0x0"
+		check "primary off" "HEADLESS-1" "$(primary)"
+		check "X primary off" "HEADLESS-1" "$(xprimary HEADLESS-1)"
+	fi
 	if [ "$SCALE_CASE" = offalone ]; then
 		# OutputLayout turns the only display off: it stays on...
 		check "only display stays on" "HEADLESS-1 0,0 640x480" "$(layout)"
@@ -237,9 +276,11 @@ wd() { HOME="${H:?}" "$WM_WDWRITE" WindowMaker "$1" "$2"; }
 run() {
 	c=$1 theme=$2 size=$3
 	shift 3
+	xw=--no-xwayland
+	if [ "${WITH_XWAYLAND:-}" = 1 ]; then xw=; fi
 	env -u DISPLAY -u XCURSOR_THEME -u XCURSOR_SIZE HOME="${H:?}" SCALE_TMP="$H" SCALE_CASE="$c" \
 		EXPECT_THEME="$theme" EXPECT_SIZE="$size" "$@" timeout 60 "$ROOT/zig-out/bin/waystep" \
-		--headless "${OUTPUTS:-640x480,800x600}" --system-fontconfig --no-xwayland -s "exec sh '$0' --inner" >"$H/waystep.log" 2>&1 || true
+		--headless "${OUTPUTS:-640x480,800x600}" --system-fontconfig $xw -s "exec sh '$0' --inner" >"$H/waystep.log" 2>&1 || true
 	if [ ! -f "$H/result" ]; then
 		tail -n 20 "$H/waystep.log" >&2
 		echo "FAIL $c: waystep stopped before the checks finished"
@@ -277,7 +318,15 @@ run layout default 24
 home lid
 run lid default 24
 
-# 6. OutputLayout turning off the only display at startup.
+# 6. The primary display, for the Dock and for X programs.
+home primary
+wd KeepDockOnPrimaryHead YES
+wd OutputLayout '{ "HEADLESS-1" = { Position = "800,0"; }; "HEADLESS-2" = { Position = "0,0"; }; }'
+WITH_XWAYLAND=1
+run primary default 24
+WITH_XWAYLAND=
+
+# 7. OutputLayout turning off the only display at startup.
 home offalone
 wd OutputLayout '{ "HEADLESS-1" = { Enabled = NO; }; }'
 OUTPUTS=640x480 run offalone default 24

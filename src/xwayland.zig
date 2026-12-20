@@ -79,6 +79,10 @@ pub const XWayland = struct {
     started: bool = false,
     /// Drops on application icons (xdnd.zig).
     xdnd: ?*xdnd.Xdnd = null,
+    /// Xwayland speaks RandR 1.3 or later (syncPrimary).
+    randr: bool = false,
+    primary_timer: ?*c.struct_wl_event_source = null,
+    primary_tries: u8 = 0,
 
     ready: c.struct_wl_listener = .{},
     new_surface: c.struct_wl_listener = .{},
@@ -100,6 +104,7 @@ pub const XWayland = struct {
 
     pub fn destroy(self: *XWayland) void {
         if (self.ready_timer) |t| _ = c.wl_event_source_remove(t);
+        if (self.primary_timer) |t| _ = c.wl_event_source_remove(t);
         wl.disconnect(&self.ready);
         wl.disconnect(&self.new_surface);
         c.wlr_xwayland_destroy(self.wlr);
@@ -137,7 +142,54 @@ pub const XWayland = struct {
         self.xdnd = xdnd.Xdnd.create(self.server.loop, self.wlr.display_name);
         self.server.icons.syncDrops();
         self.setDefaultCursor();
+        if (c.xcb_randr_query_version_reply(xc, c.xcb_randr_query_version(xc, 1, 6), null)) |r| {
+            defer c.free(r);
+            self.randr = r.*.major_version > 1 or r.*.minor_version >= 3;
+        }
+        self.syncPrimary();
         self.start();
+    }
+
+    /// Makes the primary head's output RandR's primary output, as KWin
+    /// and Mutter do, so that X programs open on it. A new output reaches
+    /// Xwayland a little after the layout changes, so this tries for up
+    /// to two seconds until Xwayland lists it.
+    pub fn syncPrimary(self: *XWayland) void {
+        if (!self.randr) return;
+        if (self.primary_timer == null) self.primary_timer = c.wl_event_loop_add_timer(self.server.loop, onPrimaryTimer, self);
+        self.primary_tries = 20;
+        if (self.primary_timer) |t| _ = c.wl_event_source_timer_update(t, 50);
+    }
+
+    fn onPrimaryTimer(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *XWayland = @ptrCast(@alignCast(data));
+        if (!self.setPrimary() and self.primary_tries > 0) {
+            self.primary_tries -= 1;
+            if (self.primary_timer) |t| _ = c.wl_event_source_timer_update(t, 100);
+        }
+        return 0;
+    }
+
+    /// Whether Xwayland lists the primary head's output by its name; it
+    /// is then RandR's primary output.
+    fn setPrimary(self: *XWayland) bool {
+        const xc = self.conn() orelse return false;
+        const out = self.server.primaryOutput() orelse return true;
+        const name = std.mem.span(out.name);
+        const res = c.xcb_randr_get_screen_resources_current_reply(xc, c.xcb_randr_get_screen_resources_current(xc, self.root), null) orelse return false;
+        defer c.free(res);
+        const outputs = c.xcb_randr_get_screen_resources_current_outputs(res);
+        const n: usize = @intCast(c.xcb_randr_get_screen_resources_current_outputs_length(res));
+        for (outputs[0..n]) |o| {
+            const info = c.xcb_randr_get_output_info_reply(xc, c.xcb_randr_get_output_info(xc, o, res.*.config_timestamp), null) orelse continue;
+            defer c.free(info);
+            const len: usize = @intCast(c.xcb_randr_get_output_info_name_length(info));
+            if (!std.mem.eql(u8, c.xcb_randr_get_output_info_name(info)[0..len], name)) continue;
+            _ = c.xcb_randr_set_output_primary(xc, self.root, o);
+            _ = c.xcb_flush(xc);
+            return true;
+        }
+        return false;
     }
 
     /// The cursor X shows over windows that set none: the theme's default

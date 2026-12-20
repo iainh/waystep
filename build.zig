@@ -13,6 +13,7 @@ const system_libs = [_][]const u8{
     "libjpeg",
     "xcb",
     "xcb-icccm",
+    "xcb-randr",
     "libinput",
     "dbus-1",
     "glesv2",

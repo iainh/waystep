@@ -17,7 +17,7 @@ SHORTCUTS_INHIBIT = $(PROTO_DIR)/unstable/keyboard-shortcuts-inhibit/keyboard-sh
 XDG_FOREIGN = $(PROTO_DIR)/unstable/xdg-foreign/xdg-foreign-unstable-v2.xml
 XDG_DIALOG = $(PROTO_DIR)/staging/xdg-dialog/xdg-dialog-v1.xml
 
-PROGS = pngdiff xcapture xsolid xdockapp xtree xdndsend xinput xcursorname wlsolid wlworkspaces xslidecap wlproto wlime
+PROGS = pngdiff xcapture xsolid xprimary xdockapp xtree xdndsend xinput xcursorname wlsolid wlworkspaces xslidecap wlproto wlime
 GENERATED = xdg-shell-client-protocol.h xdg-shell-protocol.c \
 	xdg-decoration-unstable-v1-client-protocol.h xdg-decoration-unstable-v1-protocol.c \
 	ext-workspace-v1-client-protocol.h ext-workspace-v1-protocol.c \
@@ -56,6 +56,9 @@ xcapture: xcapture.c
 
 xsolid: xsolid.c
 	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs x11)
+
+xprimary: xprimary.c
+	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs xcb-randr xcb)
 
 xdndsend: xdndsend.c
 	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs x11)

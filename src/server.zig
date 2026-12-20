@@ -223,6 +223,8 @@ pub const Output = struct {
     fullscreen: bool = false,
     /// The built-in panel, which closing the lid turns off.
     builtin: bool = false,
+    /// OutputLayout's Primary: the primary head while it is on.
+    primary: bool = false,
     /// OutputLayout turns it off, but it was the only display when it
     /// came: it goes off once another one is on (settleOutputs).
     left_on: bool = false,
@@ -284,6 +286,7 @@ pub const Output = struct {
         const entry = e orelse outputlayout.Entry{};
         o.adaptive_sync = entry.adaptive_sync;
         o.allow_tearing = entry.allow_tearing;
+        o.primary = entry.primary;
         o.refused_adaptive_sync = null;
         c.wlr_output_schedule_frame(o.wlr_output);
     }
@@ -1055,10 +1058,12 @@ pub const Server = struct {
     // ---- heads (xinerama.c) ----
 
     /// The heads: the layout's enabled outputs in layout order, with the
-    /// screen size and the pointer. The rectangles stay valid until the
-    /// next call.
+    /// screen size and the pointer. The primary head is the first output
+    /// OutputLayout makes Primary, else the first. The rectangles stay
+    /// valid until the next call.
     pub fn heads(s: *Server) xinerama.Heads {
         var n: usize = 0;
+        var primary: ?usize = null;
         var it = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
         while (it.next()) |lo| {
             if (n == xinerama.max_heads) break;
@@ -1066,6 +1071,9 @@ pub const Server = struct {
             c.wlr_output_layout_get_box(s.output_layout, lo.output, &box);
             if (box.width <= 0 or box.height <= 0) continue;
             s.head_rects[n] = .{ .x = box.x, .y = box.y, .w = box.width, .h = box.height };
+            if (primary == null) if (s.findOutput(lo.output)) |o| if (o.primary) {
+                primary = n;
+            };
             n += 1;
         }
         var all: c.struct_wlr_box = .{};
@@ -1075,7 +1083,15 @@ pub const Server = struct {
             .scr_w = all.width,
             .scr_h = all.height,
             .pointer = .{ .x = @intFromFloat(@floor(s.cursor.x)), .y = @intFromFloat(@floor(s.cursor.y)) },
+            .primary = primary orelse 0,
         };
+    }
+
+    /// The output showing the primary head.
+    pub fn primaryOutput(s: *Server) ?*c.struct_wlr_output {
+        const h = s.heads();
+        if (h.rects.len == 0) return null;
+        return s.headOutput(h.primary);
     }
 
     /// The output that shows `head`, if one does.
@@ -2330,16 +2346,18 @@ pub const Server = struct {
 
     // ---- control socket ----
 
-    /// `output`: each output (name, layout box, scale) separated by "; ", or
+    /// `output`: each output (name, layout box, scale, then "off" and
+    /// "primary" when they apply) separated by "; ", or
     /// `output N scale S` to set output N's scale (N counts from 0, or is
     /// the output's name).
     fn outputCommand(s: *Server, it: *std.mem.TokenIterator(u8, .any)) []const u8 {
         const which = it.next() orelse {
             var w: std.Io.Writer = .fixed(&s.reply_buf);
+            const primary = s.primaryOutput();
             for (s.outputs.items) |o| {
                 var box: c.struct_wlr_box = .{};
                 c.wlr_output_layout_get_box(s.output_layout, o.wlr_output, &box);
-                w.print("{s} {d},{d} {d}x{d} {d}{s}; ", .{ std.mem.span(o.wlr_output.name), box.x, box.y, box.width, box.height, o.wlr_output.scale, if (o.wlr_output.enabled) "" else " off" }) catch break;
+                w.print("{s} {d},{d} {d}x{d} {d}{s}{s}; ", .{ std.mem.span(o.wlr_output.name), box.x, box.y, box.width, box.height, o.wlr_output.scale, if (o.wlr_output.enabled) "" else " off", if (primary == o.wlr_output) " primary" else "" }) catch break;
             }
             const out = w.buffered();
             return if (out.len > 0) out[0 .. out.len - 2] else "error: no output";
@@ -2651,6 +2669,9 @@ pub const Server = struct {
             if (e.position != null or !in_layout) s.layoutAdd(out, e.position);
         }
         s.applyOutputScales();
+        // Primary can change with nothing else.
+        s.placeDock();
+        if (s.xwayland) |x| x.syncPrimary();
     }
 
     /// Who the output is, for remembering its scale: make, model and
@@ -2981,6 +3002,7 @@ pub const Server = struct {
     /// the backdrop and the Dock's side follow.
     pub fn layoutChanged(s: *Server) void {
         s.followLayout();
+        if (s.xwayland) |x| x.syncPrimary();
         if (s.adding_outputs or s.tiles == null) return;
         defer s.notches.rebuild();
         defer s.notifications.redraw();

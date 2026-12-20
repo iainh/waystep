@@ -16,7 +16,11 @@
 //! (wm/notch.zig), AdaptiveSync Off, Fullscreen (the default: while a
 //! fullscreen window shows on the display) or Always, and AllowTearing
 //! YES (the default) or NO, which lets a fullscreen program that asks for
-//! it show frames without waiting for the display's refresh.
+//! it show frames without waiting for the display's refresh. Primary YES
+//! makes the display the primary head while it is on (the first such
+//! display in the layout when several say so): KeepDockOnPrimaryHead
+//! keeps the Dock on it and X programs see it as RandR's primary output.
+//! Without one, the first display in the layout is primary.
 
 const std = @import("std");
 const PropList = @import("wstk").proplist.PropList;
@@ -42,6 +46,7 @@ pub const Entry = struct {
     notch: ?notch.Setting = null,
     adaptive_sync: AdaptiveSync = .fullscreen,
     allow_tearing: bool = true,
+    primary: bool = false,
 };
 
 /// "Off" or NO, "Fullscreen", "Always" or YES.
@@ -136,6 +141,12 @@ pub fn lookup(dict: ?*const PropList, id: []const u8, name: []const u8, warn: *c
             e.allow_tearing = false;
         } else warnBad(warn, key, "AllowTearing", text);
     }
+    if (v.getStr("Primary")) |p| {
+        const text = p.getString() orelse "(not a string)";
+        if (isYes(text)) {
+            e.primary = true;
+        } else if (!isNo(text)) warnBad(warn, key, "Primary", text);
+    }
     return e;
 }
 
@@ -198,7 +209,7 @@ test "the entry under the identity beats the one under the connector" {
     const dict = try proplist.parse(testing.allocator,
         \\{
         \\  "Dell Inc.|DELL U2720Q|5KC0J33" = { Mode = "3840x2160@60"; Position = "-3840,0"; Scale = 1.5; };
-        \\  "DP-1" = { Scale = 2; Notch = None; AdaptiveSync = Always; AllowTearing = NO; };
+        \\  "DP-1" = { Scale = 2; Notch = None; AdaptiveSync = Always; AllowTearing = NO; Primary = YES; };
         \\  "eDP-1" = { Enabled = NO; Mode = "huge"; Scale = 9; Notch = "400x74"; AdaptiveSync = Sometimes; };
         \\  "eDP-2" = { Notch = "tall"; };
         \\  "HDMI-A-1" = 1.5;
@@ -221,6 +232,7 @@ test "the entry under the identity beats the one under the connector" {
     try testing.expect(!other.allow_tearing);
     try testing.expectEqual(AdaptiveSync.fullscreen, dell.adaptive_sync);
     try testing.expect(dell.allow_tearing);
+    try testing.expect(other.primary and !dell.primary);
     try testing.expectEqual(@as(usize, 0), warned);
     // Bad settings are left out with a warning; the good ones stay.
     const edp = lookup(dict, "eDP-1", "eDP-1", countWarning).?;

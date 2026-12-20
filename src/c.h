@@ -85,6 +85,7 @@
 #include <wlr/render/gles2.h>
 #include <wlr/render/pixman.h>
 #include <wlr/xwayland.h>
+#include <xcb/randr.h>
 #include "waystep-dock-v1-protocol.h"
 #include <dbus/dbus.h>
 #include <pulse/pulseaudio.h>

@@ -6,10 +6,13 @@
 //!   mods [shift] [ctrl] [alt] [logo]  modifiers held from now on (none clears)
 //!   key KEYSYM                        type a key, e.g. Return or a
 //!   capture FILE                      write the next frame as a PNG
-//!   output [N scale S]                list the outputs, or set output N's
-//!                                     scale (fractional scales work)
+//!   output [N scale S]                list the outputs (the primary one
+//!                                     marked), or set output N's scale
+//!                                     (fractional scales work)
 //!   output add WxH | output N remove  plug in or unplug an output
 //!                                     (headless sessions only)
+//!   output lid close|open             as a laptop's lid switch does
+//!   output N builtin                  treat output N as a laptop's panel
 //!   quit                              stop the compositor
 //!
 //! The socket is $WAYSTEP_SOCKET, else
