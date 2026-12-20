@@ -74,14 +74,24 @@ if [ "${1:-}" = --inner ]; then
 		# OutputLayout at startup places and scales both outputs.
 		check "startup scales" "HEADLESS-1=2 HEADLESS-2=1" "$(scales)"
 		check "startup layout" "HEADLESS-1 0,0 320x240; HEADLESS-2 0,240 800x600" "$(layout)"
-		# A reload turns one off...
+		# A window on the lower output.
+		"$CTL" motion 400 500 >/dev/null
+		"$T/wlsolid" -g 300x200 -t Lower >/dev/null 2>&1 &
+		sleep 1.5
+		"$CTL" button 1 click >/dev/null
+		set -- $("$CTL" wm geometry)
+		wx=$1 wy=$2
+		# A reload turns the upper one off: the screen starts at the top
+		# left again, so the lower one moves up, and its window with it...
 		wd OutputLayout '{ "HEADLESS-1" = { Enabled = NO; }; "HEADLESS-2" = { Position = "0,240"; }; }'
-		wait_layout "HEADLESS-1 0,0 0x0; HEADLESS-2 0,240 800x600"
-		check "turned off" "HEADLESS-1 0,0 0x0; HEADLESS-2 0,240 800x600" "$(layout)"
+		wait_layout "HEADLESS-1 0,0 0x0; HEADLESS-2 0,0 800x600"
+		check "turned off" "HEADLESS-1 0,0 0x0; HEADLESS-2 0,0 800x600" "$(layout)"
+		set -- $("$CTL" wm geometry)
+		check "window follows its output" "$wx,$((wy - 240))" "$1,$2"
 		# ...and back on somewhere else, at its OutputScales scale.
 		wd OutputLayout '{ "HEADLESS-1" = { Position = "800,240"; }; "HEADLESS-2" = { Position = "0,240"; }; }'
-		wait_layout "HEADLESS-1 800,240 640x480; HEADLESS-2 0,240 800x600"
-		check "turned on" "HEADLESS-1 800,240 640x480; HEADLESS-2 0,240 800x600" "$(layout)"
+		wait_layout "HEADLESS-1 800,0 640x480; HEADLESS-2 0,0 800x600"
+		check "turned on" "HEADLESS-1 800,0 640x480; HEADLESS-2 0,0 800x600" "$(layout)"
 	fi
 	exit 0
 fi

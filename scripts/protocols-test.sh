@@ -155,10 +155,12 @@ check "relock after crash" "locked ready unlocked" "$(tr '\n' ' ' <"$TMP/lock3" 
 sleep 0.2
 capture relocked-unlocked
 
-# 9. Output management moves the head.
+# 9. Output management moves the head, but a lone head goes back to the
+#    screen's top left, where Window Maker's code expects the screen to
+#    start.
 OUTS=$("$T/wlproto" outputs 100 0 2>&1 || true); echo "$OUTS" >"$TMP/outs"; cp "$TMP/outs" "$ART/proto-outs.txt"
 check "output move" "succeeded" "$(echo "$OUTS" | sed -n 2p)"
-check "output moved" "+100+0" "$(echo "$OUTS" | sed -n 3p | sed 's/.*\(+[0-9]*+[0-9]*\)$/\1/')"
+check "output moved back" "+0+0" "$(echo "$OUTS" | sed -n 3p | sed 's/.*\(+[0-9]*+[0-9]*\)$/\1/')"
 "$T/wlproto" outputs 0 0 >/dev/null 2>&1 || true
 
 # 10. ext-workspace-v1: deactivating the current workspace goes back to

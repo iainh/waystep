@@ -267,12 +267,46 @@ pub fn workarea(areas: []const Usable, scr_w: i32, scr_h: i32) Area {
     return t;
 }
 
+/// How the heads moved at a layout change: a window or icon moves with the
+/// head that held most of it. One on a head that is gone, or on none,
+/// stays where it is.
+pub const Follow = struct {
+    /// The heads before the change.
+    old: []const Rect,
+    /// How far each moved; 0,0 for one that is gone.
+    moved: []const [2]i32,
+
+    pub fn delta(f: Follow, r: Rect) [2]i32 {
+        var best: [2]i32 = .{ 0, 0 };
+        var area: i64 = 0;
+        for (f.old, f.moved) |head, m| {
+            const a = intersectionArea(r, head);
+            if (a > area) {
+                area = a;
+                best = m;
+            }
+        }
+        return best;
+    }
+};
+
 // ---- tests ----
 
 const testing = std.testing;
 
 /// Two 1024x768 heads side by side, the second 600 px high.
 const two = [_]Rect{ .{ .x = 0, .y = 0, .w = 1024, .h = 768 }, .{ .x = 1024, .y = 0, .w = 800, .h = 600 } };
+
+test "windows follow the head that held most of them" {
+    // The first head is gone; the second moved from x=1024 to 0.
+    const f: Follow = .{ .old = &two, .moved = &.{ .{ 0, 0 }, .{ -1024, 0 } } };
+    // Mostly on the second head: moves with it, even the part off it.
+    try testing.expectEqual([2]i32{ -1024, 0 }, f.delta(.{ .x = 950, .y = 10, .w = 200, .h = 100 }));
+    // Mostly on the head that is gone: stays.
+    try testing.expectEqual([2]i32{ 0, 0 }, f.delta(.{ .x = 900, .y = 10, .w = 200, .h = 100 }));
+    // In dead space below the second head: stays.
+    try testing.expectEqual([2]i32{ 0, 0 }, f.delta(.{ .x = 1100, .y = 650, .w = 50, .h = 50 }));
+}
 
 test "the head for a rectangle covers most of it, else the pointer's" {
     const h: Heads = .{ .rects = &two, .scr_w = 1824, .scr_h = 768, .pointer = .{ .x = 1500, .y = 10 } };

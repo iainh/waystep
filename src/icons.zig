@@ -26,6 +26,7 @@ const buffer = @import("render/buffer.zig");
 const PixelBuffer = buffer.PixelBuffer;
 const icon_paint = @import("wm/icon.zig");
 const iconyard = @import("wm/iconyard.zig");
+const xinerama = @import("wm/xinerama.zig");
 const config = @import("wstk").defaults;
 const window_attributes = config.window_attributes;
 const session = @import("session.zig");
@@ -1577,6 +1578,30 @@ pub const Icons = struct {
         if (m.title) |t| gpa.free(t);
         m.title = dupe(viewTitle(v));
         ic.repaint(m);
+    }
+
+    /// The outputs moved (Server.followLayout): each icon, Dock, Clip and
+    /// drawer, and each miniwindow's place, moves with the output it was
+    /// on.
+    pub fn followHeads(ic: *Icons, f: xinerama.Follow) void {
+        const size = ic.iconSize();
+        for (ic.appicons.items) |ai| {
+            const d = f.delta(.{ .x = ai.x_pos, .y = ai.y_pos, .w = size, .h = size });
+            if (d[0] != 0 or d[1] != 0) ic.moveAppIcon(ai, ai.x_pos + d[0], ai.y_pos + d[1]);
+        }
+        const main_dock: []const *Dock = if (ic.dock) |dk| &.{dk} else &.{};
+        for ([_][]const *Dock{ main_dock, ic.drawers.items, ic.clips.items }) |list| for (list) |dk| {
+            const d = f.delta(.{ .x = dk.x_pos, .y = dk.y_pos, .w = size, .h = size });
+            dk.x_pos += d[0];
+            dk.y_pos += d[1];
+        };
+        for (ic.server.views.items) |v| {
+            const st = &v.iconic;
+            const d = f.delta(.{ .x = st.icon_x, .y = st.icon_y, .w = size, .h = size });
+            st.icon_x += d[0];
+            st.icon_y += d[1];
+            ic.moveMini(v);
+        }
     }
 
     // ---- miniwindows ----

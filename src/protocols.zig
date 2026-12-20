@@ -615,6 +615,7 @@ pub const Protocols = struct {
 
     fn onLayoutChange(p: *Protocols, _: ?*anyopaque) void {
         const s = p.server;
+        if (s.normalizeLayout()) return;
         const config = c.wlr_output_configuration_v1_create() orelse return;
         // The layout, not s.outputs: this runs before a new output is listed.
         var it = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
@@ -648,6 +649,9 @@ pub const Protocols = struct {
     fn applyConfig(p: *Protocols, config: *c.struct_wlr_output_configuration_v1, test_only: bool) void {
         const s = p.server;
         var ok = true;
+        // The heads' positions are where the client wants them all; moving
+        // the layout to (0,0) between them would undo that.
+        s.placing_outputs = true;
         var it = wl.ListIter(c.struct_wlr_output_configuration_head_v1, "link").init(&config.heads);
         while (it.next()) |head| {
             const out = head.state.output;
@@ -684,6 +688,7 @@ pub const Protocols = struct {
                 s.layoutAdd(out, .{ head.state.x, head.state.y });
             } else c.wlr_output_layout_remove(s.output_layout, out);
         }
+        s.placing_outputs = false;
         if (ok) c.wlr_output_configuration_v1_send_succeeded(config) else c.wlr_output_configuration_v1_send_failed(config);
         c.wlr_output_configuration_v1_destroy(config);
         if (!test_only) p.onLayoutChange(null);

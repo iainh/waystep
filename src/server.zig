@@ -76,6 +76,9 @@ const level_count = std.enums.values(Level).len;
 /// A scale output management set, by outputId.
 const RememberedScale = struct { id: []u8, scale: f32 };
 
+/// An output in the layout and where it was (Server.laid_out).
+const LaidOut = struct { output: *c.struct_wlr_output, rect: xinerama.Rect };
+
 /// One headless output: its mode and scale.
 pub const HeadlessOutput = struct { w: u32, h: u32, scale: f32 = 1 };
 
@@ -515,6 +518,13 @@ pub const Server = struct {
     cascade_index: i32 = 0,
     /// Headless outputs are being created: the screen is not ready.
     adding_outputs: bool = false,
+    /// Several outputs are being placed at once: the layout is moved back
+    /// to (0,0) once they all are (normalizeLayout).
+    placing_outputs: bool = false,
+    /// The layout's outputs and where they were after the last change, so
+    /// that what is on an output moves with it (followLayout).
+    laid_out: [xinerama.max_heads]LaidOut = undefined,
+    laid_out_n: usize = 0,
     /// The scales output management set in this session, by output, so an
     /// output that comes back gets the scale it had.
     scale_memory: std.ArrayList(RememberedScale) = .empty,
@@ -2373,6 +2383,11 @@ pub const Server = struct {
     /// position and on or off state, then OutputScales and the layout's
     /// scales apply. The last output in use stays on.
     pub fn applyOutputLayout(s: *Server) void {
+        s.placing_outputs = true;
+        defer {
+            s.placing_outputs = false;
+            _ = s.normalizeLayout();
+        }
         for (s.outputs.items) |o| {
             const out = o.wlr_output;
             const entry = s.layoutEntry(out);
@@ -2611,9 +2626,79 @@ pub const Server = struct {
         settings_mod.retheme(s) catch |e| std.log.err("cannot redraw at scale {d}: {t}", .{ sc, e });
     }
 
+    /// Moves the outputs so that the layout starts at (0,0), as an X
+    /// screen does: Window Maker's code takes the screen to run from (0,0)
+    /// to its width and height, and the layout keeps the other outputs
+    /// where they were when the top left one goes. Only outputs placed at a
+    /// position move; wlroots puts the others after them. Returns whether
+    /// it moved them, in which case the layout change it caused has run.
+    pub fn normalizeLayout(s: *Server) bool {
+        if (s.placing_outputs) return false;
+        var box: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(s.output_layout, null, &box);
+        if (box.x == 0 and box.y == 0) return false;
+        var first: ?*c.struct_wlr_output_layout_output = null;
+        var it = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
+        while (it.next()) |lo| if (!lo.auto_configured) {
+            lo.x -= box.x;
+            lo.y -= box.y;
+            if (first == null) first = lo;
+        };
+        const lo = first orelse return false;
+        // The pointer stays on the same spot of its output.
+        c.wlr_cursor_warp_closest(s.cursor, null, s.cursor.x - @as(f64, @floatFromInt(box.x)), s.cursor.y - @as(f64, @floatFromInt(box.y)));
+        // Places the other outputs again and reports the change.
+        _ = c.wlr_output_layout_add(s.output_layout, lo.output, lo.x, lo.y);
+        return true;
+    }
+
+    /// Windows, icons and the Dock, Clip and drawers move with the output
+    /// they were on when it moves. What was on an output that is gone
+    /// stays where it is.
+    fn followLayout(s: *Server) void {
+        var old: [xinerama.max_heads]xinerama.Rect = undefined;
+        var moved: [xinerama.max_heads][2]i32 = undefined;
+        const n = s.laid_out_n;
+        var any = false;
+        for (s.laid_out[0..n], 0..) |l, i| {
+            old[i] = l.rect;
+            moved[i] = .{ 0, 0 };
+            // Compared, not looked up: an output that is gone is freed.
+            var it = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
+            while (it.next()) |lo| if (lo.output == l.output) {
+                moved[i] = .{ lo.x - l.rect.x, lo.y - l.rect.y };
+                if (moved[i][0] != 0 or moved[i][1] != 0) any = true;
+            };
+        }
+        s.laid_out_n = 0;
+        var it = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
+        while (it.next()) |lo| {
+            if (s.laid_out_n == s.laid_out.len) break;
+            var box: c.struct_wlr_box = .{};
+            c.wlr_output_layout_get_box(s.output_layout, lo.output, &box);
+            s.laid_out[s.laid_out_n] = .{ .output = lo.output, .rect = .{ .x = box.x, .y = box.y, .w = box.width, .h = box.height } };
+            s.laid_out_n += 1;
+        }
+        if (!any) return;
+        const f: xinerama.Follow = .{ .old = old[0..n], .moved = moved[0..n] };
+        for (s.views.items) |v| {
+            const d = f.delta(.{ .x = v.frame_x, .y = v.frame_y, .w = v.frame.width, .h = v.frame.height });
+            if (d[0] == 0 and d[1] == 0) continue;
+            // Where unmaximizing and leaving fullscreen put it back.
+            v.max.old_geometry.x += d[0];
+            v.max.old_geometry.y += d[1];
+            v.bfs.x += d[0];
+            v.bfs.y += d[1];
+            v.moveTo(v.frame_x + d[0], v.frame_y + d[1]);
+        }
+        s.icons.followHeads(f);
+    }
+
     /// The layout changed (an output came, went, moved or changed its
-    /// scale): the screen size, the backdrop and the Dock's side follow.
+    /// scale): what is on the outputs moves with them, and the screen size,
+    /// the backdrop and the Dock's side follow.
     pub fn layoutChanged(s: *Server) void {
+        s.followLayout();
         if (s.adding_outputs or s.tiles == null) return;
         defer s.notches.rebuild();
         defer s.notifications.redraw();
@@ -2623,9 +2708,10 @@ pub const Server = struct {
         s.background.node().setPosition(box.x, box.y);
         s.background.setSize(box.width, box.height);
         s.workspaces.redrawBack();
-        if (box.width == s.icons.scr_width and box.height == s.icons.scr_height) return;
         s.icons.scr_width = box.width;
         s.icons.scr_height = box.height;
+        // Back to the screen's side, which moves when the screen's width
+        // or the outputs' order changes.
         if (s.icons.dock) |d| dock_mod.swap(&s.icons, d);
     }
 
