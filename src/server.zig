@@ -984,7 +984,7 @@ pub const Server = struct {
 
         s.outputs.ensureUnusedCapacity(gpa, 1) catch |e| return log.err("cannot add an output: {t}", .{e});
         const o = gpa.create(Output) catch |e| return log.err("cannot add an output: {t}", .{e});
-        const position = if (entry) |e| e.position else null;
+        const position = if (entry) |e| if (e.position) |p| s.layoutPosition(p) else null else null;
         const l_output = if (position) |p|
             c.wlr_output_layout_add(s.output_layout, wlr_output, p[0], p[1])
         else
@@ -2441,6 +2441,22 @@ pub const Server = struct {
             return null;
         };
         return ptrs[i];
+    }
+
+    /// Where OutputLayout's Position `p` is in the layout now. Its positions
+    /// place displays relative to each other, but the layout moves to start
+    /// at (0,0) (normalizeLayout), so `p` moves as far as a display already
+    /// at its own Position has.
+    fn layoutPosition(s: *Server, p: [2]i32) [2]i32 {
+        for (s.outputs.items) |o| {
+            const e = s.layoutEntry(o.wlr_output) orelse continue;
+            const at = e.position orelse continue;
+            var box: c.struct_wlr_box = .{};
+            c.wlr_output_layout_get_box(s.output_layout, o.wlr_output, &box);
+            if (c.wlr_box_empty(&box)) continue;
+            return .{ p[0] + box.x - at[0], p[1] + box.y - at[1] };
+        }
+        return p;
     }
 
     /// Puts the output in the layout at (x, y), or to the right of the
