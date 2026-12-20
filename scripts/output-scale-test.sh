@@ -74,6 +74,8 @@ if [ "${1:-}" = --inner ]; then
 		# OutputLayout at startup places and scales both outputs.
 		check "startup scales" "HEADLESS-1=2 HEADLESS-2=1" "$(scales)"
 		check "startup layout" "HEADLESS-1 0,0 320x240; HEADLESS-2 0,240 800x600" "$(layout)"
+		# Output management lists them on once they are lit.
+		check "listed at startup" "HEADLESS-1 on,HEADLESS-2 on" "$("$T/wlproto" outputs | cut -d' ' -f1-2 | sort | paste -sd,)"
 		# A window on the lower output.
 		"$CTL" motion 400 500 >/dev/null
 		"$T/wlsolid" -g 300x200 -t Lower >/dev/null 2>&1 &
@@ -92,6 +94,15 @@ if [ "${1:-}" = --inner ]; then
 		wd OutputLayout '{ "HEADLESS-1" = { Position = "800,240"; }; "HEADLESS-2" = { Position = "0,240"; }; }'
 		wait_layout "HEADLESS-1 800,0 640x480; HEADLESS-2 0,0 800x600"
 		check "turned on" "HEADLESS-1 800,0 640x480; HEADLESS-2 0,0 800x600" "$(layout)"
+		# Output management still lists an output that is off, so that the
+		# control centre can turn it on again.
+		wd OutputLayout '{ "HEADLESS-1" = { Enabled = NO; }; }'
+		wait_layout "HEADLESS-1 0,0 0x0; HEADLESS-2 0,0 800x600"
+		check "listed while off" "HEADLESS-1 off,HEADLESS-2 on" "$("$T/wlproto" outputs | cut -d' ' -f1-2 | sort | paste -sd,)"
+		# wlproto moves the first head it is told about, HEADLESS-2, and
+		# turns the others on where they are.
+		check "turned on by output management" "succeeded" "$("$T/wlproto" outputs 800 0 | sed -n '/succeeded\|failed\|cancelled/p')"
+		check "on again" "HEADLESS-1 0,0 640x480; HEADLESS-2 800,0 800x600" "$(layout)"
 	fi
 	exit 0
 fi

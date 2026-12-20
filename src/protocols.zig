@@ -617,13 +617,16 @@ pub const Protocols = struct {
         const s = p.server;
         if (s.normalizeLayout()) return;
         const config = c.wlr_output_configuration_v1_create() orelse return;
-        // The layout, not s.outputs: this runs before a new output is listed.
+        // Every output in the order they came, those turned off too, so
+        // that settings programs can turn them on again; then a new output,
+        // which is in the layout before it is listed.
+        for (s.outputs.items) |o| p.addHead(config, o.wlr_output);
         var it = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
         while (it.next()) |lo| {
-            const head = c.wlr_output_configuration_head_v1_create(config, lo.output) orelse continue;
-            head.*.state.enabled = lo.output.*.enabled;
-            head.*.state.x = lo.x;
-            head.*.state.y = lo.y;
+            const listed = for (s.outputs.items) |o| {
+                if (o.wlr_output == lo.output) break true;
+            } else false;
+            if (!listed) p.addHead(config, lo.output);
         }
         c.wlr_output_manager_v1_set_configuration(p.output_mgr, config);
         p.sizeBackdrop();
@@ -636,6 +639,18 @@ pub const Protocols = struct {
         var it2 = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
         while (it2.next()) |lo| p.arrange(lo.output);
         s.layoutChanged();
+    }
+
+    /// The output's head in `config`: on where it is in the layout, else
+    /// off. One blanked while idle, or not yet lit, is in the layout and on.
+    fn addHead(p: *Protocols, config: *c.struct_wlr_output_configuration_v1, out: *c.struct_wlr_output) void {
+        const head = c.wlr_output_configuration_head_v1_create(config, out) orelse return;
+        const lo = c.wlr_output_layout_get(p.server.output_layout, out);
+        head.*.state.enabled = lo != null;
+        if (lo) |l| {
+            head.*.state.x = l.*.x;
+            head.*.state.y = l.*.y;
+        }
     }
 
     fn onOutputApply(p: *Protocols, data: ?*anyopaque) void {
