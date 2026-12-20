@@ -153,6 +153,15 @@ pub const Output = struct {
     configured: ?f32,
     /// Where the move and resize outline was last drawn on it.
     xor_drawn: Interact.Drawn = .{},
+    /// OutputLayout's AdaptiveSync, or what output management last set.
+    adaptive_sync: outputlayout.AdaptiveSync = .fullscreen,
+    /// OutputLayout's AllowTearing.
+    allow_tearing: bool = true,
+    /// The adaptive sync state the display last refused, so that it is
+    /// not asked for again every frame.
+    refused_adaptive_sync: ?bool = null,
+    /// A fullscreen window was on top of it at the last syncStacking.
+    fullscreen: bool = false,
     frame: c.struct_wl_listener = .{},
     request_state: c.struct_wl_listener = .{},
     destroy: c.struct_wl_listener = .{},
@@ -165,13 +174,54 @@ pub const Output = struct {
         } else if (s.interact.overlayActive()) {
             s.interact.commitFrame(o.wlr_output, o.scene_output, &o.xor_drawn);
         } else {
-            _ = o.scene_output.commit();
+            o.commitFrame();
         }
         // The scene may have changed under the pointer.
         pointer_mod.crossing(s);
         var ts: c.struct_timespec = undefined;
         _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
         o.scene_output.sendFrameDone(&ts);
+    }
+
+    /// Commits the scene's frame, with adaptive sync turned on or off for
+    /// AdaptiveSync, and as a tearing flip while the fullscreen window on
+    /// top asks for one (tearing-control-v1) and AllowTearing lets it.
+    fn commitFrame(o: *Output) void {
+        const s = o.server;
+        const out = o.wlr_output;
+        const top = s.fullscreenOn(out);
+        var opts: scene.Output.CommitOptions = .{};
+        if (out.adaptive_sync_supported) {
+            const want = switch (o.adaptive_sync) {
+                .off => false,
+                .always => true,
+                .fullscreen => top != null,
+            };
+            const on = out.adaptive_sync_status == c.WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+            if (want != on and o.refused_adaptive_sync != want) opts.adaptive_sync = want;
+        }
+        if (o.allow_tearing) if (top) |v| if (v.surface()) |surf| {
+            opts.tearing = c.wlr_tearing_control_manager_v1_surface_hint_from_surface(s.protocols.tearing, surf) == c.WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC;
+        };
+        if (!o.scene_output.commit(opts)) return;
+        const want = opts.adaptive_sync orelse return;
+        if ((out.adaptive_sync_status == c.WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED) == want) {
+            o.refused_adaptive_sync = null;
+            log.info("{s}: adaptive sync {s}", .{ std.mem.span(out.name), if (want) "on" else "off" });
+        } else {
+            o.refused_adaptive_sync = want;
+            log.info("{s} refused to turn adaptive sync {s}", .{ std.mem.span(out.name), if (want) "on" else "off" });
+        }
+    }
+
+    /// Takes AdaptiveSync and AllowTearing from the display's OutputLayout
+    /// entry.
+    fn applyLayoutEntry(o: *Output, e: ?outputlayout.Entry) void {
+        const entry = e orelse outputlayout.Entry{};
+        o.adaptive_sync = entry.adaptive_sync;
+        o.allow_tearing = entry.allow_tearing;
+        o.refused_adaptive_sync = null;
+        c.wlr_output_schedule_frame(o.wlr_output);
     }
 
     fn onRequestState(o: *Output, data: ?*anyopaque) void {
@@ -866,6 +916,8 @@ pub const Server = struct {
             return log.err("cannot add an output to the layout", .{});
         }
         o.* = .{ .server = s, .wlr_output = wlr_output, .scene_output = scene_output.?, .headless_scale = headless_scale, .configured = configured };
+        o.applyLayoutEntry(entry);
+        log.info("{s}: adaptive sync {s}", .{ std.mem.span(wlr_output.name), if (wlr_output.adaptive_sync_supported) "supported" else "not supported" });
         s.scene_layout.addOutput(l_output, scene_output.?);
         wl.connect(&wlr_output.events.frame, Output, "frame", o, Output.onFrame);
         wl.connect(&wlr_output.events.request_state, Output, "request_state", o, Output.onRequestState);
@@ -1765,6 +1817,39 @@ pub const Server = struct {
             if (v.isVisible() and v.tree.node().parent() == top and s.viewHead(v) == 0) quiet = true;
         }
         s.notifications.setQuiet(quiet);
+        // A display's next frame turns adaptive sync on or off for it.
+        for (s.outputs.items) |o| {
+            const full = s.fullscreenOn(o.wlr_output) != null;
+            if (full == o.fullscreen) continue;
+            o.fullscreen = full;
+            c.wlr_output_schedule_frame(o.wlr_output);
+        }
+    }
+
+    /// Sets when `out` runs at a variable refresh rate, as output
+    /// management asks.
+    pub fn setAdaptiveSync(s: *Server, out: *c.struct_wlr_output, mode: outputlayout.AdaptiveSync) void {
+        for (s.outputs.items) |o| if (o.wlr_output == out) {
+            o.adaptive_sync = mode;
+            o.refused_adaptive_sync = null;
+        };
+    }
+
+    /// The fullscreen window on top of `out`: on the fullscreen level,
+    /// not a dialog, and centred on the display.
+    pub fn fullscreenOn(s: *Server, out: *c.struct_wlr_output) ?*View {
+        var box: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(s.output_layout, out, &box);
+        if (c.wlr_box_empty(&box)) return null;
+        const top = s.level(.fullscreen);
+        var i = s.views.items.len;
+        while (i > 0) {
+            i -= 1;
+            const v = s.views.items[i];
+            if (!v.isVisible() or v.tree.node().parent() != top or v.transientOwner() != null) continue;
+            if (c.wlr_box_contains_point(&box, @floatFromInt(v.frame_x + @divTrunc(v.frame.width, 2)), @floatFromInt(v.frame_y + @divTrunc(v.frame.height, 2)))) return v;
+        }
+        return null;
     }
 
     /// The shown transient of `owner` that xdg-dialog-v1 marks modal.
@@ -2137,7 +2222,7 @@ pub const Server = struct {
         const index = std.mem.indexOfScalar(*Output, s.outputs.items, o) orelse return;
         const bit = @as(u32, 1) << @intCast(index);
         if (s.capture_pending & bit == 0) {
-            _ = o.scene_output.commit();
+            _ = o.scene_output.commit(.{});
             return;
         }
         // Nothing rendered yet: try the next frame.
@@ -2288,7 +2373,9 @@ pub const Server = struct {
     pub fn applyOutputLayout(s: *Server) void {
         for (s.outputs.items) |o| {
             const out = o.wlr_output;
-            const e = s.layoutEntry(out) orelse continue;
+            const entry = s.layoutEntry(out);
+            o.applyLayoutEntry(entry);
+            const e = entry orelse continue;
             const in_layout = c.wlr_output_layout_get(s.output_layout, out) != null;
             if (!e.enabled) {
                 if (in_layout and c.wl_list_length(&s.output_layout.outputs) > 1) s.disableOutput(out);

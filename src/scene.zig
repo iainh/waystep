@@ -2209,13 +2209,31 @@ pub const Output = struct {
         return o.wlr_output.needs_frame or !regionEmpty(&o.pending_commit_damage);
     }
 
-    /// Renders a frame if anything changed, and commits it.
-    pub fn commit(o: *Output) bool {
-        if (!o.needsFrame()) return true;
+    pub const CommitOptions = struct {
+        /// Turns adaptive sync on or off with this frame.
+        adaptive_sync: ?bool = null,
+        /// Shows the frame without waiting for the display's refresh.
+        tearing: bool = false,
+    };
+
+    /// Renders a frame if anything changed, or adaptive sync is to
+    /// change, and commits it. A tearing flip or an adaptive sync change
+    /// the display refuses is left out of the commit.
+    pub fn commit(o: *Output, opts: CommitOptions) bool {
+        if (!o.needsFrame() and opts.adaptive_sync == null) return true;
         var state: c.struct_wlr_output_state = undefined;
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
         if (!o.buildState(&state)) return false;
+        if (opts.adaptive_sync) |on| c.wlr_output_state_set_adaptive_sync_enabled(&state, on);
+        state.tearing_page_flip = opts.tearing;
+        // Tearing goes first: the display may refuse it for one frame,
+        // as when the cursor plane changes too.
+        if ((opts.tearing or opts.adaptive_sync != null) and !c.wlr_output_test_state(o.wlr_output, &state)) {
+            state.tearing_page_flip = false;
+            if (!opts.tearing or !c.wlr_output_test_state(o.wlr_output, &state))
+                state.committed &= ~@as(@TypeOf(state.committed), c.WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED);
+        }
         return c.wlr_output_commit_state(o.wlr_output, &state);
     }
 

@@ -47,6 +47,8 @@ pub const Protocols = struct {
     power_mgr: *c.struct_wlr_output_power_manager_v1,
     gamma_mgr: *c.struct_wlr_gamma_control_manager_v1,
     shortcuts_inhibit: *c.struct_wlr_keyboard_shortcuts_inhibit_manager_v1,
+    /// Programs' tearing hints, which Output.commitFrame reads.
+    tearing: *c.struct_wlr_tearing_control_manager_v1,
 
     layers: std.ArrayList(*LayerSurface) = .empty,
     /// The usable area of each output once layer surfaces took theirs.
@@ -104,6 +106,7 @@ pub const Protocols = struct {
             .power_mgr = c.wlr_output_power_manager_v1_create(d) orelse return error.WlrootsFailed,
             .gamma_mgr = c.wlr_gamma_control_manager_v1_create(d) orelse return error.WlrootsFailed,
             .shortcuts_inhibit = c.wlr_keyboard_shortcuts_inhibit_v1_create(d) orelse return error.WlrootsFailed,
+            .tearing = c.wlr_tearing_control_manager_v1_create(d, 1) orelse return error.WlrootsFailed,
         };
         // Portals parent their dialogs to other programs' windows through
         // xdg-foreign; wlroots sets the parent, which transientOwner reads.
@@ -620,6 +623,7 @@ pub const Protocols = struct {
                 continue;
             }
             const old_scale = out.*.scale;
+            const was_adaptive = out.*.adaptive_sync_status == c.WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
             if (!c.wlr_output_commit_state(out, &state)) {
                 ok = false;
                 continue;
@@ -627,6 +631,8 @@ pub const Protocols = struct {
             // wlr-randr and kanshi's scale lasts the session, also across
             // unplugging; it is not written to OutputScales.
             if (out.*.scale != old_scale) s.rememberScale(out);
+            // Their adaptive sync lasts until OutputLayout changes.
+            if (head.state.adaptive_sync_enabled != was_adaptive) s.setAdaptiveSync(out, if (head.state.adaptive_sync_enabled) .always else .off);
             if (head.state.enabled) {
                 s.layoutAdd(out, .{ head.state.x, head.state.y });
             } else c.wlr_output_layout_remove(s.output_layout, out);

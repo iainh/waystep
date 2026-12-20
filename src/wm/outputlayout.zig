@@ -11,9 +11,12 @@
 //! connector's name; an entry under the connector's name also applies to a
 //! monitor with a serial. Every setting is optional: Mode is WxH or
 //! WxH@HZ (the closest rate of that size is used), Position is X,Y in
-//! logical pixels, Scale a number from 0.25 to 8, Enabled YES or NO, and
+//! logical pixels, Scale a number from 0.25 to 8, Enabled YES or NO,
 //! Notch the camera notch's WxH in the display's pixels or None
-//! (wm/notch.zig).
+//! (wm/notch.zig), AdaptiveSync Off, Fullscreen (the default: while a
+//! fullscreen window shows on the display) or Always, and AllowTearing
+//! YES (the default) or NO, which lets a fullscreen program that asks for
+//! it show frames without waiting for the display's refresh.
 
 const std = @import("std");
 const PropList = @import("wstk").proplist.PropList;
@@ -27,13 +30,27 @@ pub const Mode = struct {
     refresh: i32 = 0,
 };
 
+/// When a display that can runs at a variable refresh rate (FreeSync,
+/// G-Sync, VRR): never, while a fullscreen window shows on it, or always.
+pub const AdaptiveSync = enum { off, fullscreen, always };
+
 pub const Entry = struct {
     mode: ?Mode = null,
     position: ?[2]i32 = null,
     scale: ?f32 = null,
     enabled: bool = true,
     notch: ?notch.Setting = null,
+    adaptive_sync: AdaptiveSync = .fullscreen,
+    allow_tearing: bool = true,
 };
+
+/// "Off" or NO, "Fullscreen", "Always" or YES.
+fn parseAdaptiveSync(t: []const u8) ?AdaptiveSync {
+    if (std.ascii.eqlIgnoreCase(t, "Off") or isNo(t)) return .off;
+    if (std.ascii.eqlIgnoreCase(t, "Fullscreen")) return .fullscreen;
+    if (std.ascii.eqlIgnoreCase(t, "Always") or isYes(t)) return .always;
+    return null;
+}
 
 /// "WxH" or "WxH@HZ", such as "2560x1440@143.97".
 pub fn parseMode(text: []const u8) ?Mode {
@@ -107,6 +124,18 @@ pub fn lookup(dict: ?*const PropList, id: []const u8, name: []const u8, warn: *c
         e.notch = notch.parseSetting(text);
         if (e.notch == null) warnBad(warn, key, "Notch", text);
     }
+    if (v.getStr("AdaptiveSync")) |a| {
+        const text = a.getString() orelse "(not a string)";
+        if (parseAdaptiveSync(text)) |m| e.adaptive_sync = m else warnBad(warn, key, "AdaptiveSync", text);
+    }
+    if (v.getStr("AllowTearing")) |t| {
+        const text = t.getString() orelse "(not a string)";
+        if (isYes(text)) {
+            e.allow_tearing = true;
+        } else if (isNo(text)) {
+            e.allow_tearing = false;
+        } else warnBad(warn, key, "AllowTearing", text);
+    }
     return e;
 }
 
@@ -169,8 +198,8 @@ test "the entry under the identity beats the one under the connector" {
     const dict = try proplist.parse(testing.allocator,
         \\{
         \\  "Dell Inc.|DELL U2720Q|5KC0J33" = { Mode = "3840x2160@60"; Position = "-3840,0"; Scale = 1.5; };
-        \\  "DP-1" = { Scale = 2; Notch = None; };
-        \\  "eDP-1" = { Enabled = NO; Mode = "huge"; Scale = 9; Notch = "400x74"; };
+        \\  "DP-1" = { Scale = 2; Notch = None; AdaptiveSync = Always; AllowTearing = NO; };
+        \\  "eDP-1" = { Enabled = NO; Mode = "huge"; Scale = 9; Notch = "400x74"; AdaptiveSync = Sometimes; };
         \\  "eDP-2" = { Notch = "tall"; };
         \\  "HDMI-A-1" = 1.5;
         \\}
@@ -188,6 +217,10 @@ test "the entry under the identity beats the one under the connector" {
     try testing.expectEqual(@as(?Mode, null), other.mode);
     try testing.expectEqual(notch.Setting.off, other.notch.?);
     try testing.expectEqual(@as(?notch.Setting, null), dell.notch);
+    try testing.expectEqual(AdaptiveSync.always, other.adaptive_sync);
+    try testing.expect(!other.allow_tearing);
+    try testing.expectEqual(AdaptiveSync.fullscreen, dell.adaptive_sync);
+    try testing.expect(dell.allow_tearing);
     try testing.expectEqual(@as(usize, 0), warned);
     // Bad settings are left out with a warning; the good ones stay.
     const edp = lookup(dict, "eDP-1", "eDP-1", countWarning).?;
@@ -195,11 +228,12 @@ test "the entry under the identity beats the one under the connector" {
     try testing.expectEqual(@as(?Mode, null), edp.mode);
     try testing.expectEqual(@as(?f32, null), edp.scale);
     try testing.expectEqual(notch.Setting{ .size = .{ .width = 400, .height = 74 } }, edp.notch.?);
-    try testing.expectEqual(@as(usize, 2), warned);
-    try testing.expectEqual(@as(?notch.Setting, null), lookup(dict, "eDP-2", "eDP-2", countWarning).?.notch);
+    try testing.expectEqual(AdaptiveSync.fullscreen, edp.adaptive_sync);
     try testing.expectEqual(@as(usize, 3), warned);
-    try testing.expectEqual(@as(?Entry, null), lookup(dict, "HDMI-A-1", "HDMI-A-1", countWarning));
+    try testing.expectEqual(@as(?notch.Setting, null), lookup(dict, "eDP-2", "eDP-2", countWarning).?.notch);
     try testing.expectEqual(@as(usize, 4), warned);
+    try testing.expectEqual(@as(?Entry, null), lookup(dict, "HDMI-A-1", "HDMI-A-1", countWarning));
+    try testing.expectEqual(@as(usize, 5), warned);
     try testing.expectEqual(@as(?Entry, null), lookup(dict, "DP-2", "DP-2", countWarning));
 }
 

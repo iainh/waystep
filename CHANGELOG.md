@@ -47,6 +47,12 @@ Window Maker and now changes where Wayland calls for it.
   and tells the program when it may reuse the buffer. Xwayland and
   Vulkan programs use it, and NVIDIA's driver needs it to avoid flicker
   and frames out of order.
+- Variable refresh rate (FreeSync, G-Sync, VRR) on monitors that support
+  it, while a fullscreen window shows on them by default, and tearing
+  (tearing-control-v1) for fullscreen games that ask for it. The
+  `OutputLayout` settings `AdaptiveSync` and `AllowTearing` change both;
+  output management tools turn the variable rate on or off for the
+  session.
 - Wayland programs that ask for fullscreen before their window maps, as
   SDL games do, start fullscreen.
 - A fullscreen window, or one without decorations that fills its

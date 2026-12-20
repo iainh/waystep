@@ -211,6 +211,7 @@ protocols other programs use:
 | Remote and scripted input | virtual keyboard and pointer | wtype, wayvnc |
 | Games and 3D programs | pointer constraints, relative pointer | most SDL programs |
 | GPU synchronization, where the GPU driver supports it | linux-drm-syncobj-v1 (explicit sync) | Xwayland, Vulkan programs; needed by NVIDIA's driver |
+| Lower latency in fullscreen games | tearing-control-v1 | Xwayland, Vulkan programs with vsync off |
 | Pointer shapes | cursor-shape | GTK 4, Qt 6 |
 | Input methods | text-input-v3, input-method-v2 | IBus, fcitx5; GTK, Qt and foot as applications |
 | The bell | xdg-system-bell-v1 | foot, GTK 4, Qt 6 |
@@ -357,6 +358,16 @@ setting is optional:
 | `Position` | `X,Y` in logical pixels | Right of the monitors already placed |
 | `Scale` | A number from 0.25 to 8, or `Auto` | `OutputScales`, then the automatic scale |
 | `Enabled` | `YES` or `NO` | `YES`; the last monitor in use is never turned off |
+| `AdaptiveSync` | `Off`, `Fullscreen` or `Always`: when a monitor that supports a variable refresh rate (FreeSync, G-Sync, VRR) uses it | `Fullscreen`: while a fullscreen window shows on the monitor |
+| `AllowTearing` | `YES` or `NO`: whether a fullscreen program that asks for it (tearing-control-v1) may show frames without waiting for the monitor's refresh | `YES` |
+
+A variable refresh rate lets a game's frames reach the screen as soon as
+they are drawn, without stutter when it runs below the monitor's rate.
+`Fullscreen` keeps it off on the desktop, where some monitors flicker
+with it. Tearing trades a torn line on the screen for lower latency; only
+programs that ask for it get it, usually when a game's vsync is off. The
+log notes whether each monitor supports a variable refresh rate, and
+when WayStep turns it on or off.
 
 A running WayStep applies a change at once. Output management tools
 change the layout for the session without writing `OutputLayout`, as they
