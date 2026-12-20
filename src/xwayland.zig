@@ -331,7 +331,9 @@ pub const XWayland = struct {
         const data = items32(r, c.XCB_ATOM_CARDINAL);
         if (data.len < 2) return null;
         const d = &self.server.settings.defaults;
-        return clienticon.bestIcon(gpa, data, d.int("IconSize"), d.boolean("EnforceIconMargin"));
+        const img = clienticon.bestIcon(gpa, data, d.int("IconSize"), d.boolean("EnforceIconMargin")) orelse return null;
+        clienticon.keepLargest(gpa, img, data);
+        return img;
     }
 
     /// A window's WM_HINTS, read now.

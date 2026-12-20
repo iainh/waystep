@@ -63,18 +63,7 @@ pub fn bestIcon(gpa: std.mem.Allocator, data: []const u32, icon_size: i32, enfor
     const img = blk: {
         if (best) |b| break :blk fromArgb(gpa, data[b..]) orelse return null;
         // Scale down the largest icon.
-        var largest: u64 = 0;
-        i = 0;
-        while (i < data.len - 1) {
-            const size = @as(u64, data[i]) * data[i + 1];
-            if (size == 0) break;
-            if (size > largest) {
-                best = i;
-                largest = size;
-            }
-            i += @intCast(size + 2);
-        }
-        const src = fromArgb(gpa, data[(best orelse return null)..]) orelse return null;
+        const src = fromArgb(gpa, data[(largestIcon(data) orelse return null)..]) orelse return null;
         defer src.release();
         const wf: f64 = @floatFromInt(wanted);
         const sw: f64 = @floatFromInt(src.width);
@@ -86,6 +75,47 @@ pub fn bestIcon(gpa: std.mem.Allocator, data: []const u32, icon_size: i32, enfor
         break :blk scaled catch return null;
     };
     return icon_paint.validateIconSize(img, @intCast(icon_size), enforce_margin);
+}
+
+/// Where the largest icon of a _NET_WM_ICON set starts, or null.
+fn largestIcon(data: []const u32) ?usize {
+    var best: ?usize = null;
+    var largest: u64 = 0;
+    var i: usize = 0;
+    while (i < data.len - 1) {
+        const size = @as(u64, data[i]) * data[i + 1];
+        if (size == 0) break;
+        if (size > largest) {
+            best = i;
+            largest = size;
+        }
+        i += @intCast(size + 2);
+    }
+    return best;
+}
+
+/// Gives `img`, the best image of the icon set `data`, the set's largest
+/// icon as its source when that one is bigger, so HiDPI outputs draw from
+/// it instead of enlarging `img`. Clients send pixels, not a file, so the
+/// source is a PNG of them in $XDG_RUNTIME_DIR/waystep-icons, named by
+/// their hash and written once.
+pub fn keepLargest(gpa: std.mem.Allocator, img: *Image, data: []const u32) void {
+    if (img.source != null or data.len < 2) return;
+    const b = largestIcon(data) orelse return;
+    const n = @as(usize, data[b]) * data[b + 1] + 2;
+    if (b + n > data.len or @max(data[b], data[b + 1]) <= @max(img.width, img.height)) return;
+    const runtime = c.getenv("XDG_RUNTIME_DIR") orelse return;
+    const dir = std.fmt.allocPrintSentinel(gpa, "{s}/waystep-icons", .{std.mem.span(runtime)}, 0) catch return;
+    defer gpa.free(dir);
+    _ = c.mkdir(dir.ptr, 0o700);
+    const hash = std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(data[b..][0..n]));
+    const path = std.fmt.allocPrintSentinel(gpa, "{s}/{x:0>16}.png", .{ dir, hash }, 0) catch return;
+    if (c.access(path.ptr, c.F_OK) != 0) {
+        const large = fromArgb(gpa, data[b..]) orelse return gpa.free(path);
+        defer large.release();
+        if (!raster.savePng(large, path)) return gpa.free(path);
+    }
+    img.source = path;
 }
 
 /// A ZPixmap XImage as XGetImage returns it.

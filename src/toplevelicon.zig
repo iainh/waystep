@@ -95,7 +95,11 @@ fn iconImage(s: *Server, icon: *c.struct_wlr_xdg_toplevel_icon_v1) ?*raster.Imag
         const h: u32 = @intCast(b.buffer.*.height);
         clienticon.appendArgb(gpa, &data, w, h, stride, @ptrCast(ptr.?), format == c.DRM_FORMAT_XRGB8888) catch return null;
     }
-    if (data.items.len >= 2) return bestOf(s, data.items);
+    if (data.items.len >= 2) {
+        const img = bestOf(s, data.items) orelse return null;
+        clienticon.keepLargest(gpa, img, data.items);
+        return img;
+    }
     const name = icon.name orelse return null;
     return themeImage(s, std.mem.span(name));
 }
