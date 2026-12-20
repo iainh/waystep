@@ -1,8 +1,8 @@
 //! What an icon window shows (icon.c, appicon.c): the tile with the icon
 //! image, the miniwindow title, and the application icon decorations
 //! (the Dock's three dots, the hidden-application dot, the omnipresent
-//! corner and the launching stipple). Paints into a canvas; the
-//! compositor shows the canvas on a scene buffer.
+//! corner and the launching stipple). Paints into a canvas at its device
+//! pixels; the compositor shows the canvas on a scene buffer.
 
 const std = @import("std");
 const raster = @import("wstk").raster;
@@ -20,6 +20,9 @@ pub const TileType = enum { normal, clip, drawer };
 pub const Look = struct {
     gpa: Allocator,
     size: u32,
+    /// Device pixels per logical pixel the tiles are rendered at.
+    scale: f32,
+    /// The tiles, `size` logical pixels at `scale`.
     icon_tile: *raster.Image,
     clip_tile: *raster.Image,
     drawer_tile: *raster.Image,
@@ -31,12 +34,12 @@ pub const Look = struct {
     shadow: raster.Color,
 
     /// `dock_on_right` picks which side the drawer tile's arrow points to.
-    pub fn init(gpa: Allocator, theme: *const theme_mod.Theme, title_font: *font.WMFont, dock_on_right: bool) !Look {
-        const icon_tile = try theme.renderIconTile();
+    pub fn init(gpa: Allocator, theme: *const theme_mod.Theme, title_font: *font.WMFont, dock_on_right: bool, scale: f32) !Look {
+        const icon_tile = try theme.renderIconTileAt(scale);
         errdefer icon_tile.release();
-        const clip_tile = try clipMakeTile(icon_tile);
+        const clip_tile = try clipMakeTile(icon_tile, theme.icon_size, scale);
         errdefer clip_tile.release();
-        const drawer_tile = try drawerMakeTile(icon_tile, dock_on_right);
+        const drawer_tile = try drawerMakeTile(icon_tile, dock_on_right, theme.icon_size, scale);
         const tc = theme.icon_title_color;
         // setIconTile: wTextureMakeSolid of the texture's colour.
         const n = theme.icon_back_texture.normal;
@@ -44,6 +47,7 @@ pub const Look = struct {
         return .{
             .gpa = gpa,
             .size = theme.icon_size,
+            .scale = scale,
             .icon_tile = icon_tile,
             .clip_tile = clip_tile,
             .drawer_tile = drawer_tile,
@@ -63,7 +67,7 @@ pub const Look = struct {
 
     /// swapDrawers: the drawer tile for the Dock's new side.
     pub fn setDockSide(l: *Look, on_right: bool) !void {
-        const t = try drawerMakeTile(l.icon_tile, on_right);
+        const t = try drawerMakeTile(l.icon_tile, on_right, l.size, l.scale);
         l.drawer_tile.release();
         l.drawer_tile = t;
     }
@@ -82,10 +86,40 @@ pub const clip_button_size = 23;
 /// ICON_BORDER in icon.c.
 const icon_border = 3;
 
-/// wClipMakeTile.
-pub fn clipMakeTile(normal: *const raster.Image) !*raster.Image {
+/// A line of a tile's bevel from logical pixel (x0, y0) to (x1, y1)
+/// (both drawn), on a tile rendered at `scale`: at device pixels, as many
+/// lines side by side as a one-pixel line is thick there.
+fn tileLine(t: *raster.Image, op: raster.PixelOperation, x0: i32, y0: i32, x1: i32, y1: i32, col: raster.Color, scale: f32) void {
+    if (scale == 1) return raster.operateLine(t, op, x0, y0, x1, y1, col);
+    const k: i32 = @max(1, @as(i32, @intFromFloat(@floor(scale))));
+    const dev = struct {
+        fn at(v: i32, s: f32) i32 {
+            return @intFromFloat(@round(@as(f32, @floatFromInt(v)) * s));
+        }
+    }.at;
+    // Each end reaches over its logical pixel's device pixels along each
+    // axis the line runs on.
+    var a = [2]i32{ dev(x0, scale), dev(y0, scale) };
+    var b = [2]i32{ dev(x1, scale), dev(y1, scale) };
+    if (x1 > x0) b[0] += k - 1 else if (x1 < x0) a[0] += k - 1;
+    if (y1 > y0) b[1] += k - 1 else if (y1 < y0) a[1] += k - 1;
+    // The copies side by side: across a mostly vertical line in x, else
+    // in y.
+    const across: usize = if (@abs(y1 - y0) > @abs(x1 - x0)) 0 else 1;
+    var i: i32 = 0;
+    while (i < k) : (i += 1) {
+        var p = a;
+        var q = b;
+        p[across] += i;
+        q[across] += i;
+        raster.operateLine(t, op, p[0], p[1], q[0], q[1], col);
+    }
+}
+
+/// wClipMakeTile, on a tile `size` logical pixels at `scale`.
+pub fn clipMakeTile(normal: *const raster.Image, size_: u32, scale: f32) !*raster.Image {
     const t = try raster.cloneImage(normal);
-    const size: i32 = @intCast(normal.width);
+    const size: i32 = @intCast(size_);
     const pt: i32 = @divTrunc(clip_button_size * size, 64);
     const tp: i32 = size - 1 - pt;
     const as: i32 = pt - 15;
@@ -95,38 +129,39 @@ pub fn clipMakeTile(normal: *const raster.Image) !*raster.Image {
     const light = raster.Color{ .red = 80, .green = 80, .blue = 80, .alpha = 0 };
 
     // top right
-    raster.operateLine(t, .subtract, tp, 0, size - 2, pt - 1, dark);
-    raster.drawLine(t, tp - 1, 0, size - 1, pt + 1, black);
-    raster.operateLine(t, .add, tp, 2, size - 3, pt, light);
+    tileLine(t, .subtract, tp, 0, size - 2, pt - 1, dark, scale);
+    tileLine(t, .normal, tp - 1, 0, size - 1, pt + 1, black, scale);
+    tileLine(t, .add, tp, 2, size - 3, pt, light, scale);
     // arrow bevel
-    raster.operateLine(t, .subtract, icon_size - 7 - as, 4, icon_size - 5, 4, dark);
-    raster.operateLine(t, .subtract, icon_size - 6 - as, 5, icon_size - 5, 6 + as, dark);
-    raster.operateLine(t, .add, icon_size - 5, 4, icon_size - 5, 6 + as, light);
+    tileLine(t, .subtract, icon_size - 7 - as, 4, icon_size - 5, 4, dark, scale);
+    tileLine(t, .subtract, icon_size - 6 - as, 5, icon_size - 5, 6 + as, dark, scale);
+    tileLine(t, .add, icon_size - 5, 4, icon_size - 5, 6 + as, light, scale);
     // bottom left
-    raster.operateLine(t, .add, 2, tp + 2, pt - 2, size - 3, dark);
-    raster.drawLine(t, 0, tp - 1, pt + 1, size - 1, black);
-    raster.operateLine(t, .subtract, 0, tp - 2, pt + 1, size - 2, light);
+    tileLine(t, .add, 2, tp + 2, pt - 2, size - 3, dark, scale);
+    tileLine(t, .normal, 0, tp - 1, pt + 1, size - 1, black, scale);
+    tileLine(t, .subtract, 0, tp - 2, pt + 1, size - 2, light, scale);
     // arrow bevel
-    raster.operateLine(t, .subtract, 4, icon_size - 7 - as, 4, icon_size - 5, dark);
-    raster.operateLine(t, .subtract, 5, icon_size - 6 - as, 6 + as, icon_size - 5, dark);
-    raster.operateLine(t, .add, 4, icon_size - 5, 6 + as, icon_size - 5, light);
+    tileLine(t, .subtract, 4, icon_size - 7 - as, 4, icon_size - 5, dark, scale);
+    tileLine(t, .subtract, 5, icon_size - 6 - as, 6 + as, icon_size - 5, dark, scale);
+    tileLine(t, .add, 4, icon_size - 5, 6 + as, icon_size - 5, light, scale);
     return t;
 }
 
-/// wDrawerMakeTile.
-pub fn drawerMakeTile(normal: *const raster.Image, dock_on_right: bool) !*raster.Image {
+/// wDrawerMakeTile, on a tile rendered at `scale`.
+pub fn drawerMakeTile(normal: *const raster.Image, dock_on_right: bool, size: u32, scale: f32) !*raster.Image {
+    _ = size;
     const t = try raster.cloneImage(normal);
     const s = 64; // ICON_SIZE
     const dark = raster.Color{ .red = 60, .green = 60, .blue = 60, .alpha = 0 };
     const light = raster.Color{ .red = 80, .green = 80, .blue = 80, .alpha = 0 };
     if (dock_on_right) {
-        raster.operateLine(t, .subtract, 11, s / 2 - 7, 4, s / 2, dark);
-        raster.operateLine(t, .subtract, 11, s / 2 + 7, 4, s / 2, dark);
-        raster.operateLine(t, .add, 11, s / 2 - 7, 11, s / 2 + 7, light);
+        tileLine(t, .subtract, 11, s / 2 - 7, 4, s / 2, dark, scale);
+        tileLine(t, .subtract, 11, s / 2 + 7, 4, s / 2, dark, scale);
+        tileLine(t, .add, 11, s / 2 - 7, 11, s / 2 + 7, light, scale);
     } else {
-        raster.operateLine(t, .subtract, s - 1 - 11, s / 2 - 7, s - 1 - 4, s / 2, dark);
-        raster.operateLine(t, .add, s - 1 - 11, s / 2 + 7, s - 1 - 4, s / 2, light);
-        raster.operateLine(t, .subtract, s - 1 - 11, s / 2 - 7, s - 1 - 11, s / 2 + 7, dark);
+        tileLine(t, .subtract, s - 1 - 11, s / 2 - 7, s - 1 - 4, s / 2, dark, scale);
+        tileLine(t, .add, s - 1 - 11, s / 2 + 7, s - 1 - 4, s / 2, light, scale);
+        tileLine(t, .subtract, s - 1 - 11, s / 2 - 7, s - 1 - 11, s / 2 + 7, dark, scale);
     }
     return t;
 }
@@ -212,18 +247,12 @@ pub const Paint = struct {
 };
 
 fn put(cv: font.Canvas, x: i32, y: i32, col: raster.Color) void {
-    if (x < 0 or y < 0 or x >= cv.width or y >= cv.height) return;
-    const o = (@as(usize, @intCast(y)) * cv.width + @as(usize, @intCast(x))) * 4;
-    cv.pixels[o..][0..4].* = .{ col.red, col.green, col.blue, 0xff };
+    cv.put(.{ .x = x, .y = y }, .{ .r = col.red, .g = col.green, .b = col.blue });
 }
 
 /// XFillRectangle, clipped.
 pub fn fillRect(cv: font.Canvas, x: i32, y: i32, w: i32, h: i32, col: raster.Color) void {
-    var py = @max(y, 0);
-    while (py < @min(y + h, @as(i32, @intCast(cv.height)))) : (py += 1) {
-        var px = @max(x, 0);
-        while (px < @min(x + w, @as(i32, @intCast(cv.width)))) : (px += 1) put(cv, px, py, col);
-    }
+    cv.fill(.{ .x = x, .y = y, .w = w, .h = h }, .{ .r = col.red, .g = col.green, .b = col.blue });
 }
 
 /// XDrawLine for horizontal and vertical lines (both ends drawn).
@@ -233,6 +262,8 @@ fn hvLine(cv: font.Canvas, x0: i32, y0: i32, x1: i32, y1: i32, col: raster.Color
 
 /// icon_update_pixmap: the tile with the image, shadowed and highlighted,
 /// and the title background; then wIconPaint and wAppIconPaint.
+/// `cv` is `l.size` logical pixels at `l.scale`, whose tiles it copies
+/// as they are; the image is drawn from its best source at that scale.
 pub fn render(l: *const Look, p: Paint, cv: font.Canvas) !void {
     const size: i32 = @intCast(l.size);
     const t = try raster.cloneImage(l.tile(p.tile));
@@ -240,6 +271,7 @@ pub fn render(l: *const Look, p: Paint, cv: font.Canvas) !void {
     var theight: i32 = 0;
     if (p.show_title) theight = @intCast(l.title_font.height);
     if (p.image) |img| {
+        // Placed and cropped in logical pixels, combined at device ones.
         const iw: i32 = @intCast(img.width);
         const ih: i32 = @intCast(img.height);
         const w = if (iw > size) size else iw;
@@ -248,7 +280,10 @@ pub fn render(l: *const Look, p: Paint, cv: font.Canvas) !void {
         const h = if (ih + theight > size) size - theight else ih;
         const y = theight + @divTrunc(size - theight - h, 2);
         const sy = @divTrunc(ih - h, 2);
-        raster.combineArea(t, img, sx, sy, @intCast(w), @intCast(h), x, y);
+        const dev = if (cv.scale == 1) img else deviceImage(@constCast(img), cv.scale);
+        const dw = @min(cv.dev(sx + w), @as(i32, @intCast(dev.width))) - cv.dev(sx);
+        const dh = @min(cv.dev(sy + h), @as(i32, @intCast(dev.height))) - cv.dev(sy);
+        if (dw > 0 and dh > 0) raster.combineArea(t, dev, cv.dev(sx), cv.dev(sy), @intCast(dw), @intCast(dh), cv.dev(x), cv.dev(y));
     }
     tint(l, p, t);
     raster.toCanvas(t, cv.pixels, cv.width, cv.height, 0, 0);
@@ -268,7 +303,7 @@ pub fn render(l: *const Look, p: Paint, cv: font.Canvas) !void {
             l.title_font.drawString(cv, l.title_color, x, 1, shrunk) catch {};
         }
     }
-    if (p.selected) drawSelection(cv, p.select_step);
+    if (p.selected) drawSelection(cv, size, size, p.select_step);
 
     if (p.dots) drawDots(cv, size, size);
     if (p.hidden_dot) drawDots(cv, size, 7);
@@ -288,10 +323,8 @@ fn tint(l: *const Look, p: Paint, t: *raster.Image) void {
 }
 
 /// The icon_select_gc rectangle: LineDoubleDash with 4-pixel dashes,
-/// white on black, around the edge.
-pub fn drawSelection(cv: font.Canvas, step: i32) void {
-    const w: i32 = @intCast(cv.width);
-    const h: i32 = @intCast(cv.height);
+/// white on black, around the edge of the `w` x `h` logical canvas.
+pub fn drawSelection(cv: font.Canvas, w: i32, h: i32, step: i32) void {
     var d: i32 = 0;
     const Walker = struct {
         fn at(c: font.Canvas, x: i32, y: i32, dist: i32, off: i32) void {
@@ -383,12 +416,11 @@ fn drawCorner(cv: font.Canvas, tex: texture.Texture) void {
 /// The launching feedback: stipple_gc (2x2 bitmap 0x02, 0x01) filled in
 /// white over the whole icon.
 fn stipple(cv: font.Canvas) void {
-    var y: i32 = 0;
+    // Every other device pixel, which looks the same at any scale.
+    var y: usize = 0;
     while (y < cv.height) : (y += 1) {
-        var x: i32 = 0;
-        while (x < cv.width) : (x += 1) {
-            if (@mod(x + y, 2) == 1) put(cv, x, y, raster.Color.rgb(255, 255, 255));
-        }
+        var x: usize = (y + 1) % 2;
+        while (x < cv.width) : (x += 2) cv.pixels[(y * cv.width + x) * 4 ..][0..4].* = .{ 255, 255, 255, 255 };
     }
 }
 
@@ -451,8 +483,9 @@ pub fn pickHires(needed: u32, have: [hires_sizes.len]bool) ?usize {
 
 /// The icon image at `scale`: the hi-res file next to its source when one
 /// exists, else the 1x image smoothly scaled, at the 1x image's size
-/// times the scale. Cached on the image.
+/// times the scale. Cached on the image; at scale 1 the image itself.
 pub fn deviceImage(img: *raster.Image, scale: f32) *raster.Image {
+    if (scale == 1) return img;
     if (img.device) |d| if (img.device_scale == scale) return d;
     const tw: u32 = @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(img.width)) * scale))));
     const th: u32 = @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(img.height)) * scale))));
@@ -480,70 +513,6 @@ pub fn deviceImage(img: *raster.Image, scale: f32) *raster.Image {
     img.device = dev;
     img.device_scale = scale;
     return dev;
-}
-
-/// Draws the icon image at device pixels over `dcv`, the 1x icon `a1x`
-/// (painted without the image) made bigger: inside the image's place,
-/// every device pixel whose logical pixel still shows the bare tile gets
-/// the tile with the device image blended over it, so the title, dots
-/// and other marks drawn over the image stay on top. Shadowed and
-/// highlighted icons get their tint over the blend, as `render` does.
-pub fn overlayDeviceImage(l: *const Look, p: Paint, a1x: []const u8, dcv: font.Canvas) void {
-    const img = p.image orelse return;
-    const scale = dcv.scale;
-    const size: i32 = @intCast(l.size);
-    const tile = l.tile(p.tile);
-    // The bare tile as the 1x icon shows it, tinted.
-    const shown = raster.cloneImage(tile) catch return;
-    defer shown.release();
-    tint(l, p, shown);
-    // The blended device pixels, tinted before they are drawn.
-    const out = raster.Image.create(l.gpa, dcv.width, dcv.height, false) catch return;
-    defer out.release();
-    const drawn = l.gpa.alloc(bool, @as(usize, dcv.width) * dcv.height) catch return;
-    defer l.gpa.free(drawn);
-    @memset(drawn, false);
-    const theight: i32 = if (p.show_title) @intCast(l.title_font.height) else 0;
-    // render's placement, in logical pixels.
-    const iw: i32 = @intCast(img.width);
-    const ih: i32 = @intCast(img.height);
-    const w = if (iw > size) size else iw;
-    const x = @divTrunc(size - w, 2);
-    const sx = @divTrunc(iw - w, 2);
-    const h = if (ih + theight > size) size - theight else ih;
-    const y = theight + @divTrunc(size - theight - h, 2);
-    const sy = @divTrunc(ih - h, 2);
-    const dev = deviceImage(@constCast(img), scale);
-    const dch: usize = dev.channels();
-    const tch: usize = tile.channels();
-    var py = dcv.dev(y);
-    while (py < dcv.dev(y + h) and py < dcv.height) : (py += 1) {
-        const ly: i32 = @intFromFloat(@as(f32, @floatFromInt(py)) / scale);
-        const iy = py - dcv.dev(y) + dcv.dev(sy);
-        if (iy < 0 or iy >= dev.height) continue;
-        var px = dcv.dev(x);
-        while (px < dcv.dev(x + w) and px < dcv.width) : (px += 1) {
-            const lx: i32 = @intFromFloat(@as(f32, @floatFromInt(px)) / scale);
-            const ix = px - dcv.dev(x) + dcv.dev(sx);
-            if (ix < 0 or ix >= dev.width or lx >= size or ly >= size) continue;
-            const ao = (@as(usize, @intCast(ly)) * l.size + @as(usize, @intCast(lx))) * 4;
-            const to = (@as(usize, @intCast(ly)) * tile.width + @as(usize, @intCast(lx))) * tch;
-            if (!std.mem.eql(u8, a1x[ao..][0..3], shown.data[to..][0..3])) continue;
-            const io = (@as(usize, @intCast(iy)) * dev.width + @as(usize, @intCast(ix))) * dch;
-            const alpha: u32 = if (dch == 4) dev.data[io + 3] else 255;
-            const n = @as(usize, @intCast(py)) * dcv.width + @as(usize, @intCast(px));
-            drawn[n] = true;
-            for (0..3) |k| {
-                const t: u32 = tile.data[to + k];
-                const s: u32 = dev.data[io + k];
-                out.data[n * 3 + k] = @intCast((s * alpha + t * (255 - alpha) + 127) / 255);
-            }
-        }
-    }
-    tint(l, p, out);
-    for (drawn, 0..) |d, n| if (d) {
-        dcv.pixels[n * 4 ..][0..3].* = out.data[n * 3 ..][0..3].*;
-    };
 }
 
 test "the smallest hi-res file that is big enough, else the biggest" {

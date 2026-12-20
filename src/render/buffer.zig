@@ -10,6 +10,7 @@ const std = @import("std");
 const c = @import("c");
 const scene = @import("../scene.zig");
 const font = @import("wstk").font;
+const raster = @import("wstk").raster;
 
 const gpa = @import("../alloc.zig").gpa;
 
@@ -20,6 +21,16 @@ pub var chrome_scale: f32 = 1;
 /// Whether buffers with alpha reach wlroots as ARGB8888 copies: GLES2 and
 /// Pixman read ABGR8888 as it is (Server sets it).
 pub var argb_alpha = true;
+
+/// The images chrome draws, scaled to the sizes it draws them at and kept
+/// from one paint to the next.
+pub var images: raster.ImageCache = .{ .gpa = gpa };
+
+/// `v` logical pixels at `scale`.
+pub fn devicePixels(v: u32, scale: f32) u32 {
+    if (scale == 1) return v;
+    return @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(v)) * scale))));
+}
 
 pub const PixelBuffer = struct {
     base: c.struct_wlr_buffer,
@@ -33,9 +44,9 @@ pub const PixelBuffer = struct {
     /// pixels for a scaled output; 0 when it is shown 1:1.
     logical_w: u32 = 0,
     logical_h: u32 = 0,
-    /// For chrome painted at a scale: the text and lines painted on it, drawn again
-    /// at device pixels when it is shown.
-    log: ?*font.DeviceLog = null,
+    /// Device pixels per logical pixel of its canvas: chrome is painted
+    /// at the chrome scale, straight at device pixels.
+    scale: f32 = 1,
     /// The ARGB8888 copy of an ABGR8888 buffer that wlroots reads, made
     /// again on each read so that it follows later painting.
     argb: []u8 = &.{},
@@ -60,17 +71,15 @@ pub const PixelBuffer = struct {
         return b;
     }
 
-    /// A buffer for chrome painted in logical pixels and shown with
-    /// `present` at the chrome scale.
+    /// A buffer for chrome `width` x `height` logical pixels, painted
+    /// through `canvas` straight at the device pixels of the chrome
+    /// scale and shown at its logical size.
     pub fn createChrome(width: u32, height: u32) !*PixelBuffer {
-        const b = try create(width, height);
+        const b = try create(devicePixels(width, chrome_scale), devicePixels(height, chrome_scale));
+        b.scale = chrome_scale;
         if (chrome_scale != 1) {
-            const l = gpa.create(font.DeviceLog) catch {
-                b.drop();
-                return error.OutOfMemory;
-            };
-            l.* = .{ .gpa = gpa, .scale = chrome_scale };
-            b.log = l;
+            b.logical_w = width;
+            b.logical_h = height;
         }
         return b;
     }
@@ -83,15 +92,10 @@ pub const PixelBuffer = struct {
         return b;
     }
 
-    /// Shows the buffer on `sb` at the chrome scale: as it is at scale 1,
-    /// else made bigger with its text drawn at device pixels. The caller
-    /// keeps its reference.
+    /// Shows the buffer on `sb`, painted. The caller keeps its reference.
     pub fn present(b: *PixelBuffer, sb: *scene.Buffer) void {
-        if (chrome_scale != 1) if (b.scaledCopy(chrome_scale, b.log, 0, 0)) |d| {
-            defer d.drop();
-            return d.showOn(sb);
-        };
         b.showOn(sb);
+        images.sweep();
     }
 
     /// Like `create`, cleared to transparent, with the alpha bytes used.
@@ -102,8 +106,19 @@ pub const PixelBuffer = struct {
         return b;
     }
 
+    /// The canvas to paint on: laid out in logical pixels, set at the
+    /// buffer's device pixels.
     pub fn canvas(b: *PixelBuffer) font.Canvas {
-        return .{ .width = b.width, .height = b.height, .pixels = b.pixels, .log = b.log };
+        return .{ .width = b.width, .height = b.height, .pixels = b.pixels, .scale = b.scale, .images = &images };
+    }
+
+    /// The logical size it shows at.
+    pub fn logicalWidth(b: *const PixelBuffer) u32 {
+        return if (b.logical_w != 0) b.logical_w else b.width;
+    }
+
+    pub fn logicalHeight(b: *const PixelBuffer) u32 {
+        return if (b.logical_h != 0) b.logical_h else b.height;
     }
 
     /// Shows the buffer on a scene buffer, at its logical size when it is
@@ -111,57 +126,6 @@ pub const PixelBuffer = struct {
     pub fn showOn(b: *PixelBuffer, sb: *scene.Buffer) void {
         sb.setBuffer(&b.base);
         sb.setDestSize(@intCast(b.logical_w), @intCast(b.logical_h));
-    }
-
-    /// The buffer painted at logical size, made into one at `scale`:
-    /// each logical pixel becomes the device pixels it covers, then the
-    /// text and lines in `log` are drawn again at device pixels, moved by
-    /// (dx, dy). Takes over the caller's reference to `b`; at scale 1
-    /// returns it unchanged.
-    pub fn toScale(b: *PixelBuffer, scale: f32, log: ?*const font.DeviceLog, dx: i32, dy: i32) *PixelBuffer {
-        if (scale == 1) return b;
-        const d = b.scaledCopy(scale, log, dx, dy) orelse return b;
-        b.drop();
-        return d;
-    }
-
-    /// The device-pixel copy `toScale` makes, without giving up `b`.
-    fn scaledCopy(b: *PixelBuffer, scale: f32, log: ?*const font.DeviceLog, dx: i32, dy: i32) ?*PixelBuffer {
-        const dw: u32 = @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(b.width)) * scale))));
-        const dh: u32 = @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(b.height)) * scale))));
-        const d = create(dw, dh) catch return null;
-        d.format = b.format;
-        // The source column of each device column is worked out once, and
-        // a device row from the same source row as the one above is a copy
-        // of it.
-        const cols = gpa.alloc(u32, dw) catch {
-            d.drop();
-            return null;
-        };
-        defer gpa.free(cols);
-        for (cols, 0..) |*col, x| col.* = @min(b.width - 1, @as(u32, @intFromFloat(@as(f32, @floatFromInt(x)) / scale)));
-        const src = std.mem.bytesAsSlice([4]u8, b.pixels);
-        const dst = std.mem.bytesAsSlice([4]u8, d.pixels);
-        var prev_sy: ?u32 = null;
-        for (0..dh) |y| {
-            const sy = @min(b.height - 1, @as(u32, @intFromFloat(@as(f32, @floatFromInt(y)) / scale)));
-            const row = dst[y * dw ..][0..dw];
-            if (prev_sy == sy) {
-                @memcpy(row, dst[(y - 1) * dw ..][0..dw]);
-                continue;
-            }
-            const srow = src[@as(usize, sy) * b.width ..][0..b.width];
-            for (row, cols) |*p, col| p.* = srow[col];
-            prev_sy = sy;
-        }
-        d.logical_w = b.width;
-        d.logical_h = b.height;
-        if (log) |l| {
-            var cv = d.canvas();
-            cv.scale = scale;
-            l.replay(cv, dx, dy);
-        }
-        return d;
     }
 
     /// Gives up the caller's reference.
@@ -176,10 +140,6 @@ pub const PixelBuffer = struct {
 
     fn destroy(buf: [*c]c.struct_wlr_buffer) callconv(.c) void {
         const b = fromBase(buf);
-        if (b.log) |l| {
-            l.deinit();
-            gpa.destroy(l);
-        }
         gpa.free(b.argb);
         gpa.free(b.pixels);
         gpa.destroy(b);

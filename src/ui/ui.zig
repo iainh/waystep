@@ -9,6 +9,7 @@ const c = @import("c");
 const Server = @import("../server.zig").Server;
 const View = @import("../view.zig").View;
 const font = @import("wstk").font;
+const raster = @import("wstk").raster;
 const config = @import("wstk").defaults;
 const PropList = @import("wstk").proplist.PropList;
 const gnustep_paths = @import("wstk").gnustep_paths;
@@ -226,7 +227,11 @@ pub const Ui = struct {
         const src = ui.iconSource();
         if (dock.loadIcon(src, "Logo", "WMPanel", 128)) |img| {
             defer img.release();
-            ui.logo = wings.Pixmap.blended(gpa, img, wings.gray) catch null;
+            // At the size it fits in, drawn from the file itself so it is
+            // sharp at any scale.
+            const full = if (img.source) |path| raster.loadImage(gpa, path, .{ .svg_size = 4 * @max(img.width, img.height) }) catch null else null;
+            defer if (full) |f| f.release();
+            ui.logo = wings.Pixmap.of(full orelse img, .{ img.width, img.height });
         }
     }
 
@@ -244,7 +249,7 @@ pub const Ui = struct {
         if (ui.sw_images) |*im| im.deinit();
         ui.sw_images = null;
         ui.sw_images_read = false;
-        if (ui.logo) |*l| l.deinit(gpa);
+        if (ui.logo) |*l| l.deinit();
         ui.logo = null;
     }
 

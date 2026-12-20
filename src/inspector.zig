@@ -475,9 +475,9 @@ fn showIconFor(p: *Inspector, inst: ?[]const u8, cls: ?[]const u8, flags: IconFl
             return false;
         };
         defer img.release();
-        pix = wings.Pixmap.fromImage(gpa, img, 127) catch null;
+        pix = wings.Pixmap.of(img, null);
     }
-    if (p.icon_pix) |*old| old.deinit(gpa);
+    if (p.icon_pix) |*old| old.deinit();
     p.icon_pix = pix;
     d.labels.items[p.icon_lbl].image = if (p.icon_pix) |*x| x else null;
     return true;
@@ -491,7 +491,7 @@ fn onDestroy(d: *Dialog) void {
     };
     d.ui.cancelSelect(p);
     if (p.chooser) |r| filechooser.cancel(r);
-    if (p.icon_pix) |*x| x.deinit(gpa);
+    if (p.icon_pix) |*x| x.deinit();
     gpa.destroy(p);
 }
 

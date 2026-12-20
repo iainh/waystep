@@ -10,7 +10,9 @@ const c = @import("c");
 const scene = @import("scene.zig");
 const raster = @import("wstk").raster;
 const font = @import("wstk").font;
-const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const buffer = @import("render/buffer.zig");
+const PixelBuffer = buffer.PixelBuffer;
+const icon_paint = @import("wm/icon.zig");
 const wm_theme = @import("wstk").theme;
 const window_attributes = @import("wstk").defaults.window_attributes;
 const PropList = @import("wstk").proplist.PropList;
@@ -76,7 +78,10 @@ pub fn loadIcon(src: IconSource, instance: []const u8, class: []const u8, max_si
     const p = path orelse return null;
     defer gpa.free(p);
     const image = raster.loadImage(gpa, p, .{}) catch return null;
-    return validateIconSize(image, max_size);
+    const res = validateIconSize(image, max_size);
+    // HiDPI tiles draw from the file at their size.
+    if (res.source == null) res.source = gpa.dupeSentinel(u8, p, 0) catch null;
+    return res;
 }
 
 /// wIconValidateIconSize.
@@ -92,50 +97,28 @@ fn validateIconSize(icon: *raster.Image, max_size: u32) *raster.Image {
     return icon;
 }
 
-/// wClipMakeTile.
-pub fn clipMakeTile(normal: *const raster.Image) !*raster.Image {
-    const tile = try raster.cloneImage(normal);
-    const size: i32 = @intCast(normal.width);
-    const pt: i32 = @divTrunc(clip_button_size * size, 64);
-    const tp: i32 = size - 1 - pt;
-    const as: i32 = pt - 15;
-    const icon_size = 64; // ICON_SIZE in the arrow bevels
-    const black = raster.Color{ .alpha = 255 };
-    const dark = raster.Color{ .red = 60, .green = 60, .blue = 60, .alpha = 0 };
-    const light = raster.Color{ .red = 80, .green = 80, .blue = 80, .alpha = 0 };
-
-    // top right
-    raster.operateLine(tile, .subtract, tp, 0, size - 2, pt - 1, dark);
-    raster.drawLine(tile, tp - 1, 0, size - 1, pt + 1, black);
-    raster.operateLine(tile, .add, tp, 2, size - 3, pt, light);
-    // arrow bevel
-    raster.operateLine(tile, .subtract, icon_size - 7 - as, 4, icon_size - 5, 4, dark);
-    raster.operateLine(tile, .subtract, icon_size - 6 - as, 5, icon_size - 5, 6 + as, dark);
-    raster.operateLine(tile, .add, icon_size - 5, 4, icon_size - 5, 6 + as, light);
-    // bottom left
-    raster.operateLine(tile, .add, 2, tp + 2, pt - 2, size - 3, dark);
-    raster.drawLine(tile, 0, tp - 1, pt + 1, size - 1, black);
-    raster.operateLine(tile, .subtract, 0, tp - 2, pt + 1, size - 2, light);
-    // arrow bevel
-    raster.operateLine(tile, .subtract, 4, icon_size - 7 - as, 4, icon_size - 5, dark);
-    raster.operateLine(tile, .subtract, 5, icon_size - 6 - as, 6 + as, icon_size - 5, dark);
-    raster.operateLine(tile, .add, 4, icon_size - 5, 6 + as, icon_size - 5, light);
-    return tile;
-}
-
 /// icon_update_pixmap without a title: the icon image centred on a copy
 /// of the tile, cropped to it.
-fn composeIcon(tile: *const raster.Image, image: ?*const raster.Image) !*raster.Image {
+fn composeIcon(tile: *const raster.Image, image: ?*raster.Image, size: u32, scale: f32) !*raster.Image {
     const out = try raster.cloneImage(tile);
-    const img = image orelse return out;
-    const size = tile.width;
-    const w = @min(img.width, size);
-    const x: i32 = @intCast((size - w) / 2);
-    const sx: i32 = @intCast((img.width - w) / 2);
-    const h = if (img.height > size) size else img.height;
-    const y: i32 = @intCast((size - h) / 2);
-    const sy: i32 = @intCast((img.height - h) / 2);
-    raster.combineArea(out, img, sx, sy, w, h, x, y);
+    const icon = image orelse return out;
+    // Placed and cropped in logical pixels, combined at the tile's device
+    // pixels from the image's best source.
+    const w = @min(icon.width, size);
+    const x = (size - w) / 2;
+    const sx = (icon.width - w) / 2;
+    const h = @min(icon.height, size);
+    const y = (size - h) / 2;
+    const sy = (icon.height - h) / 2;
+    const img = icon_paint.deviceImage(icon, scale);
+    const dev = struct {
+        fn at(v: u32, s: f32) u32 {
+            return buffer.devicePixels(v, s);
+        }
+    }.at;
+    const dw = @min(dev(sx + w, scale), img.width) -| dev(sx, scale);
+    const dh = @min(dev(sy + h, scale), img.height) -| dev(sy, scale);
+    if (dw > 0 and dh > 0) raster.combineArea(out, img, @intCast(dev(sx, scale)), @intCast(dev(sy, scale)), dw, dh, @intCast(dev(x, scale)), @intCast(dev(y, scale)));
     return out;
 }
 
@@ -160,7 +143,8 @@ pub const Tiles = struct {
     /// (x + width - icon_size, y), on `tree`.
     pub fn create(tree: *scene.Tree, theme: *const wm_theme.Theme, clip_font: *font.WMFont, src: IconSource, x: i32, y: i32, width: i32) !Tiles {
         const size = theme.icon_size;
-        const icon_tile = try theme.renderIconTile();
+        const scale = buffer.chrome_scale;
+        const icon_tile = try theme.renderIconTileAt(scale);
         defer icon_tile.release();
         var t: Tiles = .{ .theme = theme, .clip_font = clip_font };
 
@@ -168,11 +152,11 @@ pub const Tiles = struct {
         {
             const icon = loadIcon(src, "Logo", "WMDock", size);
             defer if (icon) |i| i.release();
-            const img = try composeIcon(icon_tile, icon);
+            const img = try composeIcon(icon_tile, icon, size, scale);
             defer img.release();
             const pb = try PixelBuffer.createChrome(size, size);
             defer pb.drop();
-            raster.toCanvas(img, pb.pixels, size, size, 0, 0);
+            raster.toCanvas(img, pb.pixels, pb.width, pb.height, 0, 0);
             t.dock = scene.Buffer.create(tree, null);
             if (t.dock) |d| pb.present(d);
             if (t.dock) |d| d.node().setPosition(x + width - @as(i32, @intCast(size)), y);
@@ -180,11 +164,11 @@ pub const Tiles = struct {
 
         // The Clip: Logo.WMClip on the clip tile, then wClipIconPaint.
         {
-            const clip_tile = try clipMakeTile(icon_tile);
+            const clip_tile = try icon_paint.clipMakeTile(icon_tile, size, scale);
             defer clip_tile.release();
             const icon = loadIcon(src, "Logo", "WMClip", size);
             defer if (icon) |i| i.release();
-            t.clip_base = try composeIcon(clip_tile, icon);
+            t.clip_base = try composeIcon(clip_tile, icon, size, scale);
             errdefer t.clip_base.?.release();
             const pb = try PixelBuffer.create(size, size);
             defer pb.drop();
@@ -203,7 +187,7 @@ pub const Tiles = struct {
         const size = t.theme.icon_size;
         const pb = PixelBuffer.createChrome(size, size) catch return;
         defer pb.drop();
-        raster.toCanvas(base, pb.pixels, size, size, 0, 0);
+        raster.toCanvas(base, pb.pixels, pb.width, pb.height, 0, 0);
         paintClipText(pb.canvas(), t.theme, t.clip_font, state);
         pb.present(node);
     }
@@ -217,19 +201,20 @@ pub const Tiles = struct {
         const size = t.theme.icon_size;
         const pb = PixelBuffer.createChrome(size, size) catch return;
         defer pb.drop();
-        raster.toCanvas(base, pb.pixels, size, size, 0, 0);
+        raster.toCanvas(base, pb.pixels, pb.width, pb.height, 0, 0);
         paintClipText(pb.canvas(), t.theme, t.clip_font, state);
-        const bare = PixelBuffer.create(size, size) catch return;
+        const bare = PixelBuffer.createChrome(size, size) catch return;
         defer bare.drop();
-        raster.toCanvas(base, bare.pixels, size, size, 0, 0);
+        raster.toCanvas(base, bare.pixels, bare.width, bare.height, 0, 0);
         var ox: c_int = 0;
         var oy: c_int = 0;
         _ = node.node().coords(&ox, &oy);
-        for (0..size) |py| for (0..size) |px| {
-            const x = ox + @as(i32, @intCast(px)) - cover.x;
-            const y = oy + @as(i32, @intCast(py)) - cover.y;
-            if (!cover.covers(x, y)) continue;
-            const i = (py * size + px) * 4;
+        // Each device pixel whose logical pixel the window covers.
+        for (0..pb.height) |py| for (0..pb.width) |px| {
+            const lx: i32 = @intFromFloat(@as(f32, @floatFromInt(px)) / pb.scale);
+            const ly: i32 = @intFromFloat(@as(f32, @floatFromInt(py)) / pb.scale);
+            if (!cover.covers(ox + lx - cover.x, oy + ly - cover.y)) continue;
+            const i = (py * pb.width + px) * 4;
             pb.pixels[i..][0..4].* = bare.pixels[i..][0..4].*;
         };
         pb.present(node);
@@ -301,7 +286,7 @@ pub fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *
     const arrow = if (state.right_pushed or state.left_pushed) black else ink;
     // On scaled chrome the arrows are drawn at device pixels, their long
     // edge half a pixel out so they cover what the 1x rows cover.
-    if (cv.log != null) {
+    if (cv.scale != 1) {
         const rgb: font.Rgb = .{ .r = arrow.red, .g = arrow.green, .b = arrow.blue };
         const r: f32 = icon_size - 5;
         const n: f32 = @floatFromInt(as);
@@ -330,7 +315,7 @@ pub fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *
 /// fillTriangle at 1x, or the same triangle at device pixels on scaled
 /// chrome.
 fn triangle(cv: font.Canvas, p: [3][2]i32, col: raster.Color) void {
-    if (cv.log == null) return fillTriangle(cv, p, col);
+    if (cv.scale == 1) return fillTriangle(cv, p, col);
     var f: [3][2]f32 = undefined;
     for (p, 0..) |v, i| f[i] = .{ @floatFromInt(v[0]), @floatFromInt(v[1]) };
     cv.triangle(f, .{ .r = col.red, .g = col.green, .b = col.blue });

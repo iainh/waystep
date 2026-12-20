@@ -22,7 +22,8 @@ const Server = server_mod.Server;
 const View = @import("view.zig").View;
 const raster = @import("wstk").raster;
 const font = @import("wstk").font;
-const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
+const buffer = @import("render/buffer.zig");
+const PixelBuffer = buffer.PixelBuffer;
 const icon_paint = @import("wm/icon.zig");
 const iconyard = @import("wm/iconyard.zig");
 const config = @import("wstk").defaults;
@@ -346,7 +347,7 @@ pub const Icons = struct {
     pub fn init(ic: *Icons, s: *Server) !void {
         const title_font = try s.fonts.getFont(s.theme.icon_title_font);
         defer title_font.release();
-        ic.* = .{ .server = s, .look = try icon_paint.Look.init(gpa, &s.theme, title_font, true) };
+        ic.* = .{ .server = s, .look = try icon_paint.Look.init(gpa, &s.theme, title_font, true, buffer.chrome_scale) };
         ic.readPrefs();
         the_icons = ic;
     }
@@ -390,7 +391,7 @@ pub const Icons = struct {
         ic.readPrefs();
         if (s.fonts.getFont(s.theme.icon_title_font)) |title_font| {
             defer title_font.release();
-            if (icon_paint.Look.init(gpa, &s.theme, title_font, if (ic.dock) |d| d.on_right_side else true)) |look| {
+            if (icon_paint.Look.init(gpa, &s.theme, title_font, if (ic.dock) |d| d.on_right_side else true, buffer.chrome_scale)) |look| {
                 ic.look.deinit();
                 ic.look = look;
             } else |_| {}
@@ -508,41 +509,13 @@ pub const Icons = struct {
     fn repaint(ic: *Icons, i: *Icon) void {
         if (i.borrowed) return;
         const size: u32 = @intCast(ic.iconSize());
-        const pb = PixelBuffer.create(size, size) catch return;
+        const pb = PixelBuffer.createChrome(size, size) catch return;
+        defer pb.drop();
         var p = i.p;
         p.image = i.image;
         p.title = i.title;
-        const scale = @import("render/buffer.zig").chrome_scale;
-        if (scale == 1) {
-            defer pb.drop();
-            icon_paint.render(&ic.look, p, pb.canvas()) catch {};
-            i.buf.setBuffer(&pb.base);
-            return;
-        }
-        // At a scale, the icon is painted at 1x without its image and with
-        // its title kept aside, made bigger, and the image and title are
-        // drawn on it at device pixels.
-        const sharp = p.image != null;
-        if (sharp) p.image = null;
-        var text: font.DeviceLog = .{ .gpa = gpa };
-        defer text.deinit();
-        var cv = pb.canvas();
-        cv.log = &text;
-        icon_paint.render(&ic.look, p, cv) catch {};
-        const a1x = gpa.dupe(u8, pb.pixels) catch {
-            pb.drop();
-            return;
-        };
-        defer gpa.free(a1x);
-        const dev = pb.toScale(scale, &text, 0, 0);
-        defer dev.drop();
-        if (sharp) {
-            var dcv = dev.canvas();
-            dcv.scale = scale;
-            p.image = i.image;
-            icon_paint.overlayDeviceImage(&ic.look, p, a1x, dcv);
-        }
-        dev.showOn(i.buf);
+        icon_paint.render(&ic.look, p, pb.canvas()) catch {};
+        pb.present(i.buf);
     }
 
     pub fn placeOnLevel(ic: *Icons, ai: *AppIcon, tree: *scene.Tree) void {

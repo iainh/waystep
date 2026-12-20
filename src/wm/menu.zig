@@ -960,158 +960,68 @@ fn fontColor(col: defaults.Color) font.Color {
     return .{ .red = col.red, .green = col.green, .blue = col.blue };
 }
 
-/// Drawing into one X window of the menu: a clip rectangle on the canvas
-/// and the window's origin.
+/// Drawing into one window of the menu: a view of the canvas with its
+/// (0, 0) at the window's corner, laid out in logical pixels and drawn at
+/// device pixels.
 const Win = struct {
     gpa: Allocator,
     cv: font.Canvas,
-    ox: i32,
-    oy: i32,
-    /// Clip, in canvas coordinates.
-    cx0: i32,
-    cy0: i32,
-    cx1: i32,
-    cy1: i32,
 
     fn sub(w: Win, x: i32, y: i32, width: i32, height: i32) Win {
-        return .{
-            .gpa = w.gpa,
-            .cv = w.cv,
-            .ox = w.ox + x,
-            .oy = w.oy + y,
-            .cx0 = @max(w.cx0, w.ox + x),
-            .cy0 = @max(w.cy0, w.oy + y),
-            .cx1 = @min(w.cx1, w.ox + x + width),
-            .cy1 = @min(w.cy1, w.oy + y + height),
-        };
+        return .{ .gpa = w.gpa, .cv = w.cv.view(.{ .x = x, .y = y, .w = width, .h = height }) };
     }
 
     fn put(w: Win, x: i32, y: i32, col: Color) void {
-        const ax = w.ox + x;
-        const ay = w.oy + y;
-        if (ax < w.cx0 or ay < w.cy0 or ax >= w.cx1 or ay >= w.cy1) return;
-        const o = (@as(usize, @intCast(ay)) * w.cv.width + @as(usize, @intCast(ax))) * 4;
-        w.cv.pixels[o..][0..4].* = .{ col.red, col.green, col.blue, 0xff };
+        w.cv.put(.{ .x = x, .y = y }, rgb(col));
     }
 
     fn fill(w: Win, x: i32, y: i32, width: i32, height: i32, col: Color) void {
-        var py = y;
-        while (py < y + height) : (py += 1) {
-            var px = x;
-            while (px < x + width) : (px += 1) w.put(px, py, col);
-        }
+        w.cv.fill(.{ .x = x, .y = y, .w = width, .h = height }, rgb(col));
     }
 
-    /// XDrawLine with a zero-width GC and CapButt (miZeroLine with the
-    /// server's default octant bias).
-    fn line(w: Win, x1_: i32, y1_: i32, x2: i32, y2: i32, col: Color) void {
-        var x1 = x1_;
-        var y1 = y1_;
-        var adx = x2 - x1;
-        var ady = y2 - y1;
-        var sx: i32 = 1;
-        var sy: i32 = 1;
-        var octant: u5 = 0;
-        if (adx < 0) {
-            adx = -adx;
-            sx = -1;
-            octant |= 2; // XDECREASING
-        }
-        if (ady < 0) {
-            ady = -ady;
-            sy = -1;
-            octant |= 4; // YDECREASING
-        }
-        // DEFAULTZEROLINEBIAS: OCTANT2 | OCTANT3 | OCTANT4 | OCTANT5.
-        const bias: u32 = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4);
-        if (adx > ady) {
-            const e1 = ady << 1;
-            const e2 = e1 - (adx << 1);
-            var e = e1 - adx;
-            e -= @intCast((bias >> octant) & 1);
-            var len = adx;
-            while (len > 0) : (len -= 1) {
-                w.put(x1, y1, col);
-                if (e >= 0) {
-                    y1 += sy;
-                    e += e2;
-                } else e += e1;
-                x1 += sx;
-            }
-        } else {
-            octant |= 1; // YMAJOR
-            const e1 = adx << 1;
-            const e2 = e1 - (ady << 1);
-            var e = e1 - ady;
-            e -= @intCast((bias >> octant) & 1);
-            var len = ady;
-            while (len > 0) : (len -= 1) {
-                w.put(x1, y1, col);
-                if (e >= 0) {
-                    x1 += sx;
-                    e += e2;
-                } else e += e1;
-                y1 += sy;
-            }
-        }
-        w.put(x2, y2, col);
+    /// `img`, made at the device size of the logical `width` x `height`
+    /// area at (x, y), drawn there.
+    fn image(w: Win, img: *raster.Image, x: i32, y: i32, width: i32, height: i32) void {
+        w.cv.image(img, .{ .x = x, .y = y, .w = width, .h = height });
     }
 
-    fn image(w: Win, img: *const raster.Image, x: i32, y: i32) void {
-        var py: i32 = 0;
-        const iw: i32 = @intCast(img.width);
-        const ih: i32 = @intCast(img.height);
-        const ch: usize = img.channels();
-        while (py < ih) : (py += 1) {
-            var px: i32 = 0;
-            while (px < iw) : (px += 1) {
-                const o = (@as(usize, @intCast(py)) * img.width + @as(usize, @intCast(px))) * ch;
-                w.put(x + px, y + py, Color.rgb(img.data[o], img.data[o + 1], img.data[o + 2]));
-            }
-        }
-    }
-
-    /// An antialiased line between logical points of the window, drawn at
-    /// device pixels; for scaled chrome only (`cv.log` is set).
+    /// An antialiased line between logical points of the window.
     fn stroke(w: Win, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, col: Color) void {
-        if (w.cx1 <= w.cx0 or w.cy1 <= w.cy0) return;
-        const ox: f32 = @floatFromInt(w.ox);
-        const oy: f32 = @floatFromInt(w.oy);
-        w.cv.clipped(w.cx0, w.cy0, w.cx1, w.cy1).line(ox + x0, oy + y0, ox + x1, oy + y1, width, .round, .{ .r = col.red, .g = col.green, .b = col.blue });
+        w.cv.line(x0, y0, x1, y1, width, .round, rgb(col));
     }
 
     /// An antialiased filled triangle with corners at logical points of
-    /// the window, drawn at device pixels.
+    /// the window.
     fn triangle(w: Win, p: [3][2]f32, col: Color) void {
-        if (w.cx1 <= w.cx0 or w.cy1 <= w.cy0) return;
-        const ox: f32 = @floatFromInt(w.ox);
-        const oy: f32 = @floatFromInt(w.oy);
-        var q = p;
-        for (&q) |*v| v.* = .{ v[0] + ox, v[1] + oy };
-        w.cv.clipped(w.cx0, w.cy0, w.cx1, w.cy1).triangle(q, .{ .r = col.red, .g = col.green, .b = col.blue });
+        w.cv.triangle(p, rgb(col));
     }
 
     fn text(w: Win, fnt: *font.WMFont, col: defaults.Color, x: i32, y: i32, s: []const u8) void {
-        // The glyphs are clipped like the X window clips them.
-        if (w.cx1 <= w.cx0 or w.cy1 <= w.cy0) return;
-        fnt.drawString(w.cv.clipped(w.cx0, w.cy0, w.cx1, w.cy1), fontColor(col), w.ox + x, w.oy + y, s) catch return;
+        fnt.drawString(w.cv, fontColor(col), x, y, s) catch return;
     }
 };
 
+fn rgb(col: Color) font.Rgb {
+    return .{ .r = col.red, .g = col.green, .b = col.blue };
+}
+
 /// Paints the whole menu frame (border included) into `cv`, which is
-/// outerWidth() x outerHeight().
+/// outerWidth() x outerHeight() logical pixels at its scale.
 pub fn render(m: *Menu, cv: font.Canvas) void {
     const s = &m.ctx.style;
     const bw = s.border_width;
-    const all: Win = .{ .gpa = m.ctx.gpa, .cv = cv, .ox = 0, .oy = 0, .cx0 = 0, .cy0 = 0, .cx1 = @intCast(cv.width), .cy1 = @intCast(cv.height) };
-    all.fill(0, 0, @intCast(cv.width), @intCast(cv.height), pixel(s.border_color));
+    const ow = m.outerWidth();
+    const oh = m.outerHeight();
+    const all: Win = .{ .gpa = m.ctx.gpa, .cv = cv.view(.{ .x = 0, .y = 0, .w = ow, .h = oh }) };
+    all.fill(0, 0, ow, oh, pixel(s.border_color));
     const core = all.sub(bw, bw, m.width, m.coreHeight());
     if (m.titled) paintTitle(m, core);
     if (!m.shaded) paintEntries(m, core.sub(0, m.top_width, m.width, m.count() * m.entry_height - 1));
 }
 
 /// The title bar background images of a textured title (framewin.c's
-/// renderTexture): the title part and the close button part.
+/// renderTexture) at device pixels: the title part and the close button
+/// part.
 const TitleBacks = struct {
     title: ?*raster.Image = null,
     button: ?*raster.Image = null,
@@ -1122,23 +1032,26 @@ const TitleBacks = struct {
     }
 };
 
-fn titleBacks(m: *Menu, button: bool) TitleBacks {
+fn titleBacks(m: *Menu, cv: font.Canvas, button: bool) TitleBacks {
     var b: TitleBacks = .{};
     const tex = m.ctx.style.title_texture;
     const width: u32 = @intCast(m.width + 1);
     const bs: u32 = @intCast(m.top_width);
-    const img = tex.render(m.ctx.gpa, width, bs, .flat) catch return b;
+    const img = tex.renderAt(m.ctx.gpa, width, bs, .flat, cv.scale) catch return b;
     defer img.release();
+    const t = cv.hairline();
     var w = img.width;
     if (button and m.ctx.style.title_style == .new) {
-        b.button = raster.getSubImage(img, width - bs, 0, bs, bs) catch null;
+        // Split where the button starts in logical pixels.
+        const bx: u32 = @intCast(@min(@as(i32, @intCast(img.width)), cv.dev(@intCast(width - bs))));
+        b.button = raster.getSubImage(img, bx, 0, img.width - bx, img.height) catch null;
         if (b.button) |r| {
-            raster.bevelImage(r, .raised2);
-            w -= r.width;
+            raster.bevelImageThick(r, .raised2, t);
+            w = bx;
         }
     }
-    b.title = (if (w != width) raster.getSubImage(img, 0, 0, w, img.height) else raster.cloneImage(img)) catch null;
-    if (b.title) |t| raster.bevelImage(t, .raised2);
+    b.title = (if (w != img.width) raster.getSubImage(img, 0, 0, w, img.height) else img.retain()) catch null;
+    if (b.title) |ti| raster.bevelImageThick(ti, .raised2, t);
     return b;
 }
 
@@ -1152,20 +1065,14 @@ fn paintTitle(m: *Menu, core: Win) void {
     const tb = core.sub(0, 0, tw, th);
     var backs: TitleBacks = .{};
     defer backs.deinit();
-    if (!tex.isSolid()) backs = titleBacks(m, button);
+    if (!tex.isSolid()) backs = titleBacks(m, core.cv, button);
 
-    tb.fill(0, 0, tw, th, tex.normal);
-    if (backs.title) |img| tb.image(img, 0, 0);
-    if (tex.isSolid()) {
-        const pw: u32 = @intCast(@max(tw, 0));
-        // wDrawBevel draws on the whole title bar window.
-        var tmp = scratchBevel(m.ctx.gpa, tex, pw, @intCast(th), s.title_style);
-        defer tmp.deinit();
-        tmp.blitTo(tb);
-    }
+    if (backs.title) |img| tb.image(img, 0, 0, tw, th) else tb.fill(0, 0, tw, th, tex.normal);
+    // wDrawBevel draws on the whole title bar window.
+    if (tex.isSolid()) tex.drawBevel(tb.cv, .{ .x = 0, .y = 0, .w = tw, .h = th }, .raised, s.title_style);
 
-    // The title: ShrinkString'd, left justified, drawn through a w+2
-    // buffer filled with the background.
+    // The title: ShrinkString'd and left justified, over the background
+    // already painted.
     if (m.title) |title_full| blk: {
         const fnt = s.title_font;
         const lofs = 6;
@@ -1178,45 +1085,10 @@ fn paintTitle(m: *Menu, core: Win) void {
         const h: i32 = @intCast(fnt.height);
         if (y * 2 + h > s.title_max_height) y = @divTrunc(s.title_max_height - h, 2);
         if (y * 2 + h < s.title_min_height) y = @divTrunc(s.title_min_height - h, 2);
-        const buf = tb.sub(x - 1, y, w + 2, h);
-        buf.fill(0, 0, w + 2, h, tex.normal);
-        if (backs.title) |img| buf.image(img, -(x - 1), -y);
-        buf.text(fnt, s.title_color, 1, 0, title);
+        tb.sub(x - 1, y, w + 2, h).text(fnt, s.title_color, 1, 0, title);
     }
 
     if (button) paintCloseButton(m, core.sub(m.width - bsize + 1, 0, bsize, bsize), backs.button);
-}
-
-/// A solid texture's wDrawBevel on a width x height window, kept to copy
-/// through a clip.
-const Scratch = struct {
-    gpa: Allocator,
-    buf: []u8,
-    w: u32,
-    h: u32,
-
-    fn deinit(sc: *Scratch) void {
-        sc.gpa.free(sc.buf);
-    }
-
-    /// Copies the drawn (opaque) pixels.
-    fn blitTo(sc: *const Scratch, win: Win) void {
-        var y: i32 = 0;
-        while (y < sc.h) : (y += 1) {
-            var x: i32 = 0;
-            while (x < sc.w) : (x += 1) {
-                const o = (@as(usize, @intCast(y)) * sc.w + @as(usize, @intCast(x))) * 4;
-                if (sc.buf[o + 3] != 0) win.put(x, y, Color.rgb(sc.buf[o], sc.buf[o + 1], sc.buf[o + 2]));
-            }
-        }
-    }
-};
-
-fn scratchBevel(gpa: Allocator, tex: *const texture.Texture, w: u32, h: u32, style: texture.TitleStyle) Scratch {
-    const buf = gpa.alloc(u8, @as(usize, w) * h * 4) catch return .{ .gpa = gpa, .buf = &.{}, .w = 0, .h = 0 };
-    @memset(buf, 0);
-    tex.drawBevel(buf, w, h, 0, 0, w, h, .raised, style);
-    return .{ .gpa = gpa, .buf = buf, .w = w, .h = h };
 }
 
 /// paintButton for the close button (TS_NEW).
@@ -1240,25 +1112,17 @@ fn paintCloseButton(m: *Menu, win: Win, back: ?*raster.Image) void {
             left = @divTrunc(iw, 2);
         }
         win.fill(0, 0, bw - 1, bh - 1, white);
-        win.fill(0, 0, bw, 1, black);
-        win.fill(0, bh - 1, bw, 1, black);
-        win.fill(0, 0, 1, bh, black);
-        win.fill(bw - 1, 0, 1, bh, black);
+        win.cv.outline(.{ .x = 0, .y = 0, .w = bw, .h = bh }, rgb(black));
         d = 1;
     } else {
         if (iw >= ih * 2) width = @divTrunc(iw, 2);
-        win.fill(0, 0, bw, bh, tex.normal);
-        if (back) |img| win.image(img, 0, 0);
-        if (tex.isSolid()) {
-            var tmp = scratchBevel(m.ctx.gpa, tex, @intCast(bw), @intCast(bh), s.title_style);
-            defer tmp.deinit();
-            tmp.blitTo(win);
-        }
+        if (back) |img| win.image(img, 0, 0, bw, bh) else win.fill(0, 0, bw, bh, tex.normal);
+        if (tex.isSolid()) tex.drawBevel(win.cv, .{ .x = 0, .y = 0, .w = bw, .h = bh }, .raised, s.title_style);
     }
     const x = @divTrunc(bw - width, 2) + d;
     const y = @divTrunc(bh - ih, 2) + d;
     const ink = if (pushed) black else pixel(s.title_color);
-    const strokes = if (win.cv.log != null) image.strokes else null;
+    const strokes = if (win.cv.scale != 1) image.strokes else null;
     if (strokes) |ls| {
         const ox: f32 = @floatFromInt(x - left);
         const oy: f32 = @floatFromInt(y);
@@ -1285,47 +1149,59 @@ fn paintEntries(m: *Menu, win: Win) void {
     const tex = s.item_texture;
     const w = m.width;
     const n = m.count();
+    const eh = m.entry_height;
     // The window background: the item colour, or the rendered texture
-    // (one entry high and tiled, or the whole menu for MenuStyle
-    // singletexture).
+    // at device pixels (one entry high and drawn per entry, or the whole
+    // menu for MenuStyle singletexture).
     var tile: ?*raster.Image = null;
     defer if (tile) |t| t.release();
-    if (!tex.isSolid() and w > 0 and m.entry_height > 0) {
+    var tile_h = eh;
+    if (!tex.isSolid() and w > 0 and eh > 0) {
+        const sc = win.cv.scale;
         if (s.menu_style == .normal) {
-            tile = tex.render(m.ctx.gpa, @intCast(w), @intCast(m.entry_height), .menu_entry) catch null;
+            tile = tex.renderAt(m.ctx.gpa, @intCast(w), @intCast(eh), .menu_entry, sc) catch null;
         } else {
-            tile = tex.render(m.ctx.gpa, @intCast(w), @intCast(n * m.entry_height - 1 + 1), .menu_entry) catch null;
+            tile_h = n * eh;
+            tile = tex.renderAt(m.ctx.gpa, @intCast(w), @intCast(tile_h), .menu_entry, sc) catch null;
             if (tile) |img| if (s.menu_style == .single_texture) {
                 const light = Color{ .red = 80, .green = 80, .blue = 80, .alpha = 0 };
                 const dark = Color{ .red = 0, .green = 0, .blue = 0, .alpha = 255 };
                 const mid = Color{ .red = 40, .green = 40, .blue = 40, .alpha = 0 };
+                const t = win.cv.hairline();
+                const right: i32 = @as(i32, @intCast(img.width)) - 1;
                 var i: i32 = 1;
                 while (i < n) : (i += 1) {
-                    const ly = i * m.entry_height;
-                    raster.operateLine(img, .subtract, 0, ly - 2, w - 1, ly - 2, mid);
-                    raster.drawLine(img, 0, ly - 1, w - 1, ly - 1, dark);
-                    raster.operateLine(img, .add, 0, ly, w - 1, ly, light);
+                    // The separator above entry i: a band a hairline
+                    // thick each, ending where the entry starts.
+                    const ly = win.cv.dev(i * eh);
+                    raster.operateRectangle(img, .subtract, 0, ly - 2 * t, right, ly - t - 1, mid);
+                    raster.operateRectangle(img, .copy, 0, ly - t, right, ly - 1, dark);
+                    raster.operateRectangle(img, .add, 0, ly, right, ly + t - 1, light);
                 }
             };
         }
     }
-    win.fill(0, 0, w, n * m.entry_height, tex.normal);
     if (tile) |img| {
         var ty: i32 = 0;
-        while (ty < n * m.entry_height) : (ty += @intCast(img.height)) win.image(img, 0, ty);
-    }
+        while (ty < n * eh) : (ty += tile_h) win.image(img, 0, ty, w, tile_h);
+    } else win.fill(0, 0, w, n * eh, tex.normal);
     var i: i32 = 0;
     while (i < n) : (i += 1) paintEntry(m, win, i, i == m.selected);
 }
 
-/// drawFrame.
+/// drawFrame: the entry's bevel, each line a hairline at the entry's
+/// edges.
 fn drawFrame(m: *Menu, win: Win, y: i32, w: i32, h: i32, t: FrameType) void {
     const aux = &m.ctx.style.aux_texture;
-    win.line(w - 1, y, w - 1, y + h - 1, aux.dim);
-    if (t != .top and t != .none) win.line(1, y + h - 2, w - 1, y + h - 2, aux.dim);
-    win.line(0, y, 0, y + h - 1, aux.light);
-    if (t != .bottom and t != .none) win.line(0, y, w - 1, y, aux.light);
-    if (t != .top and t != .none) win.line(0, y + h - 1, w - 1, y + h - 1, aux.dark);
+    const cv = win.cv;
+    const d = cv.deviceRect(.{ .x = 0, .y = y, .w = w, .h = h });
+    const k = cv.hairline();
+    const both = t != .top and t != .none;
+    cv.fillDevice(d.x1 - k, d.y0, d.x1, d.y1, rgb(aux.dim));
+    if (both) cv.fillDevice(d.x0 + k, d.y1 - 2 * k, d.x1, d.y1 - k, rgb(aux.dim));
+    cv.fillDevice(d.x0, d.y0, d.x0 + k, d.y1, rgb(aux.light));
+    if (t != .bottom and t != .none) cv.fillDevice(d.x0, d.y0, d.x1, d.y0 + k, rgb(aux.light));
+    if (both) cv.fillDevice(d.x0, d.y1 - k, d.x1, d.y1, rgb(aux.dark));
 }
 
 /// paintEntry, on a window already painted with its background.
@@ -1345,7 +1221,6 @@ fn paintEntry(m: *Menu, win: Win, index: i32, selected: bool) void {
         win.fill(1, y + 1, w - 2, h - 3, pixel(s.highlight_color));
         if (solid) drawFrame(m, win, y, w, h, t);
     } else if (solid) {
-        win.fill(0, y + 1, w - 1, h - 3, s.item_texture.normal);
         drawFrame(m, win, y, w, h, t);
     }
 
@@ -1369,7 +1244,7 @@ fn paintEntry(m: *Menu, win: Win, index: i32, selected: bool) void {
         const ih: i32 = @intCast(bm.height);
         const iy = y + @divTrunc(h - ih, 2);
         const ink = pixel(if (!e.enabled) s.disabled_color else if (selected) s.highlight_text_color else s.text_color);
-        const strokes = if (win.cv.log != null) e.indicator_type.strokes() else null;
+        const strokes = if (win.cv.scale != 1) e.indicator_type.strokes() else null;
         if (strokes) |ls| {
             const fy: f32 = @floatFromInt(iy);
             for (ls) |l| win.stroke(5 + l[0], fy + l[1], 5 + l[2], fy + l[3], l[4], ink);

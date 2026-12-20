@@ -199,7 +199,7 @@ fn onDestroy(d: *Dialog) void {
         p.ai.panel = null;
         p.ai.editing = false;
     }
-    if (p.icon_pix) |*px| px.deinit(gpa);
+    if (p.icon_pix) |*px| px.deinit();
     gpa.destroy(p);
 }
 
@@ -208,7 +208,7 @@ fn onDestroy(d: *Dialog) void {
 fn updateIcon(d: *Dialog) void {
     const p = panelOf(d);
     const ic = icons_mod.the_icons orelse return;
-    if (p.icon_pix) |*px| px.deinit(gpa);
+    if (p.icon_pix) |*px| px.deinit();
     p.icon_pix = null;
     d.labels.items[0].image = null;
     const file = d.fields.items[fld_icon].text.items;
@@ -218,25 +218,20 @@ fn updateIcon(d: *Dialog) void {
         return;
     };
     defer img.release();
+    // Drawn from the image itself at the size that fits the icon, sharp
+    // on a scaled output.
     const size: u32 = @intCast(ic.iconSize());
-    var scaled = img;
-    var owned: ?*raster.Image = null;
-    defer if (owned) |o| o.release();
-    if (img.width > size or img.height > size) {
-        var nw = img.width;
-        var nh = img.height;
-        if (nw > size) {
-            nw = size;
-            nh = size * img.height / img.width;
-        }
-        if (nh > size) {
-            nw = size * img.width / img.height;
-            nh = size;
-        }
-        owned = raster.scaleImage(img, nw, nh) catch return;
-        scaled = owned.?;
+    var nw = img.width;
+    var nh = img.height;
+    if (nw > size) {
+        nw = size;
+        nh = size * img.height / img.width;
     }
-    p.icon_pix = wings.Pixmap.blended(gpa, scaled, wings.gray) catch return;
+    if (nh > size) {
+        nw = size * img.width / img.height;
+        nh = size;
+    }
+    p.icon_pix = wings.Pixmap.of(img, .{ @max(nw, 1), @max(nh, 1) });
     d.labels.items[0].image = &p.icon_pix.?;
 }
 

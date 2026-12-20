@@ -122,6 +122,13 @@ pub const Frame = struct {
     /// The system bell flashes the title bar: it is drawn in the other
     /// state's texture and colours.
     flashing: bool = false,
+    /// The titlebar texture last rendered, at device pixels, kept while
+    /// the titlebar and its buttons are painted from it.
+    title_tex: ?*raster.Image = null,
+    title_tex_key: TexKey = undefined,
+    /// Everything is painted on the next `configure`, not only what the
+    /// size changed: the decorations or the theme changed.
+    stale: bool = true,
 
     pub fn init(f: *Frame, parent: *scene.Tree, style: *const Style) !void {
         const tree: *scene.Tree = scene.Tree.create(parent) orelse return error.OutOfMemory;
@@ -166,13 +173,16 @@ pub const Frame = struct {
     }
 
     pub fn deinit(f: *Frame) void {
+        if (f.title_tex) |t| t.release();
         if (f.title) |t| gpa.free(t);
         f.tree.node().destroy();
     }
 
     pub fn setTitle(f: *Frame, title: ?[*:0]const u8) void {
+        const new = if (title) |t| std.mem.span(t) else default_title;
+        if (f.title) |t| if (std.mem.eql(u8, t, new)) return;
         if (f.title) |t| gpa.free(t);
-        f.title = gpa.dupeSentinel(u8, if (title) |t| std.mem.span(t) else default_title, 0) catch null;
+        f.title = gpa.dupeSentinel(u8, new, 0) catch null;
         if (f.width > 0) f.paintTitlebar();
     }
 
@@ -186,6 +196,10 @@ pub const Frame = struct {
     /// caller lays the frame out again.
     pub fn setDecorations(f: *Frame, d: Decorations) void {
         f.decorations = d;
+        // The theme may have changed under the same texture.
+        if (f.title_tex) |t| t.release();
+        f.title_tex = null;
+        f.stale = true;
         f.top_width = if (d.titlebar) f.style.titleHeight() else 0;
         f.bottom_width = if (d.resizebar) RESIZEBAR_HEIGHT else 0;
         f.titlebar.node().setEnabled(d.titlebar);
@@ -253,6 +267,10 @@ pub const Frame = struct {
     /// parts and paints them. `height` is the whole core height (top +
     /// client + bottom, or top_width - 1 when shaded).
     pub fn configure(f: *Frame, width: i32, height: i32) void {
+        // Only the height changed, and not across the titlebar (shading):
+        // the titlebar and its buttons stay as they are.
+        const keep_top = !f.stale and width == f.width and @min(height, f.top_width) == @min(f.height, f.top_width);
+        f.stale = false;
         f.width = width;
         f.height = height;
         const bw = f.borderWidth();
@@ -280,7 +298,10 @@ pub const Frame = struct {
         if (width < RESIZEBAR_CORNER_WIDTH * 2 + RESIZEBAR_MIN_WIDTH)
             f.resizebar_corner_width = @divTrunc(width, 2);
         f.placeEdges();
-        f.paint();
+        if (keep_top) {
+            f.paintShadow(f.height);
+            f.paintResizebar();
+        } else f.paint();
     }
 
     /// Lays the edge strips over the border and `edge_width` beyond it:
@@ -416,88 +437,67 @@ pub const Frame = struct {
     }
 
     /// Puts `pb`, painted for the part at `r` in logical pixels, into
-    /// `sb`, clipped to the core, at the frames' scale with the text in
-    /// `log` drawn at device pixels. Takes over the caller's reference to
-    /// `pb`.
-    fn show(f: *Frame, sb: *scene.Buffer, pb: *PixelBuffer, r: Rect, log: ?*const font.DeviceLog) void {
-        const scale = buffer.chrome_scale;
+    /// `sb`, clipped to the core: a part sticking out shows only the
+    /// device pixels inside it, with nothing copied. Takes over the
+    /// caller's reference to `pb`.
+    fn show(f: *Frame, sb: *scene.Buffer, pb: *PixelBuffer, r: Rect) void {
+        defer pb.drop();
         const bw = f.borderWidth();
         const x0 = @max(r.x, 0);
         const y0 = @max(r.y, 0);
         const x1 = @min(r.x + r.w, f.width);
         const y1 = @min(r.y + r.h, f.height);
         if (x0 >= x1 or y0 >= y1) {
-            pb.drop();
             sb.setBuffer(null);
             return;
         }
         sb.node().setPosition(bw + x0, bw + y0);
+        pb.showOn(sb);
         if (x0 == r.x and y0 == r.y and x1 == r.x + r.w and y1 == r.y + r.h) {
-            const out = pb.toScale(scale, log, 0, 0);
-            defer out.drop();
-            out.showOn(sb);
+            sb.setSourceBox(null);
             return;
         }
-        defer pb.drop();
-        const vw: u32 = @intCast(x1 - x0);
-        const vh: u32 = @intCast(y1 - y0);
-        const crop = PixelBuffer.create(vw, vh) catch return;
-        for (0..vh) |row| {
-            const sy: usize = @intCast(y0 - r.y + @as(i32, @intCast(row)));
-            const sx: usize = @intCast(x0 - r.x);
-            const src = pb.pixels[(sy * pb.width + sx) * 4 ..][0 .. vw * 4];
-            @memcpy(crop.pixels[row * vw * 4 ..][0 .. vw * 4], src);
-        }
-        const out = crop.toScale(scale, log, r.x - x0, r.y - y0);
-        defer out.drop();
-        out.showOn(sb);
+        const s: f64 = pb.scale;
+        const src: c.struct_wlr_fbox = .{
+            .x = @round(@as(f64, @floatFromInt(x0 - r.x)) * s),
+            .y = @round(@as(f64, @floatFromInt(y0 - r.y)) * s),
+            .width = @round(@as(f64, @floatFromInt(x1 - x0)) * s),
+            .height = @round(@as(f64, @floatFromInt(y1 - y0)) * s),
+        };
+        sb.setSourceBox(&src);
+        sb.setDestSize(x1 - x0, y1 - y0);
+        buffer.images.sweep();
     }
 
     /// renderTexture: the titlebar texture of the current state rendered
-    /// at the core width + 1 and split into the left button, title and
-    /// right button backgrounds, each with a raised bevel.
-    const Backs = struct {
-        left: ?*raster.Image = null,
-        title: ?*raster.Image = null,
-        right: ?*raster.Image = null,
+    /// at the core width + 1, at device pixels: rendered once for the
+    /// titlebar and both buttons, and again only when the state, the
+    /// size or the scale changes.
+    fn titleTextureImage(f: *Frame) ?*raster.Image {
+        const key: TexKey = .{ .tex = f.titleTexture(), .width = f.width + 1, .height = f.top_width, .scale = buffer.chrome_scale };
+        if (f.title_tex) |t| {
+            if (std.meta.eql(f.title_tex_key, key)) return t;
+            t.release();
+            f.title_tex = null;
+        }
+        f.title_tex = key.tex.renderAt(gpa, @intCast(key.width), @intCast(key.height), .flat, key.scale) catch return null;
+        f.title_tex_key = key;
+        return f.title_tex;
+    }
 
-        fn deinit(b: Backs) void {
-            inline for (.{ "left", "title", "right" }) |n| if (@field(b, n)) |i| i.release();
-        }
-    };
-
-    fn renderTitleBacks(f: *const Frame) Backs {
-        var b: Backs = .{};
-        const width: u32 = @intCast(f.width + 1);
-        const bs: u32 = @intCast(f.bsize());
-        const img = f.titleTexture().render(gpa, width, @intCast(f.top_width), .flat) catch return b;
-        defer img.release();
-        // Inset buttons draw their own backgrounds over the whole texture.
-        if (f.inset()) {
-            b.title = raster.cloneImage(img) catch null;
-            if (b.title) |t| raster.bevelImage(t, .raised2);
-            return b;
-        }
-        var x: u32 = 0;
-        var w: u32 = img.width;
-        if (f.buttonShown(.left_button)) {
-            b.left = raster.getSubImage(img, 0, 0, bs, bs) catch null;
-            if (b.left) |l| {
-                raster.bevelImage(l, .raised2);
-                x += l.width;
-                w -= l.width;
-            }
-        }
-        if (f.buttonShown(.right_button)) {
-            b.right = raster.getSubImage(img, width - bs, 0, bs, bs) catch null;
-            if (b.right) |r| {
-                raster.bevelImage(r, .raised2);
-                w -= r.width;
-            }
-        }
-        b.title = (if (w != width) raster.getSubImage(img, x, 0, w, img.height) else raster.cloneImage(img)) catch null;
-        if (b.title) |t| raster.bevelImage(t, .raised2);
-        return b;
+    /// The part of the titlebar texture from logical x, `w` wide, with a
+    /// raised bevel: a button's or the title's background, at the device
+    /// pixels of a canvas `w` wide, so neighbouring parts continue the
+    /// texture.
+    fn titleBack(f: *Frame, x: i32, w: i32) ?*raster.Image {
+        const img = f.titleTextureImage() orelse return null;
+        const s = buffer.chrome_scale;
+        const dx = buffer.devicePixels(@intCast(x), s);
+        if (dx >= img.width) return null;
+        const dw = @min(buffer.devicePixels(@intCast(w), s), img.width - dx);
+        const part = raster.getSubImage(img, dx, 0, dw, img.height) catch return null;
+        raster.bevelImageThick(part, .raised2, hairline());
+        return part;
     }
 
     fn paintTitlebar(f: *Frame) void {
@@ -508,31 +508,23 @@ pub const Frame = struct {
         }
         const theme = f.style.theme;
         const tex = f.titleTexture();
-        const pb = PixelBuffer.create(@intCast(r.w), @intCast(r.h)) catch return;
-        var cv = pb.canvas();
-        // On a scaled output the title is drawn at device pixels later.
-        var log: font.DeviceLog = .{ .gpa = gpa };
-        defer log.deinit();
-        if (buffer.chrome_scale != 1) cv.log = &log;
-
-        var backs: Backs = .{};
-        defer backs.deinit();
+        const pb = PixelBuffer.createChrome(@intCast(r.w), @intCast(r.h)) catch return;
+        const cv = pb.canvas();
+        fill(cv, 0, 0, r.w, r.h, tex.normal);
         if (tex.isSolid()) {
-            fill(cv, 0, 0, r.w, r.h, tex.normal);
-            tex.drawBevel(cv.pixels, cv.width, cv.height, 0, 0, cv.width, cv.height, .raised, theme.title_style);
-        } else {
-            backs = f.renderTitleBacks();
-            fill(cv, 0, 0, r.w, r.h, tex.normal);
-            if (backs.title) |t| raster.toCanvas(t, cv.pixels, cv.width, cv.height, 0, 0);
+            tex.drawBevel(cv, .{ .x = 0, .y = 0, .w = r.w, .h = r.h }, .raised, theme.title_style);
+        } else if (f.titleBack(if (f.inset()) 0 else r.x, r.w)) |back| {
+            // Inset buttons draw their own backgrounds over the whole
+            // texture.
+            defer back.release();
+            raster.toCanvas(back, cv.pixels, cv.width, cv.height, 0, 0);
         }
-
-        if (f.title) |title| f.drawTitle(cv, title, tex, backs.title) catch {};
-        f.show(f.titlebar, pb, r, if (cv.log != null) &log else null);
+        if (f.title) |title| f.drawTitle(cv, title) catch {};
+        f.show(f.titlebar, pb, r);
     }
 
-    /// The title text: ShrinkString'd, justified, drawn into a w+2 buffer
-    /// with the titlebar background and copied to (x-1, y).
-    fn drawTitle(f: *Frame, cv: font.Canvas, title_full: []const u8, tex: *const texture.Texture, back: ?*raster.Image) !void {
+    /// The title text: ShrinkString'd and justified, inside the titlebar.
+    fn drawTitle(f: *Frame, cv: font.Canvas, title_full: []const u8) !void {
         const theme = f.style.theme;
         const fnt = f.style.title_font;
         const tw = f.title_rect.w;
@@ -559,20 +551,8 @@ pub const Frame = struct {
         if (y * 2 + h > theme.window_title_max_height) y = @divTrunc(theme.window_title_max_height - h, 2);
         if (y * 2 + h < theme.window_title_min_height) y = @divTrunc(theme.window_title_min_height - h, 2);
         if (w + 2 <= 0 or h <= 0) return;
-
-        const bw: u32 = @intCast(w + 2);
-        const bh: u32 = @intCast(h);
-        const buf = try gpa.alloc(u8, @as(usize, bw) * bh * 4);
-        defer gpa.free(buf);
-        // Clipped to the titlebar, not the buffer: on a scaled output the
-        // text is drawn again with a bigger font, whose ink can reach past
-        // the buffer's 1x box.
-        const bcv: font.Canvas = .{ .width = bw, .height = bh, .pixels = buf, .log = cv.log, .log_x = x - 1, .log_y = y, .clip = .{ .x0 = 1 - x, .y0 = -y, .x1 = tw + 1 - x, .y1 = f.title_rect.h - y } };
-        fill(bcv, 0, 0, @intCast(bw), @intCast(bh), tex.normal);
-        if (back) |img| raster.toCanvas(img, buf, bw, bh, -(x - 1), -y);
         const col = theme.title_colors[@backingInt(f.titleState())];
-        try fnt.drawString(bcv, .{ .red = col.red, .green = col.green, .blue = col.blue }, 1, 0, title);
-        blit(cv, x - 1, y, bcv);
+        try fnt.drawString(cv.clipped(0, 0, tw, f.title_rect.h), .{ .red = col.red, .green = col.green, .blue = col.blue }, x, y, title);
     }
 
     fn paintButton(f: *Frame, part: Part) void {
@@ -584,12 +564,8 @@ pub const Frame = struct {
         }
         const theme = f.style.theme;
         const tex = f.titleTexture();
-        const pb = PixelBuffer.create(@intCast(r.w), @intCast(r.h)) catch return;
-        var cv = pb.canvas();
-        // On a scaled output a stroked image is drawn at device pixels later.
-        var log: font.DeviceLog = .{ .gpa = gpa };
-        defer log.deinit();
-        if (buffer.chrome_scale != 1) cv.log = &log;
+        const pb = PixelBuffer.createChrome(@intCast(r.w), @intCast(r.h)) catch return;
+        const cv = pb.canvas();
         const image = if (part == .left_button) &theme.button_iconify else if (f.kill_image) &theme.button_kill else &theme.button_close;
         const pushed = f.pushed == part;
         const white = raster.Color.rgb(0xff, 0xff, 0xff);
@@ -615,18 +591,16 @@ pub const Frame = struct {
             .new => {
                 fill(cv, 0, 0, r.w, r.h, tex.normal);
                 if (tex.isSolid()) {
-                    tex.drawBevel(cv.pixels, cv.width, cv.height, 0, 0, cv.width, cv.height, .raised, style);
-                } else {
-                    const backs = f.renderTitleBacks();
-                    defer backs.deinit();
-                    if (if (part == .left_button) backs.left else backs.right) |img|
-                        raster.toCanvas(img, cv.pixels, cv.width, cv.height, 0, 0);
+                    tex.drawBevel(cv, .{ .x = 0, .y = 0, .w = r.w, .h = r.h }, .raised, style);
+                } else if (f.titleBack(if (part == .left_button) 0 else f.width + 1 - r.w, r.w)) |img| {
+                    defer img.release();
+                    raster.toCanvas(img, cv.pixels, cv.width, cv.height, 0, 0);
                 }
             },
             .old, .next => {
                 const wt = &theme.widget_texture;
                 fill(cv, 0, 0, r.w, r.h, if (style == .next) wt.dark else wt.normal);
-                wt.drawBevel(cv.pixels, cv.width, cv.height, 0, 0, cv.width, cv.height, .raised, style);
+                wt.drawBevel(cv, .{ .x = 0, .y = 0, .w = r.w, .h = r.h }, .raised, style);
             },
         };
         if (pushed) {
@@ -667,8 +641,8 @@ pub const Frame = struct {
         };
         const ox: f32 = @floatFromInt(x - left);
         const oy: f32 = @floatFromInt(y);
-        const strokes = if (cv.log != null) image.strokes else null;
-        const shapes = if (cv.log != null and copy) image.shapes else null;
+        const strokes = if (cv.scale != 1) image.strokes else null;
+        const shapes = if (cv.scale != 1 and copy) image.shapes else null;
         if (shapes) |ss| {
             for (ss) |s| s.draw(cv, ox, oy);
         } else if (strokes) |ls| {
@@ -690,7 +664,7 @@ pub const Frame = struct {
                 }
             }
         }
-        f.show(sb, pb, r, if (cv.log != null) &log else null);
+        f.show(sb, pb, r);
     }
 
     fn paintResizebar(f: *Frame) void {
@@ -701,7 +675,7 @@ pub const Frame = struct {
             return;
         }
         const tex = &f.style.theme.resizebar_texture;
-        const pb = PixelBuffer.create(@intCast(r.w), @intCast(r.h)) catch return;
+        const pb = PixelBuffer.createChrome(@intCast(r.w), @intCast(r.h)) catch return;
         const cv = pb.canvas();
         const w = r.w;
         const h = r.h;
@@ -715,56 +689,56 @@ pub const Frame = struct {
             fill(cv, cw + 1, 2, 1, h - 1, tex.light);
             fill(cv, w - cw - 2, 2, 1, h - 1, tex.dim);
             fill(cv, w - cw - 1, 2, 1, h - 1, tex.light);
-        } else if (tex.render(gpa, @intCast(w), @intCast(h), .flat)) |img| {
-            // renderResizebarTexture.
+        } else if (tex.renderAt(gpa, @intCast(w), @intCast(h), .flat, pb.scale)) |img| {
+            // renderResizebarTexture, each line a hairline thick.
             defer img.release();
             const light = raster.Color{ .red = 80, .green = 80, .blue = 80, .alpha = 0 };
             const dark = raster.Color{ .red = 40, .green = 40, .blue = 40, .alpha = 0 };
-            raster.operateLine(img, .subtract, 0, 0, w - 1, 0, dark);
-            raster.operateLine(img, .add, 0, 1, w - 1, 1, light);
-            raster.operateLine(img, .subtract, cw, 2, cw, h - 1, dark);
-            raster.operateLine(img, .add, cw + 1, 2, cw + 1, h - 1, light);
-            if (w > 1) raster.operateLine(img, .subtract, w - cw - 2, 2, w - cw - 2, h - 1, dark);
-            raster.operateLine(img, .add, w - cw - 1, 2, w - cw - 1, h - 1, light);
+            const t = hairline();
+            const dw: i32 = @intCast(img.width);
+            const dh: i32 = @intCast(img.height);
+            const dev = struct {
+                fn at(v: i32) i32 {
+                    return @intCast(buffer.devicePixels(@intCast(@max(v, 0)), buffer.chrome_scale));
+                }
+            }.at;
+            band(img, .subtract, 0, 0, dw, t, dark);
+            band(img, .add, 0, t, dw, 2 * t, light);
+            band(img, .subtract, dev(cw), 2 * t, dev(cw) + t, dh, dark);
+            band(img, .add, dev(cw + 1), 2 * t, dev(cw + 1) + t, dh, light);
+            if (w > 1) band(img, .subtract, dev(w - cw - 2), 2 * t, dev(w - cw - 2) + t, dh, dark);
+            band(img, .add, dev(w - cw - 1), 2 * t, dev(w - cw - 1) + t, dh, light);
             raster.toCanvas(img, cv.pixels, cv.width, cv.height, 0, 0);
         } else |_| {
             fill(cv, 0, 0, w, h, tex.normal);
         }
-        f.show(f.resizebar, pb, r, null);
+        f.show(f.resizebar, pb, r);
         // Read before anything renders, while the scene still holds the buffer.
         const sb = f.resizebar;
         f.resizebar_dest = if (sb.buffer() != null) .{ sb.destSize().w, sb.destSize().h } else null;
     }
 };
 
+/// What the titlebar texture was rendered for.
+const TexKey = struct { tex: *const texture.Texture, width: i32, height: i32, scale: f32 };
+
+/// A one-pixel line's thickness in device pixels at the chrome scale.
+fn hairline() i32 {
+    return @max(1, @as(i32, @intFromFloat(@floor(buffer.chrome_scale))));
+}
+
+/// The device pixels of `img` from (x0, y0) up to (x1, y1) changed by
+/// `op` with `col`, as one line of a bevel.
+fn band(img: *raster.Image, op: raster.PixelOperation, x0: i32, y0: i32, x1: i32, y1: i32, col: raster.Color) void {
+    if (x1 <= x0 or y1 <= y0) return;
+    raster.operateRectangle(img, op, x0, y0, x1 - 1, y1 - 1, col);
+}
+
 fn put(cv: font.Canvas, x: i32, y: i32, col: raster.Color) void {
-    if (x < 0 or y < 0 or x >= cv.width or y >= cv.height) return;
-    const o = (@as(usize, @intCast(y)) * cv.width + @as(usize, @intCast(x))) * 4;
-    cv.pixels[o..][0..4].* = .{ col.red, col.green, col.blue, 0xff };
+    cv.put(.{ .x = x, .y = y }, .{ .r = col.red, .g = col.green, .b = col.blue });
 }
 
 /// XFillRectangle, clipped to the canvas.
 pub fn fill(cv: font.Canvas, x: i32, y: i32, w: i32, h: i32, col: raster.Color) void {
-    var py = @max(y, 0);
-    while (py < @min(y + h, @as(i32, @intCast(cv.height)))) : (py += 1) {
-        var px = @max(x, 0);
-        while (px < @min(x + w, @as(i32, @intCast(cv.width)))) : (px += 1) put(cv, px, py, col);
-    }
-}
-
-/// XCopyArea of all of `src` to (x, y), clipped.
-fn blit(dst: font.Canvas, x: i32, y: i32, src: font.Canvas) void {
-    var sy: i32 = 0;
-    while (sy < src.height) : (sy += 1) {
-        const dy = y + sy;
-        if (dy < 0 or dy >= dst.height) continue;
-        var sx: i32 = 0;
-        while (sx < src.width) : (sx += 1) {
-            const dx = x + sx;
-            if (dx < 0 or dx >= dst.width) continue;
-            const so = (@as(usize, @intCast(sy)) * src.width + @as(usize, @intCast(sx))) * 4;
-            const do_ = (@as(usize, @intCast(dy)) * dst.width + @as(usize, @intCast(dx))) * 4;
-            @memcpy(dst.pixels[do_..][0..4], src.pixels[so..][0..4]);
-        }
-    }
+    cv.fill(.{ .x = x, .y = y, .w = w, .h = h }, .{ .r = col.red, .g = col.green, .b = col.blue });
 }
