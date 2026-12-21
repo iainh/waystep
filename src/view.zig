@@ -285,13 +285,14 @@ pub const View = struct {
 
     /// The client's window geometry within its surface. An xdg client can claim any size up
     /// to 2^31 - 1 (with a viewport); it is held to max_client_size so
-    /// the frame's sums do not overflow.
+    /// the frame's sums do not overflow. Subsurfaces far apart wrap
+    /// wlroots' extents round to a negative size, which is held to 0.
     pub fn geometry(v: *const View) c.struct_wlr_box {
         return switch (v.shell) {
             .xdg => |t| blk: {
                 var g = t.base.*.geometry;
-                g.width = @min(g.width, max_client_size);
-                g.height = @min(g.height, max_client_size);
+                g.width = std.math.clamp(g.width, 0, max_client_size);
+                g.height = std.math.clamp(g.height, 0, max_client_size);
                 break :blk g;
             },
             .xwayland => .{ .x = 0, .y = 0, .width = v.client_w, .height = v.client_h },

@@ -1,0 +1,80 @@
+#!/bin/sh
+# Runs waystep headless with clients that send values wlroots accepts but
+# that are far outside what a real client sends (tools/wlproto hostile),
+# and checks that waystep survives each one.
+#
+# Usage: scripts/hostile-client-test.sh [PREFIX]
+#
+# PREFIX is where waystep is installed (default: zig-out). Prints one line
+# per check and exits 1 if any failed.
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+. "$ROOT/scripts/homes.sh"
+T=$ROOT/tools
+PREFIX=${1:-$ROOT/zig-out}
+
+if [ "${1:-}" != --inner ]; then
+	[ -x "$PREFIX/bin/waystep" ] || { echo "missing $PREFIX/bin/waystep; run zig build" >&2; exit 2; }
+	for t in wlproto wlsolid; do
+		[ -x "$T/$t" ] || { echo "missing tools/$t; run make -C tools" >&2; exit 2; }
+	done
+	TMP=$(mktemp -d "$ROOT/.amp/in/hostile.XXXXXX")
+	trap 'rm -rf "${TMP:?}"' EXIT
+	mkdir "$TMP/home"
+	ours_home "$TMP/home"
+	env -u DISPLAY HOME="$TMP/home" HOSTILE_TMP="$TMP" HOSTILE_CTL="$PREFIX/bin/waystepctl" \
+		timeout 60 "$PREFIX/bin/waystep" --headless 640x480 \
+		--system-fontconfig --no-xwayland -s "exec sh '$0' --inner" >"$TMP/waystep.log" 2>&1 || true
+	if [ ! -f "$TMP/result" ]; then
+		grep -m 1 -A 12 panic "$TMP/waystep.log" >&2 || tail -n 30 "$TMP/waystep.log" >&2
+		echo "waystep stopped before the checks finished" >&2
+		exit 2
+	fi
+	cat "$TMP/result"
+	if [ ! -f "$TMP/finished" ]; then
+		grep -m 1 -A 12 panic "$TMP/waystep.log" >&2 || true
+		echo "FAIL the checks stopped early (did waystep crash?)"
+		exit 1
+	fi
+	grep -q '^FAIL' "$TMP/result" && exit 1
+	exit 0
+fi
+
+# ---- inside waystep ----
+TMP=${HOSTILE_TMP:?}
+CTL=${HOSTILE_CTL:?}
+OUT=$TMP/out
+: >"$OUT"
+trap '"$CTL" quit >/dev/null 2>&1 || true; mv "$OUT" "$TMP/result"' EXIT
+
+# hostile NAME: runs `wlproto hostile NAME` until it is set up, then checks
+# that waystep still answers.
+hostile() {
+	"$T/wlproto" hostile "$1" >"$TMP/$1" 2>&1 &
+	P=$!
+	i=0
+	while ! grep -q ready "$TMP/$1" 2>/dev/null && [ $i -lt 50 ]; do
+		i=$((i + 1))
+		sleep 0.1
+	done
+	sleep 0.2
+	alive "$1"
+}
+
+# alive NAME: records whether waystep still answers on its control socket.
+alive() {
+	if [ "$("$CTL" mods none 2>/dev/null)" = ok ]; then
+		echo "ok   $1" >>"$OUT"
+	else
+		echo "FAIL $1: waystep stopped answering" >>"$OUT"
+		exit 1
+	fi
+}
+
+# 1. Subsurfaces at INT32_MAX and INT32_MIN, added to the window's place.
+hostile subsurface
+kill "$P"
+
+: >"$TMP/finished"

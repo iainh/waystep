@@ -31,6 +31,14 @@ const FBox = c.struct_wlr_fbox;
 const OutputTransform = @FieldType(c.struct_wlr_output, "transform");
 
 /// A point on a DRM syncobj timeline.
+/// The farthest a client may place or size a surface, in either
+/// direction. wlroots takes any int32, and sums of those overflow.
+const max_client_coord = 1 << 20;
+
+fn clientCoord(v: i32) i32 {
+    return std.math.clamp(v, -max_client_coord, max_client_coord);
+}
+
 const SyncPoint = struct { timeline: *c.struct_wlr_drm_syncobj_timeline, point: u64 };
 
 // --- Regions ---------------------------------------------------------
@@ -189,8 +197,9 @@ pub const Node = struct {
         var enabled = true;
         var cur = n;
         while (true) {
-            x += cur.x;
-            y += cur.y;
+            // Saturating: nested subsurfaces can add up past an i32.
+            x +|= cur.x;
+            y +|= cur.y;
             enabled = enabled and cur.enabled;
             cur = &(cur.parent_tree orelse break).node_;
         }
@@ -316,8 +325,8 @@ pub const Node = struct {
 
     fn forEachBufferAt(n: *Node, x: i32, y: i32, iterator: BufferIterator, data: ?*anyopaque) void {
         if (!n.enabled) return;
-        const lx = x + n.x;
-        const ly = y + n.y;
+        const lx = x +| n.x;
+        const ly = y +| n.y;
         switch (n.kind_) {
             .buffer => iterator(n.asBuffer(), lx, ly, data),
             .tree => {
@@ -425,7 +434,7 @@ fn nodesInBoxAt(n: *Node, box: *const Box, lx: i32, ly: i32, ctx: anytype) bool 
             var l = t.children.prev;
             while (l != &t.children) : (l = l.*.prev) {
                 const child = linkNode(l);
-                if (nodesInBoxAt(child, box, lx + child.x, ly + child.y, ctx)) return true;
+                if (nodesInBoxAt(child, box, lx +| child.x, ly +| child.y, ctx)) return true;
             }
         },
         .rect, .buffer, .pieces => {
@@ -457,7 +466,7 @@ fn bounds(n: *Node, x: i32, y: i32, out: *Region) void {
         var l = t.children.next;
         while (l != &t.children) : (l = l.*.next) {
             const child = linkNode(l);
-            bounds(child, x + child.x, y + child.y, out);
+            bounds(child, x +| child.x, y +| child.y, out);
         }
         return;
     }
@@ -1358,8 +1367,8 @@ const SceneSurface = struct {
         defer c.pixman_region32_fini(&opaque_region);
         _ = c.pixman_region32_copy(&opaque_region, &surf.opaque_region);
 
-        var width: c_int = state.width;
-        var height: c_int = state.height;
+        var width: c_int = @min(state.width, max_client_coord);
+        var height: c_int = @min(state.height, max_client_coord);
         if (!c.wlr_box_empty(&ss.clip)) {
             const clip = ss.clip;
             var bw: c_int = state.buffer_width;
@@ -1514,8 +1523,8 @@ const SubsurfaceTree = struct {
     /// there is one.
     fn reconfigureClip(st: *SubsurfaceTree) bool {
         if (st.parent) |p| st.clip = .{
-            .x = p.clip.x - st.tree.node_.x,
-            .y = p.clip.y - st.tree.node_.y,
+            .x = p.clip.x -| st.tree.node_.x,
+            .y = p.clip.y -| st.tree.node_.y,
             .width = p.clip.width,
             .height = p.clip.height,
         };
@@ -1547,7 +1556,7 @@ const SubsurfaceTree = struct {
             const child = st.childFor(sub) orelse continue;
             if (prev) |p| child.tree.node_.placeAbove(p);
             prev = &child.tree.node_;
-            child.tree.node_.setPosition(sub.current.x, sub.current.y);
+            child.tree.node_.setPosition(clientCoord(sub.current.x), clientCoord(sub.current.y));
             if (has_clip) _ = child.reconfigureClip();
         }
         const own = &st.scene_surface.buffer.node_;
@@ -1559,7 +1568,7 @@ const SubsurfaceTree = struct {
             const child = st.childFor(sub) orelse continue;
             child.tree.node_.placeAbove(prev.?);
             prev = &child.tree.node_;
-            child.tree.node_.setPosition(sub.current.x, sub.current.y);
+            child.tree.node_.setPosition(clientCoord(sub.current.x), clientCoord(sub.current.y));
             if (has_clip) _ = child.reconfigureClip();
         }
     }
@@ -1639,10 +1648,10 @@ const XdgSurfaceTree = struct {
 
     fn updatePosition(x: *XdgSurfaceTree) void {
         const xs = x.xdg_surface;
-        x.surface_tree.node_.setPosition(-xs.geometry.x, -xs.geometry.y);
+        x.surface_tree.node_.setPosition(-clientCoord(xs.geometry.x), -clientCoord(xs.geometry.y));
         if (xs.role == c.WLR_XDG_SURFACE_ROLE_POPUP) {
             const popup: ?*c.struct_wlr_xdg_popup = xs.unnamed_0.popup;
-            if (popup) |p| x.tree.node_.setPosition(p.current.geometry.x, p.current.geometry.y);
+            if (popup) |p| x.tree.node_.setPosition(clientCoord(p.current.geometry.x), clientCoord(p.current.geometry.y));
         }
     }
 };
@@ -1678,7 +1687,7 @@ const DragIcon = struct {
     fn onCommit(d: *DragIcon, _: ?*anyopaque) void {
         const s = d.icon.surface;
         const n = &d.surface_tree.node_;
-        n.setPosition(n.x + s.*.current.dx, n.y + s.*.current.dy);
+        n.setPosition(clientCoord(n.x +| s.*.current.dx), clientCoord(n.y +| s.*.current.dy));
     }
 
     fn onTreeDestroy(d: *DragIcon, _: ?*anyopaque) void {

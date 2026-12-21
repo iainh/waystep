@@ -41,6 +41,10 @@
  *       slide and flip, and prints "menu X Y" with the place it is given
  *       (relative to the item); keys reaching the popup print "key N",
  *       and Escape closes it ("closed").
+ *   wlproto hostile subsurface|margins
+ *       a client sending values at the ends of int32 that wlroots
+ *       accepts: a window with subsurfaces at INT32_MAX and INT32_MIN, or
+ *       a layer surface whose margins are wider than any output
  *
  * Long-running commands print "ready" once set up and run until killed.
  */
@@ -69,6 +73,7 @@
 
 static struct wl_display *display;
 static struct wl_compositor *compositor;
+static struct wl_subcompositor *subcompositor;
 static struct wl_shm *shm;
 static struct wl_seat *seat;
 static struct wl_output *outputs[8];
@@ -93,7 +98,7 @@ static void die(const char *msg)
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: wlproto panel|lock|idle|inhibit|toplevels|outputs|pointer|power|gamma|popup|dock ... (see wlproto.c)\n");
+	fprintf(stderr, "usage: wlproto panel|lock|idle|inhibit|toplevels|outputs|pointer|power|gamma|popup|dock|hostile ... (see wlproto.c)\n");
 	exit(2);
 }
 
@@ -127,6 +132,8 @@ static void global(void *data, struct wl_registry *r, uint32_t name, const char 
 	(void)version;
 	if (!strcmp(iface, wl_compositor_interface.name))
 		compositor = wl_registry_bind(r, name, &wl_compositor_interface, 4);
+	else if (!strcmp(iface, wl_subcompositor_interface.name))
+		subcompositor = wl_registry_bind(r, name, &wl_subcompositor_interface, 1);
 	else if (!strcmp(iface, wl_shm_interface.name))
 		shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
 	else if (!strcmp(iface, wl_seat_interface.name) && !seat)
@@ -1078,6 +1085,71 @@ static void cmd_gamma(void)
 	exit(0);
 }
 
+/* ---- hostile: values wlroots accepts that sums of overflow ---- */
+
+static void hostile_surface_configure(void *data, struct xdg_surface *xs, uint32_t serial)
+{
+	struct wl_surface *s = data;
+	xdg_surface_ack_configure(xs, serial);
+	wl_surface_attach(s, make_buffer(100, 80, 0xff804020), 0, 0);
+	wl_surface_damage(s, 0, 0, 100, 80);
+	wl_surface_commit(s);
+}
+
+static const struct xdg_surface_listener hostile_surface_listener = { hostile_surface_configure };
+
+/* A 10x10 subsurface of `parent` at x, y. */
+static void hostile_subsurface(struct wl_surface *parent, int32_t x, int32_t y)
+{
+	struct wl_surface *s = wl_compositor_create_surface(compositor);
+	struct wl_subsurface *sub = wl_subcompositor_get_subsurface(subcompositor, s, parent);
+	wl_subsurface_set_position(sub, x, y);
+	wl_surface_attach(s, make_buffer(10, 10, 0xffffffff), 0, 0);
+	wl_surface_commit(s);
+}
+
+static void cmd_hostile(int argc, char **argv)
+{
+	if (argc < 1)
+		usage();
+	if (!wm_base || !subcompositor)
+		die("no xdg-shell or subcompositor");
+	xdg_wm_base_add_listener(wm_base, &wm_base_listener, NULL);
+	if (!strcmp(argv[0], "margins")) {
+		if (!layer_shell)
+			die("no layer shell");
+		uint32_t T = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP, L = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT,
+			 R = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+		struct layer *l = make_layer(ZWLR_LAYER_SHELL_V1_LAYER_TOP, T | L | R, 0, 20, 0, 0xff204080,
+					     ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+		zwlr_layer_surface_v1_set_margin(l->ls, 0, 5000, 0, 5000);
+		wl_surface_commit(l->surface);
+		wl_display_roundtrip(display);
+		zwlr_layer_surface_v1_set_margin(l->ls, 0, INT32_MAX, 0, INT32_MAX);
+		wl_surface_commit(l->surface);
+	} else {
+		struct wl_surface *s = wl_compositor_create_surface(compositor);
+		struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, s);
+		xdg_surface_add_listener(xs, &hostile_surface_listener, s);
+		struct xdg_toplevel *t = xdg_surface_get_toplevel(xs);
+		xdg_toplevel_set_title(t, "hostile");
+		if (strcmp(argv[0], "subsurface"))
+			usage();
+		wl_surface_commit(s);
+		wl_display_roundtrip(display);
+		wl_display_roundtrip(display);
+		if (!strcmp(argv[0], "subsurface")) {
+			hostile_subsurface(s, INT32_MAX, INT32_MAX);
+			hostile_subsurface(s, INT32_MIN, INT32_MIN);
+			wl_surface_commit(s);
+		}
+	}
+	wl_display_roundtrip(display);
+	wl_display_roundtrip(display);
+	ready();
+	run();
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2)
@@ -1117,5 +1189,7 @@ int main(int argc, char **argv)
 		cmd_popup(argc, argv);
 	else if (!strcmp(cmd, "dock"))
 		cmd_dock(argc, argv);
+	else if (!strcmp(cmd, "hostile"))
+		cmd_hostile(argc, argv);
 	usage();
 }
