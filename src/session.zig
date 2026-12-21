@@ -173,7 +173,7 @@ fn windowState(s: *Server, info: *const PropList, instance: ?[]const u8, class: 
     };
     if (getString(info, "Workspace")) |w| {
         if (scanInt(w)) |n| {
-            st.workspace = n - 1;
+            st.workspace = n -| 1;
         } else {
             var i: u32 = 0;
             while (i < s.workspaces.count()) : (i += 1) if (std.mem.eql(u8, s.workspaces.name(i), w)) {
@@ -396,7 +396,7 @@ fn restoreLastWorkspace(s: *Server) void {
     const name = getString(st, "Workspace") orelse return;
     var w: i32 = -1;
     if (scanInt(name)) |n| {
-        w = n - 1;
+        w = n -| 1;
     } else {
         var i: u32 = 0;
         while (i < s.workspaces.count()) : (i += 1) if (std.mem.eql(u8, s.workspaces.name(i), name)) {

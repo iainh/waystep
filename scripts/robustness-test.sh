@@ -391,6 +391,19 @@ check dockapp-group 640x480
 done_home
 
 new_home
+mkdir -p "$H/.local/state/waystep"
+cat >"$H/.local/state/waystep/State" <<'EOF'
+{
+  Workspace = "-2147483648";
+  Applications = (
+    { Command = "true"; Name = "app.App"; Workspace = "-2147483648"; }
+  );
+}
+EOF
+check lowest-workspace-number 640x480
+done_home
+
+new_home
 seed_config
 HOME=$H "$PREFIX/bin/waystep-wdwrite" Settings EnableWorkspacePager YES
 check huge-delays 640x480
