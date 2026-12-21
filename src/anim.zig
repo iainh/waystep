@@ -204,7 +204,8 @@ pub const Animator = struct {
             if (!std.mem.eql(u8, val, "off")) a.capture_dir = gpa.dupe(u8, val) catch return "error: out of memory";
             return "ok";
         } else if (std.mem.eql(u8, sub, "delay")) {
-            a.delay_ms = if (std.mem.eql(u8, val, "default")) null else std.fmt.parseInt(u32, val, 10) catch return "error: bad delay";
+            // A timer takes at most maxInt(c_int) milliseconds.
+            a.delay_ms = if (std.mem.eql(u8, val, "default")) null else std.fmt.parseInt(u31, val, 10) catch return "error: bad delay";
             return "ok";
         }
         return "error: usage: anim capture DIR [sleep|move|both]|off | delay MS|default";

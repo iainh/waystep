@@ -127,7 +127,8 @@ pub fn main(init: std.process.Init) u8 {
         } else if (is(arg, &.{"--capture-delay"})) {
             const v = it.next() orelse return fail("--capture-delay needs milliseconds", .{});
             all.append(gpa, v) catch return 1;
-            opts.capture_delay_ms = std.fmt.parseInt(u32, v, 10) catch return fail("bad delay {s}", .{v});
+            // A timer takes at most maxInt(c_int) milliseconds.
+            opts.capture_delay_ms = std.fmt.parseInt(u31, v, 10) catch return fail("bad delay {s}", .{v});
         } else if (is(arg, &.{ "-s", "--startup" })) {
             const v = it.next() orelse return fail("{s} needs a command", .{arg});
             all.append(gpa, v) catch return 1;

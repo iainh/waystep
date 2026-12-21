@@ -193,6 +193,21 @@ if [ "${1:-}" = --inner ]; then
 		sleep 0.5
 		ctl capture "$TMP/shot.png"
 		;;
+	huge-delays)
+		# Step delays past what a timer takes are refused, not cast.
+		"$T/wlsolid" -g 300x200 -t A -c ffffff >/dev/null 2>&1 &
+		sleep 1
+		ctl workspace pager delay 3000000000
+		ctl workspace pager
+		sleep 0.5
+		ctl key Escape
+		ctl anim delay 3000000000
+		ctl icons iconify
+		sleep 0.5
+		ctl anim delay default
+		ctl workspace pager delay default
+		ctl capture "$TMP/shot.png"
+		;;
 	launch-fails)
 		# The docked command does not exist, so the launch ends at once:
 		# a second later the icon must look as it did before, with no
@@ -373,6 +388,12 @@ done_home
 
 new_home
 check dockapp-group 640x480
+done_home
+
+new_home
+seed_config
+HOME=$H "$PREFIX/bin/waystep-wdwrite" Settings EnableWorkspacePager YES
+check huge-delays 640x480
 done_home
 
 new_home

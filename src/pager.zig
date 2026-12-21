@@ -457,7 +457,8 @@ pub const Pager = struct {
         };
         const val = it.next() orelse return "error: usage: workspace pager [delay MS|default | speed SPEED|default]";
         if (eql(u8, sub, "delay")) {
-            self.step_delay_ms = if (eql(u8, val, "default")) null else std.fmt.parseInt(u32, val, 10) catch return "error: bad delay";
+            // A timer takes at most maxInt(c_int) milliseconds.
+            self.step_delay_ms = if (eql(u8, val, "default")) null else std.fmt.parseInt(u31, val, 10) catch return "error: bad delay";
         } else if (eql(u8, sub, "speed")) {
             const names = [_][]const u8{ "ultrafast", "fast", "medium", "slow", "ultraslow" };
             if (eql(u8, val, "default")) {
