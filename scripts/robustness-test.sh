@@ -193,6 +193,30 @@ if [ "${1:-}" = --inner ]; then
 		sleep 0.5
 		ctl capture "$TMP/shot.png"
 		;;
+	restart)
+		# A WayStep that picks its backend itself, here nested in this
+		# one, restarts as the root menu's Restart does: the same process
+		# must come back and answer.
+		"$RT_PREFIX/bin/waystep" --system-fontconfig >"$TMP/nested.log" 2>&1 &
+		NP=$!
+		i=0
+		until NAME=$(sed -n 's/.*Running on WAYLAND_DISPLAY=//p' "$TMP/nested.log" | head -1) && [ -n "$NAME" ]; do
+			i=$((i + 1))
+			[ $i -lt 100 ] || exit 1
+			sleep 0.1
+		done
+		NCTL="env WAYSTEP_SOCKET=$XDG_RUNTIME_DIR/waystep-$NAME.sock $CTL"
+		$NCTL mods none
+		kill -USR1 "$NP"
+		sleep 2
+		ok=yes
+		kill -0 "$NP" 2>/dev/null || ok=no
+		timeout 3 $NCTL mods none || ok=no
+		tail -n 5 "$TMP/nested.log"
+		$NCTL quit || kill "$NP" 2>/dev/null || true
+		[ $ok = yes ] || exit 1
+		ctl capture "$TMP/shot.png"
+		;;
 	huge-delays)
 		# Step delays past what a timer takes are refused, not cast.
 		"$T/wlsolid" -g 300x200 -t A -c ffffff >/dev/null 2>&1 &
@@ -388,6 +412,10 @@ done_home
 
 new_home
 check dockapp-group 640x480
+done_home
+
+new_home
+check restart 640x480
 done_home
 
 new_home

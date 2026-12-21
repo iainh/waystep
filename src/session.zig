@@ -617,6 +617,15 @@ pub fn restart(s: *Server, manager: ?[]const u8) void {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
+    // What WayStep set for its clients goes back to how it started: with
+    // its own, now closed, display in WAYLAND_DISPLAY or DISPLAY, wlroots
+    // would nest in it and fail instead of taking the screen again.
+    for ([_][:0]const u8{ "WAYLAND_DISPLAY", "DISPLAY", "WAYSTEP_SOCKET" }) |name| {
+        if (s.opts.env.get(name)) |v| {
+            const z = a.dupeSentinel(u8, v, 0) catch continue;
+            _ = c.setenv(name, z.ptr, 1);
+        } else _ = c.unsetenv(name);
+    }
     if (manager) |m| if (m.len > 0) {
         if (execv(a, std.mem.tokenizeScalar(u8, m, ' '))) {} else |_| log.err("could not exec {s}", .{m});
     };
