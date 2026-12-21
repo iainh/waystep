@@ -173,6 +173,16 @@ if [ "${1:-}" = --inner ]; then
 		ctl motion 30 30
 		ctl capture "$TMP/shot.png"
 		;;
+	icon-menu)
+		# A drawer's menu is held open when the drawer is removed; then
+		# the button is released on an entry of the menu.
+		ctl motion 600 90
+		ctl button 3 press
+		ctl icons removedrawer 0
+		ctl motion 570 334
+		ctl button 3 release
+		ctl capture "$TMP/shot.png"
+		;;
 	*)
 		"$T/wlsolid" -g 300x200 -t A -c ffffff >/dev/null 2>&1 &
 		[ -n "${RT_NO_X:-}" ] || "$T/xsolid" -g 200x100 -t X -c 33cc66 >/dev/null 2>&1 &
@@ -312,6 +322,18 @@ done_home
 
 new_home
 check no-outputs 640x480
+done_home
+
+new_home
+mkdir -p "$H/.local/state/waystep"
+cat >"$H/.local/state/waystep/State" <<'EOF'
+{
+  Drawers = (
+    { Name = Menu; Position = "576,64"; Dock = { Applications = (); }; }
+  );
+}
+EOF
+check icon-menu 640x480
 done_home
 
 new_home

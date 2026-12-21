@@ -374,6 +374,22 @@ fn appAlive(ic: *Icons, a: *Application) bool {
     return std.mem.indexOfScalar(*Application, ic.apps.items, a) != null;
 }
 
+/// The icon an entry is for, unless it went while the menu was open, as
+/// when its application quits or its drawer is removed.
+fn iconOf(e: *const Entry) ?*AppIcon {
+    if (e.data == 0) return null;
+    const ai = ptr(AppIcon, e.data);
+    return if (alive(icons(), ai)) ai else null;
+}
+
+/// The Dock, Clip or drawer an entry is for, unless it went while the
+/// menu was open, as when its workspace is deleted.
+fn dockOf(e: *const Entry) ?*Dock {
+    if (e.data == 0) return null;
+    const d = ptr(Dock, e.data);
+    return if (dockAlive(icons(), d)) d else null;
+}
+
 // ---- Dock position ----
 
 fn posNormal(m: *Menu, e: *Entry) void {
@@ -387,8 +403,8 @@ fn posKeepOnTop(m: *Menu, e: *Entry) void {
 }
 
 fn setPosition(m: *Menu, e: *Entry, mode: anytype) void {
-    if (e.indicator_on or e.data == 0) return;
-    docks.setPositionMode(icons(), ptr(Dock, e.data), mode);
+    if (e.indicator_on) return;
+    docks.setPositionMode(icons(), dockOf(e) orelse return, mode);
     e.indicator_on = true;
     invalidate(m);
 }
@@ -400,21 +416,21 @@ fn addDrawerCb(_: *Menu, _: *Entry) void {
 // ---- Clip and drawer options ----
 
 fn toggleLoweredCb(m: *Menu, e: *Entry) void {
-    const d = ptr(Dock, e.data);
+    const d = dockOf(e) orelse return;
     docks.toggleLowered(icons(), d);
     e.indicator_on = !d.lowered;
     invalidate(m);
 }
 
 fn toggleCollapsedCb(m: *Menu, e: *Entry) void {
-    const d = ptr(Dock, e.data);
+    const d = dockOf(e) orelse return;
     docks.toggleCollapsed(icons(), d);
     e.indicator_on = d.collapsed;
     invalidate(m);
 }
 
 fn toggleAutoCollapseCb(m: *Menu, e: *Entry) void {
-    const d = ptr(Dock, e.data);
+    const d = dockOf(e) orelse return;
     d.auto_collapse = !d.auto_collapse;
     e.indicator_on = d.auto_collapse;
     invalidate(m);
@@ -427,7 +443,7 @@ fn toggleAutoRaiseLower(ic: *Icons, d: *Dock) void {
 }
 
 fn toggleAutoRaiseLowerCb(m: *Menu, e: *Entry) void {
-    const d = ptr(Dock, e.data);
+    const d = dockOf(e) orelse return;
     toggleAutoRaiseLower(icons(), d);
     e.indicator_on = d.auto_raise_lower;
     invalidate(m);
@@ -435,7 +451,7 @@ fn toggleAutoRaiseLowerCb(m: *Menu, e: *Entry) void {
 
 fn toggleAutoAttractCb(m: *Menu, e: *Entry) void {
     const ic = icons();
-    const d = ptr(Dock, e.data);
+    const d = dockOf(e) orelse return;
     d.attract_icons = !d.attract_icons;
     e.indicator_on = d.attract_icons;
     invalidate(m);
@@ -488,7 +504,7 @@ fn toggleSelected(ic: *Icons, ai: *AppIcon) void {
 
 fn omnipresentCb(_: *Menu, e: *Entry) void {
     const ic = icons();
-    const clicked = ptr(AppIcon, e.data);
+    const clicked = iconOf(e) orelse return;
     const d = clicked.dock orelse return;
     var list = selectedOr(ic, d, clicked);
     defer list.deinit(gpa);
@@ -499,13 +515,13 @@ fn omnipresentCb(_: *Menu, e: *Entry) void {
 }
 
 fn selectCb(m: *Menu, e: *Entry) void {
-    toggleSelected(icons(), ptr(AppIcon, e.data));
+    toggleSelected(icons(), iconOf(e) orelse return);
     invalidate(m);
 }
 
 fn selectIconsCb(m: *Menu, e: *Entry) void {
     const ic = icons();
-    const d = ptr(AppIcon, e.data).dock orelse return;
+    const d = (iconOf(e) orelse return).dock orelse return;
     const any = numberOfSelected(d) > 0;
     for (d.icon_array[1..]) |slot| if (slot) |ai| {
         if (ai.icon.p.selected == any) toggleSelected(ic, ai);
@@ -515,7 +531,7 @@ fn selectIconsCb(m: *Menu, e: *Entry) void {
 
 fn keepIconsCb(_: *Menu, e: *Entry) void {
     const ic = icons();
-    const clicked = ptr(AppIcon, e.data);
+    const clicked = iconOf(e) orelse return;
     const d = clicked.dock orelse return;
     if (numberOfSelected(d) == 0 and clicked != ic.clip_icon and clicked.command == null) {
         if (clicked.editing) return;
@@ -558,8 +574,8 @@ fn keepIcons(ic: *Icons, d: *Dock, clicked: ?*AppIcon) void {
 fn switchWSCb(_: *Menu, e: *Entry) void {
     const ic = icons();
     const wss = &ic.server.workspaces;
-    if (e.order == wss.current or e.data == 0) return;
-    const icon = ptr(AppIcon, e.data);
+    if (e.order == wss.current) return;
+    const icon = iconOf(e) orelse return;
     const src = icon.dock orelse return;
     if (e.order < 0 or e.order >= ic.clips.items.len) return;
     const dest = ic.clips.items[@intCast(e.order)];
@@ -591,7 +607,7 @@ fn removeIcons(ic: *Icons, d: *Dock, list: []const *AppIcon) void {
 
 fn removeIconsCb(_: *Menu, e: *Entry) void {
     const ic = icons();
-    const clicked = ptr(AppIcon, e.data);
+    const clicked = iconOf(e) orelse return;
     const d = clicked.dock orelse return;
     if (numberOfSelected(d) > 0) {
         ic.server.ui.messageDialog(if (d.kind == .clip) "Workspace Clip" else "Drawer", "All selected icons will be removed!", "OK", "Cancel", null, onRemoveSelected, d);
@@ -620,7 +636,7 @@ fn dockAlive(ic: *Icons, d: *Dock) bool {
 
 fn attractIconsCb(_: *Menu, e: *Entry) void {
     const ic = icons();
-    const clip = ptr(AppIcon, e.data).dock orelse return;
+    const clip = (iconOf(e) orelse return).dock orelse return;
     const list = gpa.dupe(*AppIcon, ic.app_icon_list.items) catch return;
     defer gpa.free(list);
     for (list) |ai| {
@@ -641,16 +657,16 @@ fn attractIconsCb(_: *Menu, e: *Entry) void {
 // ---- every dock icon ----
 
 fn launchCb(_: *Menu, e: *Entry) void {
-    icons().launch(ptr(AppIcon, e.data), false);
+    icons().launch(iconOf(e) orelse return, false);
 }
 
 fn unhideHereCb(_: *Menu, e: *Entry) void {
-    const a = ptr(AppIcon, e.data).app orelse return;
+    const a = (iconOf(e) orelse return).app orelse return;
     icons().unhideApplication(a, false, true);
 }
 
 fn hideCb(_: *Menu, e: *Entry) void {
-    const a = ptr(AppIcon, e.data).app orelse return;
+    const a = (iconOf(e) orelse return).app orelse return;
     hideOrUnhide(a);
 }
 
@@ -663,7 +679,7 @@ fn hideOrUnhide(a: *Application) void {
 }
 
 fn settingsCb(_: *Menu, e: *Entry) void {
-    const ai = ptr(AppIcon, e.data);
+    const ai = iconOf(e) orelse return;
     if (ai.editing) return;
     dockedapp.show(icons(), ai);
 }
@@ -689,7 +705,7 @@ fn killApplication(ic: *Icons, a: *Application) void {
 
 fn killCb(_: *Menu, e: *Entry) void {
     const ic = icons();
-    const ai = ptr(AppIcon, e.data);
+    const ai = iconOf(e) orelse return;
     ai.editing = true;
     // basename(command), then its first word.
     const cmd = ai.command orelse "";
@@ -709,7 +725,7 @@ fn onKillDocked(ctx: ?*anyopaque, a: dialog.Answer) void {
 
 fn removeDrawerCb(_: *Menu, e: *Entry) void {
     const ic = icons();
-    const d = ptr(AppIcon, e.data).dock orelse return;
+    const d = (iconOf(e) orelse return).dock orelse return;
     if (drawers.needsConfirmation(d)) {
         ic.server.ui.messageDialog("Drawer", "All icons in this drawer will be detached!", "OK", "Cancel", null, onRemoveDrawer, d);
         return;
