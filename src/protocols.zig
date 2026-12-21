@@ -314,8 +314,11 @@ pub const Protocols = struct {
         c.wlr_foreign_toplevel_handle_v1_set_fullscreen(h, v.fullscreen);
     }
 
+    /// Tells taskbars which window is active. Only that changes with the
+    /// focus: titles, app_ids and other states go out as they change.
     pub fn focusChanged(p: *Protocols) void {
-        for (p.server.views.items) |v| p.syncView(v);
+        for (p.server.views.items) |v| if (v.foreign) |f|
+            c.wlr_foreign_toplevel_handle_v1_set_activated(f.handle, v.focused);
     }
 
     /// Brings a window forward for a taskbar or xdg-activation: shows it
