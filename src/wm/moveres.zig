@@ -326,10 +326,19 @@ pub const MoveData = struct {
     }
 
     /// Replaces the other windows (after a workspace change) and recomputes
-    /// the lists. `others` must not be longer than the first set.
-    pub fn setOthers(d: *MoveData, win: Edges, others: []const Edges) void {
-        @memcpy(d.others[0..others.len], others);
-        d.others.len = others.len;
+    /// the lists. On failure the old ones stay.
+    pub fn setOthers(d: *MoveData, gpa: std.mem.Allocator, win: Edges, others: []const Edges) !void {
+        const fresh = try init(gpa, win, others);
+        gpa.free(d.others);
+        gpa.free(d.top_list);
+        gpa.free(d.left_list);
+        gpa.free(d.right_list);
+        gpa.free(d.bottom_list);
+        d.others = fresh.others;
+        d.top_list = fresh.top_list;
+        d.left_list = fresh.left_list;
+        d.right_list = fresh.right_list;
+        d.bottom_list = fresh.bottom_list;
         d.update(win);
     }
 
@@ -1632,4 +1641,29 @@ test "motion sampling drops events closer than 10 ms" {
     try testing.expect(acceptMotion(&prev, 100));
     try testing.expect(!acceptMotion(&prev, 105));
     try testing.expect(acceptMotion(&prev, 110));
+}
+
+test "the windows a move resists can grow after a workspace change" {
+    const gpa = testing.allocator;
+    const win: Edges = .{ .x = 200, .y = 100, .w = 100, .h = 100 };
+    const head: Rect = .{ .w = 640, .h = 480 };
+    const usable: Area = .{ .x1 = 0, .y1 = 0, .x2 = 640, .y2 = 480 };
+    const p: Prefs = .{ .attract = true };
+    // The only window on its workspace, then the edge warp brings it to
+    // one with three.
+    var d = try MoveData.init(gpa, win, &.{});
+    defer d.deinit(gpa);
+    const others = [_]Edges{
+        .{ .x = 0, .y = 100, .w = 150, .h = 100 },
+        .{ .x = 400, .y = 300, .w = 50, .h = 50 },
+        .{ .x = 500, .y = 0, .w = 50, .h = 50 },
+    };
+    try d.setOthers(gpa, win, &others);
+    // 40 px left puts it 10 px from the first one's right edge, where
+    // it is drawn to that edge rather than to the screen's.
+    _ = d.updatePosition(p, head, usable, true, -40, 0);
+    try testing.expectEqual(@as(i32, 150), d.real_x);
+    // Back to fewer windows.
+    try d.setOthers(gpa, win, others[1..2]);
+    try testing.expectEqual(@as(usize, 1), d.count);
 }

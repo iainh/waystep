@@ -1014,7 +1014,8 @@ pub const Interact = struct {
                 if (self.server.workspaces.checkEdgeChange(v, &d.rub_count, d.mouse_x, d.mouse_y, d.omouse_x, d.omouse_y, m.opaque_move)) {
                     if (self.server.workspaces.current != old and self.prefs.edge_resistance > 0 and !m.group) {
                         var buf: [256]moveres.Edges = undefined;
-                        d.setOthers(self.edgesOf(v), self.collectOthers(v, &buf));
+                        // Out of memory keeps resisting the old windows.
+                        d.setOthers(gpa, self.edgesOf(v), self.collectOthers(v, &buf)) catch {};
                     }
                     m.warped = true;
                     const q = self.pointer();
