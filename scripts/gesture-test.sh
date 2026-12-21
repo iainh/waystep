@@ -7,7 +7,8 @@
 # the focused window goes: four fingers down tile the windows on the
 # pointer's head in a grid, and do it again to put them back; Window
 # Maker's own maximize actions give the expected cells. Four fingers up
-# open the overview, and clicking a thumbnail focuses its window. Prints one line
+# open the overview, where clicking a thumbnail, or choosing it with the
+# arrow keys and pressing Return, focuses its window. Prints one line
 # per check and exits 1 if any failed. Captures go to
 # .amp/in/artifacts/gesture-*.png.
 set -eu
@@ -130,6 +131,26 @@ sleep 0.6
 check "a click closes the overview" closed "$(ov)"
 check "the clicked window is focused" "$(echo "$pick" | awk '{ print $1, $2 }')" "$(geom | awk '{ print $1, $2 }')"
 capture chosen
+
+# The arrow keys start from the focused window and move between the
+# others; Return focuses the one chosen.
+"$CTL" motion 1279 799 >/dev/null
+swipe 4 0 -300
+check "nothing is chosen at first" none "$("$CTL" overview chosen)"
+focused=$(geom | awk '{ print $1, $2 }')
+"$CTL" key Left >/dev/null
+check "the first arrow chooses the focused window" "$focused" "$("$CTL" overview chosen)"
+for k in Left Right Down Up; do
+	[ "$("$CTL" overview chosen)" = "$focused" ] || break
+	"$CTL" key "$k" >/dev/null
+done
+chosen=$("$CTL" overview chosen)
+check "an arrow moves to another window" yes "$([ "$chosen" != "$focused" ] && echo yes || echo no)"
+capture overview-keys
+"$CTL" key Return >/dev/null
+sleep 0.6
+check "Return closes the overview" closed "$(ov)"
+check "Return focuses the chosen window" "$chosen" "$(geom | awk '{ print $1, $2 }')"
 
 # Escape and another swipe close it and leave the focus alone.
 start=$(geom)

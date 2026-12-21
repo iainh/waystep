@@ -1,9 +1,11 @@
 //! The overview, as macOS's Mission Control shows windows: a four-finger
 //! swipe up hides the windows on the current workspace and shows copies of
 //! them side by side over the dimmed desktop, each head's on that head.
-//! Clicking one closes the overview and raises and focuses its window;
-//! Escape, another swipe or a click anywhere else closes it. The copies show
-//! what the windows showed when it opened. wm/overview.zig lays them out.
+//! Each has its window's title under it. Clicking one closes the overview
+//! and raises and focuses its window, as Return does for the one the arrow
+//! keys or the pointer chose; Escape, another swipe or a click anywhere
+//! else closes it. The copies show what the windows showed when it opened.
+//! wm/overview.zig lays them out.
 
 const std = @import("std");
 const c = @import("c");
@@ -13,6 +15,10 @@ const layout = @import("wm/overview.zig");
 const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
 const gpa = @import("alloc.zig").gpa;
+const buffer = @import("render/buffer.zig");
+const PixelBuffer = buffer.PixelBuffer;
+const font = @import("wstk").font;
+const wings = @import("wstk").wings;
 
 const Rect = layout.Rect;
 
@@ -22,6 +28,10 @@ const dim_alpha = 0.5;
 /// The border around the thumbnail under the pointer, premultiplied.
 const highlight_color = [4]f32{ 0.35, 0.6, 1, 1 };
 const highlight_width = 4;
+/// A title's space from its thumbnail, and its padding.
+const label_gap = 8;
+const label_pad_x = 8;
+const label_pad_y = 3;
 
 const RectF = struct { x: f32, y: f32, w: f32, h: f32 };
 
@@ -44,6 +54,8 @@ const Thumb = struct {
     /// The window's frame when it was copied.
     frame: Rect,
     slot: Rect = .{},
+    /// Its title, under the slot, shown once the overview is open.
+    label: ?*scene.Buffer = null,
 
     /// Where it shows `at` of the way from its window to its slot.
     fn rect(t: *const Thumb, at: f32) RectF {
@@ -82,6 +94,7 @@ pub const Overview = struct {
     to: f32 = 0,
     clock: morph.Clock = undefined,
     timer: ?*c.struct_wl_event_source = null,
+    /// The thumbnail under the pointer or chosen with the arrow keys.
     hover: ?usize = null,
     /// The window to raise and focus once the overview is gone.
     chosen: ?*View = null,
@@ -157,13 +170,14 @@ pub const Overview = struct {
             }
             var slots: [layout.max_windows]Rect = undefined;
             const a = s.windowArea(h);
-            layout.layout(.{ .x1 = a.x1, .y1 = a.y1, .x2 = a.x2, .y2 = a.y2 }, frames[0..n], slots[0..n]);
+            layout.layout(.{ .x1 = a.x1, .y1 = a.y1, .x2 = a.x2, .y2 = a.y2 }, frames[0..n], o.labelHeight() + label_gap, slots[0..n]);
             for (idx[0..n], slots[0..n]) |i, r| o.thumbs.items[i].slot = r;
         }
         // Past the most a head shows: they stay where they are.
         for (o.thumbs.items) |*t| {
             if (t.slot.w == 0) t.slot = t.frame;
             t.v.tree.node().setEnabled(false);
+            o.makeLabel(t);
         }
         c.wlr_seat_pointer_clear_focus(s.seat);
         o.at = 0;
@@ -199,6 +213,7 @@ pub const Overview = struct {
         for (o.thumbs.items, 0..) |*t, i| {
             if (t.v != v) continue;
             t.copy.destroy();
+            if (t.label) |l| l.node().destroy();
             _ = o.thumbs.orderedRemove(i);
             o.hover = null;
             break;
@@ -232,6 +247,7 @@ pub const Overview = struct {
             .opening => {
                 o.phase = .open;
                 o.updateHover();
+                o.show();
             },
             .closing => o.teardown(),
             else => {},
@@ -260,12 +276,45 @@ pub const Overview = struct {
         s.processMotion(nowMs());
     }
 
+    fn labelFont(o: *const Overview) *font.WMFont {
+        return o.server.ui.info_font;
+    }
+
+    fn labelHeight(o: *const Overview) i32 {
+        return @as(i32, @intCast(o.labelFont().height)) + 2 * label_pad_y;
+    }
+
+    /// The title under the thumbnail, white on a dark plate no wider than
+    /// the thumbnail, shortened with an ellipsis to fit.
+    fn makeLabel(o: *Overview, t: *Thumb) void {
+        const tree = o.tree orelse return;
+        const f = o.labelFont();
+        const title: []const u8 = if (t.v.frame.title) |s| s else "";
+        const short = font.shrinkString(gpa, f, title, @max(t.slot.w - 2 * label_pad_x, 1)) catch return;
+        defer gpa.free(short);
+        const w = @min(wings.textWidth(f, short) + 2 * label_pad_x, @max(t.slot.w, 2 * label_pad_x));
+        const h = o.labelHeight();
+        const pb = PixelBuffer.createChrome(@intCast(w), @intCast(h)) catch return;
+        defer pb.drop();
+        const cv = pb.canvas();
+        cv.fill(.{ .w = w, .h = h }, .{ .r = 0x20, .g = 0x20, .b = 0x24 });
+        wings.drawString(cv, f, .{ .r = 0xff, .g = 0xff, .b = 0xff }, label_pad_x, label_pad_y, short);
+        const node = scene.Buffer.create(tree, null) orelse return;
+        pb.present(node);
+        buffer.place(node.node(), t.slot.x + @divTrunc(t.slot.w - w, 2), t.slot.y + t.slot.h + label_gap);
+        node.node().setEnabled(false);
+        t.label = node;
+    }
+
     fn show(o: *Overview) void {
         if (o.dim) |d| {
             const a: f32 = dim_alpha * o.at;
             d.setColor(&.{ 0, 0, 0, a });
         }
-        for (o.thumbs.items) |*t| t.copy.place(Scaled{ .base = t.frame, .r = t.rect(o.at) }, 1);
+        for (o.thumbs.items) |*t| {
+            t.copy.place(Scaled{ .base = t.frame, .r = t.rect(o.at) }, 1);
+            if (t.label) |l| l.node().setEnabled(o.phase == .open);
+        }
         const h = o.highlight orelse return;
         const i = o.hover orelse return h.node().setEnabled(false);
         const r = o.thumbs.items[i].rect(o.at);
@@ -289,11 +338,14 @@ pub const Overview = struct {
         return null;
     }
 
-    fn updateHover(o: *Overview) void {
-        const now = if (o.phase == .open) o.thumbAt() else null;
-        if (now == o.hover) return;
-        o.hover = now;
+    fn setHover(o: *Overview, i: ?usize) void {
+        if (i == o.hover) return;
+        o.hover = i;
         o.show();
+    }
+
+    fn updateHover(o: *Overview) void {
+        o.setHover(if (o.phase == .open) o.thumbAt() else null);
     }
 
     // ---- input, which the overview takes while it shows ----
@@ -317,33 +369,62 @@ pub const Overview = struct {
         return o.phase != .idle;
     }
 
-    /// Escape closes it; Return chooses the window under the pointer, else
-    /// the focused one.
+    /// Escape closes it; the arrow keys move the choice, starting from the
+    /// focused window; Return chooses it, else the focused window.
     pub fn handleKey(o: *Overview, kb: *c.struct_wlr_keyboard, keycode: u32, pressed: bool) bool {
         if (o.phase == .idle) return false;
         if (!pressed) return true;
         const st = kb.xkb_state orelse return true;
         const ks = c.xkb_state_key_get_one_sym(st, keycode + 8);
+        const dir: ?layout.Dir = switch (ks) {
+            c.XKB_KEY_Left, c.XKB_KEY_KP_Left => .left,
+            c.XKB_KEY_Right, c.XKB_KEY_KP_Right => .right,
+            c.XKB_KEY_Up, c.XKB_KEY_KP_Up => .up,
+            c.XKB_KEY_Down, c.XKB_KEY_KP_Down => .down,
+            else => null,
+        };
         if (ks == c.XKB_KEY_Escape) {
             o.close(null);
         } else if (ks == c.XKB_KEY_Return or ks == c.XKB_KEY_KP_Enter) {
             o.close(if (o.hover) |i| o.thumbs.items[i].v else o.server.focused);
+        } else if (dir) |d| {
+            if (o.phase == .open) o.move(d);
         }
         return true;
+    }
+
+    /// Moves the choice to the next thumbnail in `dir`; with none chosen,
+    /// chooses the focused window's, else the top one.
+    fn move(o: *Overview, dir: layout.Dir) void {
+        const items = o.thumbs.items;
+        const from = o.hover orelse {
+            for (items, 0..) |*t, i| if (t.v == o.server.focused) return o.setHover(i);
+            return o.setHover(items.len - 1);
+        };
+        var slots: [layout.max_windows]Rect = undefined;
+        const n = @min(items.len, slots.len);
+        if (from >= n) return;
+        for (items[0..n], 0..) |*t, i| slots[i] = t.slot;
+        if (layout.neighbour(slots[0..n], from, dir)) |i| o.setHover(i);
     }
 
     // ---- the control socket ----
 
     /// `overview` lists each thumbnail's window frame and slot, from the
     /// bottom one up, as `X Y W H X Y W H` separated by commas, or
-    /// `closed`; `overview open` and `overview close` open and close it.
+    /// `closed`; `overview chosen` the chosen one's window frame as `X Y`,
+    /// or `none`; `overview open` and `overview close` open and close it.
     pub fn runCommand(o: *Overview, it: anytype) []const u8 {
         if (it.next()) |sub| {
             if (std.mem.eql(u8, sub, "open")) {
                 o.open();
             } else if (std.mem.eql(u8, sub, "close")) {
                 o.close(null);
-            } else return "error: usage: overview [open|close]";
+            } else if (std.mem.eql(u8, sub, "chosen")) {
+                const i = o.hover orelse return "none";
+                const f = o.thumbs.items[i].frame;
+                return std.fmt.bufPrint(&o.reply, "{d} {d}", .{ f.x, f.y }) catch "error";
+            } else return "error: usage: overview [open|close|chosen]";
             return "ok";
         }
         if (o.phase == .idle) return "closed";

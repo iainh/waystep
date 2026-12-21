@@ -438,9 +438,10 @@ keymap. A device counts as a touchpad when libinput says it can tap.
 
 Four-finger swipes on a touchpad are WayStep's. Swiping up shows every
 window on the current workspace side by side over the dimmed desktop,
-each on its own monitor, as macOS's Mission Control does. Clicking one
-raises and focuses it; Escape, Return (for the window under the pointer)
-or another swipe closes the overview. Swiping down tiles the windows on
+each on its own monitor and with its title under it, as macOS's Mission
+Control does. Clicking one raises and focuses it. The arrow keys move
+from the focused window to the others and Return picks the one chosen;
+Escape or another swipe closes the overview. Swiping down tiles the windows on
 the current workspace and on the pointer's monitor in a grid, the most
 recently focused one in the top left. Swiping down again puts them back
 where they were, as dragging one away does for that window. Other
