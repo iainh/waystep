@@ -83,8 +83,11 @@ pub const Walk = struct {
 /// PlaceIcon: the first free slot of the yard, given the positions of the
 /// icons already on screen (iconPosition's candidates: undocked appicons,
 /// mapped miniwindows of this workspace, windows whose icon was moved).
-/// Returns (0, 0) when every slot is taken.
+/// Returns (0, 0) when every slot is taken, or there is none: with no
+/// output the usable area is empty, and less than nothing once the Dock's
+/// column is taken from it.
 pub fn placeIcon(gpa: Allocator, area: Area, size: i32, yard: Yard, occupied: []const Point) !Point {
+    if (area.x2 - area.x1 < size or area.y2 - area.y1 < size) return .{ .x = 0, .y = 0 };
     const sx1 = area.x1;
     const sy1 = area.y1;
     const sx2 = area.x2;
@@ -455,6 +458,13 @@ test "PlaceIcon fills the bottom left yard left to right, skipping the Dock" {
     for (&row, 0..) |*r, i| r.* = .{ .x = @intCast(i * 64), .y = 704 };
     p = try placeIcon(testing.allocator, area, 64, blh, &row);
     try testing.expectEqual(Point{ .x = 0, .y = 640 }, p);
+}
+
+test "PlaceIcon with no room, as with no output and the Dock" {
+    for ([_]bool{ true, false }) |right| {
+        const area = yardArea(.{ .x1 = 0, .y1 = 0, .x2 = 0, .y2 = 0 }, 64, right);
+        try testing.expectEqual(Point{ .x = 0, .y = 0 }, try placeIcon(testing.allocator, area, 64, blh, &.{}));
+    }
 }
 
 test "PlaceIcon with a top right vertical yard" {
