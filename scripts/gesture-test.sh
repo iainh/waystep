@@ -70,7 +70,7 @@ start=$(geom)
 action maximize
 full=$(geom)
 action maximize
-swipe 4 0 80
+swipe 4 0 40
 check "one window fills the area" "$full" "$(geom)"
 check "a tiled window is marked as in the grid" 1024 "$(flags)"
 swipe 4 0 300
@@ -100,7 +100,7 @@ swipe 4 0 -300
 check "four fingers up do not tile" "$start" "$(geom)"
 "$CTL" overview close >/dev/null
 sleep 0.6
-swipe 4 0 50
+swipe 4 0 20
 check "a short swipe does not tile" "$start" "$(geom)"
 swipe 4 0 300 cancel
 check "a cancelled swipe does not tile" "$start" "$(geom)"

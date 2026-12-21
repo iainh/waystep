@@ -192,7 +192,7 @@ fn onCornerTimer(data: ?*anyopaque) callconv(.c) c_int {
 /// Swipes with this many fingers are WayStep's; clients get the others.
 const own_fingers = 4;
 /// How far a swipe must go along its axis, in pointer units, to act.
-const swipe_distance = 70;
+const swipe_distance = 30;
 
 /// The swipe in progress: `own` when WayStep acts on it, with how far it
 /// went, else the client under the pointer gets it.
