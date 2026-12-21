@@ -15,6 +15,9 @@ pub const MAXLINE = 1024;
 /// so a runaway file or command cannot take all memory.
 pub const max_file_size = 16 << 20;
 const MAX_NESTED_INCLUDES = 16;
+/// #include's allowed in one parse. The nesting limit alone lets a file
+/// that includes itself twice open 2^18 files.
+const MAX_INCLUDES = 256;
 const MAX_NESTED_MACROS = 24;
 const MAX_MACRO_ARG_COUNT = 32;
 /// Macro expansions allowed in one menu line. A macro whose value names
@@ -83,6 +86,8 @@ pub const Parser = struct {
     line_number: i32 = 0,
     /// Macros expanded in the current line (MAX_LINE_EXPANSIONS).
     line_expansions: u32 = 0,
+    /// #include's this parse has opened, counted on the top file.
+    includes: u32 = 0,
     macros: std.ArrayList(*Macro) = .empty,
     cond_depth: usize = 0,
     cond: [32]CondEntry = @splat(.{}),
@@ -470,6 +475,13 @@ pub const Parser = struct {
             p.err("too many nested #include's", .{});
             return false;
         }
+        const r = p.root();
+        if (r.includes >= MAX_INCLUDES) {
+            if (r.includes == MAX_INCLUDES) p.err("too many #include's, the rest are ignored", .{});
+            r.includes = MAX_INCLUDES + 1;
+            return false;
+        }
+        r.includes += 1;
 
         const req = p.cstr(start);
         const gpa = p.gpa;
@@ -1063,6 +1075,30 @@ test "a macro expanded inside a long token is truncated, not overrun" {
     defer l.deinit(testing.allocator);
     try testing.expect(std.mem.startsWith(u8, l.parameter.?, &dashes ++ "xxx"));
     try testing.expect(l.parameter.?.len <= MAXLINE + 1);
+}
+
+test "a file that includes itself twice opens a bounded number of files" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(io, &dir_buf)];
+    const data = "T EXEC x\n#include \"self.menu\"\n#include \"self.menu\"\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "self.menu", .data = data });
+    const name = try std.fs.path.join(testing.allocator, &.{ dir, "self.menu" });
+    defer testing.allocator.free(name);
+
+    const p = try Parser.create(testing.allocator, name, data, dir, dir, noWarn);
+    defer p.destroy();
+    // Each file gives one line; without a total limit the nesting limit
+    // alone lets this open 2^18 - 1 files.
+    var lines: usize = 0;
+    while (try p.getLine()) |l| {
+        l.deinit(testing.allocator);
+        lines += 1;
+    }
+    try testing.expect(lines > MAX_NESTED_INCLUDES);
+    try testing.expect(lines <= 1 + MAX_INCLUDES);
 }
 
 test "macros and conditionals" {
