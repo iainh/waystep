@@ -85,7 +85,6 @@ pub fn create(icons: *Icons, kind: Kind, name: ?[]const u8) !*Dock {
 
 /// wDockDestroy.
 pub fn destroy(icons: *Icons, d: *Dock) void {
-    stopTimers(d);
     var i: usize = if (d.kind == .clip) 1 else 0;
     while (i < d.maxIcons()) : (i += 1) {
         const ai = d.icon_array[i] orelse continue;
@@ -98,6 +97,8 @@ pub fn destroy(icons: *Icons, d: *Dock) void {
         }
     }
     if (icons.prefs.auto_arrange) icons.arrange(true);
+    // After the icons: detaching one starts the collapse and lower timers.
+    stopTimers(d);
     if (icons.last_dock == d) icons.last_dock = null;
     gpa.free(d.icon_array);
     gpa.destroy(d);

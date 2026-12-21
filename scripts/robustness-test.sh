@@ -118,6 +118,14 @@ if [ "${1:-}" = --inner ]; then
 		ctl button 1 click
 		ctl capture "$TMP/shot.png"
 		;;
+	clip-timers)
+		# The second workspace's Clip collapses by itself and holds an
+		# icon; deleting the workspace detaches it, which starts the
+		# collapse timer, and the timer runs out after the Clip has gone.
+		ctl workspace delete 2
+		sleep 1.5
+		ctl capture "$TMP/shot.png"
+		;;
 	*)
 		"$T/wlsolid" -g 300x200 -t A -c ffffff >/dev/null 2>&1 &
 		[ -n "${RT_NO_X:-}" ] || "$T/xsolid" -g 200x100 -t X -c 33cc66 >/dev/null 2>&1 &
@@ -208,6 +216,21 @@ done_home
 
 new_home
 check workspaces 640x480
+done_home
+
+new_home
+mkdir -p "$H/.local/state/waystep"
+cat >"$H/.local/state/waystep/State" <<'EOF'
+{
+  Workspaces = (
+    { Name = Main; },
+    { Name = Two; Clip = { AutoCollapse = Yes; Applications = (
+      { Command = "true"; Name = "app.App"; Position = "1,0"; }
+    ); }; }
+  );
+}
+EOF
+check clip-timers 640x480
 done_home
 
 new_home
