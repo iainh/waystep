@@ -1766,10 +1766,10 @@ pub const LayerSurface = struct {
         const st = &ls.current;
         const bnd = if (st.exclusive_zone == -1) full.* else usable.*;
         var box = Box{ .x = 0, .y = 0, .width = @intCast(st.desired_width), .height = @intCast(st.desired_height) };
-        const ml: c_int = @intCast(st.margin.left);
-        const mr: c_int = @intCast(st.margin.right);
-        const mt: c_int = @intCast(st.margin.top);
-        const mb: c_int = @intCast(st.margin.bottom);
+        const ml = clientCoord(st.margin.left);
+        const mr = clientCoord(st.margin.right);
+        const mt = clientCoord(st.margin.top);
+        const mb = clientCoord(st.margin.bottom);
         const left = st.anchor & c.ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT != 0;
         const right = st.anchor & c.ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT != 0;
         const top_ = st.anchor & c.ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP != 0;
@@ -1801,11 +1801,13 @@ pub const LayerSurface = struct {
             box.y = bnd.y + @divTrunc(bnd.height, 2) - @divTrunc(box.height, 2);
         }
 
+        // Margins wider than the output leave no room: the client gets
+        // the smallest size there is, not a negative one.
         l.tree_.node_.setPosition(box.x, box.y);
-        _ = c.wlr_layer_surface_v1_configure(ls, @intCast(box.width), @intCast(box.height));
+        _ = c.wlr_layer_surface_v1_configure(ls, @intCast(@max(1, box.width)), @intCast(@max(1, box.height)));
 
         if (ls.surface.*.mapped and st.exclusive_zone > 0) {
-            const zone = st.exclusive_zone;
+            const zone = clientCoord(st.exclusive_zone);
             switch (c.wlr_layer_surface_v1_get_exclusive_edge(ls)) {
                 c.WLR_EDGE_TOP => {
                     usable.y += zone + mt;

@@ -77,4 +77,8 @@ alive() {
 hostile subsurface
 kill "$P"
 
+# 2. A panel across the top whose margins are wider than the output.
+hostile margins
+kill "$P"
+
 : >"$TMP/finished"
