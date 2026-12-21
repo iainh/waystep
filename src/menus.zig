@@ -530,8 +530,16 @@ pub const Menus = struct {
         const taken = menu.motion(&m.ctx, p.x, p.y);
         // menuTitleMouseDown grabs with MoveCursor once the drag starts.
         if (!was_dragging and m.titleDragging()) cursors.set(m.server, .move);
-        m.sync();
+        // Motion changes only what is shown; with no menu up, the next
+        // sync that shows one brings the rest up to date.
+        if (m.anyShown()) m.sync();
         return taken;
+    }
+
+    /// Whether a menu is mapped, or still shown from before it was unmapped.
+    fn anyShown(m: *const Menus) bool {
+        for (m.nodes.items) |n| if (n.menu.mapped or n.tree.node().isEnabled()) return true;
+        return false;
     }
 
     fn titleDragging(m: *const Menus) bool {
@@ -851,14 +859,21 @@ pub const Menus = struct {
     }
 
     fn workspaceRtext(m: *Menus, v: *View) ?[]u8 {
-        if (v.omnipresent) return gpa.dupe(u8, "[*]") catch null;
+        var buf: WorkspaceLabel = undefined;
+        return gpa.dupe(u8, m.workspaceLabel(v, &buf)) catch null;
+    }
+
+    const WorkspaceLabel = [max_workspacename_width + 8]u8;
+
+    /// A window's workspace as its Window List entry shows it, in `buf`.
+    fn workspaceLabel(m: *Menus, v: *View, buf: *WorkspaceLabel) []const u8 {
+        if (v.omnipresent) return "[*]";
         // An omnipresent window keeps the number of a workspace that may
         // since have been deleted.
         const name = if (v.workspace < m.server.workspaces.count()) m.server.workspaces.name(v.workspace) else "";
-        var buf: [max_workspacename_width + 8]u8 = undefined;
         // snprintf with a MAX_WORKSPACENAME_WIDTH buffer.
-        const full = std.fmt.bufPrint(&buf, "[{s}]", .{name}) catch buf[0..];
-        return gpa.dupe(u8, full[0..@min(full.len, max_workspacename_width - 1)]) catch null;
+        const full = std.fmt.bufPrint(buf, "[{s}]", .{name}) catch buf[0..];
+        return full[0..@min(full.len, max_workspacename_width - 1)];
     }
 
     fn windowTitle(m: *Menus, v: *View) ?[]u8 {
@@ -955,11 +970,10 @@ pub const Menus = struct {
         while (i < sm.count()) : (i += 1) {
             const e = sm.entry(i);
             const v = viewOf(e) orelse continue;
-            const rt = m.workspaceRtext(v) orelse continue;
-            if (e.rtext != null and std.mem.eql(u8, e.rtext.?, rt)) {
-                gpa.free(rt);
-                continue;
-            }
+            var label: WorkspaceLabel = undefined;
+            const now = m.workspaceLabel(v, &label);
+            if (e.rtext != null and std.mem.eql(u8, e.rtext.?, now)) continue;
+            const rt = gpa.dupe(u8, now) catch continue;
             any = true;
             const text = gpa.dupe(u8, e.text) catch {
                 gpa.free(rt);
