@@ -107,4 +107,10 @@ check "button runs its action" "reply" "$(click button 560 88)"
 # 5. A click outside it leaves it up.
 check "click outside leaves it" "open" "$(click outside 100 300)"
 
+# 6. A body of one 100 KB word is shown without holding up everything
+# else while it is wrapped.
+notify-send -a Test "Long" "$(head -c 100000 /dev/zero | tr '\0' x)" >/dev/null 2>&1 &
+sleep 0.5
+check "long body: still answering" "ok" "$(timeout 2 "$CTL" mods none 2>/dev/null || echo stalled)"
+
 touch "$TMP/finished"

@@ -390,9 +390,9 @@ pub const Notifications = struct {
             };
             break :blk x;
         };
-        note.app = gpa.dupe(u8, app) catch &.{};
-        note.summary = gpa.dupe(u8, summary) catch &.{};
-        note.body = gpa.dupe(u8, body) catch &.{};
+        note.app = gpa.dupe(u8, clipText(app)) catch &.{};
+        note.summary = gpa.dupe(u8, clipText(summary)) catch &.{};
+        note.body = gpa.dupe(u8, clipText(body)) catch &.{};
         note.critical = hints.critical;
         note.value = if (hints.value) |v| std.math.clamp(v, 0, 100) else null;
         note.tag = gpa.dupe(u8, hints.tag) catch &.{};
@@ -743,6 +743,17 @@ fn lineLength(f: *font.WMFont, text: []const u8, w: i32) usize {
         k = next;
     }
     return @max(k, @min(end, 1));
+}
+
+/// The start of a client's text, at most 4 KiB and ending on a whole
+/// character: far more than a notification shows, where wrapping a
+/// longer one word by word took minutes.
+fn clipText(text: []const u8) []const u8 {
+    const max = 4096;
+    if (text.len <= max) return text;
+    var end: usize = max;
+    while (end > 0 and text[end] & 0xc0 == 0x80) end -= 1;
+    return text[0..end];
 }
 
 /// Draws `text` word-wrapped to `w` pixels at (x, y), or only measures it
