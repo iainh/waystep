@@ -372,6 +372,10 @@ pub const Menu = struct {
             e.order = index;
             try o.own_entries.insert(gpa, @intCast(index), e);
             for (o.own_entries.items[@intCast(index + 1)..]) |x| x.order += 1;
+            // The selection stays on the entry it was on.
+            for ([_]*Menu{ o, o.brother }) |x| if (x.selected >= index) {
+                x.selected += 1;
+            };
         }
         return e;
     }
@@ -443,6 +447,10 @@ pub const Menu = struct {
         m.removeCascade(e);
         _ = m.own_entries.orderedRemove(@intCast(index));
         for (m.own_entries.items[@intCast(index)..]) |x| x.order -= 1;
+        // The selection follows its entry, or goes with it.
+        for ([_]*Menu{ m, m.brother }) |x| {
+            if (x.selected == index) x.selected = -1 else if (x.selected > index) x.selected -= 1;
+        }
         freeEntry(m.ctx.gpa, e);
     }
 
@@ -2118,4 +2126,39 @@ test "keyboard navigation runs the entry and tears down" {
     _ = key(ctx, keysym.Return, 0);
     try testing.expectEqual(@as(u32, 1), test_runs);
     try testing.expect(ctx.keynav == null and !root.mapped and !sub.mapped);
+}
+
+var test_last_run: []const u8 = "";
+fn recordRun(_: *Menu, e: *Entry) void {
+    test_last_run = e.text;
+}
+
+test "the selection follows its entry as entries come and go" {
+    var env: TestEnv = undefined;
+    try env.init();
+    defer env.deinit();
+    const ctx = &env.ctx;
+    // A window list: entries come and go while it is open.
+    const root = try Menu.create(ctx, "Windows", true);
+    env.menus[0] = root;
+    for ([_][]const u8{ "Alpha", "Beta", "Gamma" }) |t| _ = try root.addCallback(t, recordRun, 0);
+    root.mapAt(10, 10, true);
+    _ = key(ctx, 'g', 'g');
+    try testing.expectEqual(@as(i32, 2), root.selected);
+
+    // An entry above it goes: Gamma stays selected.
+    root.removeItem(0);
+    try testing.expectEqual(@as(i32, 1), root.selected);
+    // One is added above it: still Gamma.
+    _ = try root.insertCallback(0, "Delta", recordRun, 0);
+    try testing.expectEqual(@as(i32, 2), root.selected);
+    // The selected entry goes, from the last place: nothing is selected,
+    // and moving on from there stays in the menu.
+    root.removeItem(2);
+    try testing.expectEqual(@as(i32, -1), root.selected);
+    _ = key(ctx, keysym.Up, 0);
+    try testing.expectEqual(@as(i32, 1), root.selected);
+    test_last_run = "";
+    _ = key(ctx, keysym.Return, 0);
+    try testing.expectEqualStrings("Beta", test_last_run);
 }
