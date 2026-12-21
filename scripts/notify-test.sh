@@ -121,4 +121,16 @@ check "fifo image: still answering" "ok" "$(timeout 2 "$CTL" mods none 2>/dev/nu
 # Open the FIFO for writing so a compositor stuck reading it can go on.
 timeout 1 sh -c ": >'$TMP/fifo'" 2>/dev/null || true
 
+# 8. Critical notifications, which never expire, are not kept without
+# end: once many more have come, the first one is gone, and asking to
+# replace it makes a new one.
+FIRST=$(notify-send -p -u critical -a Test "Critical 0" "body")
+i=1
+while [ $i -le 40 ]; do
+	notify-send -u critical -a Test "Critical $i" "body"
+	i=$((i + 1))
+done
+AGAIN=$(notify-send -p -u critical -r "$FIRST" -a Test "Critical again" "body")
+check "critical ones: oldest dropped" "dropped" "$([ "$AGAIN" != "$FIRST" ] && echo dropped || echo kept)"
+
 touch "$TMP/finished"

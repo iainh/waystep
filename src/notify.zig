@@ -53,6 +53,10 @@ const gap = 8;
 const button_h = 24;
 /// The body is cut after this many pixels.
 const max_body_h = 140;
+/// The notifications kept at once, more than a screen shows. Critical
+/// ones and ones that never expire stay until closed, and the rest stay
+/// while held back: past this the oldest goes, as if it expired.
+const max_notes = 32;
 
 /// The colours.
 const edge = Rgb.hex(0x9a9a9a);
@@ -388,6 +392,7 @@ pub const Notifications = struct {
                 gpa.destroy(x);
                 return 0;
             };
+            while (n.notes.items.len > max_notes) n.close(n.notes.items[0], .expired);
             break :blk x;
         };
         note.app = gpa.dupe(u8, clipText(app)) catch &.{};
