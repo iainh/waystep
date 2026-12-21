@@ -5,10 +5,11 @@
 #
 # Swipes through the control socket (waystepctl swipe) and checks where
 # the focused window goes: four fingers down tile the windows on the
-# pointer's head in a grid, and do it again to put them back; Window
+# pointer's head in a grid, and down again or up put them back; Window
 # Maker's own maximize actions give the expected cells. Four fingers up
 # open the overview, where clicking a thumbnail, or choosing it with the
-# arrow keys and pressing Return, focuses its window. Prints one line
+# arrow keys and pressing Return, focuses its window, and four fingers
+# down close it. Prints one line
 # per check and exits 1 if any failed. Captures go to
 # .amp/in/artifacts/gesture-*.png.
 set -eu
@@ -69,7 +70,7 @@ start=$(geom)
 action maximize
 full=$(geom)
 action maximize
-swipe 4 0 300
+swipe 4 0 80
 check "one window fills the area" "$full" "$(geom)"
 check "a tiled window is marked as in the grid" 1024 "$(flags)"
 swipe 4 0 300
@@ -88,8 +89,9 @@ check "the quarter action restored the window" "$start" "$(geom)"
 swipe 4 0 300
 check "the focused window takes the top left cell" "$quarter" "$(geom)"
 capture tiled
-swipe 4 0 300
-check "swiping down again restores three" "$start" "$(geom)"
+swipe 4 0 -300
+check "swiping up restores three" "$start" "$(geom)"
+check "swiping up to restore does not open the overview" closed "$("$CTL" overview)"
 
 # 3. Swipes that are not four fingers down leave the windows alone.
 swipe 3 0 300
@@ -160,8 +162,10 @@ sleep 0.6
 check "Escape closes the overview" closed "$(ov)"
 check "Escape keeps the focus" "$start" "$(geom)"
 swipe 4 0 -300
+swipe 4 0 -300
+check "swiping up again keeps the overview" 3 "$(ov | tr ',' '\n' | grep -c .)"
 swipe 4 0 300
-check "a second swipe closes the overview" closed "$(ov)"
+check "swiping down closes the overview" closed "$(ov)"
 check "closing by swiping does not tile" "$start" "$(geom)"
 
 # 5. A window closing while it shows leaves the rest; a new output closes it.

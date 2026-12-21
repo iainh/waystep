@@ -192,7 +192,7 @@ fn onCornerTimer(data: ?*anyopaque) callconv(.c) c_int {
 /// Swipes with this many fingers are WayStep's; clients get the others.
 const own_fingers = 4;
 /// How far a swipe must go along its axis, in pointer units, to act.
-const swipe_distance = 100;
+const swipe_distance = 70;
 
 /// The swipe in progress: `own` when WayStep acts on it, with how far it
 /// went, else the client under the pointer gets it.
@@ -213,22 +213,26 @@ pub fn swipeUpdate(s: *Server, time: u32, dx: f64, dy: f64) void {
     c.wlr_pointer_gestures_v1_send_swipe_update(s.gestures, s.seat, time, dx, dy);
 }
 
-/// Four fingers up open the overview and down tile the windows; either
-/// closes the overview.
+/// Four fingers up open the overview and down tile the windows. Down
+/// closes the overview, and up puts tiled windows back.
 pub fn swipeEnd(s: *Server, time: u32, cancelled: bool) void {
     const sw = s.pointer.swipe orelse Swipe{ .own = false };
     s.pointer.swipe = null;
     if (!sw.own) return c.wlr_pointer_gestures_v1_send_swipe_end(s.gestures, s.seat, time, cancelled);
     if (cancelled or @abs(sw.dy) <= @abs(sw.dx) or @abs(sw.dy) < swipe_distance) return;
-    if (s.overview.active()) return s.overview.close(null);
+    const down = sw.dy > 0;
+    if (s.overview.active()) return if (down) s.overview.close(null);
     if (s.pointerGrabbed() or s.ui.cycle.active) return;
-    if (sw.dy > 0) tileWindows(s) else s.overview.open();
+    if (down) {
+        _ = tileWindows(s, true);
+    } else if (!tileWindows(s, false)) s.overview.open();
 }
 
 /// Tiles the windows on the current workspace and the pointer's head in
-/// a grid, the most recently focused first. When some are tiled that way
-/// already, they go back where they were instead.
-pub fn tileWindows(s: *Server) void {
+/// a grid, the most recently focused first, when `may_tile`. When some
+/// are tiled that way already, they go back where they were instead.
+/// False when it did neither.
+pub fn tileWindows(s: *Server, may_tile: bool) bool {
     const head = s.heads().forPointer();
     var views: [tiling.max_windows]*View = undefined;
     var n: usize = 0;
@@ -242,6 +246,7 @@ pub fn tileWindows(s: *Server) void {
         views[n] = v;
         n += 1;
     }
+    if (!tiled and !may_tile) return false;
     var cells: [tiling.max_windows]tiling.Rect = undefined;
     const a = s.windowArea(head);
     tiling.grid(.{ .x1 = a.x1, .y1 = a.y1, .x2 = a.x2, .y2 = a.y2 }, cells[0..n]);
@@ -255,6 +260,7 @@ pub fn tileWindows(s: *Server) void {
         }
     }
     morph.runAll(s, morphs[0..k]);
+    return true;
 }
 
 // ---- root window actions ----

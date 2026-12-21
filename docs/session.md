@@ -441,10 +441,10 @@ window on the current workspace side by side over the dimmed desktop,
 each on its own monitor and with its title under it, as macOS's Mission
 Control does. Clicking one raises and focuses it. The arrow keys move
 from the focused window to the others and Return picks the one chosen;
-Escape or another swipe closes the overview. Swiping down tiles the windows on
+Escape or swiping down closes the overview. Swiping down tiles the windows on
 the current workspace and on the pointer's monitor in a grid, the most
-recently focused one in the top left. Swiping down again puts them back
-where they were, as dragging one away does for that window. Other
+recently focused one in the top left. Swiping up or down again puts them
+back where they were, as dragging one away does for that window. Other
 swipes, pinches and holds go to the program under the pointer through
 pointer-gestures.
 
