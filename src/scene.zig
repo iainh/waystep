@@ -103,7 +103,10 @@ pub const Node = struct {
         c.wl_list_init(&n.link);
         c.wl_signal_init(&n.events_destroy);
         c.pixman_region32_init(&n.visible);
-        if (parent_tree) |p| c.wl_list_insert(p.children.prev, &n.link);
+        if (parent_tree) |p| {
+            c.wl_list_insert(p.children.prev, &n.link);
+            p.node_.root().changes +%= 1;
+        }
     }
 
     pub fn kind(n: *const Node) Kind {
@@ -311,9 +314,24 @@ pub const Node = struct {
                 return true;
             }
         };
+        // The whole scene's, while hits are held: the last one again
+        // when nothing changed since.
+        const held: ?*Scene = if (n.parent_tree == null) n.root() else null;
+        if (held) |scn| if (scn.hits_held) if (scn.last_hit) |h|
+            if (h.lx == lx and h.ly == ly and h.changes == scn.changes) {
+                if (h.node != null) {
+                    sx.* = h.sx;
+                    sy.* = h.sy;
+                }
+                return h.node;
+            };
         const box = Box{ .x = @intFromFloat(@floor(lx)), .y = @intFromFloat(@floor(ly)), .width = 1, .height = 1 };
         var ctx = Ctx{ .lx = lx, .ly = ly };
-        if (!nodesInBox(n, &box, &ctx)) return null;
+        const found = nodesInBox(n, &box, &ctx);
+        if (held) |scn| if (scn.hits_held) {
+            scn.last_hit = .{ .lx = lx, .ly = ly, .changes = scn.changes, .node = ctx.found, .sx = ctx.rx, .sy = ctx.ry };
+        };
+        if (!found) return null;
         sx.* = ctx.rx;
         sy.* = ctx.ry;
         return ctx.found;
@@ -566,6 +584,7 @@ fn cleanupWhenDisabled(n: *Node, scn: *Scene) void {
 /// changes that leave it enabled and in place in the tree.
 fn update(n: *Node, damage_in: ?*Region) void {
     const scn = n.root();
+    scn.changes +%= 1;
     var x: i32 = 0;
     var y: i32 = 0;
     if (!n.coords(&x, &y)) {
@@ -1191,6 +1210,7 @@ pub const Buffer = struct {
     /// Decides which points of the buffer take input; null: all of them.
     pub fn setInputFilter(b: *Buffer, filter: ?InputFilter) void {
         b.input_filter = filter;
+        b.node_.root().changes +%= 1;
     }
 
     /// The buffer shown, if the scene still holds it: once a GPU renderer
@@ -1847,6 +1867,12 @@ pub const Scene = struct {
     restack_xwayland: bool = true,
     direct_scanout: bool = true,
     calculate_visibility: bool = true,
+    /// Counts the changes to the scene that can change what a point hits.
+    changes: u64 = 0,
+    /// `holdHits`: a hit test on the whole scene at the point of the last
+    /// one gives its answer again while `changes` stays the same.
+    hits_held: bool = false,
+    last_hit: ?struct { lx: f64, ly: f64, changes: u64, node: ?*Node, sx: f64, sy: f64 } = null,
 
     pub fn create() ?*Scene {
         const s = gpa.create(Scene) catch return null;
@@ -1863,6 +1889,22 @@ pub const Scene = struct {
     /// Destroys the scene and every node in it.
     pub fn destroy(s: *Scene) void {
         s.tree_.node_.destroy();
+    }
+
+    /// Until `releaseHits`, hit tests on the whole scene at one point share
+    /// a walk of it while the scene stays the same. Hold them only while
+    /// no client request can run, as within the handling of one event:
+    /// a surface's input region changes without the scene knowing.
+    /// Returns what `releaseHits` takes.
+    pub fn holdHits(s: *Scene) bool {
+        const was = s.hits_held;
+        s.hits_held = true;
+        return was;
+    }
+
+    pub fn releaseHits(s: *Scene, was: bool) void {
+        s.hits_held = was;
+        if (!was) s.last_hit = null;
     }
 
     /// The root tree.

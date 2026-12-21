@@ -1380,6 +1380,10 @@ pub const Server = struct {
     }
 
     pub fn processMotion(s: *Server, time: u32) void {
+        // The pointer, the panels, the icons and the windows each look
+        // at what is under the pointer.
+        const held = s.scene.holdHits();
+        defer s.scene.releaseHits(held);
         if (s.seat.*.drag != null) if (s.drag_tree) |t| {
             t.node().setPosition(@intFromFloat(s.cursor.*.x), @intFromFloat(s.cursor.*.y));
         };
