@@ -44,6 +44,7 @@ if [ "${1:-}" != --inner ]; then
 	# inhibitor until it has one.
 	HOME="$TMP/home" "$WM_WDWRITE" Settings LockOnSuspend YES
 	HOME="$TMP/home" "$WM_WDWRITE" Settings LockCommand true
+	date +%s%N >"$TMP/launched"
 	env -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS HOME="$TMP/home" XDG_DATA_HOME="$TMP/home/.local/share" \
 		NOTIFY_TMP="$TMP" timeout 60 dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec "$@"' sh \
 		"$ROOT/zig-out/bin/waystep" --headless 800x600 \
@@ -65,6 +66,7 @@ fi
 
 # ---- inside waystep ----
 TMP=${NOTIFY_TMP:?}
+START_MS=$((($(date +%s%N) - $(cat "$TMP/launched")) / 1000000))
 OUT=$TMP/out
 : >"$OUT"
 trap '"$CTL" quit >/dev/null 2>&1 || true; mv "$OUT" "$TMP/result"' EXIT
@@ -76,6 +78,9 @@ check() { # check NAME EXPECTED ACTUAL
 		printf 'FAIL %s\n  expected: %s\n  actual:   %s\n' "$1" "$2" "$3" >>"$OUT"
 	fi
 }
+
+# Nothing at the start waits for logind or UPower, which do not answer.
+check "start, logind and UPower silent: under 2 s" "yes" "$([ $START_MS -lt 2000 ] && echo yes || echo "no, $START_MS ms")"
 
 # The only notification sits in the top right corner of the 800x600
 # head, 340 pixels wide from x 388, its top at y 8: its title bar is the

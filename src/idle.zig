@@ -83,6 +83,10 @@ pub const Idle = struct {
 
     login: ?*dbus.Bus = null,
     session_path: ?[:0]u8 = null,
+    /// Asks logind for session_path: by WayStep's PID, then by
+    /// XDG_SESSION_ID (`session_by_id`).
+    session_call: dbus.Bus.Call = .{ .done = onSession },
+    session_by_id: bool = false,
     /// logind's delay inhibitor for sleep, while LockOnSuspend holds one.
     inhibit_fd: i32 = -1,
     /// Asks logind for the inhibitor.
@@ -95,9 +99,13 @@ pub const Idle = struct {
     suspend_timer: ?*c.struct_wl_event_source = null,
     /// UPower's OnBattery.
     on_battery: bool = false,
+    on_battery_call: dbus.Bus.Call = .{ .done = onOnBattery },
+    /// Reads the whole DisplayDevice.
+    battery_call: dbus.Bus.Call = .{ .done = onDisplayDevice },
     /// logind's block inhibitor for the power button and lid: while it is
     /// held, WayStep does their actions instead of logind.
     keys_fd: i32 = -1,
+    keys_call: dbus.Bus.Call = .{ .done = onKeys },
     /// The power key is down, so its release is not passed on either.
     power_key: ?u32 = null,
     switches: std.ArrayList(*Switch) = .empty,
@@ -144,6 +152,7 @@ pub const Idle = struct {
         if (i.critical_timer) |t| _ = c.wl_event_source_remove(t);
         if (i.keys_fd >= 0) _ = c.close(i.keys_fd);
         i.releaseInhibitor();
+        for ([_]*dbus.Bus.Call{ &i.session_call, &i.on_battery_call, &i.battery_call, &i.keys_call }) |cl| cl.cancel();
         if (i.login) |b| b.close();
         if (i.session_path) |p| gpa.free(p);
     }
@@ -378,7 +387,8 @@ pub const Idle = struct {
     // ---- the power button and the lid ----
 
     /// Takes the power button and lid from logind, so that their actions
-    /// are WayStep's settings. Without the inhibitor logind keeps them.
+    /// are WayStep's settings once it answers. Without the inhibitor
+    /// logind keeps them.
     fn takeKeys(i: *Idle) void {
         // Nested or headless, they are the outer session's.
         if (i.server.session == null) return;
@@ -388,10 +398,14 @@ pub const Idle = struct {
         var it: c.DBusMessageIter = undefined;
         c.dbus_message_iter_init_append(m, &it);
         for ([_][:0]const u8{ "handle-power-key:handle-lid-switch", "WayStep", "WayStep handles the power button and lid", "block" }) |s| dbus.appendString(&it, s);
-        const reply = b.call(m, 1000) orelse return log.info("logind keeps the power button and lid", .{});
-        defer c.dbus_message_unref(reply);
+        _ = i.keys_call.start(b, m, 1000);
+    }
+
+    fn onKeys(cl: *dbus.Bus.Call, reply: ?*c.DBusMessage) void {
+        const i: *Idle = @fieldParentPtr("keys_call", cl);
+        const msg = reply orelse return log.info("logind keeps the power button and lid", .{});
         var r: c.DBusMessageIter = undefined;
-        if (c.dbus_message_iter_init(reply, &r) == 0) return;
+        if (c.dbus_message_iter_init(msg, &r) == 0) return;
         i.keys_fd = dbus.basic(c_int, &r, c.DBUS_TYPE_UNIX_FD) orelse -1;
     }
 
@@ -509,22 +523,27 @@ pub const Idle = struct {
 
     // ---- UPower ----
 
-    /// Reads OnBattery; null when UPower does not answer.
-    fn readOnBattery(i: *Idle) ?bool {
-        const b = i.login orelse return null;
-        const m = c.dbus_message_new_method_call("org.freedesktop.UPower", "/org/freedesktop/UPower", "org.freedesktop.DBus.Properties", "Get") orelse return null;
+    /// Asks UPower for OnBattery, which stays false until it answers.
+    fn askOnBattery(i: *Idle) void {
+        const b = i.login orelse return;
+        const m = c.dbus_message_new_method_call("org.freedesktop.UPower", "/org/freedesktop/UPower", "org.freedesktop.DBus.Properties", "Get") orelse return;
         defer c.dbus_message_unref(m);
         var it: c.DBusMessageIter = undefined;
         c.dbus_message_iter_init_append(m, &it);
         dbus.appendString(&it, "org.freedesktop.UPower");
         dbus.appendString(&it, "OnBattery");
-        const reply = b.call(m, 1000) orelse return null;
-        defer c.dbus_message_unref(reply);
+        _ = i.on_battery_call.start(b, m, 1000);
+    }
+
+    fn onOnBattery(cl: *dbus.Bus.Call, reply: ?*c.DBusMessage) void {
+        const i: *Idle = @fieldParentPtr("on_battery_call", cl);
         var r: c.DBusMessageIter = undefined;
-        if (c.dbus_message_iter_init(reply, &r) == 0 or c.dbus_message_iter_get_arg_type(&r) != c.DBUS_TYPE_VARIANT) return null;
+        if (c.dbus_message_iter_init(reply orelse return, &r) == 0 or c.dbus_message_iter_get_arg_type(&r) != c.DBUS_TYPE_VARIANT) return;
         var v: c.DBusMessageIter = undefined;
         c.dbus_message_iter_recurse(&r, &v);
-        return (dbus.basic(u32, &v, c.DBUS_TYPE_BOOLEAN) orelse return null) != 0;
+        i.on_battery = (dbus.basic(u32, &v, c.DBUS_TYPE_BOOLEAN) orelse return) != 0;
+        i.armSuspend();
+        i.checkBattery();
     }
 
     /// UPower's properties changed: OnBattery, perhaps.
@@ -577,18 +596,23 @@ pub const Idle = struct {
         }
     }
 
-    /// Reads the whole DisplayDevice.
-    fn readAllBattery(i: *Idle) void {
+    /// Asks UPower for the whole DisplayDevice.
+    fn askBattery(i: *Idle) void {
         const b = i.login orelse return;
         const m = c.dbus_message_new_method_call("org.freedesktop.UPower", "/org/freedesktop/UPower/devices/DisplayDevice", "org.freedesktop.DBus.Properties", "GetAll") orelse return;
         defer c.dbus_message_unref(m);
         var it: c.DBusMessageIter = undefined;
         c.dbus_message_iter_init_append(m, &it);
         dbus.appendString(&it, "org.freedesktop.UPower.Device");
-        const reply = b.call(m, 1000) orelse return;
-        defer c.dbus_message_unref(reply);
+        _ = i.battery_call.start(b, m, 1000);
+    }
+
+    fn onDisplayDevice(cl: *dbus.Bus.Call, reply: ?*c.DBusMessage) void {
+        const i: *Idle = @fieldParentPtr("battery_call", cl);
         var r: c.DBusMessageIter = undefined;
-        if (c.dbus_message_iter_init(reply, &r) != 0) i.readBattery(r);
+        if (c.dbus_message_iter_init(reply orelse return, &r) == 0) return;
+        i.readBattery(r);
+        i.checkBattery();
     }
 
     /// The battery changed, or the charger, or the settings: warns of a
@@ -706,31 +730,19 @@ pub const Idle = struct {
         c.dbus_bus_add_match(b.conn, "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'", null);
         c.dbus_bus_add_match(b.conn, "type='signal',sender='org.freedesktop.UPower',path='/org/freedesktop/UPower',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'", null);
         c.dbus_bus_add_match(b.conn, "type='signal',sender='org.freedesktop.UPower',path='/org/freedesktop/UPower/devices/DisplayDevice',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'", null);
-        i.on_battery = i.readOnBattery() orelse false;
-        i.readAllBattery();
-        i.session_path = i.findSession();
-        if (i.session_path) |p| {
-            var buf: [512]u8 = undefined;
-            const rule = std.fmt.bufPrintSentinel(&buf, "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Session',member='Lock',path='{s}'", .{p}, 0) catch return;
-            c.dbus_bus_add_match(b.conn, rule.ptr, null);
-        }
+        // None of them is waited for: a service that does not answer
+        // would hold up the start by a second each.
+        i.askOnBattery();
+        i.askBattery();
+        i.askSession(.{ .pid = @intCast(c.getpid()) });
     }
 
-    /// logind's object for this session: WayStep's own, else
+    /// Asks logind for this session's object: WayStep's own, else
     /// XDG_SESSION_ID's.
-    fn findSession(i: *Idle) ?[:0]u8 {
-        const b = i.login.?;
-        if (i.managerCall("GetSessionByPID", .{ .pid = @intCast(c.getpid()) })) |p| return p;
-        const id = i.server.opts.env.get("XDG_SESSION_ID") orelse return null;
-        const idz = gpa.dupeSentinel(u8, id, 0) catch return null;
-        defer gpa.free(idz);
-        _ = b;
-        return i.managerCall("GetSession", .{ .id = idz });
-    }
-
-    fn managerCall(i: *Idle, method: [:0]const u8, arg: union(enum) { pid: u32, id: [:0]const u8 }) ?[:0]u8 {
-        const b = i.login.?;
-        const m = c.dbus_message_new_method_call("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", method) orelse return null;
+    fn askSession(i: *Idle, arg: union(enum) { pid: u32, id: [:0]const u8 }) void {
+        const b = i.login orelse return;
+        const method: [:0]const u8 = if (arg == .pid) "GetSessionByPID" else "GetSession";
+        const m = c.dbus_message_new_method_call("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", method) orelse return;
         defer c.dbus_message_unref(m);
         var it: c.DBusMessageIter = undefined;
         c.dbus_message_iter_init_append(m, &it);
@@ -738,13 +750,26 @@ pub const Idle = struct {
             .pid => |p| dbus.append(&it, c.DBUS_TYPE_UINT32, p),
             .id => |s| dbus.appendString(&it, s),
         }
-        const reply = b.call(m, 1000) orelse return null;
-        defer c.dbus_message_unref(reply);
+        i.session_by_id = arg == .id;
+        _ = i.session_call.start(b, m, 1000);
+    }
+
+    fn onSession(cl: *dbus.Bus.Call, reply: ?*c.DBusMessage) void {
+        const i: *Idle = @fieldParentPtr("session_call", cl);
         var r: c.DBusMessageIter = undefined;
-        if (c.dbus_message_iter_init(reply, &r) == 0) return null;
-        const p = dbus.string(&r);
-        if (p.len == 0) return null;
-        return gpa.dupeSentinel(u8, p, 0) catch null;
+        const path = if (reply != null and c.dbus_message_iter_init(reply, &r) != 0) dbus.string(&r) else "";
+        if (path.len == 0) {
+            if (i.session_by_id) return;
+            const id = i.server.opts.env.get("XDG_SESSION_ID") orelse return;
+            const idz = gpa.dupeSentinel(u8, id, 0) catch return;
+            defer gpa.free(idz);
+            return i.askSession(.{ .id = idz });
+        }
+        const p = gpa.dupeSentinel(u8, path, 0) catch return;
+        i.session_path = p;
+        var buf: [512]u8 = undefined;
+        const rule = std.fmt.bufPrintSentinel(&buf, "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Session',member='Lock',path='{s}'", .{p}, 0) catch return;
+        c.dbus_bus_add_match(i.login.?.conn, rule.ptr, null);
     }
 
     /// Asks logind for the sleep inhibitor, without waiting: a logind
