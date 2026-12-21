@@ -193,6 +193,18 @@ if [ "${1:-}" = --inner ]; then
 		sleep 0.5
 		ctl capture "$TMP/shot.png"
 		;;
+	pipe-menu)
+		# The root menu's first entry is a pipe menu whose command
+		# does not write for 30 seconds; dragging onto it must not stop
+		# the compositor that long.
+		ctl motion 300 200
+		ctl button 3 press
+		sleep 0.3
+		timeout 6 "$CTL" motion 290 237 || exit 1
+		ctl button 3 release
+		ctl key Escape
+		ctl capture "$TMP/shot.png"
+		;;
 	*)
 		"$T/wlsolid" -g 300x200 -t A -c ffffff >/dev/null 2>&1 &
 		[ -n "${RT_NO_X:-}" ] || "$T/xsolid" -g 200x100 -t X -c 33cc66 >/dev/null 2>&1 &
@@ -348,6 +360,12 @@ done_home
 
 new_home
 check dockapp-group 640x480
+done_home
+
+new_home
+mkdir -p "$CFG"
+printf '("Menu", ("Slow", OPEN_MENU, "| sleep 30"), ("X", EXEC, "true"))\n' >"$CFG/RootMenu"
+check pipe-menu 640x480
 done_home
 
 new_home

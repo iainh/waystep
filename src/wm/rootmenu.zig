@@ -521,7 +521,7 @@ pub const Loader = struct {
             l.warn("could not open menu file \"{s}\": pipe command is too long", .{words[0]});
             return null;
         };
-        const data = readPipe(l.gpa, pipeCommand(cmd)) orelse {
+        const data = readPipe(l.gpa, pipeCommand(cmd), pipe_timeout_ms) orelse {
             l.warn("could not open menu file \"{s}\"", .{pipeCommand(cmd)});
             return null;
         };
@@ -536,7 +536,7 @@ pub const Loader = struct {
             l.warn("could not open menu file \"{s}\": pipe command for PropertyList is too long", .{words[0]});
             return null;
         };
-        const data = readPipe(l.gpa, pipeCommand(cmd)) orelse return null;
+        const data = readPipe(l.gpa, pipeCommand(cmd), pipe_timeout_ms) orelse return null;
         defer l.gpa.free(data);
         const pl = proplist.parse(l.gpa, data, null) catch return null;
         defer pl.release();
@@ -1009,12 +1009,67 @@ fn readWholeFile(gpa: Allocator, path: []const u8) ?[]u8 {
     return readStream(gpa, f);
 }
 
-fn readPipe(gpa: Allocator, cmd: []const u8) ?[]u8 {
+/// How long a pipe menu's command may run. The menu waits for it with
+/// the compositor stopped, so one that takes longer is killed, with what
+/// it started, and its menu is not opened.
+const pipe_timeout_ms = 3000;
+
+/// The output of `sh -c cmd`, or null when it is more than
+/// menuparser.max_file_size or takes longer than `timeout_ms`.
+fn readPipe(gpa: Allocator, cmd: []const u8, timeout_ms: i64) ?[]u8 {
     const z = gpa.dupeSentinel(u8, cmd, 0) catch return null;
     defer gpa.free(z);
-    const f = c.popen(z.ptr, "r") orelse return null;
-    defer _ = c.pclose(f);
-    return readStream(gpa, f);
+    var fds: [2]c_int = undefined;
+    if (c.pipe(&fds) != 0) return null;
+    for (fds) |fd| _ = c.fcntl(fd, c.F_SETFD, c.FD_CLOEXEC);
+    const argv = [_:null]?[*:0]const u8{ "sh", "-c", z.ptr };
+    const pid = c.fork();
+    if (pid == 0) {
+        _ = c.setpgid(0, 0);
+        _ = c.dup2(fds[1], 1);
+        _ = c.execv("/bin/sh", @ptrCast(&argv));
+        c._exit(127);
+    }
+    _ = c.close(fds[1]);
+    defer _ = c.close(fds[0]);
+    if (pid < 0) return null;
+    // Also here, so the group exists before any kill below.
+    _ = c.setpgid(pid, pid);
+    const out = readFd(gpa, fds[0], timeout_ms);
+    if (out == null) _ = c.kill(-pid, c.SIGKILL);
+    _ = c.waitpid(pid, null, 0);
+    return out;
+}
+
+/// What `fd` gives until its end, or null past menuparser.max_file_size
+/// or after `timeout_ms`.
+fn readFd(gpa: Allocator, fd: c_int, timeout_ms: i64) ?[]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    const deadline = nowMs() + timeout_ms;
+    var chunk: [4096]u8 = undefined;
+    while (true) {
+        const left = deadline - nowMs();
+        if (left <= 0) break;
+        var pfd: c.struct_pollfd = .{ .fd = fd, .events = c.POLLIN, .revents = 0 };
+        const ready = c.poll(&pfd, 1, @intCast(left));
+        if (ready < 0 and c.__errno_location().* == c.EINTR) continue;
+        if (ready <= 0) break;
+        const n = c.read(fd, &chunk, chunk.len);
+        if (n < 0 and c.__errno_location().* == c.EINTR) continue;
+        if (n < 0) break;
+        if (n == 0) return out.toOwnedSlice(gpa) catch null;
+        const got = chunk[0..@intCast(n)];
+        if (out.items.len + got.len > menuparser.max_file_size) break;
+        out.appendSlice(gpa, got) catch break;
+    }
+    out.deinit(gpa);
+    return null;
+}
+
+fn nowMs() i64 {
+    var ts: c.struct_timespec = undefined;
+    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
+    return @as(i64, ts.tv_sec) * 1000 + @divTrunc(ts.tv_nsec, 1_000_000);
 }
 
 /// The whole stream, or null past menuparser.max_file_size.
@@ -1128,7 +1183,17 @@ pub fn entryCommand(e: *const Entry) ?struct { Command, ?[]const u8 } {
 const testing = std.testing;
 
 test "a pipe menu command that never stops is cut off" {
-    try testing.expectEqual(@as(?[]u8, null), readPipe(testing.allocator, "yes"));
+    try testing.expectEqual(@as(?[]u8, null), readPipe(testing.allocator, "yes", 10_000));
+}
+
+test "a pipe menu command that does not finish in time is cut off and killed" {
+    const t0 = nowMs();
+    // The background sleep holds the pipe open after the shell is gone.
+    try testing.expectEqual(@as(?[]u8, null), readPipe(testing.allocator, "echo T EXEC x; sleep 30 & wait", 200));
+    try testing.expect(nowMs() - t0 < 5000);
+    const out = readPipe(testing.allocator, "echo T EXEC x", 5000).?;
+    defer testing.allocator.free(out);
+    try testing.expectEqualStrings("T EXEC x\n", out);
 }
 
 test "next_token and separateCommand" {
