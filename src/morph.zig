@@ -356,6 +356,13 @@ const Copy = struct {
     /// Lays every piece out where `map.box` puts it ({x0, y0, x1, y1} on
     /// the screen), at `alpha` of its opacity.
     fn place(cp: *Copy, map: anytype, alpha: f32) void {
+        // Each change to a shown piece works out again what the whole
+        // scene shows under it; changed while hidden, the copy needs that
+        // only once, when it shows again.
+        const tree = cp.tree.node();
+        const shown = tree.isEnabled();
+        tree.setEnabled(false);
+        defer tree.setEnabled(shown);
         for (cp.pieces.items) |*p| {
             const n = p.sb.node();
             const b = map.box(p);
