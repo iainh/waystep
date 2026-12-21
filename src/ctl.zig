@@ -4,6 +4,8 @@
 //!   motion X Y                        warp the pointer
 //!   button N press|release|click      N = 1 left, 2 middle, 3 right
 //!   swipe FINGERS DX DY [cancel]      a touchpad swipe that moves DX, DY
+//!   overview [open|close]             each thumbnail's window frame and
+//!                                     place in the overview, or closed
 //!   mods [shift] [ctrl] [alt] [logo]  modifiers held from now on (none clears)
 //!   key KEYSYM                        type a key, e.g. Return or a
 //!   capture FILE                      write the next frame as a PNG

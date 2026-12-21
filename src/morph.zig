@@ -78,7 +78,7 @@ fn easeInOutCubic(t: f32) f32 {
     return if (t < 0.5) 4 * t * t * t else 1 - std.math.pow(f32, -2 * t + 2, 3) / 2;
 }
 
-fn easeOutCubic(t: f32) f32 {
+pub fn easeOutCubic(t: f32) f32 {
     return 1 - std.math.pow(f32, 1 - t, 3);
 }
 
@@ -98,7 +98,7 @@ fn frameRect(v: *const View) Rect {
 /// at its place relative to the window's frame. Rectangles are copied as
 /// one-pixel buffers: unlike scene rectangles, buffers can refuse input,
 /// so clicks go through the copy to what is under it.
-const Piece = struct {
+pub const Piece = struct {
     x: f32,
     y: f32,
     w: f32,
@@ -112,7 +112,7 @@ fn noInput(_: *scene.Buffer, _: *f64, _: *f64) callconv(.c) bool {
 }
 
 /// A copy of a window's scene tree, laid out for any rectangle.
-const Copy = struct {
+pub const Copy = struct {
     tree: *scene.Tree,
     pieces: std.ArrayList(Piece) = .empty,
     /// The window's frame when it was copied.
@@ -122,7 +122,7 @@ const Copy = struct {
     /// Only the parts of each leaf that nothing opaque above it hides are
     /// copied: when the copy fades, what the window hides (the black
     /// rectangle behind its frame, the shadow's corners) must stay hidden.
-    fn create(v: *View) ?Copy {
+    pub fn create(v: *View) ?Copy {
         var leaves: std.ArrayList(Leaf) = .empty;
         defer {
             for (leaves.items) |*l| l.deinit();
@@ -172,7 +172,7 @@ const Copy = struct {
         return cp;
     }
 
-    fn destroy(cp: *Copy) void {
+    pub fn destroy(cp: *Copy) void {
         cp.tree.node().destroy();
         cp.pieces.deinit(gpa);
     }
@@ -355,7 +355,7 @@ const Copy = struct {
 
     /// Lays every piece out where `map.box` puts it ({x0, y0, x1, y1} on
     /// the screen), at `alpha` of its opacity.
-    fn place(cp: *Copy, map: anytype, alpha: f32) void {
+    pub fn place(cp: *Copy, map: anytype, alpha: f32) void {
         // Each change to a shown piece works out again what the whole
         // scene shows under it; changed while hidden, the copy needs that
         // only once, when it shows again.
@@ -387,7 +387,7 @@ const Copy = struct {
 /// started. When steps are captured or delayed it moves in equal steps
 /// instead. It ends at once when the Animator finishes the animation
 /// early: `finish` shows the end.
-const Clock = struct {
+pub const Clock = struct {
     anim: *const anim.Animator,
     start: i64,
     ms: u32,
@@ -395,7 +395,7 @@ const Clock = struct {
     fixed: bool,
     ended: bool = false,
 
-    fn init(s: *Server, ms: u32) Clock {
+    pub fn init(s: *Server, ms: u32) Clock {
         const a = &s.anim;
         return .{ .anim = a, .start = nowUs(), .ms = ms, .fixed = a.capture_dir != null or a.delay_ms != null };
     }
@@ -407,7 +407,7 @@ const Clock = struct {
     }
 
     /// The next point to show, or null after the end was shown.
-    fn next(cl: *Clock) ?f32 {
+    pub fn next(cl: *Clock) ?f32 {
         if (cl.ended or cl.anim.finishing) return null;
         const i: f32 = @floatFromInt(cl.i);
         cl.i += 1;
@@ -436,7 +436,7 @@ fn frameDone(v: *View) void {
 
 /// The time to the next step: a little under the first output's frame, so
 /// no frame is missed.
-fn stepUs(s: *Server) u32 {
+pub fn stepUs(s: *Server) u32 {
     const outs = s.outputs.items;
     const mhz: i64 = if (outs.len > 0) outs[0].wlr_output.refresh else 0;
     const frame: i64 = if (mhz > 0) @divTrunc(1_000_000_000, mhz) else 16_667;

@@ -1,0 +1,364 @@
+//! The overview, as macOS's Mission Control shows windows: a four-finger
+//! swipe up hides the windows on the current workspace and shows copies of
+//! them side by side over the dimmed desktop, each head's on that head.
+//! Clicking one closes the overview and raises and focuses its window;
+//! Escape, another swipe or a click anywhere else closes it. The copies show
+//! what the windows showed when it opened. wm/overview.zig lays them out.
+
+const std = @import("std");
+const c = @import("c");
+const scene = @import("scene.zig");
+const morph = @import("morph.zig");
+const layout = @import("wm/overview.zig");
+const Server = @import("server.zig").Server;
+const View = @import("view.zig").View;
+const gpa = @import("alloc.zig").gpa;
+
+const Rect = layout.Rect;
+
+const anim_ms = 250;
+/// The dimming rectangle's alpha once open.
+const dim_alpha = 0.5;
+/// The border around the thumbnail under the pointer, premultiplied.
+const highlight_color = [4]f32{ 0.35, 0.6, 1, 1 };
+const highlight_width = 4;
+
+const RectF = struct { x: f32, y: f32, w: f32, h: f32 };
+
+/// Puts the pieces of a copy of a window whose frame was `base` into `r`,
+/// all scaled alike.
+const Scaled = struct {
+    base: Rect,
+    r: RectF,
+
+    pub fn box(m: Scaled, p: *const morph.Piece) [4]f32 {
+        const kx = m.r.w / @as(f32, @floatFromInt(@max(m.base.w, 1)));
+        const ky = m.r.h / @as(f32, @floatFromInt(@max(m.base.h, 1)));
+        return .{ m.r.x + p.x * kx, m.r.y + p.y * ky, m.r.x + (p.x + p.w) * kx, m.r.y + (p.y + p.h) * ky };
+    }
+};
+
+const Thumb = struct {
+    v: *View,
+    copy: morph.Copy,
+    /// The window's frame when it was copied.
+    frame: Rect,
+    slot: Rect = .{},
+
+    /// Where it shows `at` of the way from its window to its slot.
+    fn rect(t: *const Thumb, at: f32) RectF {
+        const a = t.frame;
+        const b = t.slot;
+        return .{
+            .x = mix(a.x, b.x, at),
+            .y = mix(a.y, b.y, at),
+            .w = mix(a.w, b.w, at),
+            .h = mix(a.h, b.h, at),
+        };
+    }
+
+    fn contains(t: *const Thumb, at: f32, x: f64, y: f64) bool {
+        const r = t.rect(at);
+        return x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h;
+    }
+};
+
+fn mix(a: i32, b: i32, t: f32) f32 {
+    const fa: f32 = @floatFromInt(a);
+    return fa + (@as(f32, @floatFromInt(b)) - fa) * t;
+}
+
+pub const Overview = struct {
+    server: *Server,
+    phase: enum { idle, opening, open, closing } = .idle,
+    tree: ?*scene.Tree = null,
+    dim: ?*scene.Rect = null,
+    highlight: ?*scene.Rect = null,
+    thumbs: std.ArrayList(Thumb) = .empty,
+    /// How far the thumbnails are from their windows (0) to their slots
+    /// (1), and where the running animation started and goes.
+    at: f32 = 0,
+    from: f32 = 0,
+    to: f32 = 0,
+    clock: morph.Clock = undefined,
+    timer: ?*c.struct_wl_event_source = null,
+    hover: ?usize = null,
+    /// The window to raise and focus once the overview is gone.
+    chosen: ?*View = null,
+    reply: [2048]u8 = undefined,
+
+    pub fn init(o: *Overview, s: *Server) void {
+        o.* = .{ .server = s };
+        o.timer = c.wl_event_loop_add_timer(s.loop, onTimer, o);
+    }
+
+    /// At exit: frees the copies and leaves the windows, which are going
+    /// too, alone.
+    pub fn deinit(o: *Overview) void {
+        if (o.timer) |t| _ = c.wl_event_source_remove(t);
+        o.timer = null;
+        for (o.thumbs.items) |*t| t.copy.destroy();
+        o.thumbs.deinit(gpa);
+        if (o.tree) |t| t.node().destroy();
+        o.* = .{ .server = o.server };
+    }
+
+    pub fn active(o: *const Overview) bool {
+        return o.phase != .idle;
+    }
+
+    /// Shows the windows on the current workspace; while closing, goes
+    /// back to showing them.
+    pub fn open(o: *Overview) void {
+        const s = o.server;
+        switch (o.phase) {
+            .opening, .open => return,
+            .closing => {
+                o.chosen = null;
+                o.phase = .opening;
+                return o.animate(1);
+            },
+            .idle => {},
+        }
+        if (s.protocols.locked) return;
+        // Copies of windows still morphing would show the old geometry.
+        s.anim.finishNow();
+        var box: c.struct_wlr_box = .{};
+        c.wlr_output_layout_get_box(s.output_layout, null, &box);
+        const tree = scene.Tree.create(s.level(.overlay)) orelse return;
+        o.tree = tree;
+        const clear = [4]f32{ 0, 0, 0, 0 };
+        o.dim = scene.Rect.create(tree, box.width, box.height, &clear);
+        if (o.dim) |d| d.node().setPosition(box.x, box.y);
+        o.highlight = scene.Rect.create(tree, 0, 0, &highlight_color);
+        if (o.highlight) |h| h.node().setEnabled(false);
+        // Least recently focused first, so the focused one is on top.
+        for (s.views.items) |v| {
+            if (!v.isVisible()) continue;
+            var copy = morph.Copy.create(v) orelse continue;
+            const f = copy.base;
+            o.thumbs.append(gpa, .{ .v = v, .copy = copy, .frame = .{ .x = f.x, .y = f.y, .w = f.w, .h = f.h } }) catch {
+                copy.destroy();
+                continue;
+            };
+            copy.tree.node().reparent(tree);
+        }
+        if (o.thumbs.items.len == 0) return o.teardown();
+        const heads = s.heads();
+        for (0..heads.count()) |h| {
+            var idx: [layout.max_windows]usize = undefined;
+            var frames: [layout.max_windows]Rect = undefined;
+            var n: usize = 0;
+            for (o.thumbs.items, 0..) |*t, i| {
+                if (n == idx.len or s.viewHead(t.v) != h) continue;
+                idx[n] = i;
+                frames[n] = t.frame;
+                n += 1;
+            }
+            var slots: [layout.max_windows]Rect = undefined;
+            const a = s.windowArea(h);
+            layout.layout(.{ .x1 = a.x1, .y1 = a.y1, .x2 = a.x2, .y2 = a.y2 }, frames[0..n], slots[0..n]);
+            for (idx[0..n], slots[0..n]) |i, r| o.thumbs.items[i].slot = r;
+        }
+        // Past the most a head shows: they stay where they are.
+        for (o.thumbs.items) |*t| {
+            if (t.slot.w == 0) t.slot = t.frame;
+            t.v.tree.node().setEnabled(false);
+        }
+        c.wlr_seat_pointer_clear_focus(s.seat);
+        o.at = 0;
+        o.hover = null;
+        o.chosen = null;
+        o.phase = .opening;
+        o.animate(1);
+    }
+
+    /// Slides the copies back to their windows, then raises and focuses
+    /// `chosen`.
+    pub fn close(o: *Overview, chosen: ?*View) void {
+        if (o.phase == .idle or o.phase == .closing) return;
+        o.chosen = chosen;
+        if (chosen) |v| for (o.thumbs.items) |*t| {
+            if (t.v == v) t.copy.tree.node().raiseToTop();
+        };
+        o.hover = null;
+        o.phase = .closing;
+        o.animate(0);
+    }
+
+    /// Ends it at once, without choosing a window.
+    pub fn closeNow(o: *Overview) void {
+        if (o.phase == .idle) return;
+        o.chosen = null;
+        o.teardown();
+    }
+
+    /// The window is going away.
+    pub fn viewGone(o: *Overview, v: *View) void {
+        if (o.chosen == v) o.chosen = null;
+        for (o.thumbs.items, 0..) |*t, i| {
+            if (t.v != v) continue;
+            t.copy.destroy();
+            _ = o.thumbs.orderedRemove(i);
+            o.hover = null;
+            break;
+        }
+        if (o.phase != .idle and o.thumbs.items.len == 0) o.closeNow();
+    }
+
+    fn animate(o: *Overview, to: f32) void {
+        o.from = o.at;
+        o.to = to;
+        o.clock = morph.Clock.init(o.server, anim_ms);
+        o.step();
+    }
+
+    fn step(o: *Overview) void {
+        const t = o.clock.next() orelse return o.settled();
+        o.at = o.from + (o.to - o.from) * morph.easeOutCubic(t);
+        o.show();
+        const ms = @max(1, morph.stepUs(o.server) / 1000);
+        if (o.timer) |tm| _ = c.wl_event_source_timer_update(tm, @intCast(ms));
+    }
+
+    fn onTimer(data: ?*anyopaque) callconv(.c) c_int {
+        const o: *Overview = @ptrCast(@alignCast(data));
+        if (o.phase == .opening or o.phase == .closing) o.step();
+        return 0;
+    }
+
+    fn settled(o: *Overview) void {
+        switch (o.phase) {
+            .opening => {
+                o.phase = .open;
+                o.updateHover();
+            },
+            .closing => o.teardown(),
+            else => {},
+        }
+    }
+
+    /// Shows the windows again and frees the copies.
+    fn teardown(o: *Overview) void {
+        const s = o.server;
+        if (o.timer) |t| _ = c.wl_event_source_timer_update(t, 0);
+        for (o.thumbs.items) |*t| {
+            t.v.tree.node().setEnabled(t.v.isVisible());
+            t.copy.destroy();
+        }
+        o.thumbs.clearRetainingCapacity();
+        if (o.tree) |t| t.node().destroy();
+        o.tree = null;
+        o.dim = null;
+        o.highlight = null;
+        o.hover = null;
+        o.at = 0;
+        o.phase = .idle;
+        const chosen = o.chosen;
+        o.chosen = null;
+        if (chosen) |v| s.menus.makeWindowVisible(v);
+        s.processMotion(nowMs());
+    }
+
+    fn show(o: *Overview) void {
+        if (o.dim) |d| {
+            const a: f32 = dim_alpha * o.at;
+            d.setColor(&.{ 0, 0, 0, a });
+        }
+        for (o.thumbs.items) |*t| t.copy.place(Scaled{ .base = t.frame, .r = t.rect(o.at) }, 1);
+        const h = o.highlight orelse return;
+        const i = o.hover orelse return h.node().setEnabled(false);
+        const r = o.thumbs.items[i].rect(o.at);
+        const x: i32 = @intFromFloat(@round(r.x));
+        const y: i32 = @intFromFloat(@round(r.y));
+        h.setSize(@as(i32, @intFromFloat(@round(r.w))) + 2 * highlight_width, @as(i32, @intFromFloat(@round(r.h))) + 2 * highlight_width);
+        h.node().setPosition(x - highlight_width, y - highlight_width);
+        h.node().placeBelow(o.thumbs.items[i].copy.tree.node());
+        h.node().setEnabled(true);
+    }
+
+    /// The thumbnail under the pointer, the top one where they overlap.
+    fn thumbAt(o: *const Overview) ?usize {
+        const x = o.server.cursor.x;
+        const y = o.server.cursor.y;
+        var i = o.thumbs.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (o.thumbs.items[i].contains(o.at, x, y)) return i;
+        }
+        return null;
+    }
+
+    fn updateHover(o: *Overview) void {
+        const now = if (o.phase == .open) o.thumbAt() else null;
+        if (now == o.hover) return;
+        o.hover = now;
+        o.show();
+    }
+
+    // ---- input, which the overview takes while it shows ----
+
+    pub fn handleMotion(o: *Overview) bool {
+        if (o.phase == .idle) return false;
+        o.updateHover();
+        return true;
+    }
+
+    /// A press on a thumbnail chooses its window; any other closes it.
+    pub fn handleButton(o: *Overview, button: u32, pressed: bool) bool {
+        if (o.phase == .idle) return false;
+        if (!pressed or o.phase == .closing) return true;
+        const i = o.thumbAt();
+        o.close(if (button == c.BTN_LEFT and i != null) o.thumbs.items[i.?].v else null);
+        return true;
+    }
+
+    pub fn handleAxis(o: *Overview) bool {
+        return o.phase != .idle;
+    }
+
+    /// Escape closes it; Return chooses the window under the pointer, else
+    /// the focused one.
+    pub fn handleKey(o: *Overview, kb: *c.struct_wlr_keyboard, keycode: u32, pressed: bool) bool {
+        if (o.phase == .idle) return false;
+        if (!pressed) return true;
+        const st = kb.xkb_state orelse return true;
+        const ks = c.xkb_state_key_get_one_sym(st, keycode + 8);
+        if (ks == c.XKB_KEY_Escape) {
+            o.close(null);
+        } else if (ks == c.XKB_KEY_Return or ks == c.XKB_KEY_KP_Enter) {
+            o.close(if (o.hover) |i| o.thumbs.items[i].v else o.server.focused);
+        }
+        return true;
+    }
+
+    // ---- the control socket ----
+
+    /// `overview` lists each thumbnail's window frame and slot, from the
+    /// bottom one up, as `X Y W H X Y W H` separated by commas, or
+    /// `closed`; `overview open` and `overview close` open and close it.
+    pub fn runCommand(o: *Overview, it: anytype) []const u8 {
+        if (it.next()) |sub| {
+            if (std.mem.eql(u8, sub, "open")) {
+                o.open();
+            } else if (std.mem.eql(u8, sub, "close")) {
+                o.close(null);
+            } else return "error: usage: overview [open|close]";
+            return "ok";
+        }
+        if (o.phase == .idle) return "closed";
+        var w: std.Io.Writer = .fixed(&o.reply);
+        for (o.thumbs.items, 0..) |*t, i| {
+            const f = t.frame;
+            const r = t.slot;
+            w.print("{s}{d} {d} {d} {d} {d} {d} {d} {d}", .{ if (i > 0) ", " else "", f.x, f.y, f.w, f.h, r.x, r.y, r.w, r.h }) catch return "error: too many windows";
+        }
+        return w.buffered();
+    }
+};
+
+fn nowMs() u32 {
+    var ts: c.struct_timespec = undefined;
+    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
+    return @truncate(@as(u64, @intCast(ts.tv_sec)) * 1000 + @as(u64, @intCast(ts.tv_nsec)) / 1_000_000);
+}

@@ -213,14 +213,16 @@ pub fn swipeUpdate(s: *Server, time: u32, dx: f64, dy: f64) void {
     c.wlr_pointer_gestures_v1_send_swipe_update(s.gestures, s.seat, time, dx, dy);
 }
 
-/// Four fingers down tile the windows; up is kept for the overview.
+/// Four fingers up open the overview and down tile the windows; either
+/// closes the overview.
 pub fn swipeEnd(s: *Server, time: u32, cancelled: bool) void {
     const sw = s.pointer.swipe orelse Swipe{ .own = false };
     s.pointer.swipe = null;
     if (!sw.own) return c.wlr_pointer_gestures_v1_send_swipe_end(s.gestures, s.seat, time, cancelled);
-    if (cancelled or s.pointerGrabbed() or s.ui.cycle.active) return;
-    if (@abs(sw.dy) <= @abs(sw.dx) or @abs(sw.dy) < swipe_distance) return;
-    if (sw.dy > 0) tileWindows(s);
+    if (cancelled or @abs(sw.dy) <= @abs(sw.dx) or @abs(sw.dy) < swipe_distance) return;
+    if (s.overview.active()) return s.overview.close(null);
+    if (s.pointerGrabbed() or s.ui.cycle.active) return;
+    if (sw.dy > 0) tileWindows(s) else s.overview.open();
 }
 
 /// Tiles the windows on the current workspace and the pointer's head in

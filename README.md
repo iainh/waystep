@@ -281,9 +281,10 @@ depend on them, so your Window Maker files carry over:
   scrolling, tap to click, scroll and click methods, left-handed buttons),
   come from new Settings options and apply to every device at once.
   See [docs/session.md](docs/session.md).
-- A four-finger swipe down on a touchpad tiles the windows on the screen
-  in a grid; swiping down again puts them back. Programs get the other
-  touchpad gestures.
+- A four-finger swipe up on a touchpad shows every window side by side
+  to pick one from, as Mission Control does; a swipe down tiles the
+  windows on the screen in a grid, and swiping down again puts them back.
+  Programs get the other touchpad gestures.
 - WayStep shows desktop notifications itself, in WINGs-style panels with
   icons and action buttons, blanks the screen when idle, and locks it with
   waystep-lock, its own locker (built separately), after blanking and

@@ -5,8 +5,9 @@
 #
 # Swipes through the control socket (waystepctl swipe) and checks where
 # the focused window goes: four fingers down tile the windows on the
-# pointer's head in a grid, and do it again to put them back. Window
-# Maker's own maximize actions give the expected cells. Prints one line
+# pointer's head in a grid, and do it again to put them back; Window
+# Maker's own maximize actions give the expected cells. Four fingers up
+# open the overview, and clicking a thumbnail focuses its window. Prints one line
 # per check and exits 1 if any failed. Captures go to
 # .amp/in/artifacts/gesture-*.png.
 set -eu
@@ -94,6 +95,8 @@ swipe 3 0 300
 check "three fingers go to the client" "$start" "$(geom)"
 swipe 4 0 -300
 check "four fingers up do not tile" "$start" "$(geom)"
+"$CTL" overview close >/dev/null
+sleep 0.6
 swipe 4 0 50
 check "a short swipe does not tile" "$start" "$(geom)"
 swipe 4 0 300 cancel
@@ -101,3 +104,54 @@ check "a cancelled swipe does not tile" "$start" "$(geom)"
 swipe 4 400 300
 check "a mostly sideways swipe does not tile" "$start" "$(geom)"
 capture untiled
+
+# 4. Four fingers up open the overview of the three windows.
+ov() { "$CTL" overview; }
+swipe 3 0 -300
+check "three fingers up do not open the overview" closed "$(ov)"
+swipe 4 0 -300
+check "four fingers up show three thumbnails" 3 "$(ov | tr ',' '\n' | grep -c .)"
+capture overview
+# Every thumbnail is smaller than its window and on the screen.
+check "thumbnails fit on the screen" yes "$(ov | tr ',' '\n' | awk '
+	$7 > $3 || $8 > $4 || $5 < 0 || $6 < 0 || $5 + $7 > 1280 || $6 + $8 > 800 { bad = 1 }
+	END { print bad ? "no" : "yes" }')"
+
+# Clicking a window that is not focused focuses it.
+focused=$(geom | awk '{ print $1, $2 }')
+pick=$(ov | tr ',' '\n' | awk -v f="$focused" '$1 " " $2 != f { print; exit }')
+cx=$(echo "$pick" | awk '{ print $5 + int($7 / 2) }')
+cy=$(echo "$pick" | awk '{ print $6 + int($8 / 2) }')
+"$CTL" motion "$cx" "$cy" >/dev/null
+sleep 0.1
+capture overview-hover
+"$CTL" button 1 click >/dev/null
+sleep 0.6
+check "a click closes the overview" closed "$(ov)"
+check "the clicked window is focused" "$(echo "$pick" | awk '{ print $1, $2 }')" "$(geom | awk '{ print $1, $2 }')"
+capture chosen
+
+# Escape and another swipe close it and leave the focus alone.
+start=$(geom)
+swipe 4 0 -300
+"$CTL" key Escape >/dev/null
+sleep 0.6
+check "Escape closes the overview" closed "$(ov)"
+check "Escape keeps the focus" "$start" "$(geom)"
+swipe 4 0 -300
+swipe 4 0 300
+check "a second swipe closes the overview" closed "$(ov)"
+check "closing by swiping does not tile" "$start" "$(geom)"
+
+# 5. A window closing while it shows leaves the rest; a new output closes it.
+"$T/wlsolid" -g 300x200 -t four -c cccc33 >/dev/null 2>&1 &
+FOUR=$!
+sleep 0.7
+swipe 4 0 -300
+check "four thumbnails" 4 "$(ov | tr ',' '\n' | grep -c .)"
+kill "$FOUR"
+sleep 0.5
+check "a closed window's thumbnail goes" 3 "$(ov | tr ',' '\n' | grep -c .)"
+"$CTL" output add 800x600 >/dev/null
+sleep 0.5
+check "a new output closes the overview" closed "$(ov)"

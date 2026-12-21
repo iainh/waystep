@@ -399,6 +399,7 @@ pub const Protocols = struct {
             p.lock_tree = tree;
             p.sizeBackdrop();
         }
+        p.server.overview.closeNow();
         p.locked = true;
     }
 

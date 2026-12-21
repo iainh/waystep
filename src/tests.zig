@@ -7,6 +7,7 @@ test {
     _ = @import("wm/moveres.zig");
     _ = @import("wm/maximize.zig");
     _ = @import("wm/tiling.zig");
+    _ = @import("wm/overview.zig");
     _ = @import("wm/xinerama.zig");
     _ = @import("wm/outputlayout.zig");
     _ = @import("wm/notch.zig");

@@ -29,6 +29,7 @@ const bell_mod = @import("bell.zig");
 const Interact = @import("interact.zig").Interact;
 const Workspaces = @import("workspaces.zig").Workspaces;
 const Pager = @import("pager.zig").Pager;
+const Overview = @import("overview.zig").Overview;
 const icons_mod = @import("icons.zig");
 const font = @import("wstk").font;
 const wm_theme = @import("wstk").theme;
@@ -360,6 +361,7 @@ pub const Keyboard = struct {
         // The pager and move or resize sessions grab the keyboard, as
         // XGrabKeyboard does.
         if (kb.server.pager.handleKey(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED)) return;
+        if (kb.server.overview.handleKey(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED)) return;
         if (kb.server.menus.keyEvent(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED)) return;
         if (kb.server.interact.keyEvent(kb.wlr_keyboard, ev.keycode, ev.state == c.WL_KEYBOARD_KEY_STATE_PRESSED, ev.time_msec)) return;
         if (kb.server.ui.handleKey(kb.wlr_keyboard, ev)) return;
@@ -574,6 +576,7 @@ pub const Server = struct {
     keys: keybind.State = .{},
     workspaces: Workspaces = undefined,
     pager: Pager = undefined,
+    overview: Overview = undefined,
     /// The switch panel, balloons and dialogs.
     ui: *Ui = undefined,
     /// Miniwindows, application icons, the Dock and Clips.
@@ -759,6 +762,7 @@ pub const Server = struct {
         s.anim.init(s);
         try s.workspaces.init(s);
         s.pager.init(s);
+        s.overview.init(s);
         try s.protocols.init(s);
         if (opts.locked) try s.protocols.engage();
         try s.text_input.init(s);
@@ -942,6 +946,7 @@ pub const Server = struct {
         s.icons.deinit();
         s.notches.deinit();
         s.interact.deinit();
+        s.overview.deinit();
         s.pager.deinit();
         s.workspaces.deinit();
         s.ipc.deinit();
@@ -1353,7 +1358,7 @@ pub const Server = struct {
     }
 
     fn handleAxis(s: *Server, ev: *c.struct_wlr_pointer_axis_event) void {
-        if (s.pager.handleAxis(ev)) return;
+        if (s.pager.handleAxis(ev) or s.overview.handleAxis()) return;
         if (s.cursor_mode == .passthrough and !s.interact.active() and s.workspaces.clipAxis(ev)) return;
         const xb = pointer_mod.wheelButton(ev);
         if (xb != 0 and !s.pointerGrabbed() and s.wheel(ev.time_msec, xb)) return;
@@ -1436,7 +1441,7 @@ pub const Server = struct {
     /// crossings and root motion are not reported.
     pub fn pointerGrabbed(s: *Server) bool {
         return s.cursor_mode != .passthrough or s.held_buttons != 0 or s.interact.active() or
-            s.icons.grabbing() or s.pager.phase != .idle or s.ui.select_cb != null;
+            s.icons.grabbing() or s.pager.phase != .idle or s.overview.active() or s.ui.select_cb != null;
     }
 
     pub fn processMotion(s: *Server, time: u32) void {
@@ -1451,7 +1456,7 @@ pub const Server = struct {
             pointer_mod.crossing(s);
             pointer_mod.motion(s);
         }
-        if (s.pager.handleMotion()) return;
+        if (s.pager.handleMotion() or s.overview.handleMotion()) return;
         if (s.interact.motion(time)) return;
         if (s.menus.motion()) return;
         if (s.ui.pointerMotion()) return;
@@ -1538,7 +1543,7 @@ pub const Server = struct {
         const pointer_state = &s.seat.*.pointer_state;
         if (pressed and s.seat.*.drag == null and pointer_state.grab != pointer_state.default_grab and pointer_state.focused_surface == null)
             c.wlr_seat_pointer_end_grab(s.seat);
-        if (s.pager.handleButton(button, pressed)) return;
+        if (s.pager.handleButton(button, pressed) or s.overview.handleButton(button, pressed)) return;
         // Open menus take their clicks before the panels do, and end their
         // grabs; nothing opens while the session is locked.
         if (s.cursor_mode == .passthrough and !s.interact.active() and (!pressed or !s.protocols.locked) and
@@ -2140,6 +2145,7 @@ pub const Server = struct {
     fn forgetView(s: *Server, v: *View) void {
         if (s.grab_view == v) s.endGrab();
         s.ui.viewGone(v);
+        s.overview.viewGone(v);
         s.interact.viewGone(v);
         s.pointer.viewGone(v);
         s.shortcuts.viewGone(v);
@@ -3092,6 +3098,8 @@ pub const Server = struct {
     /// scale): what is on the outputs moves with them, and the screen size,
     /// the backdrop and the Dock's side follow.
     pub fn layoutChanged(s: *Server) void {
+        // Its thumbnails are laid out for the old heads.
+        s.overview.closeNow();
         s.followLayout();
         if (s.xwayland) |x| x.syncPrimary();
         if (s.adding_outputs or s.tiles == null) return;
@@ -3211,6 +3219,8 @@ pub const Server = struct {
             return s.workspaces.command(&it, &s.reply_buf);
         } else if (std.mem.eql(u8, cmd, "anim")) {
             return s.anim.command(&it);
+        } else if (std.mem.eql(u8, cmd, "overview")) {
+            return s.overview.runCommand(&it);
         } else if (std.mem.eql(u8, cmd, "wm")) {
             return s.interact.runCommand(&it);
         } else if (std.mem.eql(u8, cmd, "icons")) {

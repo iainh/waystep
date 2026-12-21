@@ -44,6 +44,7 @@ part of the window manager:
 | `menus` | `menus.zig` | The root, window list, window and workspace menus |
 | `interact` | `interact.zig` | Interactive move, resize and selection |
 | `pager` | `pager.zig` | The workspace pager |
+| `overview` | `overview.zig` | The four-finger swipe up's overview of the windows, laid out by `wm/overview.zig` |
 | `anim` | `anim.zig` | Shade, iconify and slide animations |
 | `ui` | `ui/ui.zig` | Panels, the Run dialog, Alt+Tab |
 | `protocols` | `protocols.zig` | Layer shell, foreign toplevel, activation, idle, session lock, pointer constraints, output management, VT switching |
