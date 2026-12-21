@@ -885,6 +885,13 @@ pub const Server = struct {
     }
 
     pub fn destroy(s: *Server) void {
+        // The backend destroys the keyboards last, after what their key
+        // handlers use, and a keyboard releases the keys still held as it
+        // goes: the Return that answered the exit panel, for one.
+        for (s.keyboards.items) |kb| {
+            wl.disconnect(&kb.key);
+            wl.disconnect(&kb.modifiers);
+        }
         s.stopSessionTarget();
         // Saved while the docked applications still run, also when the
         // display stopped without Shutdown (quit, captures).
