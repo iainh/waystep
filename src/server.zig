@@ -777,6 +777,8 @@ pub const Server = struct {
         wl.connect(&s.seat.events.request_start_drag, Server, "request_start_drag", s, onRequestStartDrag);
         wl.connect(&s.seat.events.start_drag, Server, "start_drag", s, onStartDrag);
         s.drag_tree = try nonNull(scene.Tree.create(scn.tree()));
+        // The drag icon under the pointer is not what it points at.
+        s.drag_tree.?.node().no_input = true;
 
         const vkbd_impl = struct {
             const impl: c.struct_wlr_keyboard_impl = .{ .name = "waystep-virtual-keyboard" };
@@ -1353,11 +1355,7 @@ pub const Server = struct {
 
     pub fn hitTest(s: *Server, lx: f64, ly: f64) Hit {
         var hit: Hit = .{};
-        // The drag icon under the pointer is not what it points at.
-        const icon = if (s.drag_tree) |t| (if (t.node().isEnabled()) t else null) else null;
-        if (icon) |t| t.node().setEnabled(false);
         const node = s.scene.tree().node().at(lx, ly, &hit.sx, &hit.sy);
-        if (icon) |t| t.node().setEnabled(true);
         var n: *scene.Node = node orelse return hit;
         if (n.kind() == .buffer) hit.surface = n.asBuffer().surface();
         while (true) {

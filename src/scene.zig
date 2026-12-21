@@ -87,6 +87,8 @@ pub const Node = struct {
     x: i32 = 0,
     y: i32 = 0,
     enabled: bool = true,
+    /// Shown but passed through by hit testing, with what it holds.
+    no_input: bool = false,
     data: ?*NodeTag = null,
     /// The part of a rect or buffer no opaque node above covers, in layout
     /// coordinates; empty when the node is disabled.
@@ -288,6 +290,8 @@ pub const Node = struct {
         const Ctx = struct {
             lx: f64,
             ly: f64,
+            /// Read by nodesInBoxAt: hit testing skips no_input subtrees.
+            hit_test: void = {},
             rx: f64 = 0,
             ry: f64 = 0,
             found: ?*Node = null,
@@ -428,6 +432,7 @@ fn nodesInBox(n: *Node, box: *const Box, ctx: anytype) bool {
 
 fn nodesInBoxAt(n: *Node, box: *const Box, lx: i32, ly: i32, ctx: anytype) bool {
     if (!n.enabled) return false;
+    if (@hasField(@TypeOf(ctx.*), "hit_test") and n.no_input) return false;
     switch (n.kind_) {
         .tree => {
             const t = n.asTree();
