@@ -393,8 +393,17 @@ pub fn destroyed(xv: *XView) void {
     }
     const d = find(xw, w) orelse return;
     if (d.app) |a| {
-        a.refcount = 0;
-        xw.server.icons.destroyApplication(a);
+        d.app = null;
+        a.dockapp = null;
+        // The dockapp's references go, however many windows it withdrew.
+        // An ordinary window of its group, such as its preferences
+        // window, keeps the application.
+        var held: u32 = 0;
+        for (xw.server.views.items) |v| {
+            if (v.iconic.app == a) held += 1;
+        }
+        a.refcount = held;
+        if (held == 0) xw.server.icons.destroyApplication(a);
     }
     d.releaseIcon();
     d.destroyTileWindow();

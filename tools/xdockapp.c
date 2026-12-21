@@ -2,6 +2,7 @@
  * xdockapp: a minimal X dockapp, for the dockapp parity tests.
  *
  * Usage: xdockapp [-g WxH] [-c RRGGBB] [-k RRGGBB] [-a NAME] [-n] [-m] [-d]
+ *                 [-w] [-x MS]
  *
  * Maps a main window in WithdrawnState, its own window group, whose
  * WM_HINTS icon window (WxH, default 48x48) is filled with the colour
@@ -12,7 +13,11 @@
  * -m maps the icon window itself, half a second before the main window,
  * as some dockapps do. -d makes the icon window XdndAware, so the window
  * manager leaves drops on the tile to the dockapp.
- * Exits when its main window is destroyed or the connection breaks.
+ * -w also maps an ordinary 120x80 window, of class "DockAppPrefs", in
+ * the dockapp's window group, as a dockapp's preferences window is. -x MS destroys the main window
+ * MS milliseconds after mapping it, and keeps running.
+ * Exits when its main window is destroyed (unless -x) or the connection
+ * breaks.
  */
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
@@ -24,7 +29,7 @@
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: xdockapp [-g WxH] [-c RRGGBB] [-k RRGGBB] [-a NAME] [-n] [-m] [-d]\n");
+	fprintf(stderr, "usage: xdockapp [-g WxH] [-c RRGGBB] [-k RRGGBB] [-a NAME] [-n] [-m] [-d] [-w] [-x MS]\n");
 	exit(2);
 }
 
@@ -54,7 +59,7 @@ int main(int argc, char **argv)
 	unsigned w = 48, h = 48;
 	unsigned long rgb[2] = { 0xff0000, 0x00ff00 };
 	const char *name = "xdockapp";
-	int no_icon = 0, map_icon = 0, dnd_aware = 0;
+	int no_icon = 0, map_icon = 0, dnd_aware = 0, group_win = 0, destroy_ms = 0;
 
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-n")) {
@@ -67,6 +72,10 @@ int main(int argc, char **argv)
 		}
 		if (!strcmp(argv[i], "-d")) {
 			dnd_aware = 1;
+			continue;
+		}
+		if (!strcmp(argv[i], "-w")) {
+			group_win = 1;
 			continue;
 		}
 		if (i + 1 >= argc)
@@ -82,7 +91,11 @@ int main(int argc, char **argv)
 			rgb[1] = parse_rgb(argv[++i]);
 		else if (!strcmp(argv[i], "-a"))
 			name = argv[++i];
-		else
+		else if (!strcmp(argv[i], "-x")) {
+			destroy_ms = atoi(argv[++i]);
+			if (destroy_ms < 1)
+				usage();
+		} else
 			usage();
 	}
 
@@ -126,6 +139,24 @@ int main(int argc, char **argv)
 	}
 	XMapWindow(dpy, main_win);
 	XFlush(dpy);
+	if (group_win) {
+		Window other = XCreateWindow(dpy, root, 0, 0, 120, 80, 0, CopyFromParent, InputOutput, CopyFromParent,
+					     CWBackPixel | CWEventMask, &swa);
+		XStoreName(dpy, other, name);
+		/* Not "DockApp", which marks a window as a dockapp's. */
+		XClassHint oclass = { .res_name = (char *)name, .res_class = "DockAppPrefs" };
+		XSetClassHint(dpy, other, &oclass);
+		XWMHints oh = { .flags = StateHint | WindowGroupHint, .initial_state = NormalState, .window_group = main_win };
+		XSetWMHints(dpy, other, &oh);
+		XMapWindow(dpy, other);
+		XFlush(dpy);
+	}
+	if (destroy_ms) {
+		XSync(dpy, False);
+		usleep(destroy_ms * 1000);
+		XDestroyWindow(dpy, main_win);
+		XFlush(dpy);
+	}
 
 	for (;;) {
 		XEvent ev;
@@ -139,7 +170,7 @@ int main(int argc, char **argv)
 				XClearWindow(dpy, icon_win);
 			}
 			XFlush(dpy);
-		} else if (ev.type == DestroyNotify && ev.xdestroywindow.window == main_win) {
+		} else if (ev.type == DestroyNotify && ev.xdestroywindow.window == main_win && !destroy_ms) {
 			break;
 		}
 	}

@@ -183,6 +183,16 @@ if [ "${1:-}" = --inner ]; then
 		ctl button 3 release
 		ctl capture "$TMP/shot.png"
 		;;
+	dockapp-group)
+		# A dockapp with an ordinary window in its group loses its main
+		# window first; then the client goes, taking the other window.
+		"$T/xdockapp" -a grouped -w -x 1500 >/dev/null 2>&1 &
+		P=$!
+		sleep 2.5
+		kill "$P"
+		sleep 0.5
+		ctl capture "$TMP/shot.png"
+		;;
 	*)
 		"$T/wlsolid" -g 300x200 -t A -c ffffff >/dev/null 2>&1 &
 		[ -n "${RT_NO_X:-}" ] || "$T/xsolid" -g 200x100 -t X -c 33cc66 >/dev/null 2>&1 &
@@ -201,7 +211,7 @@ fi
 
 PREFIX=$(cd "${1:-$ROOT/zig-out}" && pwd)
 [ -x "$PREFIX/bin/waystep" ] || { echo "missing $PREFIX/bin/waystep; run zig build" >&2; exit 2; }
-for t in wlsolid xsolid wlproto; do
+for t in wlsolid xsolid xdockapp wlproto; do
 	[ -x "$T/$t" ] || { echo "missing tools/$t; run make -C tools" >&2; exit 2; }
 done
 
@@ -334,6 +344,10 @@ cat >"$H/.local/state/waystep/State" <<'EOF'
 }
 EOF
 check icon-menu 640x480
+done_home
+
+new_home
+check dockapp-group 640x480
 done_home
 
 new_home
