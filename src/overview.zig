@@ -25,8 +25,8 @@ const Rect = layout.Rect;
 const anim_ms = 250;
 /// The dimming rectangle's alpha once open.
 const dim_alpha = 0.5;
-/// The border around the thumbnail under the pointer, premultiplied.
-const highlight_color = [4]f32{ 0.35, 0.6, 1, 1 };
+/// The width of the border, in the accent colour, around the thumbnail
+/// under the pointer.
 const highlight_width = 4;
 /// A title's space from its thumbnail, and its padding.
 const label_gap = 8;
@@ -85,7 +85,10 @@ pub const Overview = struct {
     phase: enum { idle, opening, open, closing } = .idle,
     tree: ?*scene.Tree = null,
     dim: ?*scene.Rect = null,
-    highlight: ?*scene.Rect = null,
+    /// The border's top, bottom, left and right edges, drawn over the
+    /// thumbnail's shadow.
+    highlight: ?*scene.Tree = null,
+    edges: [4]*scene.Rect = undefined,
     thumbs: std.ArrayList(Thumb) = .empty,
     /// How far the thumbnails are from their windows (0) to their slots
     /// (1), and where the running animation started and goes.
@@ -143,8 +146,15 @@ pub const Overview = struct {
         const clear = [4]f32{ 0, 0, 0, 0 };
         o.dim = scene.Rect.create(tree, box.width, box.height, &clear);
         if (o.dim) |d| d.node().setPosition(box.x, box.y);
-        o.highlight = scene.Rect.create(tree, 0, 0, &highlight_color);
-        if (o.highlight) |h| h.node().setEnabled(false);
+        if (scene.Tree.create(tree)) |h| {
+            o.highlight = h;
+            h.node().setEnabled(false);
+            for (&o.edges) |*e| e.* = scene.Rect.create(h, 0, 0, &clear) orelse {
+                h.node().destroy();
+                o.highlight = null;
+                break;
+            };
+        }
         // Least recently focused first, so the focused one is on top.
         for (s.views.items) |v| {
             if (!v.isVisible()) continue;
@@ -320,9 +330,25 @@ pub const Overview = struct {
         const r = o.thumbs.items[i].rect(o.at);
         const x: i32 = @intFromFloat(@round(r.x));
         const y: i32 = @intFromFloat(@round(r.y));
-        h.setSize(@as(i32, @intFromFloat(@round(r.w))) + 2 * highlight_width, @as(i32, @intFromFloat(@round(r.h))) + 2 * highlight_width);
-        h.node().setPosition(x - highlight_width, y - highlight_width);
-        h.node().placeBelow(o.thumbs.items[i].copy.tree.node());
+        const w: i32 = @intFromFloat(@round(r.w));
+        const ht: i32 = @intFromFloat(@round(r.h));
+        const bw = highlight_width;
+        // The edges go around the frame, over its shadow, which reaches
+        // further on some sides than others.
+        const boxes = [4][4]i32{
+            .{ x - bw, y - bw, w + 2 * bw, bw },
+            .{ x - bw, y + ht, w + 2 * bw, bw },
+            .{ x - bw, y, bw, ht },
+            .{ x + w, y, bw, ht },
+        };
+        const a = o.server.ui.palette.accent_bottom;
+        const col = [4]f32{ @as(f32, @floatFromInt(a.r)) / 255, @as(f32, @floatFromInt(a.g)) / 255, @as(f32, @floatFromInt(a.b)) / 255, 1 };
+        for (o.edges, boxes) |e, b| {
+            e.setColor(&col);
+            e.setSize(b[2], b[3]);
+            e.node().setPosition(b[0], b[1]);
+        }
+        h.node().placeAbove(o.thumbs.items[i].copy.tree.node());
         h.node().setEnabled(true);
     }
 
