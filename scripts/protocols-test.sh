@@ -426,4 +426,19 @@ sleep 0.5
 check "dock: undocked is a window" "Untitled|docka|activated" "$("$T/wlproto" toplevels)"
 exec 7>&- 8>&-
 kill "$A" "$B"
+sleep 0.5
+# An icon a dock item sets goes with the item: waystep keeps none of its
+# buffers mapped once the client is gone.
+mapped() { grep -c 'memfd:wlproto' "/proc/$PPID/maps" || true; }
+BEFORE=$(mapped)
+dock_item I docki 3366cc
+I=$P
+exec 9>"$TMP/I.in"
+wait_for "$TMP/I" ready
+echo "icon 256" >&9
+sleep 0.3
+exec 9>&-
+kill "$I"
+sleep 0.5
+check "dock: a gone item's icon let go" "$BEFORE" "$(mapped)"
 : >"$TMP/finished"

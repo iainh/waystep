@@ -155,8 +155,9 @@ $(foreach n,$(WLPROTO_NAMES),$(n)-client-protocol.h): %-client-protocol.h: $$(XM
 $(foreach n,$(WLPROTO_NAMES),$(n)-protocol.c): %-protocol.c: $$(XML_$$*)
 	wayland-scanner private-code $(XML_$*) $@
 
-wlproto: wlproto.c $(WLPROTO_GEN) xdg-shell-protocol.c
+wlproto: wlproto.c $(WLPROTO_GEN) xdg-shell-protocol.c xdg-toplevel-icon-v1-client-protocol.h xdg-toplevel-icon-v1-protocol.c
 	$(CC) $(CFLAGS) -I. -o $@ wlproto.c $(foreach n,$(WLPROTO_NAMES),$(n)-protocol.c) xdg-shell-protocol.c \
+		xdg-toplevel-icon-v1-protocol.c \
 		$$(pkg-config --cflags --libs wayland-client)
 
 clean:

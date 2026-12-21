@@ -40,7 +40,8 @@
  *       click opens a grabbing 100x60 popup at the pointer, which may
  *       slide and flip, and prints "menu X Y" with the place it is given
  *       (relative to the item); keys reaching the popup print "key N",
- *       and Escape closes it ("closed").
+ *       and Escape closes it ("closed"). "icon N" sets the toplevel an
+ *       xdg-toplevel-icon of one N x N buffer.
  *   wlproto hostile subsurface|margins
  *       a client sending values at the ends of int32 that wlroots
  *       accepts: a window with subsurfaces at INT32_MAX and INT32_MIN, or
@@ -70,6 +71,7 @@
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "waystep-dock-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
+#include "xdg-toplevel-icon-v1-client-protocol.h"
 
 static struct wl_display *display;
 static struct wl_compositor *compositor;
@@ -89,6 +91,7 @@ static struct zwlr_output_power_manager_v1 *power_mgr;
 static struct zwlr_gamma_control_manager_v1 *gamma_mgr;
 static struct xdg_wm_base *wm_base;
 static struct waystep_dock_manager_v1 *dock_mgr;
+static struct xdg_toplevel_icon_manager_v1 *icon_mgr;
 
 static void die(const char *msg)
 {
@@ -162,6 +165,8 @@ static void global(void *data, struct wl_registry *r, uint32_t name, const char 
 		wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
 	else if (!strcmp(iface, waystep_dock_manager_v1_interface.name))
 		dock_mgr = wl_registry_bind(r, name, &waystep_dock_manager_v1_interface, 1);
+	else if (!strcmp(iface, xdg_toplevel_icon_manager_v1_interface.name))
+		icon_mgr = wl_registry_bind(r, name, &xdg_toplevel_icon_manager_v1_interface, 1);
 }
 
 static void global_remove(void *data, struct wl_registry *r, uint32_t name)
@@ -567,6 +572,11 @@ static void cmd_dock(int argc, char **argv)
 			if (sscanf(line, "tiles %u", &n) == 1 && dock.item) {
 				waystep_dock_item_v1_set_tile_count(dock.item, n);
 				wl_surface_commit(dock.surface);
+			} else if (sscanf(line, "icon %u", &n) == 1 && icon_mgr && n > 0) {
+				struct xdg_toplevel_icon_v1 *icon = xdg_toplevel_icon_manager_v1_create_icon(icon_mgr);
+				xdg_toplevel_icon_v1_add_buffer(icon, make_buffer(n, n, dock.colour), 1);
+				xdg_toplevel_icon_manager_v1_set_icon(icon_mgr, dock.toplevel, icon);
+				xdg_toplevel_icon_v1_destroy(icon);
 			} else if (!strncmp(line, "undock", 6) && dock.item) {
 				waystep_dock_item_v1_destroy(dock.item);
 				dock.item = NULL;

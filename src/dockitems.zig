@@ -324,6 +324,8 @@ pub const DockItem = struct {
     }
 
     fn onToplevelDestroy(d: *DockItem, _: ?*anyopaque) void {
+        // An icon it set waits for a window it never became.
+        if (d.toplevel) |t| d.m.server.toplevel_icons.forget(t);
         d.teardown();
     }
 
