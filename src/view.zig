@@ -453,11 +453,11 @@ pub const View = struct {
         v.server.viewMapped(v);
     }
 
-    /// Tiled: snapped to a half or quarter of the screen, and still on
-    /// that side of it.
+    /// Tiled: snapped to a half or quarter of the screen, or put in a cell
+    /// of the grid tiling every window makes, and still there.
     pub fn isTiled(v: *const View) bool {
         return v.isVisible() and !v.shaded and !v.fullscreen and v.isResizable() and
-            v.max.maximized & (Max.lefthalf | Max.righthalf | Max.tophalf | Max.bottomhalf) != 0;
+            v.max.maximized & (Max.lefthalf | Max.righthalf | Max.tophalf | Max.bottomhalf | Max.grid) != 0;
     }
 
     /// Mapped, on the current workspace (or omnipresent) and not iconified:
@@ -970,13 +970,31 @@ pub const View = struct {
             .unmaximize => maximize_mod.unmaximize(&w, env),
         }
         const m = if (w.configured) morph.begin(v) else null;
+        v.applyMax(w);
+        morph.run(m);
+    }
+
+    /// Puts the window's frame in `cell` of the grid tiling every window
+    /// makes, or with null back where it was before. Returns the morph to
+    /// run once every window moved.
+    pub fn tileTo(v: *View, cell: ?moveres.Rect) ?*morph.Morph {
+        var w = v.maxWin();
+        var areas: [@import("wm/xinerama.zig").max_heads]moveres.Area = undefined;
+        const env = v.server.interact.maxEnv(v, &areas);
+        if (cell) |r| maximize_mod.tile(&w, env, r) else maximize_mod.unmaximize(&w, env);
+        const m = if (w.configured) morph.begin(v) else null;
+        v.applyMax(w);
+        return m;
+    }
+
+    /// Gives the window the geometry and state maximizing left in `w`.
+    fn applyMax(v: *View, w: maximize_mod.Win) void {
         if (v.shaded and !w.shaded) {
             v.skip_next_animation = true;
             v.unshade();
         }
         v.max = w.st;
         if (w.configured) v.configure(w.frame_x, w.frame_y, w.client_w, w.client_h);
-        morph.run(m);
         const full = Max.horizontal | Max.vertical;
         switch (v.shell) {
             .xdg => |t| _ = c.wlr_xdg_toplevel_set_maximized(t, v.max.maximized & full == full),

@@ -10,6 +10,9 @@ const gpa = @import("alloc.zig").gpa;
 const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
 const config = @import("wstk").defaults;
+const morph = @import("morph.zig");
+const tiling = @import("wm/tiling.zig");
+const Max = @import("wm/moveres.zig").Max;
 
 /// What the pointer is in, as X crossing events see it: the root window,
 /// a window's frame, or another of Window Maker's windows (menus, icons,
@@ -38,6 +41,7 @@ pub const State = struct {
     corner: Corner = .none,
     corner_timer: ?*c.struct_wl_event_source = null,
     corner_armed: bool = false,
+    swipe: ?Swipe = null,
 
     pub fn deinit(st: *State) void {
         if (st.raise_timer) |t| _ = c.wl_event_source_remove(t);
@@ -181,6 +185,74 @@ fn onCornerTimer(data: ?*anyopaque) callconv(.c) c_int {
     defer gpa.free(z);
     if (c.ws_spawn(z.ptr) != 0) std.log.err("cannot fork a new process", .{});
     return 0;
+}
+
+// ---- touchpad gestures ----
+
+/// Swipes with this many fingers are WayStep's; clients get the others.
+const own_fingers = 4;
+/// How far a swipe must go along its axis, in pointer units, to act.
+const swipe_distance = 100;
+
+/// The swipe in progress: `own` when WayStep acts on it, with how far it
+/// went, else the client under the pointer gets it.
+pub const Swipe = struct { own: bool, dx: f64 = 0, dy: f64 = 0 };
+
+pub fn swipeBegin(s: *Server, time: u32, fingers: u32) void {
+    const own = fingers == own_fingers and !s.protocols.locked;
+    s.pointer.swipe = .{ .own = own };
+    if (!own) c.wlr_pointer_gestures_v1_send_swipe_begin(s.gestures, s.seat, time, fingers);
+}
+
+pub fn swipeUpdate(s: *Server, time: u32, dx: f64, dy: f64) void {
+    if (s.pointer.swipe) |*sw| if (sw.own) {
+        sw.dx += dx;
+        sw.dy += dy;
+        return;
+    };
+    c.wlr_pointer_gestures_v1_send_swipe_update(s.gestures, s.seat, time, dx, dy);
+}
+
+/// Four fingers down tile the windows; up is kept for the overview.
+pub fn swipeEnd(s: *Server, time: u32, cancelled: bool) void {
+    const sw = s.pointer.swipe orelse Swipe{ .own = false };
+    s.pointer.swipe = null;
+    if (!sw.own) return c.wlr_pointer_gestures_v1_send_swipe_end(s.gestures, s.seat, time, cancelled);
+    if (cancelled or s.pointerGrabbed() or s.ui.cycle.active) return;
+    if (@abs(sw.dy) <= @abs(sw.dx) or @abs(sw.dy) < swipe_distance) return;
+    if (sw.dy > 0) tileWindows(s);
+}
+
+/// Tiles the windows on the current workspace and the pointer's head in
+/// a grid, the most recently focused first. When some are tiled that way
+/// already, they go back where they were instead.
+pub fn tileWindows(s: *Server) void {
+    const head = s.heads().forPointer();
+    var views: [tiling.max_windows]*View = undefined;
+    var n: usize = 0;
+    var tiled = false;
+    var i = s.views.items.len;
+    while (i > 0 and n < views.len) {
+        i -= 1;
+        const v = s.views.items[i];
+        if (!v.isVisible() or v.fullscreen or v.shaded or !v.isResizable() or v.transientOwner() != null or s.viewHead(v) != head) continue;
+        if (v.max.maximized & Max.grid != 0) tiled = true;
+        views[n] = v;
+        n += 1;
+    }
+    var cells: [tiling.max_windows]tiling.Rect = undefined;
+    const a = s.windowArea(head);
+    tiling.grid(.{ .x1 = a.x1, .y1 = a.y1, .x2 = a.x2, .y2 = a.y2 }, cells[0..n]);
+    var morphs: [tiling.max_windows]*morph.Morph = undefined;
+    var k: usize = 0;
+    for (views[0..n], cells[0..n]) |v, cell| {
+        if (tiled and v.max.maximized & Max.grid == 0) continue;
+        if (v.tileTo(if (tiled) null else cell)) |m| {
+            morphs[k] = m;
+            k += 1;
+        }
+    }
+    morph.runAll(s, morphs[0..k]);
 }
 
 // ---- root window actions ----

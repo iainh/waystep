@@ -213,6 +213,7 @@ protocols other programs use:
 | GPU synchronization, where the GPU driver supports it | linux-drm-syncobj-v1 (explicit sync) | Xwayland, Vulkan programs; needed by NVIDIA's driver |
 | Lower latency in fullscreen games | tearing-control-v1 | Xwayland, Vulkan programs with vsync off |
 | Pointer shapes | cursor-shape | GTK 4, Qt 6 |
+| Touchpad pinch, swipe and hold (not four-finger swipes) | pointer-gestures | Firefox, GTK 4, Evince |
 | Input methods | text-input-v3, input-method-v2 | IBus, fcitx5; GTK, Qt and foot as applications |
 | The bell | xdg-system-bell-v1 | foot, GTK 4, Qt 6 |
 | Programs on Dock tiles | waystep-dock-v1 (WayStep's own) | waystep-tray |
@@ -434,6 +435,13 @@ waystep-wdwrite Settings TouchpadTapToClick NO
 
 A layout list XKB cannot compile is logged and replaced by the default
 keymap. A device counts as a touchpad when libinput says it can tap.
+
+Four-finger swipes on a touchpad are WayStep's. Swiping down tiles the
+windows on the current workspace and on the pointer's monitor in a grid,
+the most recently focused one in the top left. Swiping down again puts
+them back where they were, as dragging one away does for that window.
+Other swipes, pinches and holds go to the program under the pointer
+through pointer-gestures.
 
 ### Notifications
 

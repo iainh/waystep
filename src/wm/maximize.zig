@@ -195,6 +195,8 @@ pub fn maximusGeometry(w: *const Win, env: Env, usable: Area, others: []const Re
 /// keyboard or Max.ignore_xinerama asked.
 pub fn maximize(w: *Win, env: Env, others: []const Rect, directions_: u32, head_: usize) void {
     if (!w.resizable) return;
+    // A grid cell is not kept across a new output layout or session.
+    if (directions_ & Max.directions == 0 and directions_ & Max.grid != 0) return unmaximize(w, env);
     if (env.prefs.drag_maximized_window == .no_move) w.st.no_movable = true;
     const adj: i32 = if (w.has_border) env.border_width * 2 else 0;
     if (w.st.maximized == 0) saveOldGeometry(w, SAVE_ALL);
@@ -296,6 +298,22 @@ pub fn maximize(w: *Win, env: Env, others: []const Rect, directions_: u32, head_
     moveres.constrainSize(w.hints, w.st.maximized != 0, env.screen(), &new_w, &new_h);
     moveres.cropSize(w.hints, uw, uh, &new_w, &new_h);
     w.configure(new_x, new_y, new_w, new_h);
+}
+
+/// Puts the window's frame, with its border, in `cell` of the grid that
+/// tiling every window makes, keeping the geometry to restore as
+/// maximizing does.
+pub fn tile(w: *Win, env: Env, cell: Rect) void {
+    if (!w.resizable) return;
+    if (w.st.maximized == 0) saveOldGeometry(w, SAVE_ALL);
+    const adj: i32 = if (w.has_border) env.border_width * 2 else 0;
+    var new_w = cell.w - adj;
+    var new_h = cell.h - adj - w.top_width - w.bottom_width;
+    w.shaded = false;
+    w.st.maximized = Max.grid;
+    w.st.old_maximized = 0;
+    moveres.constrainSize(w.hints, true, env.screen(), &new_w, &new_h);
+    w.configure(cell.x, cell.y, new_w, new_h);
 }
 
 /// wUnmaximizeWindow.
@@ -469,6 +487,28 @@ test "halves and quarters fill half the usable area minus the frame" {
     handle(&q, env640, &.{}, Max.righthalf | Max.bottomhalf | Max.keyboard);
     // 240 - 2 - 30 = 208.
     try testing.expectEqual([4]i32{ 320, 240, 318, 208 }, [4]i32{ q.frame_x, q.frame_y, q.client_w, q.client_h });
+}
+
+test "a window tiled into a grid cell, and tiled again, restores its first geometry" {
+    var w = testWin();
+    tile(&w, env640, .{ .x = 0, .y = 0, .w = 213, .h = 240 });
+    try testing.expectEqual(Max.grid, w.st.maximized);
+    // 213 - 2 = 211; 240 - 2 - 30 = 208.
+    try testing.expectEqual([4]i32{ 0, 0, 211, 208 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
+    tile(&w, env640, .{ .x = 213, .y = 240, .w = 427, .h = 240 });
+    try testing.expectEqual([4]i32{ 213, 240, 425, 208 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
+    // Maximizing from the grid and back still returns to the start.
+    handle(&w, env640, &.{}, Max.vertical | Max.horizontal | Max.keyboard);
+    try testing.expectEqual([4]i32{ 0, 0, 638, 448 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
+    unmaximize(&w, env640);
+    try testing.expectEqual(@as(u32, 0), w.st.maximized);
+    try testing.expectEqual([4]i32{ 168, 112, 300, 200 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
+    // Maximizing to the grid flag alone, as a new output layout does,
+    // restores the old geometry too.
+    tile(&w, env640, .{ .x = 0, .y = 0, .w = 320, .h = 480 });
+    maximize(&w, env640, &.{}, Max.grid | Max.keyboard, 0);
+    try testing.expectEqual(@as(u32, 0), w.st.maximized);
+    try testing.expectEqual([4]i32{ 168, 112, 300, 200 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
 }
 
 test "horizontal maximization keeps the client height" {

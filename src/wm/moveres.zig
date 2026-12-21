@@ -46,6 +46,9 @@ pub const Max = struct {
     pub const central: u32 = 1 << 7;
     pub const ignore_xinerama: u32 = 1 << 8;
     pub const keyboard: u32 = 1 << 9;
+    /// In a cell of the grid that tiling every window makes. Not a
+    /// direction: maximizing to it alone restores the old geometry.
+    pub const grid: u32 = 1 << 10;
     pub const directions: u32 = 0xff;
 };
 
@@ -815,8 +818,8 @@ pub fn edgeDirection(w: i32, h: i32, x: i32, y: i32, corner: i32) u32 {
 /// The maximize flags a resize clears when the width or height changed.
 pub fn resizeClearsMax(width_changed: bool, height_changed: bool) u32 {
     var m: u32 = 0;
-    if (width_changed) m |= Max.horizontal | Max.tophalf | Max.bottomhalf | Max.maximus | Max.central;
-    if (height_changed) m |= Max.vertical | Max.lefthalf | Max.righthalf | Max.maximus | Max.central;
+    if (width_changed) m |= Max.horizontal | Max.tophalf | Max.bottomhalf | Max.maximus | Max.central | Max.grid;
+    if (height_changed) m |= Max.vertical | Max.lefthalf | Max.righthalf | Max.maximus | Max.central | Max.grid;
     return m;
 }
 

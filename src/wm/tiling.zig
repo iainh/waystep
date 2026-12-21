@@ -75,6 +75,29 @@ fn sideCovered(r: Rect, others: []const Rect, axis: Axis, pos: i32, far: bool) b
     return reached >= hi;
 }
 
+/// Splits `a` into one cell for each of `out`, row by row: ⌈√n⌉ columns
+/// and as many rows as they need, the last row's cells widened to fill
+/// it. Neighbouring cells touch, so the windows in them tile.
+pub fn grid(a: Area, out: []Rect) void {
+    const n: i32 = @intCast(out.len);
+    if (n == 0) return;
+    const cols: i32 = @intFromFloat(@ceil(@sqrt(@as(f64, @floatFromInt(n)))));
+    const rows = @divTrunc(n + cols - 1, cols);
+    const w = a.x2 - a.x1;
+    const h = a.y2 - a.y1;
+    for (out, 0..) |*r, i_| {
+        const i: i32 = @intCast(i_);
+        const row = @divTrunc(i, cols);
+        const in_row = if (row == rows - 1) n - row * cols else cols;
+        const col = i - row * cols;
+        const x1 = a.x1 + @divTrunc(w * col, in_row);
+        const x2 = a.x1 + @divTrunc(w * (col + 1), in_row);
+        const y1 = a.y1 + @divTrunc(h * row, rows);
+        const y2 = a.y1 + @divTrunc(h * (row + 1), rows);
+        r.* = .{ .x = x1, .y = y1, .w = x2 - x1, .h = y2 - y1 };
+    }
+}
+
 /// The windows on a split line: `before` have their right (or bottom)
 /// edge on it, `after` their left (or top) edge. Bit i is `rects[i]`.
 pub const Line = struct {
@@ -234,4 +257,28 @@ test "moving a split line keeps each window's minimum size" {
     try testing.expectEqual(@as(i32, -600), moveLine(l, &rects, &mins, -650));
     try testing.expectEqual(Rect{ .x = 0, .y = 0, .w = 100, .h = 700 }, rects[0]);
     try testing.expectEqual(Rect{ .x = 100, .y = 0, .w = 900, .h = 700 }, rects[1]);
+}
+
+test "tiling every window fills the area with touching cells" {
+    const a: Area = .{ .x1 = 10, .y1 = 20, .x2 = 1011, .y2 = 720 };
+    // Five: three columns, and the two in the last row share its width.
+    var five: [5]Rect = undefined;
+    grid(a, &five);
+    try testing.expectEqualSlices(Rect, &.{
+        .{ .x = 10, .y = 20, .w = 333, .h = 350 },
+        .{ .x = 343, .y = 20, .w = 334, .h = 350 },
+        .{ .x = 677, .y = 20, .w = 334, .h = 350 },
+        .{ .x = 10, .y = 370, .w = 500, .h = 350 },
+        .{ .x = 510, .y = 370, .w = 501, .h = 350 },
+    }, &five);
+    // Two go side by side, one takes the whole area.
+    var two: [2]Rect = undefined;
+    grid(a, &two);
+    try testing.expectEqualSlices(Rect, &.{
+        .{ .x = 10, .y = 20, .w = 500, .h = 700 },
+        .{ .x = 510, .y = 20, .w = 501, .h = 700 },
+    }, &two);
+    var one: [1]Rect = undefined;
+    grid(a, &one);
+    try testing.expectEqual(Rect{ .x = 10, .y = 20, .w = 1001, .h = 700 }, one[0]);
 }

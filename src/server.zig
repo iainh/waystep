@@ -528,6 +528,8 @@ pub const Server = struct {
     cursor_theme: ?[:0]u8 = null,
     cursor_size: u32 = 0,
     seat: *c.struct_wlr_seat,
+    /// Touchpad swipes, pinches and holds that clients get.
+    gestures: *c.struct_wlr_pointer_gestures_v1,
     socket_name: [:0]const u8 = "",
 
     outputs: std.ArrayList(*Output) = .empty,
@@ -655,6 +657,14 @@ pub const Server = struct {
     cursor_button: c.struct_wl_listener = .{},
     cursor_axis: c.struct_wl_listener = .{},
     cursor_frame: c.struct_wl_listener = .{},
+    swipe_begin: c.struct_wl_listener = .{},
+    swipe_update: c.struct_wl_listener = .{},
+    swipe_end: c.struct_wl_listener = .{},
+    pinch_begin: c.struct_wl_listener = .{},
+    pinch_update: c.struct_wl_listener = .{},
+    pinch_end: c.struct_wl_listener = .{},
+    hold_begin: c.struct_wl_listener = .{},
+    hold_end: c.struct_wl_listener = .{},
     request_cursor: c.struct_wl_listener = .{},
     request_set_selection: c.struct_wl_listener = .{},
     request_set_primary_selection: c.struct_wl_listener = .{},
@@ -737,6 +747,7 @@ pub const Server = struct {
             .kde_deco = ssd,
             .cursor = cursor,
             .seat = try nonNull(c.wlr_seat_create(display, "seat0")),
+            .gestures = try nonNull(c.wlr_pointer_gestures_v1_create(display)),
             .session = session,
         };
 
@@ -771,6 +782,14 @@ pub const Server = struct {
         wl.connect(&cursor.*.events.button, Server, "cursor_button", s, onCursorButton);
         wl.connect(&cursor.*.events.axis, Server, "cursor_axis", s, onCursorAxis);
         wl.connect(&cursor.*.events.frame, Server, "cursor_frame", s, onCursorFrame);
+        wl.connect(&cursor.*.events.swipe_begin, Server, "swipe_begin", s, onSwipeBegin);
+        wl.connect(&cursor.*.events.swipe_update, Server, "swipe_update", s, onSwipeUpdate);
+        wl.connect(&cursor.*.events.swipe_end, Server, "swipe_end", s, onSwipeEnd);
+        wl.connect(&cursor.*.events.pinch_begin, Server, "pinch_begin", s, onPinchBegin);
+        wl.connect(&cursor.*.events.pinch_update, Server, "pinch_update", s, onPinchUpdate);
+        wl.connect(&cursor.*.events.pinch_end, Server, "pinch_end", s, onPinchEnd);
+        wl.connect(&cursor.*.events.hold_begin, Server, "hold_begin", s, onHoldBegin);
+        wl.connect(&cursor.*.events.hold_end, Server, "hold_end", s, onHoldEnd);
         wl.connect(&s.seat.events.request_set_cursor, Server, "request_cursor", s, onRequestCursor);
         wl.connect(&s.seat.events.request_set_selection, Server, "request_set_selection", s, onRequestSetSelection);
         wl.connect(&s.seat.events.request_set_primary_selection, Server, "request_set_primary_selection", s, onRequestSetPrimarySelection);
@@ -930,7 +949,7 @@ pub const Server = struct {
         s.pointer.deinit();
         s.shortcuts.deinit();
         if (s.capture_timer) |t| _ = c.wl_event_source_remove(t);
-        inline for (.{ "new_output", "new_input", "new_xdg_toplevel", "new_xdg_popup", "new_decoration", "new_kde_decoration", "cursor_motion", "cursor_motion_absolute", "cursor_button", "cursor_axis", "cursor_frame", "request_cursor", "request_set_selection", "request_set_primary_selection", "request_start_drag", "start_drag" }) |f|
+        inline for (.{ "new_output", "new_input", "new_xdg_toplevel", "new_xdg_popup", "new_decoration", "new_kde_decoration", "cursor_motion", "cursor_motion_absolute", "cursor_button", "cursor_axis", "cursor_frame", "swipe_begin", "swipe_update", "swipe_end", "pinch_begin", "pinch_update", "pinch_end", "hold_begin", "hold_end", "request_cursor", "request_set_selection", "request_set_primary_selection", "request_start_drag", "start_drag" }) |f|
             wl.disconnect(&@field(s, f));
         s.vkbd_handler.deinit();
         c.wlr_keyboard_finish(&s.vkbd);
@@ -1347,6 +1366,46 @@ pub const Server = struct {
 
     fn onCursorFrame(s: *Server, _: ?*anyopaque) void {
         c.wlr_seat_pointer_notify_frame(s.seat);
+    }
+
+    fn onSwipeBegin(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_pointer_swipe_begin_event = @ptrCast(@alignCast(data));
+        pointer_mod.swipeBegin(s, ev.time_msec, ev.fingers);
+    }
+
+    fn onSwipeUpdate(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_pointer_swipe_update_event = @ptrCast(@alignCast(data));
+        pointer_mod.swipeUpdate(s, ev.time_msec, ev.dx, ev.dy);
+    }
+
+    fn onSwipeEnd(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_pointer_swipe_end_event = @ptrCast(@alignCast(data));
+        pointer_mod.swipeEnd(s, ev.time_msec, ev.cancelled);
+    }
+
+    fn onPinchBegin(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_pointer_pinch_begin_event = @ptrCast(@alignCast(data));
+        c.wlr_pointer_gestures_v1_send_pinch_begin(s.gestures, s.seat, ev.time_msec, ev.fingers);
+    }
+
+    fn onPinchUpdate(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_pointer_pinch_update_event = @ptrCast(@alignCast(data));
+        c.wlr_pointer_gestures_v1_send_pinch_update(s.gestures, s.seat, ev.time_msec, ev.dx, ev.dy, ev.scale, ev.rotation);
+    }
+
+    fn onPinchEnd(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_pointer_pinch_end_event = @ptrCast(@alignCast(data));
+        c.wlr_pointer_gestures_v1_send_pinch_end(s.gestures, s.seat, ev.time_msec, ev.cancelled);
+    }
+
+    fn onHoldBegin(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_pointer_hold_begin_event = @ptrCast(@alignCast(data));
+        c.wlr_pointer_gestures_v1_send_hold_begin(s.gestures, s.seat, ev.time_msec, ev.fingers);
+    }
+
+    fn onHoldEnd(s: *Server, data: ?*anyopaque) void {
+        const ev: *c.struct_wlr_pointer_hold_end_event = @ptrCast(@alignCast(data));
+        c.wlr_pointer_gestures_v1_send_hold_end(s.gestures, s.seat, ev.time_msec, ev.cancelled);
     }
 
     /// The modifiers pointer bindings see: the seat keyboard's and the
@@ -3072,6 +3131,18 @@ pub const Server = struct {
             c.wlr_cursor_warp_closest(s.cursor, null, x, y);
             s.processMotion(nowMs());
             c.wlr_seat_pointer_notify_frame(s.seat);
+            return "ok";
+        } else if (std.mem.eql(u8, cmd, "swipe")) {
+            const usage = "error: usage: swipe FINGERS DX DY [cancel]";
+            const fingers = std.fmt.parseInt(u32, it.next() orelse return usage, 10) catch return "error: bad FINGERS";
+            const dx = std.fmt.parseFloat(f64, it.next() orelse return usage) catch return "error: bad DX";
+            const dy = std.fmt.parseFloat(f64, it.next() orelse return usage) catch return "error: bad DY";
+            if (!std.math.isFinite(dx) or !std.math.isFinite(dy)) return "error: DX and DY must be finite";
+            const cancel = if (it.next()) |w| (if (std.mem.eql(u8, w, "cancel")) true else return usage) else false;
+            const t = nowMs();
+            pointer_mod.swipeBegin(s, t, fingers);
+            pointer_mod.swipeUpdate(s, t, dx, dy);
+            pointer_mod.swipeEnd(s, t, cancel);
             return "ok";
         } else if (std.mem.eql(u8, cmd, "button")) {
             const n = std.fmt.parseInt(u32, it.next() orelse return "error: usage: button N press|release|click", 10) catch return "error: bad button";

@@ -913,15 +913,74 @@ pub fn begin(v: *View) ?*Morph {
 /// Morphs the copy `begin` made into `v`'s new geometry.
 pub fn run(morph: ?*Morph) void {
     const m = morph orelse return;
+    if (!aim(m)) return;
+    m.v.server.anim.run(.{ .ctx = m, .step = Morph.step, .finish = Morph.finish });
+}
+
+/// Aims the copy at `m.v`'s new geometry, or ends the morph and returns
+/// false when the window did not move.
+fn aim(m: *Morph) bool {
     const v = m.v;
     m.to = frameRect(v);
-    if (std.meta.eql(m.to, m.copy.base) or !v.isVisible()) return Morph.finish(m);
+    if (std.meta.eql(m.to, m.copy.base) or !v.isVisible()) {
+        Morph.finish(m);
+        return false;
+    }
     // The window may have changed stacking level meanwhile.
     m.copy.tree.node().reparent(v.tree.node().parent().?);
     m.copy.tree.node().placeAbove(v.tree.node());
     m.clock = Clock.init(v.server, morph_move_ms);
-    v.server.anim.run(.{ .ctx = m, .step = Morph.step, .finish = Morph.finish });
+    return true;
 }
+
+/// Morphs several windows at once, as one animation: each copy `begin`
+/// made goes to its window's new geometry.
+pub fn runAll(s: *Server, morphs: []const *Morph) void {
+    var n: usize = 0;
+    const list = gpa.alloc(?*Morph, morphs.len) catch {
+        for (morphs) |m| Morph.finish(m);
+        return;
+    };
+    for (morphs) |m| if (aim(m)) {
+        list[n] = m;
+        n += 1;
+    };
+    if (n == 0) return gpa.free(list);
+    const g = gpa.create(Morphs) catch {
+        for (list[0..n]) |m| Morph.finish(m.?);
+        return gpa.free(list);
+    };
+    g.* = .{ .list = list, .n = n };
+    s.anim.run(.{ .ctx = g, .step = Morphs.step, .finish = Morphs.finish });
+}
+
+const Morphs = struct {
+    /// `n` morphs, each null once it ended.
+    list: []?*Morph,
+    n: usize,
+
+    fn step(p: *anyopaque) ?u32 {
+        const g: *Morphs = @ptrCast(@alignCast(p));
+        var next: ?u32 = null;
+        for (g.list[0..g.n]) |*slot| {
+            const m = slot.* orelse continue;
+            if (Morph.step(m)) |us| {
+                next = @min(next orelse us, us);
+            } else {
+                Morph.finish(m);
+                slot.* = null;
+            }
+        }
+        return next;
+    }
+
+    fn finish(p: *anyopaque) void {
+        const g: *Morphs = @ptrCast(@alignCast(p));
+        for (g.list[0..g.n]) |slot| if (slot) |m| Morph.finish(m);
+        gpa.free(g.list);
+        gpa.destroy(g);
+    }
+};
 
 // ---- opening and closing ----
 
