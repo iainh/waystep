@@ -1143,13 +1143,14 @@ pub const Server = struct {
     /// tiled windows, or the edges of its head or the usable area, are
     /// against, and gives tiled windows the unfocused shadow, so windows
     /// tiled side by side cast one even shadow around them all. Other
-    /// windows keep their whole shadow.
+    /// windows keep their whole shadow, as does a window while it shades
+    /// or unshades: its frame then is not the height tiling sees.
     fn updateShadowSides(s: *Server) void {
         var rects: [tiling.max_windows + 8 * xinerama.max_heads]tiling.Rect = undefined;
         var owners: [tiling.max_windows]*View = undefined;
         var n: usize = 0;
         for (s.views.items) |v| {
-            const tiled = v.isTiled();
+            const tiled = v.isTiled() and s.anim.shade_view != v;
             v.frame.setShadowTiled(tiled);
             if (!tiled) v.frame.setShadowSides(.{});
             if (!tiled or n == owners.len) continue;
