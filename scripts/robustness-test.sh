@@ -193,6 +193,19 @@ if [ "${1:-}" = --inner ]; then
 		sleep 0.5
 		ctl capture "$TMP/shot.png"
 		;;
+	launch-fails)
+		# The docked command does not exist, so the launch ends at once:
+		# a second later the icon must look as it did before, with no
+		# launching stipple or bounce, and take a new launch.
+		sleep 0.5
+		ctl capture "$TMP/before.png"
+		ctl motion 608 96
+		ctl button 1 click
+		ctl button 1 click
+		sleep 1
+		ctl capture "$TMP/shot.png"
+		"$T/pngdiff" "$TMP/before.png" "$TMP/shot.png" --region 576,64,64,64 || exit 1
+		;;
 	pipe-menu)
 		# The root menu's first entry is a pipe menu whose command
 		# does not write for 30 seconds; dragging onto it must not stop
@@ -360,6 +373,18 @@ done_home
 
 new_home
 check dockapp-group 640x480
+done_home
+
+new_home
+mkdir -p "$H/.local/state/waystep"
+cat >"$H/.local/state/waystep/State" <<'EOF'
+{
+  Dock = { Applications = (
+    { Command = "/nonexistent/app"; Name = "app.App"; Position = "0,1"; }
+  ); };
+}
+EOF
+check launch-fails 640x480
 done_home
 
 new_home

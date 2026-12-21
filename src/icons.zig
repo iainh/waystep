@@ -2150,6 +2150,9 @@ pub const Icons = struct {
 
     fn watchProcess(ic: *Icons, pid: c.pid_t, d: *Dock) void {
         const rc = std.os.linux.pidfd_open(pid, 0);
+        // A command that fails at once, such as one not installed, can be
+        // gone and reaped already; its icon would stay launching for good.
+        if (std.os.linux.errno(rc) == .SRCH) return ic.trackDeadProcess(d, pid);
         if (@as(isize, @bitCast(rc)) < 0) return;
         const w = gpa.create(Watch) catch return;
         w.* = .{ .pid = pid, .fd = @intCast(rc), .source = null, .dock = d };
