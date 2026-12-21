@@ -108,6 +108,16 @@ if [ "${1:-}" = --inner ]; then
 		ctl session save
 		ctl capture "$TMP/shot.png"
 		;;
+	workspaces)
+		# The workspace shown is deleted, with the pager on; then the
+		# pointer goes over the Clip and clicks it.
+		ctl workspace set pager on
+		ctl workspace new
+		ctl workspace delete 2
+		ctl motion 30 30
+		ctl button 1 click
+		ctl capture "$TMP/shot.png"
+		;;
 	*)
 		"$T/wlsolid" -g 300x200 -t A -c ffffff >/dev/null 2>&1 &
 		[ -n "${RT_NO_X:-}" ] || "$T/xsolid" -g 200x100 -t X -c 33cc66 >/dev/null 2>&1 &
@@ -194,6 +204,10 @@ done_home
 
 new_home
 check hotplug 640x480,800x600
+done_home
+
+new_home
+check workspaces 640x480
 done_home
 
 new_home

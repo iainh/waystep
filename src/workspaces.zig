@@ -247,12 +247,14 @@ pub const Workspaces = struct {
                 return false;
             }
         }
+        // Leave it first: what follows the switch, such as the Clip and
+        // the pager, takes the current workspace to exist.
+        if (self.current == index) self.switchTo(index - 1);
         var w = self.list.pop().?;
         if (w.handle) |h| c.wlr_ext_workspace_handle_v1_destroy(h);
         w.deinit();
         self.extSync();
         emit(&self.events.destroyed, self.count());
-        if (self.current >= self.count()) self.switchTo(self.count() - 1);
         if (self.last >= self.count()) self.last = 0;
         return true;
     }
