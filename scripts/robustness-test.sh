@@ -148,6 +148,15 @@ if [ "${1:-}" = --inner ]; then
 		ctl icons adddrawer
 		ctl capture "$TMP/shot.png"
 		;;
+	drawer-remove)
+		# A drawer below the Dock whose one icon has no command is removed:
+		# the icon cannot go to the Dock. The pointer then goes over it.
+		ctl icons appsettings drawer 0 command=
+		ctl icons removedrawer 0
+		ctl motion 600 90
+		ctl button 1 click
+		ctl capture "$TMP/shot.png"
+		;;
 	*)
 		"$T/wlsolid" -g 300x200 -t A -c ffffff >/dev/null 2>&1 &
 		[ -n "${RT_NO_X:-}" ] || "$T/xsolid" -g 200x100 -t X -c 33cc66 >/dev/null 2>&1 &
@@ -269,6 +278,20 @@ cat >"$H/.local/state/waystep/State" <<'EOF'
 }
 EOF
 check drawers 640x480
+done_home
+
+new_home
+mkdir -p "$H/.local/state/waystep"
+cat >"$H/.local/state/waystep/State" <<'EOF'
+{
+  Drawers = (
+    { Name = One; Position = "576,64"; Dock = { Applications = (
+      { Command = "true"; Name = "app.App"; Position = "1,0"; }
+    ); }; }
+  );
+}
+EOF
+check drawer-remove 640x480
 done_home
 
 new_home

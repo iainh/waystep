@@ -3227,15 +3227,24 @@ pub fn runCommand(ic: *Icons, it: anytype) []const u8 {
         if (n >= ic.drawers.items.len) return "error: no such drawer";
         drawers.remove(ic, ic.drawers.items[n]);
     } else if (eql(u8, sub, "appsettings")) {
-        // appsettings Y [autolaunch=yes|no] [lock=yes|no] [command=..]
-        // [paste=..] [drop=..] [icon=..]: OK in the Docked Application
-        // Settings panel of the Dock icon in slot Y, with those fields
-        // changed (values without spaces).
-        const y = std.fmt.parseInt(i32, it.next() orelse return "error: usage: icons appsettings Y FIELD=VALUE...", 10) catch return "error: bad slot";
-        const d = ic.dock orelse return "error: no Dock";
-        const ai = for (d.icon_array) |slot| {
-            if (slot) |x| if (x.yindex == y) break x;
-        } else return "error: no icon in that slot";
+        // appsettings Y|drawer N [autolaunch=yes|no] [lock=yes|no]
+        // [command=..] [paste=..] [drop=..] [icon=..]: OK in the Docked
+        // Application Settings panel of the Dock icon in slot Y, or of
+        // the first icon in drawer N, with those fields changed (values
+        // without spaces).
+        const usage = "error: usage: icons appsettings Y|drawer N FIELD=VALUE...";
+        const target = it.next() orelse return usage;
+        const ai = if (eql(u8, target, "drawer")) blk: {
+            const n = std.fmt.parseInt(usize, it.next() orelse return usage, 10) catch return "error: bad drawer index";
+            if (n >= ic.drawers.items.len) return "error: no such drawer";
+            for (ic.drawers.items[n].icon_array[1..]) |slot| if (slot) |x| break :blk x;
+            return "error: the drawer is empty";
+        } else blk: {
+            const y = std.fmt.parseInt(i32, target, 10) catch return "error: bad slot";
+            const d = ic.dock orelse return "error: no Dock";
+            for (d.icon_array) |slot| if (slot) |x| if (x.yindex == y) break :blk x;
+            return "error: no icon in that slot";
+        };
         var f = dockedapp.fieldsOf(ic, ai);
         while (it.next()) |kv| {
             const eq = std.mem.indexOfScalar(u8, kv, '=') orelse return "error: fields are FIELD=VALUE";

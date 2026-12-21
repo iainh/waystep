@@ -120,9 +120,15 @@ pub fn remove(ic: *Icons, drawer: *Dock) void {
     if (drawer.icon_count == 2) {
         for (drawer.icon_array[1..]) |slot| if (slot) |ai| {
             const dk = ic.dock.?;
-            _ = docks.moveIconBetweenDocks(ic, drawer, dk, ai, 0, @divTrunc(drawer.y_pos - dk.y_pos, size(ic)));
-            ic.moveAppIcon(ai, drawer.x_pos, drawer.y_pos);
-            ic.setIconMapped(ai, true);
+            if (docks.moveIconBetweenDocks(ic, drawer, dk, ai, 0, @divTrunc(drawer.y_pos - dk.y_pos, size(ic)))) {
+                ic.moveAppIcon(ai, drawer.x_pos, drawer.y_pos);
+                ic.setIconMapped(ai, true);
+            } else {
+                // The Dock is full, or the icon has no command to dock
+                // with: it leaves the drawer as the icons of a bigger one do.
+                undock(ic, drawer, ai);
+                if (ic.prefs.auto_arrange) ic.arrange(true);
+            }
             break;
         };
     } else if (drawer.icon_count > 2) {
@@ -130,15 +136,7 @@ pub fn remove(ic: *Icons, drawer: *Dock) void {
         defer list.deinit(gpa);
         for (drawer.icon_array[1..]) |slot| if (slot) |ai| list.append(gpa, ai) catch {};
         // removeIcons
-        for (list.items) |ai| {
-            const keep = ai.running and ai.app != null;
-            docks.detach(ic, drawer, ai);
-            if (keep) {
-                const p = ic.placeIcon();
-                ic.moveAppIcon(ai, p.x, p.y);
-                ic.setIconMapped(ai, true);
-            }
-        }
+        for (list.items) |ai| undock(ic, drawer, ai);
         if (ic.prefs.auto_arrange) ic.arrange(true);
     }
     docks.stopTimers(drawer);
@@ -153,6 +151,18 @@ pub fn remove(ic: *Icons, drawer: *Dock) void {
     if (ic.hover_dock == drawer) ic.hover_dock = null;
     gpa.free(drawer.icon_array);
     gpa.destroy(drawer);
+}
+
+/// removeIcons for one icon: detached, and placed like an undocked icon
+/// while its application runs.
+fn undock(ic: *Icons, drawer: *Dock, ai: *AppIcon) void {
+    const keep = ai.running and ai.app != null;
+    docks.detach(ic, drawer, ai);
+    if (keep) {
+        const p = ic.placeIcon();
+        ic.moveAppIcon(ai, p.x, p.y);
+        ic.setIconMapped(ai, true);
+    }
 }
 
 /// wDefaultPurgeInfo: forgets the drawer's WindowAttributes entry,
