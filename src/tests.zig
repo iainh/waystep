@@ -39,4 +39,5 @@ test {
     _ = @import("toplevelicon.zig");
     _ = @import("docks.zig");
     _ = @import("tools/iconsets.zig");
+    _ = @import("notify.zig");
 }

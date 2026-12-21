@@ -847,7 +847,9 @@ fn imageData(v: *c.DBusMessageIter) ?*raster.Image {
     const stride = f[2];
     const channels = f[5];
     if (w <= 0 or h <= 0 or w > 1024 or h > 1024 or f[4] != 8 or (channels != 3 and channels != 4) or stride < w * channels) return null;
-    if (c.dbus_message_iter_get_arg_type(&st) != c.DBUS_TYPE_ARRAY) return null;
+    // get_fixed_array aborts the process on any other element type.
+    if (c.dbus_message_iter_get_arg_type(&st) != c.DBUS_TYPE_ARRAY or
+        c.dbus_message_iter_get_element_type(&st) != c.DBUS_TYPE_BYTE) return null;
     var arr: c.DBusMessageIter = undefined;
     c.dbus_message_iter_recurse(&st, &arr);
     var ptr: [*c]const u8 = null;
@@ -890,3 +892,44 @@ const introspection =
     \\ </interface>
     \\</node>
 ;
+
+/// A message holding one image-data struct, 2x1 RGB, whose bytes are an
+/// array of `elem` ("y" for bytes).
+fn testImageMessage(elem: [*:0]const u8) *c.DBusMessage {
+    const msg = c.dbus_message_new_signal("/t", "t.T", "T").?;
+    var it: c.DBusMessageIter = undefined;
+    c.dbus_message_iter_init_append(msg, &it);
+    var st: c.DBusMessageIter = undefined;
+    _ = c.dbus_message_iter_open_container(&it, c.DBUS_TYPE_STRUCT, null, &st);
+    for ([_]i32{ 2, 1, 6 }) |x| dbus.append(&st, c.DBUS_TYPE_INT32, x);
+    dbus.append(&st, c.DBUS_TYPE_BOOLEAN, @as(u32, 0));
+    for ([_]i32{ 8, 3 }) |x| dbus.append(&st, c.DBUS_TYPE_INT32, x);
+    var arr: c.DBusMessageIter = undefined;
+    _ = c.dbus_message_iter_open_container(&st, c.DBUS_TYPE_ARRAY, elem, &arr);
+    if (elem[0] == 'y') {
+        const bytes = [_]u8{ 1, 2, 3, 4, 5, 6 };
+        var p: [*c]const u8 = &bytes;
+        _ = c.dbus_message_iter_append_fixed_array(&arr, c.DBUS_TYPE_BYTE, @ptrCast(&p), bytes.len);
+    } else {
+        for (0..6) |_| dbus.appendString(&arr, "x");
+    }
+    _ = c.dbus_message_iter_close_container(&st, &arr);
+    _ = c.dbus_message_iter_close_container(&it, &st);
+    return msg;
+}
+
+test "image-data takes only an array of bytes" {
+    const good = testImageMessage("y");
+    defer c.dbus_message_unref(good);
+    var it: c.DBusMessageIter = undefined;
+    _ = c.dbus_message_iter_init(good, &it);
+    const img = imageData(&it) orelse return error.NoImage;
+    defer img.release();
+    try std.testing.expectEqualSlices(u8, &.{ 4, 5, 6, 255 }, img.data[4..8]);
+
+    // A client sending strings in its place made libdbus abort.
+    const bad = testImageMessage("s");
+    defer c.dbus_message_unref(bad);
+    _ = c.dbus_message_iter_init(bad, &it);
+    try std.testing.expect(imageData(&it) == null);
+}
