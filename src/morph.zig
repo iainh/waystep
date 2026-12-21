@@ -377,10 +377,11 @@ const Copy = struct {
 };
 
 /// The progress of an animation, from 0 to 1, from the time since it
-/// started. Every step moves it on at least a little, so finishing at once
-/// (the Animator stepping to the end) takes a bounded number of steps.
-/// When steps are captured or delayed it moves in equal steps instead.
+/// started. When steps are captured or delayed it moves in equal steps
+/// instead. It ends at once when the Animator finishes the animation
+/// early: `finish` shows the end.
 const Clock = struct {
+    anim: *const anim.Animator,
     start: i64,
     ms: u32,
     i: u32 = 0,
@@ -389,7 +390,7 @@ const Clock = struct {
 
     fn init(s: *Server, ms: u32) Clock {
         const a = &s.anim;
-        return .{ .start = nowUs(), .ms = ms, .fixed = a.capture_dir != null or a.delay_ms != null };
+        return .{ .anim = a, .start = nowUs(), .ms = ms, .fixed = a.capture_dir != null or a.delay_ms != null };
     }
 
     fn nowUs() i64 {
@@ -400,7 +401,7 @@ const Clock = struct {
 
     /// The next point to show, or null after the end was shown.
     fn next(cl: *Clock) ?f32 {
-        if (cl.ended) return null;
+        if (cl.ended or cl.anim.finishing) return null;
         const i: f32 = @floatFromInt(cl.i);
         cl.i += 1;
         const ms: f32 = @floatFromInt(cl.ms);

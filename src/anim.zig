@@ -55,6 +55,9 @@ pub const Animator = struct {
     /// The window being shaded or unshaded.
     shade_view: ?*View = null,
     delay_ms: ?u32 = null,
+    /// `finishNow` runs the current animation's steps left: those that
+    /// need not show them end at once.
+    finishing: bool = false,
     /// Animations that run beside the current one, on timers of their
     /// own, and outlive what they show (`runDetached`).
     detached: std.ArrayList(*Detached) = .empty,
@@ -132,7 +135,9 @@ pub const Animator = struct {
             if (a.current) |p| {
                 a.current = null;
                 if (a.timer) |t| _ = c.wl_event_source_timer_update(t, 0);
+                a.finishing = true;
                 while (p.step(p.ctx) != null) {}
+                a.finishing = false;
                 p.finish(p.ctx);
                 a.server.interact.setAnimRects(&.{});
             }
