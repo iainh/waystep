@@ -112,5 +112,13 @@ check "click outside leaves it" "open" "$(click outside 100 300)"
 notify-send -a Test "Long" "$(head -c 100000 /dev/zero | tr '\0' x)" >/dev/null 2>&1 &
 sleep 0.5
 check "long body: still answering" "ok" "$(timeout 2 "$CTL" mods none 2>/dev/null || echo stalled)"
+# 7. An image path naming a FIFO is not read: opening it would wait for
+# a writer that never comes.
+mkfifo "$TMP/fifo"
+notify-send -a Test -h "string:image-path:$TMP/fifo" "Fifo" "body" >/dev/null 2>&1 &
+sleep 0.5
+check "fifo image: still answering" "ok" "$(timeout 2 "$CTL" mods none 2>/dev/null || echo stalled)"
+# Open the FIFO for writing so a compositor stuck reading it can go on.
+timeout 1 sh -c ": >'$TMP/fifo'" 2>/dev/null || true
 
 touch "$TMP/finished"

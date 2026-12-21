@@ -442,6 +442,7 @@ pub const Notifications = struct {
         if (p.len > 0 and p[0] == '/') {
             const z = gpa.dupeSentinel(u8, p, 0) catch return null;
             defer gpa.free(z);
+            if (!toplevelicon.loadableFile(z.ptr)) return null;
             return raster.loadImage(gpa, z, .{}) catch null;
         }
         return toplevelicon.themeImage(n.server, p);

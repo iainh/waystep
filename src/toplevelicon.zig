@@ -193,8 +193,17 @@ fn fileImage(s: *Server, path: [:0]const u8) ?*raster.Image {
     return res;
 }
 
+/// Whether `path` is a regular file small enough to read as an icon.
+/// Clients name these files, and they are read on the event loop:
+/// opening a FIFO waits for a writer, and a huge file takes long to read.
+pub fn loadableFile(path: [*:0]const u8) bool {
+    var st: c.struct_stat = undefined;
+    if (c.stat(path, &st) != 0) return false;
+    return (st.st_mode & c.S_IFMT) == c.S_IFREG and st.st_size <= 16 << 20;
+}
+
 fn fileIcon(s: *Server, path: [:0]const u8) ?*raster.Image {
-    if (c.access(path.ptr, c.R_OK) != 0) return null;
+    if (c.access(path.ptr, c.R_OK) != 0 or !loadableFile(path.ptr)) return null;
     const img = raster.loadImage(gpa, path, .{}) catch return null;
     defer img.release();
     var data: std.ArrayList(u32) = .empty;
