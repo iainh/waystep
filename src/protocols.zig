@@ -685,6 +685,7 @@ pub const Protocols = struct {
             c.wlr_output_state_init(&state);
             defer c.wlr_output_state_finish(&state);
             c.wlr_output_head_v1_state_apply(&head.state, &state);
+            if (head.state.enabled) Server.setRenderFormat(out, &state);
             if (test_only) {
                 ok = ok and c.wlr_output_test_state(out, &state);
                 continue;

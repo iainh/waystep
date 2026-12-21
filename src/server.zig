@@ -949,6 +949,19 @@ pub const Server = struct {
 
     // ---- outputs ----
 
+    /// Adds the render format to a state that turns the output on.
+    /// wlroots renders XRGB8888 by default. Apple's external displays on
+    /// firmware 27 offer only formats with alpha, so they get ARGB8888.
+    /// wlroots keeps the format only once a commit succeeds, so every
+    /// commit that turns an output on sets it.
+    pub fn setRenderFormat(out: *c.struct_wlr_output, state: *c.struct_wlr_output_state) void {
+        const allocator = out.allocator orelse return;
+        const formats = c.wlr_output_get_primary_formats(out, allocator.*.buffer_caps) orelse return;
+        if (c.wlr_drm_format_set_get(formats, c.DRM_FORMAT_XRGB8888) == null and
+            c.wlr_drm_format_set_get(formats, c.DRM_FORMAT_ARGB8888) != null)
+            c.wlr_output_state_set_render_format(state, c.DRM_FORMAT_ARGB8888);
+    }
+
     fn onNewOutput(s: *Server, data: ?*anyopaque) void {
         const wlr_output: *c.struct_wlr_output = @ptrCast(@alignCast(data));
         _ = c.wlr_output_init_render(wlr_output, s.allocator, s.renderer);
@@ -956,6 +969,7 @@ pub const Server = struct {
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
         c.wlr_output_state_set_enabled(&state, true);
+        setRenderFormat(wlr_output, &state);
         // OutputLayout's mode for the display, else its preferred one.
         const entry = s.layoutEntry(wlr_output);
         const mode = (if (entry) |e| if (e.mode) |m| layoutMode(wlr_output, m) else null else null) orelse
@@ -2494,6 +2508,7 @@ pub const Server = struct {
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
         c.wlr_output_state_set_enabled(&state, true);
+        setRenderFormat(out, &state);
         const entry = s.layoutEntry(out);
         const mode = (if (entry) |e| if (e.mode) |m| layoutMode(out, m) else null else null) orelse
             if (out.current_mode == null) c.wlr_output_preferred_mode(out) else null;
@@ -2657,6 +2672,7 @@ pub const Server = struct {
             defer c.wlr_output_state_finish(&state);
             var commit = !out.enabled;
             c.wlr_output_state_set_enabled(&state, true);
+            setRenderFormat(out, &state);
             const mode = if (e.mode) |m| layoutMode(out, m) else if (!out.enabled) c.wlr_output_preferred_mode(out) else null;
             if (mode) |m| if (m != out.current_mode) {
                 c.wlr_output_state_set_mode(&state, m);
