@@ -33,37 +33,55 @@ const inactive: [2]Box = .{
     .{ .dy = 3, .blur = 12, .alpha = 0.15 },
 };
 
-/// A shadow drawn for a square frame `2 * reach + 1` wide, in logical
-/// pixels: how far it spreads past each side of the frame, and how far
-/// into the frame a corner must reach before the sides are the same
-/// along their length.
+/// A shadow drawn for a frame `fw` x `fh`, in logical pixels: how far it
+/// spreads past each side of the frame, and how far into the frame a
+/// corner must reach before the sides are the same along their length.
+/// The frame is `2 * reach + 1` square unless the shadow is for a frame
+/// smaller than that one way, such as a shaded window, whose shadow
+/// does not split into a square's corners.
 const Texture = struct {
     pb: *PixelBuffer,
     /// `pb` as the shadows show it; holds one reference.
     image: *scene.Image = undefined,
     scale: f32,
+    is_active: bool,
+    fw: i32,
+    fh: i32,
     left: i32,
     top: i32,
     right: i32,
     bottom: i32,
     reach: i32,
-
-    fn side(t: *const Texture) i32 {
-        return 2 * t.reach + 1;
-    }
 };
 
-/// The textures for inactive and active windows, made again when the
-/// chrome scale changes. Shadows keep the images they show.
+/// The square textures for inactive and active windows, and the last few
+/// for smaller frames. Each is made again when the chrome scale changes.
+/// Shadows keep the images they show.
 var textures: [2]?Texture = .{ null, null };
+var small: [6]?Texture = @splat(null);
+var small_next: usize = 0;
 
-fn texture(is_active: bool) ?*const Texture {
-    const slot = &textures[@intFromBool(is_active)];
+/// The texture for a frame `w` x `h`.
+fn texture(is_active: bool, w: i32, h: i32) ?*const Texture {
+    const boxes = if (is_active) &active else &inactive;
+    const sd = 2 * reachOf(boxes) + 1;
+    const fw = std.math.clamp(w, 1, sd);
+    const fh = std.math.clamp(h, 1, sd);
+    const slot = if (fw == sd and fh == sd) &textures[@intFromBool(is_active)] else for (&small) |*s| {
+        const t = s.* orelse continue;
+        if (t.is_active == is_active and t.fw == fw and t.fh == fh) break s;
+    } else blk: {
+        const s = &small[small_next];
+        small_next = (small_next + 1) % small.len;
+        release(s);
+        break :blk s;
+    };
     if (slot.*) |*t| {
         if (t.scale == buffer.chrome_scale) return t;
         release(slot);
     }
-    var t = render(if (is_active) &active else &inactive, buffer.chrome_scale) catch return null;
+    var t = render(boxes, buffer.chrome_scale, fw, fh) catch return null;
+    t.is_active = is_active;
     t.image = scene.Image.create(&t.pb.base) orelse {
         t.pb.drop();
         return null;
@@ -82,6 +100,7 @@ fn release(slot: *?Texture) void {
 /// Lets the textures go, once the scene no longer shows them.
 pub fn deinit() void {
     for (&textures) |*slot| release(slot);
+    for (&small) |*slot| release(slot);
 }
 
 /// How far past its edges a box's blur shows: three standard deviations.
@@ -89,8 +108,14 @@ fn spread(b: Box) i32 {
     return @intFromFloat(@ceil(1.5 * b.blur));
 }
 
-fn render(boxes: *const [2]Box, scale: f32) !Texture {
-    var t: Texture = .{ .pb = undefined, .scale = scale, .left = 0, .top = 0, .right = 0, .bottom = 0, .reach = 0 };
+fn reachOf(boxes: *const [2]Box) i32 {
+    var r: i32 = 0;
+    for (boxes) |b| r = @max(r, spread(b) + inset + @as(i32, @intFromFloat(@abs(b.dy))));
+    return r;
+}
+
+fn render(boxes: *const [2]Box, scale: f32, fw: i32, fh: i32) !Texture {
+    var t: Texture = .{ .pb = undefined, .scale = scale, .is_active = false, .fw = fw, .fh = fh, .left = 0, .top = 0, .right = 0, .bottom = 0, .reach = reachOf(boxes) };
     for (boxes) |b| {
         const s = spread(b);
         const dy: i32 = @intFromFloat(b.dy);
@@ -98,10 +123,9 @@ fn render(boxes: *const [2]Box, scale: f32) !Texture {
         t.right = t.left;
         t.top = @max(t.top, s - inset - dy);
         t.bottom = @max(t.bottom, s - inset + dy);
-        t.reach = @max(t.reach, s + inset + @as(i32, @intCast(@abs(dy))));
     }
-    const lw = t.left + t.side() + t.right;
-    const lh = t.top + t.side() + t.bottom;
+    const lw = t.left + fw + t.right;
+    const lh = t.top + fh + t.bottom;
     const dw: u32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(lw)) * scale));
     const dh: u32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(lh)) * scale));
     t.pb = try PixelBuffer.createAlpha(dw, dh);
@@ -109,18 +133,19 @@ fn render(boxes: *const [2]Box, scale: f32) !Texture {
     // The frame, in logical pixels from the texture's corner.
     const fx0: f32 = @floatFromInt(t.left);
     const fy0: f32 = @floatFromInt(t.top);
-    const fside: f32 = @floatFromInt(t.side());
+    const ffw: f32 = @floatFromInt(fw);
+    const ffh: f32 = @floatFromInt(fh);
     for (0..dh) |j| {
         const y = (@as(f32, @floatFromInt(j)) + 0.5) / scale - fy0;
         for (0..dw) |i| {
             const x = (@as(f32, @floatFromInt(i)) + 0.5) / scale - fx0;
-            if (x >= 0 and x < fside and y >= 0 and y < fside) continue;
+            if (x >= 0 and x < ffw and y >= 0 and y < ffh) continue;
             // Painted one over the other, as Breeze's BoxShadowRenderer.
             var a: f32 = 0;
             for (boxes) |b| {
                 const sigma = b.blur / 2;
-                const bx = coverage(x, inset, fside - inset, sigma);
-                const by = coverage(y, inset + b.dy, fside - inset + b.dy, sigma);
+                const bx = coverage(x, inset, ffw - inset, sigma);
+                const by = coverage(y, inset + b.dy, ffh - inset + b.dy, sigma);
                 const ba = b.alpha * bx * by;
                 a = ba + a * (1 - ba);
             }
@@ -174,7 +199,7 @@ pub const Shadow = struct {
     /// shadows of the sides beside it run straight to the frame's edge,
     /// so windows side by side cast one shadow.
     pub fn update(s: *Shadow, w: i32, h: i32, is_active: bool, hide: Sides) void {
-        const t = texture(is_active) orelse return;
+        const t = texture(is_active, w, h) orelse return;
         if (s.shown) |o| if (o.tex == t.pb and o.w == w and o.h == h and o.hide == hide) return;
         s.shown = .{ .tex = t.pb, .w = w, .h = h, .hide = hide };
         // How far each corner reaches into the frame: less on a frame too
@@ -188,10 +213,11 @@ pub const Shadow = struct {
         const er = if (hide.right) 0 else t.right;
         const et = if (hide.top) 0 else t.top;
         const eb = if (hide.bottom) 0 else t.bottom;
-        const sd = t.side();
         // Source columns and rows in the texture, destination on screen.
-        const xs = [3][2]i32{ .{ 0, t.left + kl }, .{ t.left + t.reach, 1 }, .{ t.left + sd - kr, kr + t.right } };
-        const ys = [3][2]i32{ .{ 0, t.top + kt }, .{ t.top + t.reach, 1 }, .{ t.top + sd - kb, kb + t.bottom } };
+        // A texture for a smaller frame is that frame's size, so its
+        // corners meet with no side between them.
+        const xs = [3][2]i32{ .{ 0, t.left + kl }, .{ t.left + t.reach, 1 }, .{ t.left + t.fw - kr, kr + t.right } };
+        const ys = [3][2]i32{ .{ 0, t.top + kt }, .{ t.top + t.reach, 1 }, .{ t.top + t.fh - kb, kb + t.bottom } };
         const xd = [3][2]i32{ .{ -el, el + kl }, .{ kl, w - kl - kr }, .{ w - kr, kr + er } };
         const yd = [3][2]i32{ .{ -et, et + kt }, .{ kt, h - kt - kb }, .{ h - kb, kb + eb } };
         // The node's box starts at the texture's corner.
