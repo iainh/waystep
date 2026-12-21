@@ -105,6 +105,12 @@ fn largestIcon(data: []const u32) ?usize {
     return best;
 }
 
+/// The PNGs kept in waystep-icons, which is in memory: past this many,
+/// or this many bytes, the ones written or used longest ago go. An image
+/// whose source went is drawn from its own pixels instead.
+const max_kept = 64;
+const max_kept_bytes = 32 << 20;
+
 /// Gives `img`, the best image of the icon set `data`, the set's largest
 /// icon as its source when that one is bigger, so HiDPI outputs draw from
 /// it instead of enlarging `img`. Clients send pixels, not a file, so the
@@ -125,8 +131,41 @@ pub fn keepLargest(gpa: std.mem.Allocator, img: *Image, data: []const u32) void 
         const large = fromArgb(gpa, data[b..]) orelse return gpa.free(path);
         defer large.release();
         if (!raster.savePng(large, path)) return gpa.free(path);
+        prune(gpa, dir, max_kept, max_kept_bytes);
+    } else {
+        // Used again: the last to go.
+        _ = c.utimensat(c.AT_FDCWD, path.ptr, null, 0);
     }
     img.source = path;
+}
+
+/// Deletes the PNGs in `dir` modified longest ago, past `keep` of them or
+/// `keep_bytes` bytes. The newest stays.
+fn prune(gpa: std.mem.Allocator, dir: [:0]const u8, keep: usize, keep_bytes: u64) void {
+    const d = c.opendir(dir.ptr) orelse return;
+    defer _ = c.closedir(d);
+    const File = struct { name: [32]u8, mtime: i128, size: u64 };
+    var files: std.ArrayList(File) = .empty;
+    defer files.deinit(gpa);
+    while (c.readdir(d)) |de| {
+        const name = std.mem.sliceTo(&de.*.d_name, 0);
+        if (!std.mem.endsWith(u8, name, ".png") or name.len >= 32) continue;
+        var st: c.struct_stat = undefined;
+        if (c.fstatat(c.dirfd(d), &de.*.d_name, &st, 0) != 0) continue;
+        var f: File = .{ .name = @splat(0), .mtime = @as(i128, st.st_mtim.tv_sec) * std.time.ns_per_s + st.st_mtim.tv_nsec, .size = @intCast(st.st_size) };
+        @memcpy(f.name[0..name.len], name);
+        files.append(gpa, f) catch return;
+    }
+    std.mem.sort(File, files.items, {}, struct {
+        fn newer(_: void, a: File, b: File) bool {
+            return a.mtime > b.mtime;
+        }
+    }.newer);
+    var bytes: u64 = 0;
+    for (files.items, 0..) |*f, i| {
+        bytes += f.size;
+        if (i > 0 and (i >= keep or bytes > keep_bytes)) _ = c.unlinkat(c.dirfd(d), @ptrCast(&f.name), 0);
+    }
 }
 
 /// A ZPixmap XImage as XGetImage returns it.
@@ -241,6 +280,44 @@ pub fn appendArgb(gpa: std.mem.Allocator, out: *std.ArrayList(u32), width: u32, 
             try out.append(gpa, a << 24 | r << 16 | g << 8 | b);
         }
     }
+}
+
+test "prune keeps the PNGs modified last, by count and by bytes" {
+    const gpa = std.testing.allocator;
+    var tmpl = "/tmp/waystep-prune-XXXXXX".*;
+    const dir: [:0]const u8 = std.mem.span(c.mkdtemp(&tmpl) orelse return error.SkipZigTest);
+    defer _ = c.rmdir(dir.ptr);
+    // 0.png to 5.png, 100 bytes each, each written a second after the one
+    // before, and a file that is not a PNG, oldest of all.
+    const names = [_][]const u8{ "0.png", "1.png", "2.png", "3.png", "4.png", "5.png", "notes.txt" };
+    var buf: [64]u8 = undefined;
+    for (names, 0..) |name, i| {
+        const p = try std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, name }, 0);
+        const fd = c.open(p.ptr, c.O_CREAT | c.O_WRONLY, @as(c_uint, 0o600));
+        try std.testing.expect(fd >= 0);
+        const zeros: [100]u8 = @splat(0);
+        _ = c.write(fd, &zeros, zeros.len);
+        _ = c.close(fd);
+        const t: c.struct_timespec = .{ .tv_sec = if (i == 6) 1 else 1000 + @as(i64, @intCast(i)), .tv_nsec = 0 };
+        const times = [2]c.struct_timespec{ t, t };
+        _ = c.utimensat(c.AT_FDCWD, p.ptr, &times, 0);
+    }
+    const Left = struct {
+        fn of(d: [:0]const u8) ![7]bool {
+            var b: [64]u8 = undefined;
+            var left: [7]bool = undefined;
+            for (names, 0..) |name, i| left[i] = c.access((try std.fmt.bufPrintSentinel(&b, "{s}/{s}", .{ d, name }, 0)).ptr, c.F_OK) == 0;
+            return left;
+        }
+    };
+    prune(gpa, dir, 4, std.math.maxInt(u64));
+    try std.testing.expectEqual([7]bool{ false, false, true, true, true, true, true }, try Left.of(dir));
+    prune(gpa, dir, 4, 250);
+    try std.testing.expectEqual([7]bool{ false, false, false, false, true, true, true }, try Left.of(dir));
+    // The newest stays, even alone over the limit.
+    prune(gpa, dir, 4, 50);
+    try std.testing.expectEqual([7]bool{ false, false, false, false, false, true, true }, try Left.of(dir));
+    for (names) |name| _ = c.unlink((try std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, name }, 0)).ptr);
 }
 
 test "wantedSize leaves the margin EnforceIconMargin asks for" {
