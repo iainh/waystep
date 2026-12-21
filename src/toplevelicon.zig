@@ -95,6 +95,7 @@ fn iconImage(s: *Server, icon: *c.struct_wlr_xdg_toplevel_icon_v1) ?*raster.Imag
         if (format != c.DRM_FORMAT_ARGB8888 and format != c.DRM_FORMAT_XRGB8888) continue;
         const w: u32 = @intCast(b.buffer.*.width);
         const h: u32 = @intCast(b.buffer.*.height);
+        if (w > clienticon.max_side or h > clienticon.max_side or all.items.len + w * h + 2 > clienticon.max_set_len) continue;
         const opaque_ = format == c.DRM_FORMAT_XRGB8888;
         clienticon.appendArgb(gpa, &all, w, h, stride, @ptrCast(ptr.?), opaque_) catch return null;
         if (b.scale == 1) clienticon.appendArgb(gpa, &data, w, h, stride, @ptrCast(ptr.?), opaque_) catch return null;

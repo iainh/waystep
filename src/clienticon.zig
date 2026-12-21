@@ -11,6 +11,15 @@ const raster = @import("wstk").raster;
 const Image = raster.Image;
 const icon_paint = @import("wm/icon.zig");
 
+/// The longest side of a client icon that is used, the largest
+/// IconSize. Bigger ones are passed over: a client could otherwise make
+/// the compositor copy, scale and save gigabytes of pixels.
+pub const max_side = 1024;
+
+/// The most 32-bit items of an icon set read from a client: a largest
+/// icon and plenty of smaller ones.
+pub const max_set_len = 2 * max_side * max_side;
+
 /// The size findBestIcon looks for: IconSize, or with EnforceIconMargin
 /// the smaller size that leaves a margin (icon_paint.marginSize).
 pub fn wantedSize(icon_size: i32, enforce_margin: bool) i32 {
@@ -77,7 +86,8 @@ pub fn bestIcon(gpa: std.mem.Allocator, data: []const u32, icon_size: i32, enfor
     return icon_paint.validateIconSize(img, @intCast(icon_size), enforce_margin);
 }
 
-/// Where the largest icon of a _NET_WM_ICON set starts, or null.
+/// Where the largest icon of a _NET_WM_ICON set starts, or null. Icons
+/// longer than `max_side`, or cut short, are passed over.
 fn largestIcon(data: []const u32) ?usize {
     var best: ?usize = null;
     var largest: u64 = 0;
@@ -85,7 +95,8 @@ fn largestIcon(data: []const u32) ?usize {
     while (i < data.len - 1) {
         const size = @as(u64, data[i]) * data[i + 1];
         if (size == 0) break;
-        if (size > largest) {
+        const usable = data[i] <= max_side and data[i + 1] <= max_side and size + 2 <= data.len - i;
+        if (usable and size > largest) {
             best = i;
             largest = size;
         }
@@ -258,4 +269,23 @@ test "bestIcon takes the closest size that fits, else scales the largest" {
     defer big.release();
     try std.testing.expectEqual(@as(u32, 48), big.width);
     try std.testing.expectEqual(@as(u8, 70), big.pixels()[0 + 2]);
+}
+
+test "bestIcon scales down the largest icon it can use, not an oversized or cut one" {
+    const gpa = std.testing.allocator;
+    // A 100x100 icon, then one too long on a side, then one whose pixels
+    // are cut off: the 100x100 one is the only one to use.
+    var data: std.ArrayList(u32) = .empty;
+    defer data.deinit(gpa);
+    try data.appendSlice(gpa, &.{ 100, 100 });
+    try data.appendNTimes(gpa, 0xff0000ff, 100 * 100);
+    try data.appendSlice(gpa, &.{ max_side + 1, 20 });
+    try data.appendNTimes(gpa, 0xffff0000, (max_side + 1) * 20);
+    try data.appendSlice(gpa, &.{ 200, 200 });
+    try data.appendNTimes(gpa, 0xff00ff00, 10);
+    const img = bestIcon(gpa, data.items, 64, false).?;
+    defer img.release();
+    try std.testing.expectEqual(@as(u32, 64), img.width);
+    // Blue, the 100x100 one's colour.
+    try std.testing.expectEqual([4]u8{ 0, 0, 0xff, 0xff }, img.pixels()[0..4].*);
 }

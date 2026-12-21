@@ -384,7 +384,7 @@ pub const XWayland = struct {
     /// for IconSize and EnforceIconMargin, or null.
     pub fn netIcon(self: *XWayland, window: c.xcb_window_t) ?*raster.Image {
         const xc = self.conn() orelse return null;
-        const ck = c.xcb_get_property(xc, 0, window, self.atom(.net_wm_icon), c.XCB_ATOM_CARDINAL, 0, std.math.maxInt(u32) / 4);
+        const ck = c.xcb_get_property(xc, 0, window, self.atom(.net_wm_icon), c.XCB_ATOM_CARDINAL, 0, clienticon.max_set_len);
         const r = c.xcb_get_property_reply(xc, ck, null) orelse return null;
         defer c.free(r);
         const data = items32(r, c.XCB_ATOM_CARDINAL);
