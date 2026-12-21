@@ -81,4 +81,24 @@ kill "$P"
 hostile margins
 kill "$P"
 
+# 3. A framed window whose minimum size is INT32_MAX, tiled to the left
+# half, whose bottom right corner is dragged: a tiled resize adds the
+# frame to that minimum.
+"$T/wlsolid" -g 200x150 -t big -Z 2147483647x2147483647 >/dev/null 2>&1 &
+P=$!
+sleep 0.5
+"$CTL" wm action lhmaximize >/dev/null
+sleep 0.3
+set -- $("$CTL" wm geometry)
+# The right end of the resizebar, below the titlebar and the client.
+X=$(($1 + $3 - 2))
+Y=$(($2 + $4 + 30))
+"$CTL" motion $X $Y >/dev/null
+"$CTL" button 1 press >/dev/null
+"$CTL" motion $((X + 20)) $((Y + 10)) >/dev/null
+"$CTL" motion $((X + 40)) $((Y + 20)) >/dev/null
+"$CTL" button 1 release >/dev/null
+alive "minsize: tiled resize"
+kill "$P"
+
 : >"$TMP/finished"

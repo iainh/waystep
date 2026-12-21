@@ -886,17 +886,18 @@ pub const View = struct {
     // ---- size hints and capabilities ----
 
     /// The client's size hints: xdg-shell's minimum and maximum sizes, or
-    /// an X window's WM_NORMAL_HINTS.
+    /// an X window's WM_NORMAL_HINTS. xdg sizes are held to
+    /// max_client_size, as the window's own size is.
     pub fn sizeHints(v: *const View) moveres.Hints {
         if (v.shell == .xwayland) return v.shell.xwayland.sizeHints();
         const cur = v.shell.xdg.current;
         var h: moveres.Hints = .{};
         if (cur.min_width > 0 or cur.min_height > 0) {
-            h.min_w = @max(cur.min_width, 1);
-            h.min_h = @max(cur.min_height, 1);
+            h.min_w = std.math.clamp(cur.min_width, 1, max_client_size);
+            h.min_h = std.math.clamp(cur.min_height, 1, max_client_size);
         }
-        if (cur.max_width > 0) h.max_w = cur.max_width;
-        if (cur.max_height > 0) h.max_h = cur.max_height;
+        if (cur.max_width > 0) h.max_w = @min(cur.max_width, max_client_size);
+        if (cur.max_height > 0) h.max_h = @min(cur.max_height, max_client_size);
         return h;
     }
 
