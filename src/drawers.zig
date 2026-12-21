@@ -75,7 +75,11 @@ pub fn add(ic: *Icons) bool {
             if (y + max - 1 >= 0 and y + max - 1 < can_be_here.len) can_be_here[@intCast(y + max - 1)] = false;
         }
     };
-    for (ic.drawers.items) |dr| can_be_here[@intCast(@divTrunc(dr.y_pos - dock.y_pos, size(ic)) + max - 1)] = false;
+    // A drawer can be past either end, when the screen was taller.
+    for (ic.drawers.items) |dr| {
+        const i = @divTrunc(dr.y_pos - dock.y_pos, size(ic)) + max - 1;
+        if (i >= 0 and i < can_be_here.len) can_be_here[@intCast(i)] = false;
+    }
     var found: ?i32 = null;
     var sig: i32 = 1;
     outer: while (sig > -2) : (sig -= 2) {

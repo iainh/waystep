@@ -142,6 +142,12 @@ if [ "${1:-}" = --inner ]; then
 		ctl button 1 release
 		ctl capture "$TMP/shot.png"
 		;;
+	drawers)
+		# A drawer saved far above the Dock, as after a taller output went
+		# away; then a drawer is added.
+		ctl icons adddrawer
+		ctl capture "$TMP/shot.png"
+		;;
 	*)
 		"$T/wlsolid" -g 300x200 -t A -c ffffff >/dev/null 2>&1 &
 		[ -n "${RT_NO_X:-}" ] || "$T/xsolid" -g 200x100 -t X -c 33cc66 >/dev/null 2>&1 &
@@ -251,6 +257,18 @@ done_home
 
 new_home
 check icon-drag-exit 640x480
+done_home
+
+new_home
+mkdir -p "$H/.local/state/waystep"
+cat >"$H/.local/state/waystep/State" <<'EOF'
+{
+  Drawers = (
+    { Name = Far; Position = "576,-1000"; Dock = { Applications = (); }; }
+  );
+}
+EOF
+check drawers 640x480
 done_home
 
 new_home
