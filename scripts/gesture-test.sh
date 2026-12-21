@@ -180,3 +180,15 @@ check "a closed window's thumbnail goes" 3 "$(ov | tr ',' '\n' | grep -c .)"
 "$CTL" output add 800x600 >/dev/null
 sleep 0.5
 check "a new output closes the overview" closed "$(ov)"
+
+# 6. A window that cannot resize takes a cell too, keeping its size.
+"$T/wlsolid" -g 200x150 -F 200x150 -t fixed -c cc33cc >/dev/null 2>&1 &
+sleep 0.7
+start=$(geom)
+swipe 4 0 300
+check "a fixed-size window is tiled" 1024 "$(flags)"
+check "a fixed-size window keeps its size" "200 150" "$(geom | awk '{ print $3, $4 }')"
+check "a fixed-size window moves to its cell" yes "$([ "$(geom)" != "$start" ] && echo yes || echo no)"
+capture tiled-fixed
+swipe 4 0 -300
+check "a fixed-size window goes back" "$start" "$(geom)"

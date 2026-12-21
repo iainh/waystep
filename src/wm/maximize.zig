@@ -302,18 +302,25 @@ pub fn maximize(w: *Win, env: Env, others: []const Rect, directions_: u32, head_
 
 /// Puts the window's frame, with its border, in `cell` of the grid that
 /// tiling every window makes, keeping the geometry to restore as
-/// maximizing does.
+/// maximizing does. A window that cannot resize keeps its size, centred
+/// in the cell, or at its top left when bigger than the cell.
 pub fn tile(w: *Win, env: Env, cell: Rect) void {
-    if (!w.resizable) return;
     if (w.st.maximized == 0) saveOldGeometry(w, SAVE_ALL);
     const adj: i32 = if (w.has_border) env.border_width * 2 else 0;
-    var new_w = cell.w - adj;
-    var new_h = cell.h - adj - w.top_width - w.bottom_width;
+    const chrome_h = adj + w.top_width + w.bottom_width;
+    var new_w = if (w.resizable) cell.w - adj else w.client_w;
+    var new_h = if (w.resizable) cell.h - chrome_h else w.client_h;
     w.shaded = false;
     w.st.maximized = Max.grid;
     w.st.old_maximized = 0;
     moveres.constrainSize(w.hints, true, env.screen(), &new_w, &new_h);
-    w.configure(cell.x, cell.y, new_w, new_h);
+    var x = cell.x;
+    var y = cell.y;
+    if (!w.resizable) {
+        x += @max(0, @divTrunc(cell.w - new_w - adj, 2));
+        y += @max(0, @divTrunc(cell.h - new_h - chrome_h, 2));
+    }
+    w.configure(x, y, new_w, new_h);
 }
 
 /// wUnmaximizeWindow.
@@ -541,6 +548,21 @@ test "Maximus grows until it meets other windows and unmaximizes relative to its
     w.frame_x += 10;
     unmaximize(&w, env640);
     try testing.expectEqual([4]i32{ 110, 100, 300, 200 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
+}
+
+test "a window that cannot resize keeps its size, centred in its grid cell" {
+    var w = testWin();
+    w.resizable = false;
+    w.hints = .{ .min_w = 300, .min_h = 200, .max_w = 300, .max_h = 200 };
+    // Frame 302x232 in a 427x400 cell: (427 - 302) / 2 = 62, (400 - 232) / 2 = 84.
+    tile(&w, env640, .{ .x = 213, .y = 40, .w = 427, .h = 400 });
+    try testing.expectEqual(Max.grid, w.st.maximized);
+    try testing.expectEqual([4]i32{ 275, 124, 300, 200 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
+    // Bigger than its cell, it starts at the cell's top left.
+    tile(&w, env640, .{ .x = 0, .y = 240, .w = 213, .h = 200 });
+    try testing.expectEqual([4]i32{ 0, 240, 300, 200 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
+    unmaximize(&w, env640);
+    try testing.expectEqual([4]i32{ 168, 112, 300, 200 }, [4]i32{ w.frame_x, w.frame_y, w.client_w, w.client_h });
 }
 
 test "maximize respects increments only through cropping and needs a resizable window" {

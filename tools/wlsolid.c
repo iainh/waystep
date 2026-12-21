@@ -4,7 +4,7 @@
  *
  * Usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT]
  *                [-i normal|iconic] [-a APP_ID] [-k] [-T WxH] [-I SIZES] [-A]
- *                [-M MARGIN] [-C] [-m] [-Z WxH]
+ *                [-M MARGIN] [-C] [-m] [-Z WxH] [-F WxH]
  *
  * Asks for server-side decorations. The position and -i are accepted for
  * compatibility with xsolid and ignored (xdg-shell cannot express them).
@@ -28,7 +28,8 @@
  * prints "handle HANDLE"; -P HANDLE makes the windows children of the
  * window exported as HANDLE, as a portal's dialogs are. -L MS waits MS
  * milliseconds before taking each new size, as a slow program does.
- * -Z WxH sets each window's minimum size, as any int32 values.
+ * -Z WxH sets each window's minimum size, as any int32 values. -F WxH
+ * sets both its minimum and maximum size, so it cannot be resized.
  * Runs until the compositor closes every window.
  */
 #define _GNU_SOURCE
@@ -79,11 +80,12 @@ static int minimize_on_press;
 /* -L: how long each new size takes. */
 static int latency_ms;
 static int min_w, min_h;
+static int max_w, max_h;
 
 static void usage(void)
 {
 	fprintf(stderr, "usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a APP_ID] [-k]\n"
-			"               [-T WxH] [-I SIZES] [-A] [-M MARGIN] [-C] [-m] [-D] [-S] [-E] [-P HANDLE] [-L MS] [-Z WxH]\n");
+			"               [-T WxH] [-I SIZES] [-A] [-M MARGIN] [-C] [-m] [-D] [-S] [-E] [-P HANDLE] [-L MS] [-Z WxH] [-F WxH]\n");
 	exit(2);
 }
 
@@ -438,6 +440,11 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-Z")) {
 			if (sscanf(argv[++i], "%dx%d", &min_w, &min_h) != 2)
 				usage();
+		} else if (!strcmp(argv[i], "-F")) {
+			if (sscanf(argv[++i], "%dx%d", &max_w, &max_h) != 2)
+				usage();
+			min_w = max_w;
+			min_h = max_h;
 		}
 		else
 			usage();
@@ -486,6 +493,8 @@ int main(int argc, char **argv)
 		xdg_toplevel_set_title(win->toplevel, tr ? "Transient" : title);
 		if (min_w || min_h)
 			xdg_toplevel_set_min_size(win->toplevel, min_w, min_h);
+		if (max_w || max_h)
+			xdg_toplevel_set_max_size(win->toplevel, max_w, max_h);
 		if (tr)
 			xdg_toplevel_set_parent(win->toplevel, wins[0].toplevel);
 		if (parent_handle && importer) {

@@ -241,7 +241,7 @@ pub fn tileWindows(s: *Server, may_tile: bool) bool {
     while (i > 0 and n < views.len) {
         i -= 1;
         const v = s.views.items[i];
-        if (!v.isVisible() or v.fullscreen or v.shaded or !v.isResizable() or v.transientOwner() != null or s.viewHead(v) != head) continue;
+        if (!v.isVisible() or v.fullscreen or v.shaded or v.transientOwner() != null or s.viewHead(v) != head) continue;
         if (v.max.maximized & Max.grid != 0) tiled = true;
         views[n] = v;
         n += 1;
