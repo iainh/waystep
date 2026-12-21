@@ -157,6 +157,22 @@ if [ "${1:-}" = --inner ]; then
 		ctl button 1 click
 		ctl capture "$TMP/shot.png"
 		;;
+	no-outputs)
+		# The only output goes. An application starts, so its icon is
+		# placed, and the look changes; then the output comes back and
+		# the workspace changes, which puts the Clip on its level again.
+		ctl output 0 remove
+		"$T/xsolid" -g 200x100 -t X -a nooutput -c 33cc66 >/dev/null 2>&1 &
+		sleep 1.5
+		"$RT_PREFIX/bin/waystep-wdwrite" WindowMaker FrameBorderColor red
+		sleep 1
+		ctl workspace new
+		ctl workspace switch 1
+		ctl output add 640x480
+		sleep 0.3
+		ctl motion 30 30
+		ctl capture "$TMP/shot.png"
+		;;
 	*)
 		"$T/wlsolid" -g 300x200 -t A -c ffffff >/dev/null 2>&1 &
 		[ -n "${RT_NO_X:-}" ] || "$T/xsolid" -g 200x100 -t X -c 33cc66 >/dev/null 2>&1 &
@@ -292,6 +308,10 @@ cat >"$H/.local/state/waystep/State" <<'EOF'
 }
 EOF
 check drawer-remove 640x480
+done_home
+
+new_home
+check no-outputs 640x480
 done_home
 
 new_home

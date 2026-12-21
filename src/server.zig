@@ -851,10 +851,13 @@ pub const Server = struct {
 
     /// Draws the Dock and Clip tiles again, for a new look or icons.
     pub fn redrawDock(s: *Server) void {
+        // The first output draws them. Once drawn they are drawn again
+        // even with no output left: the Clip's icon shows its tile, and
+        // lookChanged below points it at the new one.
+        if (s.tiles == null and s.outputs.items.len == 0) return;
         const redraw = s.tiles != null;
         if (s.tiles) |*t| t.deinit();
         s.tiles = null;
-        if (s.outputs.items.len == 0) return;
         var box: c.struct_wlr_box = undefined;
         c.wlr_output_layout_get_box(s.output_layout, null, &box);
         s.tiles = dock.Tiles.create(s.level(.dock), &s.theme, s.clip_font, s.settings.iconSource(), box.x, box.y, box.width) catch blk: {
