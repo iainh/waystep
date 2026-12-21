@@ -77,10 +77,13 @@ pub fn state() ?*PropList {
     return session_state;
 }
 
-/// Releases the State dictionary, at exit.
+/// Releases the State dictionary and the saved window states no window
+/// took, at exit.
 pub fn deinit() void {
     if (session_state) |st| st.release();
     session_state = null;
+    for (saved_states.items) |*st| st.deinit();
+    saved_states.deinit(gpa);
 }
 
 fn statePath(s: *Server) ![]u8 {
