@@ -85,6 +85,8 @@ pub const Idle = struct {
     session_path: ?[:0]u8 = null,
     /// logind's delay inhibitor for sleep, while LockOnSuspend holds one.
     inhibit_fd: i32 = -1,
+    /// Asks logind for the inhibitor.
+    inhibit_call: dbus.Bus.Call = .{ .done = onInhibit },
     /// Sleep is waiting for the lock: counts the checks left.
     sleep_wait: ?*c.struct_wl_event_source = null,
     sleep_checks: u32 = 0,
@@ -745,22 +747,31 @@ pub const Idle = struct {
         return gpa.dupeSentinel(u8, p, 0) catch null;
     }
 
+    /// Asks logind for the sleep inhibitor, without waiting: a logind
+    /// that does not answer would stop the compositor at every settings
+    /// change.
     fn takeInhibitor(i: *Idle) void {
-        if (i.inhibit_fd >= 0) return;
+        if (i.inhibit_fd >= 0 or i.inhibit_call.busy()) return;
         const b = i.login orelse return;
         const m = c.dbus_message_new_method_call("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "Inhibit") orelse return;
         defer c.dbus_message_unref(m);
         var it: c.DBusMessageIter = undefined;
         c.dbus_message_iter_init_append(m, &it);
         for ([_][:0]const u8{ "sleep", "WayStep", "Lock the screen before sleeping", "delay" }) |s| dbus.appendString(&it, s);
-        const reply = b.call(m, 1000) orelse return log.info("logind gave no sleep inhibitor; the screen may show briefly on resume", .{});
-        defer c.dbus_message_unref(reply);
+        _ = i.inhibit_call.start(b, m, 1000);
+    }
+
+    fn onInhibit(cl: *dbus.Bus.Call, reply: ?*c.DBusMessage) void {
+        const i: *Idle = @fieldParentPtr("inhibit_call", cl);
+        const msg = reply orelse return log.info("logind gave no sleep inhibitor; the screen may show briefly on resume", .{});
         var r: c.DBusMessageIter = undefined;
-        if (c.dbus_message_iter_init(reply, &r) == 0) return;
+        if (c.dbus_message_iter_init(msg, &r) == 0) return;
         i.inhibit_fd = dbus.basic(c_int, &r, c.DBUS_TYPE_UNIX_FD) orelse -1;
     }
 
+    /// Lets go of the sleep inhibitor, or of the request for it.
     fn releaseInhibitor(i: *Idle) void {
+        i.inhibit_call.cancel();
         if (i.inhibit_fd >= 0) _ = c.close(i.inhibit_fd);
         i.inhibit_fd = -1;
     }

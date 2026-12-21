@@ -5,7 +5,8 @@
 #
 # Runs waystep 800x600 with a fresh HOME under its own session bus, so
 # that it owns org.freedesktop.Notifications, and this script's checks as
-# its startup command. Each check sends one notification with notify-send
+# its startup command. The same bus stands in for the system bus, where
+# logind, UPower and power-profiles-daemon never answer. Each check sends one notification with notify-send
 # -A, which prints the key of the action run and exits once the
 # notification closes, clicks it with tools/wlproto, and compares what
 # notify-send printed. Prints one line per check and exits 1 if any
@@ -31,8 +32,21 @@ if [ "${1:-}" != --inner ]; then
 	trap 'rm -rf "${TMP:?}"' EXIT
 	mkdir "$TMP/home"
 	ours_home "$TMP/home"
-	env -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS HOME="$TMP/home" NOTIFY_TMP="$TMP" timeout 60 \
-		dbus-run-session -- "$ROOT/zig-out/bin/waystep" --headless 800x600 \
+	# Their names belong to services that never start, so a call to them
+	# waits until it times out. The bus finds the service files through
+	# XDG_DATA_HOME, not HOME.
+	SERVICES=$TMP/home/.local/share/dbus-1/services
+	mkdir -p "$SERVICES"
+	for n in org.freedesktop.login1 org.freedesktop.UPower org.freedesktop.UPower.PowerProfiles; do
+		printf '[D-BUS Service]\nName=%s\nExec=/bin/sleep 60\n' "$n" >"$SERVICES/$n.service"
+	done
+	# With a lock command to run, WayStep asks logind for a sleep
+	# inhibitor until it has one.
+	HOME="$TMP/home" "$WM_WDWRITE" Settings LockOnSuspend YES
+	HOME="$TMP/home" "$WM_WDWRITE" Settings LockCommand true
+	env -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS HOME="$TMP/home" XDG_DATA_HOME="$TMP/home/.local/share" \
+		NOTIFY_TMP="$TMP" timeout 60 dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec "$@"' sh \
+		"$ROOT/zig-out/bin/waystep" --headless 800x600 \
 		--system-fontconfig --no-xwayland -s "exec sh '$0' --inner" >"$TMP/waystep.log" 2>&1 || true
 	if [ ! -f "$TMP/result" ]; then
 		tail -n 30 "$TMP/waystep.log" >&2
@@ -132,5 +146,11 @@ while [ $i -le 40 ]; do
 done
 AGAIN=$(notify-send -p -u critical -r "$FIRST" -a Test "Critical again" "body")
 check "critical ones: oldest dropped" "dropped" "$([ "$AGAIN" != "$FIRST" ] && echo dropped || echo kept)"
+
+# 9. A settings change asks logind for the sleep inhibitor again; with
+# logind not answering, the compositor goes on meanwhile.
+"$WM_WDWRITE" Settings ScreenDimDelay 45
+sleep 0.2
+check "settings change, logind silent: still answering" "ok" "$(timeout 0.5 "$CTL" mods none 2>/dev/null || echo stalled)"
 
 touch "$TMP/finished"

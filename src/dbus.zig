@@ -63,6 +63,56 @@ pub const Bus = struct {
         return reply;
     }
 
+    /// A method call whose reply comes later, on the event loop: the
+    /// owner embeds it and finds itself from `done` with @fieldParentPtr.
+    pub const Call = struct {
+        /// Gets the reply, or null on an error reply or no answer in
+        /// time. The reply lives until `done` returns, which may start
+        /// the call again.
+        done: *const fn (call: *Call, reply: ?*c.DBusMessage) void,
+        pending: ?*c.DBusPendingCall = null,
+
+        pub fn busy(cl: *const Call) bool {
+            return cl.pending != null;
+        }
+
+        /// Sends `msg`, the caller keeping its reference, unless the call
+        /// is busy; false when it could not be sent.
+        pub fn start(cl: *Call, b: *Bus, msg: *c.DBusMessage, timeout_ms: c_int) bool {
+            if (cl.pending != null) return false;
+            var p: ?*c.DBusPendingCall = null;
+            if (c.dbus_connection_send_with_reply(b.conn, msg, &p, timeout_ms) == 0) return false;
+            // Null when the connection is gone.
+            const pc = p orelse return false;
+            if (c.dbus_pending_call_set_notify(pc, onReply, cl, null) == 0) {
+                c.dbus_pending_call_cancel(pc);
+                c.dbus_pending_call_unref(pc);
+                return false;
+            }
+            cl.pending = pc;
+            c.dbus_connection_flush(b.conn);
+            return true;
+        }
+
+        /// Forgets the call: `done` does not run for it.
+        pub fn cancel(cl: *Call) void {
+            const pc = cl.pending orelse return;
+            cl.pending = null;
+            c.dbus_pending_call_cancel(pc);
+            c.dbus_pending_call_unref(pc);
+        }
+
+        fn onReply(pc: ?*c.DBusPendingCall, data: ?*anyopaque) callconv(.c) void {
+            const cl: *Call = @ptrCast(@alignCast(data));
+            const reply = c.dbus_pending_call_steal_reply(pc);
+            c.dbus_pending_call_unref(pc);
+            cl.pending = null;
+            defer if (reply) |r| c.dbus_message_unref(r);
+            const ok = if (reply) |r| (if (c.dbus_message_get_type(r) == c.DBUS_MESSAGE_TYPE_ERROR) null else r) else null;
+            cl.done(cl, ok);
+        }
+    };
+
     fn dispatch(b: *Bus) void {
         while (c.dbus_connection_dispatch(b.conn) == c.DBUS_DISPATCH_DATA_REMAINS) {}
     }
