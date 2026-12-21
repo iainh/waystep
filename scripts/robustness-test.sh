@@ -126,6 +126,22 @@ if [ "${1:-}" = --inner ]; then
 		sleep 1.5
 		ctl capture "$TMP/shot.png"
 		;;
+	icon-drag-exit)
+		# An X client's application icon, first in the icon yard at the
+		# bottom left, is dragged; its client goes away mid-drag.
+		"$T/xsolid" -g 200x100 -t X -a dragged -c 33cc66 >/dev/null 2>&1 &
+		P=$!
+		sleep 1.5
+		ctl motion 32 448
+		ctl button 1 press
+		ctl motion 52 428
+		ctl motion 72 408
+		kill -9 "$P"
+		sleep 0.5
+		ctl motion 92 388
+		ctl button 1 release
+		ctl capture "$TMP/shot.png"
+		;;
 	*)
 		"$T/wlsolid" -g 300x200 -t A -c ffffff >/dev/null 2>&1 &
 		[ -n "${RT_NO_X:-}" ] || "$T/xsolid" -g 200x100 -t X -c 33cc66 >/dev/null 2>&1 &
@@ -231,6 +247,10 @@ cat >"$H/.local/state/waystep/State" <<'EOF'
 }
 EOF
 check clip-timers 640x480
+done_home
+
+new_home
+check icon-drag-exit 640x480
 done_home
 
 new_home

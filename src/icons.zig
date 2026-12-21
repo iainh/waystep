@@ -950,6 +950,17 @@ pub const Icons = struct {
     /// wAppIconDestroy.
     pub fn destroyAppIcon(ic: *Icons, ai: *AppIcon) void {
         ic.server.anim.finishNow();
+        const dragged = switch (ic.grab) {
+            .appicon => |g| g.ai == ai,
+            .dock_move => |g| g.ai == ai,
+            else => false,
+        };
+        if (dragged) {
+            // Its application quit while it was being dragged.
+            if (ic.grab.moving()) cursors.set(ic.server, .root);
+            ic.grab = .none;
+            ic.hideShadow();
+        }
         bounce.stopLaunch(ai);
         ic.closeSettingsPanel(ai);
         ic.removeFromList(ai);
