@@ -483,6 +483,7 @@ pub fn apply(srv: *Server, ch: Changed) void {
         // updateUsableArea: wScreenUpdateUsableArea rearranges the icons.
         if ((config.changed(ch_wm, "NoWindowOverDock") or config.changed(ch_wm, "NoWindowOverIcons")) and srv.icons.prefs.auto_arrange) srv.icons.arrange(true);
         // The root window's cursor, which the frames and menus inherit.
+        @import("cursors.zig").forget(srv);
         if (!srv.pointerGrabbed() and srv.seat.pointer_state.focused_surface == null) @import("cursors.zig").set(srv, .root);
     }
     // wDefaultUpdateIcons changes no icon image (wIconChangeImageFile

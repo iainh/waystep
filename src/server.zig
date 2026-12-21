@@ -1060,6 +1060,7 @@ pub const Server = struct {
         s.updateGrid();
         if (sc != buffer_mod.chrome_scale) {
             buffer_mod.chrome_scale = sc;
+            cursors.forget(s);
             // Drawn when the output came, before its scale counted.
             s.workspaces.redrawBack();
         }
@@ -2804,6 +2805,7 @@ pub const Server = struct {
             // Nothing may show the old theme's images once it is gone.
             c.wlr_cursor_unset_image(s.cursor);
             c.wlr_xcursor_manager_destroy(m);
+            cursors.forget(s);
             cursors.set(s, .root);
         }
         if (s.xwayland) |x| x.setDefaultCursor();
@@ -2904,6 +2906,7 @@ pub const Server = struct {
         const sc = s.chromeScale();
         if (sc == buffer_mod.chrome_scale) return;
         buffer_mod.chrome_scale = sc;
+        cursors.forget(s);
         settings_mod.retheme(s) catch |e| std.log.err("cannot redraw at scale {d}: {t}", .{ sc, e });
     }
 

@@ -39,6 +39,9 @@ pub const State = struct {
     /// cursor font glyph name, "-" for a bitmap (which has no name, as
     /// XFixes reports it), or "client" when a client chose.
     name: []const u8 = "left_ptr",
+    /// The cursor `set` showed last, while nothing else changed the
+    /// image: a bitmap is read from its files only when it is shown anew.
+    shown: ?Kind = null,
 };
 
 fn spec(d: *const config.Defaults, kind: Kind) ?config.Cursor {
@@ -77,6 +80,7 @@ pub fn forResize(res: u32) ?Kind {
 /// Shows the cursor `kind`. A cursor set to None shows the root window's
 /// (a grab with no cursor shows the grab window's, the root).
 pub fn set(s: *Server, kind: Kind) void {
+    if (s.cursors.shown == kind) return;
     const sp = spec(&s.settings.defaults, kind) orelse return;
     switch (sp) {
         .none => {
@@ -94,11 +98,19 @@ pub fn set(s: *Server, kind: Kind) void {
             };
         },
     }
+    s.cursors.shown = kind;
 }
 
 /// A client set its own cursor.
 pub fn clientSet(s: *Server) void {
     s.cursors.name = "client";
+    forget(s);
+}
+
+/// The image `set` showed may have changed: the next `set` shows its
+/// cursor again.
+pub fn forget(s: *Server) void {
+    s.cursors.shown = null;
 }
 
 fn showGlyph(s: *Server, name: [:0]const u8) void {
