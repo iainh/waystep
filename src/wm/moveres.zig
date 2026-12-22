@@ -1222,20 +1222,11 @@ pub fn geomViewSize(text_w: i32, font_h: i32) [2]i32 {
 
 /// The text the geometry view paints.
 pub fn geomViewText(buf: []u8, show_position: bool, a: i32, b: i32) []const u8 {
-    var w: std.Io.Writer = .fixed(buf);
-    signed5(&w, a) catch return buf[0..0];
-    w.writeAll(if (show_position) " , " else " x ") catch return buf[0..0];
-    signed5(&w, b) catch return buf[0..0];
-    w.writeAll("    ") catch return buf[0..0];
-    return w.buffered();
-}
-
-/// printf's "%+5i".
-fn signed5(w: *std.Io.Writer, v: i32) !void {
-    var tmp: [16]u8 = undefined;
-    const s = std.fmt.bufPrint(&tmp, "{s}{d}", .{ if (v < 0) "-" else "+", @abs(v) }) catch unreachable;
-    if (s.len < 5) try w.splatByteAll(' ', 5 - s.len);
-    try w.writeAll(s);
+    const minus = "\u{2212}";
+    const sep = if (show_position) ", " else " \u{d7} ";
+    const sa = if (a < 0) minus else "";
+    const sb = if (b < 0) minus else "";
+    return std.fmt.bufPrint(buf, "{s}{d}{s}{s}{d}", .{ sa, @abs(a), sep, sb, @abs(b) }) catch buf[0..0];
 }
 
 /// moveGeometryDisplayCentered: the view's top-left corner when centred on
@@ -1617,10 +1608,10 @@ test "outline rectangles cover each pixel once" {
 
 test "geometry view text and placement" {
     var buf: [64]u8 = undefined;
-    try testing.expectEqualStrings(" +168 ,  +112    ", geomViewText(&buf, true, 168, 112));
-    try testing.expectEqualStrings("  -25 ,    +0    ", geomViewText(&buf, true, -25, 0));
-    try testing.expectEqualStrings(" +300 x  +230    ", geomViewText(&buf, false, 300, 230));
-    try testing.expectEqualStrings("+12345 x +123456    ", geomViewText(&buf, false, 12345, 123456));
+    try testing.expectEqualStrings("168, 112", geomViewText(&buf, true, 168, 112));
+    try testing.expectEqualStrings("\u{2212}25, 0", geomViewText(&buf, true, -25, 0));
+    try testing.expectEqualStrings("300 \u{d7} 230", geomViewText(&buf, false, 300, 230));
+    try testing.expectEqualStrings("12345 \u{d7} 123456", geomViewText(&buf, false, 12345, 123456));
     // Centred on 320,240 with an 87x20 view: 320 - 43, 240 - 10.
     try testing.expectEqual([2]i32{ 277, 230 }, geomViewCentered(87, 20, 640, 480, 320, 240));
     try testing.expectEqual([2]i32{ 1, 1 }, geomViewCentered(87, 20, 640, 480, 1, 1));

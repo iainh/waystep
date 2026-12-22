@@ -540,7 +540,8 @@ pub const Interact = struct {
         cv.fill(all, .{ .r = bg[0], .g = bg[1], .b = bg[2] });
         var buf: [64]u8 = undefined;
         const text = moveres.geomViewText(&buf, self.gview.show_position, self.gview.a, self.gview.b);
-        f.drawString(cv, font.Color.rgb8(0xff, 0xff, 0xff), @divTrunc(self.gview_w - self.gview_text_w, 2), @divTrunc(self.gview_h - @as(i32, @intCast(f.height)), 2), text) catch {};
+        const text_w = f.widthOfString(text) catch self.gview_text_w;
+        f.drawString(cv, font.Color.rgb8(0xff, 0xff, 0xff), @divTrunc(self.gview_w - text_w, 2), @divTrunc(self.gview_h - @as(i32, @intCast(f.height)), 2), text) catch {};
         cv.outline(all, .gray(0));
         pb.present(self.gview_node);
     }
