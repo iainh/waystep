@@ -113,6 +113,7 @@ pub const Pager = struct {
     pub fn start(self: *Pager) void {
         if (self.phase != .idle) return;
         const srv = self.server;
+        if (srv.protocols.overlayHoldsKeyboard()) return;
         const wss = &srv.workspaces;
         // Save the current screen before the pager shows.
         wss.mapUpdate();
@@ -328,6 +329,16 @@ pub const Pager = struct {
         if (select) |w| self.server.workspaces.switchTo(w);
         self.phase = .hiding;
         self.beginSlide(self.geo.shown_y, self.geo.hidden_y);
+    }
+
+    /// Ends it at once, without choosing a workspace or sliding away.
+    pub fn closeNow(self: *Pager) void {
+        if (self.phase == .idle) return;
+        if (self.timer) |t| _ = c.wl_event_source_timer_update(t, 0);
+        self.phase = .hiding;
+        self.slideDone();
+        // Opening it left the Clip bare until it was in place.
+        self.server.workspaces.paintClip();
     }
 
     // ---- input: the pager grabs the pointer and keyboard ----

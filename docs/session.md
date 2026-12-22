@@ -225,6 +225,12 @@ level. A panel's exclusive zone shrinks the usable area, so window
 placement and maximize keep clear of it, and X programs see the same area
 as `_NET_WORKAREA`.
 
+An overlay that asks for the keyboard exclusively, as
+waystep-polkit-agent's prompt does, has it until it closes, whatever
+window has the focus. Opening one closes the overview, the workspace pager
+and a program's open menu, and WayStep's own menus and panels take no keys
+meanwhile. WayStep's key bindings still work.
+
 A program using waystep-dock-v1 (`protocol/waystep-dock-v1.xml` in
 wstk, which generates its client code) lives on
 tiles in the Dock instead of in a window, as a dockapp does. It takes the

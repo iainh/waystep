@@ -441,4 +441,96 @@ exec 9>&-
 kill "$I"
 sleep 0.5
 check "dock: a gone item's icon let go" "$BEFORE" "$(mapped)"
+
+# 20. An overlay that takes the keyboard exclusively, as an
+#     authentication prompt does, keeps it when no window has the focus,
+#     and gets it past an open menu or panel. The focused window has it
+#     back once the overlay goes.
+prompt() { # prompt NAME: shows one; sets P
+	"$T/wlproto" prompt 200 100 cccc33 >"$TMP/$1" 2>&1 &
+	P=$!
+	sleep 0.5
+}
+typed() { # typed NAME KEYSYM: what the prompt was told, after a key press
+	"$CTL" key "$2" >/dev/null
+	sleep 0.2
+	tr '\n' '|' <"$TMP/$1" | sed 's/|$//'
+}
+"$T/wlsolid" -g 300x200 -t under -S >"$TMP/under" 2>&1 &
+F=$!
+wait_for "$TMP/under" "shortcuts active"
+prompt over
+check "prompt: takes the keyboard" "enter|key 30" "$(typed over a)"
+capture prompt
+"$CTL" workspace new >/dev/null
+"$CTL" workspace switch 2 >/dev/null
+check "prompt: keeps it on an empty workspace" "enter|key 30|key 48" "$(typed over b)"
+"$CTL" workspace switch 1 >/dev/null
+kill "$P"
+sleep 0.3
+check "prompt: keyboard back to the window" "shortcuts active" "$(tail -n 1 "$TMP/under")"
+prompt last
+kill "$F"
+sleep 0.3
+check "prompt: keeps it when the last window closes" "enter|key 30" "$(typed last a)"
+kill "$P"
+sleep 0.3
+"$CTL" dialog run >/dev/null
+prompt panel-over
+check "prompt: gets the keys past a panel" "enter|key 30" "$(typed panel-over a)"
+kill "$P"
+"$CTL" dialog close >/dev/null
+"$CTL" key F12 >/dev/null
+prompt menu-over
+check "prompt: gets the keys past the root menu" "enter|key 1" "$(typed menu-over Escape)"
+kill "$P"
+sleep 0.3
+"$CTL" key Escape >/dev/null
+dock_item M dockm ffffff menu
+M=$P
+exec 9>"$TMP/M.in"
+wait_for "$TMP/M" ready
+"$CTL" motion 620 150 >/dev/null
+"$CTL" button 3 click >/dev/null
+wait_for "$TMP/M" "^menu"
+prompt grab-over
+check "prompt: closes a program's menu" "closed" "$(last M)"
+check "prompt: gets the keys past a program's menu" "enter|key 30" "$(typed grab-over a)"
+kill "$P"
+exec 9>&-
+kill "$M"
+sleep 0.3
+# The overview, the pager and a keyboard move take every key, and the
+# first two are above overlays: none may come between the prompt and what
+# is typed, whichever came first.
+"$T/wlsolid" -g 300x200 -t under >/dev/null 2>&1 &
+F=$!
+sleep 0.5
+"$CTL" workspace set pager on >/dev/null
+"$CTL" workspace pager >/dev/null
+sleep 1
+prompt pager-over
+check "prompt: closes the pager" "enter|key 30" "$(typed pager-over a)"
+capture prompt-pager
+"$CTL" workspace pager >/dev/null
+sleep 1
+check "prompt: the pager stays closed" "enter|key 30|key 48" "$(typed pager-over b)"
+kill "$P"
+sleep 0.3
+"$CTL" overview open >/dev/null
+sleep 0.5
+prompt overview-over
+check "prompt: closes the overview" "closed" "$("$CTL" overview)"
+"$CTL" overview open >/dev/null
+check "prompt: the overview stays closed" "closed" "$("$CTL" overview)"
+check "prompt: gets the keys past the overview" "enter|key 30" "$(typed overview-over a)"
+kill "$P"
+sleep 0.3
+"$CTL" wm action move_resize >/dev/null
+prompt move-over
+check "prompt: gets the keys past a keyboard move" "enter|key 30" "$(typed move-over a)"
+kill "$P"
+sleep 0.3
+"$CTL" key Escape >/dev/null
+kill "$F"
 : >"$TMP/finished"

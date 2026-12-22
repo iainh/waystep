@@ -274,6 +274,20 @@ pub const Protocols = struct {
         return true;
     }
 
+    /// Whether the session lock or a layer surface has the keyboard to
+    /// itself, whatever window has the focus.
+    pub fn holdsKeyboard(p: *const Protocols) bool {
+        return p.locked or p.exclusiveLayer() != null;
+    }
+
+    /// Whether an overlay, such as an authentication prompt, holds the
+    /// keyboard. It is above WayStep's menus and panels, so they take no
+    /// keys meanwhile: a password typed for it must not go to them.
+    pub fn overlayHoldsKeyboard(p: *const Protocols) bool {
+        const ls = c.wlr_layer_surface_v1_try_from_wlr_surface(p.exclusiveLayer() orelse return false) orelse return false;
+        return ls.*.current.layer == c.ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+    }
+
     /// Gives the keyboard to whoever should have it now.
     fn refocus(p: *Protocols) void {
         const s = p.server;
@@ -281,7 +295,11 @@ pub const Protocols = struct {
             for (p.lock_surfaces.items) |l| if (l.mapped) return s.keyboardEnter(l.ls.surface);
             return c.wlr_seat_keyboard_clear_focus(s.seat);
         }
-        if (p.exclusiveLayer()) |ex| return s.keyboardEnter(ex);
+        if (p.exclusiveLayer()) |ex| {
+            // A program's open menu keeps the keyboard until it closes.
+            if (s.seat.*.keyboard_state.focused_surface != ex) c.wlr_seat_keyboard_end_grab(s.seat);
+            return s.keyboardEnter(ex);
+        }
         s.restoreKeyboard();
     }
 
@@ -775,6 +793,11 @@ const LayerSurface = struct {
     fn onMap(l: *LayerSurface, _: ?*anyopaque) void {
         l.mapped = true;
         if (l.ls.output) |o| l.p.arrange(o);
+        // The overview and the pager would cover it and take its keys.
+        if (l.p.overlayHoldsKeyboard()) {
+            l.p.server.overview.closeNow();
+            l.p.server.pager.closeNow();
+        }
         l.p.refocus();
     }
 

@@ -1360,6 +1360,7 @@ pub const Interact = struct {
     /// A key event from a keyboard. Keys belong to a running session.
     pub fn keyEvent(self: *Interact, kb: *c.struct_wlr_keyboard, keycode: u32, pressed: bool, time: u32) bool {
         if (!self.active()) return false;
+        if (self.server.protocols.overlayHoldsKeyboard()) return false;
         if (!pressed) return true;
         var syms: [*c]const c.xkb_keysym_t = null;
         const n = c.xkb_keymap_key_get_syms_by_level(kb.keymap, keycode + 8, 0, 0, &syms);

@@ -4,6 +4,10 @@
  * Usage:
  *   wlproto panel top|bottom|left|right SIZE RRGGBB [exclusive|ondemand]
  *       a layer-shell panel along an edge that reserves SIZE pixels
+ *   wlproto prompt W H RRGGBB
+ *       an overlay in the middle of the screen that takes the keyboard
+ *       exclusively, as an authentication prompt does; prints "enter"
+ *       and "leave" as the keyboard comes and goes, and "key N"
  *   wlproto lock MS RRGGBB [die]
  *       locks the session and fills each output; unlocks after MS
  *       milliseconds, or with "die" exits without unlocking
@@ -273,6 +277,57 @@ static void cmd_panel(int argc, char **argv)
 	wl_display_roundtrip(display);
 	wl_display_roundtrip(display);
 	ready();
+	run();
+}
+
+static void prompt_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys)
+{
+	(void)data;
+	(void)k;
+	(void)serial;
+	(void)s;
+	(void)keys;
+	printf("enter\n");
+	fflush(stdout);
+}
+
+static void prompt_leave(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s)
+{
+	(void)data;
+	(void)k;
+	(void)serial;
+	(void)s;
+	printf("leave\n");
+	fflush(stdout);
+}
+
+static void prompt_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t key, uint32_t state)
+{
+	(void)data;
+	(void)k;
+	(void)serial;
+	(void)time;
+	if (state != WL_KEYBOARD_KEY_STATE_PRESSED)
+		return;
+	printf("key %u\n", key);
+	fflush(stdout);
+}
+
+static const struct wl_keyboard_listener prompt_keyboard_listener = {
+	.keymap = IGNORE, .enter = prompt_enter, .leave = prompt_leave, .key = prompt_key, .modifiers = IGNORE, .repeat_info = IGNORE,
+};
+
+static void cmd_prompt(int argc, char **argv)
+{
+	if (argc < 3)
+		usage();
+	if (!layer_shell || !seat)
+		die("no layer shell or seat");
+	wl_keyboard_add_listener(wl_seat_get_keyboard(seat), &prompt_keyboard_listener, NULL);
+	make_layer(ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0, atoi(argv[0]), atoi(argv[1]), -1, parse_colour(argv[2]),
+		   ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+	wl_display_roundtrip(display);
+	wl_display_roundtrip(display);
 	run();
 }
 
@@ -1177,6 +1232,8 @@ int main(int argc, char **argv)
 	argv += 2;
 	if (!strcmp(cmd, "panel"))
 		cmd_panel(argc, argv);
+	else if (!strcmp(cmd, "prompt"))
+		cmd_prompt(argc, argv);
 	else if (!strcmp(cmd, "lock"))
 		cmd_lock(argc, argv);
 	else if (!strcmp(cmd, "idle"))

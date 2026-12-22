@@ -312,7 +312,7 @@ pub const Ui = struct {
         }
         // The application of the focused window is no longer active.
         ui.server.icons.focusChanged(null);
-        c.wlr_seat_keyboard_clear_focus(ui.server.seat);
+        ui.server.clearKeyboard();
         d.setFocused(true);
     }
 
@@ -499,6 +499,7 @@ pub const Ui = struct {
         }
         if (!pressed and kb == ui.repeat_kb and keycode == ui.repeat_keycode) ui.stopRepeat();
         const d = ui.focused_dialog orelse return false;
+        if (s.protocols.overlayHoldsKeyboard()) return false;
         // A focused panel has the keyboard, as its internal window does.
         if (!d.modal() and d.kind != .panel) return false;
         if (pressed) {

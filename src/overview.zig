@@ -136,7 +136,7 @@ pub const Overview = struct {
             },
             .idle => {},
         }
-        if (s.protocols.locked) return;
+        if (s.protocols.locked or s.protocols.overlayHoldsKeyboard()) return;
         // Copies of windows still morphing would show the old geometry.
         s.anim.finishNow();
         var box: c.struct_wlr_box = .{};

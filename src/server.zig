@@ -472,8 +472,8 @@ const Popup = struct {
                 if (list.items.len > 0) {
                     s.keyboardEnterDirect(list.items[list.items.len - 1].xdg_popup.base.*.surface);
                 } else if (s.focused) |v| {
-                    if (v.surface()) |surf| s.keyboardEnterDirect(surf) else c.wlr_seat_keyboard_clear_focus(s.seat);
-                } else c.wlr_seat_keyboard_clear_focus(s.seat);
+                    if (v.surface()) |surf| s.keyboardEnterDirect(surf) else s.clearKeyboard();
+                } else s.clearKeyboard();
             }
         }
         gpa.destroy(p);
@@ -1977,7 +1977,7 @@ pub const Server = struct {
         var v = view;
         while (s.modalDialog(v)) |d| v = d;
         // Windows that take no input lose the keyboard and keep their look.
-        if (v.flags.no_focusable) return c.wlr_seat_keyboard_clear_focus(s.seat);
+        if (v.flags.no_focusable) return s.clearKeyboard();
         const old = s.focused;
         if (old != v) {
             s.removeFromFocusList(v);
@@ -2086,16 +2086,22 @@ pub const Server = struct {
         if (s.focused) |old| focus.windowUnfocus(old);
         s.focused = null;
         s.icons.focusChanged(null);
-        c.wlr_seat_keyboard_clear_focus(s.seat);
+        s.clearKeyboard();
         s.protocols.focusChanged();
         s.syncStacking();
+    }
+
+    /// Takes the keyboard from the windows. The session lock or a layer
+    /// surface that holds it exclusively keeps it.
+    pub fn clearKeyboard(s: *Server) void {
+        if (!s.protocols.holdsKeyboard()) c.wlr_seat_keyboard_clear_focus(s.seat);
     }
 
     /// Gives the keyboard back to the focused window after a surface that
     /// took it (an override-redirect window) went away.
     pub fn restoreKeyboard(s: *Server) void {
         if (s.focused) |v| if (v.focused) if (v.surface()) |surface| return s.keyboardEnter(surface);
-        c.wlr_seat_keyboard_clear_focus(s.seat);
+        s.clearKeyboard();
     }
 
     /// Focuses the most recently focused visible window, or nothing.
@@ -2108,7 +2114,7 @@ pub const Server = struct {
             if (v.isVisible()) return s.focusView(v);
         }
         s.icons.focusChanged(null);
-        c.wlr_seat_keyboard_clear_focus(s.seat);
+        s.clearKeyboard();
     }
 
     pub fn viewMapped(s: *Server, v: *View) void {

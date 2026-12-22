@@ -639,6 +639,7 @@ pub const Menus = struct {
             return true;
         }
         if (m.ctx.keynav == null and m.ctx.scroll == null) return false;
+        if (m.server.protocols.overlayHoldsKeyboard()) return false;
         const state = kb.xkb_state orelse return false;
         const sym = c.xkb_state_key_get_one_sym(state, keycode + 8);
         var buf: [16]u8 = undefined;
