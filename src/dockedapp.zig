@@ -134,7 +134,7 @@ fn open(ic: *Icons, ai: *AppIcon) !void {
     lock.state.on = f.lock;
     try d.addButton(lock, .default);
 
-    const titles = [_][]const u8{ "Application path and arguments", "Command for middle-click launch", "Command for dragged and dropped files", "Icon Image" };
+    const titles = [_][]const u8{ "Application path and arguments", "Command for middle-click launch", "Command for dropped files", "Icon Image" };
     const texts = [_][]const u8{ f.command, f.paste_command, f.drop_command, f.icon };
     const notes = [_]?[]const u8{ null, "%s will be replaced with current selection", "%d will be replaced with the file name", null };
     for (titles, 0..) |t, i| {
