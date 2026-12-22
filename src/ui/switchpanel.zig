@@ -18,6 +18,7 @@ const PropList = @import("wstk").proplist.PropList;
 const wings = @import("wstk").wings;
 const Ui = @import("ui.zig").Ui;
 const session = @import("../session.zig");
+const Shadow = @import("../shadow.zig").Shadow;
 
 const gpa = @import("../alloc.zig").gpa;
 
@@ -182,6 +183,8 @@ pub const Panel = struct {
     current: i32 = 0,
     first_visible: i32 = 0,
     visible_count: i32 = 0,
+    /// Holds the shadow and, above it, the panel.
+    tree: ?*scene.Tree = null,
     /// Null without a tile image: the panel is not drawn.
     node: ?*scene.Buffer = null,
     /// The back image, at device pixels.
@@ -270,8 +273,18 @@ pub const Panel = struct {
             };
             p.images.append(gpa, img) catch {};
         }
-        p.node = scene.Buffer.create(ui.server.level(.popup), null);
-        if (p.node) |n| buffer.place(n.node(), p.x, p.y);
+        p.tree = scene.Tree.create(ui.server.level(.popup));
+        if (p.tree) |t| {
+            // A back image has its own shape, which the shadow would not fit.
+            if (p.bg == null and ui.server.theme.window_shadows) {
+                if (Shadow.init(t)) |shadow| {
+                    var s = shadow;
+                    s.update(p.width, p.height, false, .{});
+                } else |_| {}
+            }
+            p.node = scene.Buffer.create(t, null);
+            buffer.place(t.node(), p.x, p.y);
+        }
         p.current = p.indexOf(curwin) orelse -1;
         if (p.current >= 0) p.flags.items[@intCast(p.current)] = ICON_SELECTED;
         p.paint();
@@ -306,7 +319,7 @@ pub const Panel = struct {
 
     /// wSwitchPanelDestroy.
     pub fn destroy(p: *Panel) void {
-        if (p.node) |n| n.node().destroy();
+        if (p.tree) |t| t.node().destroy();
         for (p.images.items) |i| if (i) |im| im.release();
         p.images.deinit(gpa);
         p.windows.deinit(gpa);
