@@ -19,6 +19,7 @@ const buffer = @import("render/buffer.zig");
 const PixelBuffer = buffer.PixelBuffer;
 const font = @import("wstk").font;
 const wings = @import("wstk").wings;
+const widgets = @import("wstk").widgets;
 
 const Rect = layout.Rect;
 
@@ -300,8 +301,8 @@ pub const Overview = struct {
         const tree = o.tree orelse return;
         const f = o.labelFont();
         const title: []const u8 = if (t.v.frame.title) |s| s else "";
-        const short = font.shrinkString(gpa, f, title, @max(t.slot.w - 2 * label_pad_x, 1)) catch return;
-        defer gpa.free(short);
+        var short_buf: [256]u8 = undefined;
+        const short = widgets.fit(f, title, @max(t.slot.w - 2 * label_pad_x, 1), &short_buf);
         const w = @min(wings.textWidth(f, short) + 2 * label_pad_x, @max(t.slot.w, 2 * label_pad_x));
         const h = o.labelHeight();
         const pb = PixelBuffer.createChrome(@intCast(w), @intCast(h)) catch return;

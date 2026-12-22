@@ -10,6 +10,7 @@ const c = @import("c");
 const scene = @import("scene.zig");
 const raster = @import("wstk").raster;
 const font = @import("wstk").font;
+const widgets = @import("wstk").widgets;
 const buffer = @import("render/buffer.zig");
 const PixelBuffer = buffer.PixelBuffer;
 const wm_theme = @import("wstk").theme;
@@ -549,7 +550,7 @@ pub const Frame = struct {
         f.show(f.titlebar, pb, r);
     }
 
-    /// The title text: ShrinkString'd and justified, inside the titlebar.
+    /// The title text, shortened to fit and justified, inside the titlebar.
     fn drawTitle(f: *Frame, cv: font.Canvas, title_full: []const u8) !void {
         const theme = f.style.theme;
         const fnt = f.style.title_font;
@@ -563,8 +564,8 @@ pub const Frame = struct {
             if (f.buttonShown(.left_button)) lofs += f.bsize() + 3 else all_buttons = false;
             if (f.buttonShown(.right_button)) rofs += f.bsize() + 3 else all_buttons = false;
         }
-        const title = try font.shrinkString(gpa, fnt, title_full, tw - lofs - rofs);
-        defer gpa.free(title);
+        var title_buf: [256]u8 = undefined;
+        const title = widgets.fit(fnt, title_full, tw - lofs - rofs, &title_buf);
         f.incomplete_title = !std.mem.eql(u8, title, title_full);
         const w = try fnt.widthOfString(title);
         const x: i32 = switch (theme.justify) {

@@ -7,6 +7,7 @@
 const std = @import("std");
 const raster = @import("wstk").raster;
 const font = @import("wstk").font;
+const widgets = @import("wstk").widgets;
 const texture = @import("wstk").texture;
 const theme_mod = @import("wstk").theme;
 const Allocator = std.mem.Allocator;
@@ -296,8 +297,8 @@ pub fn render(l: *const Look, p: Paint, cv: font.Canvas) !void {
         hvLine(cv, size - 1, 0, size - 1, theight + 1, l.title_tex.dim);
         // update_icon_title
         if (p.title) |title| {
-            const shrunk = try font.shrinkString(l.gpa, l.title_font, title, size - 4);
-            defer l.gpa.free(shrunk);
+            var title_buf: [256]u8 = undefined;
+            const shrunk = widgets.fit(l.title_font, title, size - 4, &title_buf);
             const w = l.title_font.widthOfString(shrunk) catch 0;
             const x = if (w > size - 4) (size - 4) - w else @divTrunc(size - w, 2);
             l.title_font.drawString(cv, l.title_color, x, 1, shrunk) catch {};

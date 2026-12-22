@@ -16,6 +16,7 @@ const View = @import("../view.zig").View;
 const dock = @import("../dock.zig");
 const PropList = @import("wstk").proplist.PropList;
 const wings = @import("wstk").wings;
+const widgets = @import("wstk").widgets;
 const Ui = @import("ui.zig").Ui;
 const session = @import("../session.zig");
 const Shadow = @import("../shadow.zig").Shadow;
@@ -505,8 +506,10 @@ pub const Panel = struct {
         if (p.current < 0) return;
         const v = p.at(p.current);
         const title: []const u8 = if (v.frame.title) |t| t else return;
-        const ntitle = font.shrinkString(gpa, f, title, p.width - 2 * p.border_space) catch return;
-        defer gpa.free(ntitle);
+        var title_buf: [256]u8 = undefined;
+        // The label below the icons draws its text 5 pixels in.
+        const inset: i32 = if (p.bg == null) 5 else 0;
+        const ntitle = widgets.fit(f, title, p.width - 2 * (p.border_space + inset), &title_buf);
         if (p.bg == null) {
             // The label below the icons.
             const r: wings.Rect = .{ .x = p.border_space, .y = p.border_space + p.tile_size + 5, .w = p.width - 2 * p.border_space, .h = p.label_height };
