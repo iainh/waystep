@@ -861,7 +861,7 @@ const Expansion = struct {
         _ = dialog.inputPanel(
             e.ui,
             title orelse "Program Arguments",
-            prompt orelse "Enter command arguments:",
+            if (prompt) |p| std.mem.trim(u8, p, " ") else "Enter command arguments:",
             "",
             if (advanced) (name orelse "") else null,
             onAnswer,

@@ -561,16 +561,18 @@ pub fn inputPanel(ui: *Ui, title: ?[]const u8, msg: ?[]const u8, default_text: [
     d.callback = cb;
     d.ctx = ctx;
 
+    // A label draws its text 4 pixels in; it goes on the field's edge.
+    const lx = sx(scr, 20) - 4;
     if (title) |t| {
         const large = try d.keepFont(try scr.boldOfSize(scr.scaleY(24)));
         try d.labels.append(gpa, .{
-            .rect = .{ .x = sx(scr, 20), .y = scr.scaleY(16), .w = pw - 2 * sx(scr, 20), .h = @as(i32, @intCast(large.height)) + scr.scaleY(4) },
+            .rect = .{ .x = lx, .y = scr.scaleY(16), .w = pw - 2 * sx(scr, 20), .h = @as(i32, @intCast(large.height)) + scr.scaleY(4) },
             .text = d.dupe(t),
             .font = large,
         });
     }
     if (msg) |m| try d.labels.append(gpa, .{
-        .rect = .{ .x = sx(scr, 20), .y = scr.scaleY(50), .w = pw - 2 * sx(scr, 20), .h = @as(i32, @intCast(scr.normal.height)) * 2 },
+        .rect = .{ .x = lx, .y = scr.scaleY(50), .w = pw - 2 * sx(scr, 20), .h = @as(i32, @intCast(scr.normal.height)) * 2 },
         .text = d.dupe(m),
     });
     d.text = wings.TextField.init(scr.normal, .{ .x = sx(scr, 20), .y = scr.scaleY(85), .w = pw - 2 * sx(scr, 20), .h = scr.scaleY(20) });
