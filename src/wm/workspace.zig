@@ -214,7 +214,7 @@ pub fn namePosition(pos: DisplayPosition, screen: Rect, head: Rect, w: i32, h: i
 }
 
 /// The name window's contents: `text` as 0xAARRGGBB pixels (white text on
-/// black) and `mask`, its shape, both `dw` x `dh` device pixels for a
+/// black) and `mask`, its shape's coverage, both `dw` x `dh` device pixels for a
 /// window of `width` x `height` logical pixels.
 pub const NamePicture = struct {
     gpa: Allocator,
@@ -223,7 +223,7 @@ pub const NamePicture = struct {
     dw: u32,
     dh: u32,
     text: []u32,
-    mask: []bool,
+    mask: []u8,
 
     pub fn deinit(p: *NamePicture) void {
         p.gpa.free(p.text);
@@ -231,11 +231,11 @@ pub const NamePicture = struct {
     }
 };
 
-/// showWorkspaceName's pixmaps: the name drawn white 25 times at offsets
-/// 0..4, the top bit of red of that (XCopyPlane of plane 1 << (depth - 1))
-/// as the shape, then the name once at (2, 2) in white on black. At a
-/// `scale` other than 1 it is drawn at device pixels, the name with the
-/// font at that scale and the shape from every device offset in 0..4.
+/// showWorkspaceName's pixmaps: the name drawn white at every offset
+/// within 2 pixels of (2, 2), whose coverage is the shape, then the name
+/// once at (2, 2) in white on black. At a `scale` other than 1 it is drawn
+/// at device pixels, the name with the font at that scale and the shape
+/// from every device offset.
 pub fn renderName(gpa: Allocator, f: *font.WMFont, name: []const u8, scale: f32) !NamePicture {
     const w: u32 = @intCast(try f.widthOfString(name) + 4);
     const h: u32 = f.height + 4;
@@ -252,14 +252,22 @@ pub fn renderName(gpa: Allocator, f: *font.WMFont, name: []const u8, scale: f32)
 
     clearBlack(rgba);
     const spread = sized.dev(4);
+    // A disc, so the outline turns round corners; the half pixel keeps
+    // it round at scale 1.
+    const reach = @as(f32, @floatFromInt(spread)) / 2 + 0.5;
     var x: i32 = 0;
     while (x <= spread) : (x += 1) {
         var y: i32 = 0;
-        while (y <= spread) : (y += 1) try fnt.drawStringUtf8(cv, white, x, y + base, name);
+        while (y <= spread) : (y += 1) {
+            const dx: f32 = @floatFromInt(2 * x - spread);
+            const dy: f32 = @floatFromInt(2 * y - spread);
+            if (dx * dx + dy * dy > 4 * reach * reach) continue;
+            try fnt.drawStringUtf8(cv, white, x, y + base, name);
+        }
     }
-    const mask = try gpa.alloc(bool, @as(usize, dw) * dh);
+    const mask = try gpa.alloc(u8, @as(usize, dw) * dh);
     errdefer gpa.free(mask);
-    for (mask, 0..) |*m, i| m.* = rgba[i * 4] & 0x80 != 0;
+    for (mask, 0..) |*m, i| m.* = rgba[i * 4];
 
     clearBlack(rgba);
     try fnt.drawStringUtf8(cv, white, sized.dev(2), sized.dev(2) + base, name);

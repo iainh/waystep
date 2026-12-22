@@ -604,8 +604,8 @@ pub const Workspaces = struct {
         if (self.name_timer) |t| _ = c.wl_event_source_timer_update(t, ws.WORKSPACE_NAME_DELAY + 10 * ws.WORKSPACE_NAME_FADE_DELAY);
     }
 
-    /// The name window's pixels: inside the shape, the text; outside it,
-    /// nothing.
+    /// The name window's pixels: the text, as far as the shape covers
+    /// each, premultiplied.
     fn setNamePixels(self: *Workspaces, pic: *const ws.NamePicture) void {
         const buf = PixelBuffer.createAlpha(pic.dw, pic.dh) catch return;
         defer buf.drop();
@@ -614,8 +614,7 @@ pub const Workspaces = struct {
             buf.logical_h = pic.height;
         }
         for (pic.text, pic.mask, 0..) |t, m, i| {
-            if (!m) continue;
-            buf.pixels[i * 4 ..][0..4].* = .{ @truncate(t >> 16), @truncate(t >> 8), @truncate(t), 0xff };
+            buf.pixels[i * 4 ..][0..4].* = .{ @min(m, @as(u8, @truncate(t >> 16))), @min(m, @as(u8, @truncate(t >> 8))), @min(m, @as(u8, @truncate(t))), m };
         }
         buf.showOn(self.name_node);
         c.wlr_buffer_unlock(self.name_buf);
