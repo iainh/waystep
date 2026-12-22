@@ -330,8 +330,13 @@ pub const Overview = struct {
         const r = o.thumbs.items[i].rect(o.at);
         const x: i32 = @intFromFloat(@round(r.x));
         const y: i32 = @intFromFloat(@round(r.y));
-        const w: i32 = @intFromFloat(@round(r.w));
-        const ht: i32 = @intFromFloat(@round(r.h));
+        // The frame's size leaves out its border, which the copy shows at
+        // the thumbnail's scale.
+        const t = &o.thumbs.items[i];
+        const border: f32 = @floatFromInt(2 * t.v.frame.borderWidth());
+        const scale = r.w / @as(f32, @floatFromInt(@max(t.frame.w, 1)));
+        const w: i32 = @intFromFloat(@round(r.w + border * scale));
+        const ht: i32 = @intFromFloat(@round(r.h + border * scale));
         const bw = highlight_width;
         // The edges go around the frame, over its shadow, which reaches
         // further on some sides than others.
