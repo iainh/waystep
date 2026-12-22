@@ -10,6 +10,7 @@ const c = @import("c");
 const scene = @import("scene.zig");
 const raster = @import("wstk").raster;
 const font = @import("wstk").font;
+const widgets = @import("wstk").widgets;
 const buffer = @import("render/buffer.zig");
 const PixelBuffer = buffer.PixelBuffer;
 const icon_paint = @import("wm/icon.zig");
@@ -261,8 +262,12 @@ pub fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *
     const ws_number = std.fmt.bufPrint(&nbuf, "{d}", .{state.workspace + 1}) catch "?";
     const fh: i32 = @intCast(clip_font.height);
 
+    const tx = clip_button_size * icon_size / 64;
     const ty = icon_size - fh - 3;
-    if (state.show_title) clip_font.drawString(cv, color, clip_button_size * icon_size / 64, ty, state.name) catch {};
+    // Up to the bevel on the right.
+    var name_buf: [256]u8 = undefined;
+    const name = widgets.fit(clip_font, state.name, icon_size - tx - 3, &name_buf);
+    if (state.show_title) clip_font.drawString(cv, color, tx, ty, name) catch {};
     const nw = clip_font.widthOfString(ws_number) catch 0;
     clip_font.drawString(cv, color, @divTrunc(icon_size / 2 - nw, 2), 2, ws_number) catch {};
 
