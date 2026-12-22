@@ -6,21 +6,20 @@ const defaults = @import("wstk").defaults;
 const Allocator = std.mem.Allocator;
 const Mod = defaults.Mod;
 
-/// wXModifierToShortcutLabel. `map` says which bits Alt and Meta are on.
-fn shortcutLabel(map: defaults.ModifierMap, mask: u32) ?[]const u8 {
-    if (mask == Mod.shift) return "Sh+";
-    if (mask == Mod.control) return "^";
-    if (map.alt != 0 and mask == map.alt) return "A+";
-    if (mask == Mod.mod1) return "M1+";
-    if (mask == Mod.mod2) return "M2+";
-    if (mask == Mod.mod3) return "M3+";
-    if (mask == Mod.mod4) return "M4+";
-    if (mask == Mod.mod5) return "M5+";
-    if (map.meta != 0 and mask == map.meta) return "M+";
+/// wXModifierToShortcutLabel, with the names on the keys: Alt is on Mod1
+/// and Super on Mod4.
+fn shortcutLabel(mask: u32) ?[]const u8 {
+    if (mask == Mod.shift) return "Shift+";
+    if (mask == Mod.control) return "Ctrl+";
+    if (mask == Mod.mod1) return "Alt+";
+    if (mask == Mod.mod2) return "Mod2+";
+    if (mask == Mod.mod3) return "Mod3+";
+    if (mask == Mod.mod4) return "Super+";
+    if (mask == Mod.mod5) return "Mod5+";
     return null;
 }
 
-/// GetShortcutString: "Mod1+Shift+x" becomes "M1+Sh+x"; an unknown
+/// GetShortcutString: "Mod1+Shift+x" becomes "Alt+Shift+X"; an unknown
 /// modifier gives "bug". The caller owns the result.
 pub fn shortcutString(gpa: Allocator, map: defaults.ModifierMap, shortcut: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
@@ -32,10 +31,10 @@ pub fn shortcutString(gpa: Allocator, map: defaults.ModifierMap, shortcut: []con
             out.deinit(gpa);
             return gpa.dupe(u8, "bug");
         };
-        try out.appendSlice(gpa, shortcutLabel(map, mod) orelse name);
+        try out.appendSlice(gpa, shortcutLabel(mod) orelse name);
         text = text[k + 1 ..];
     }
-    try out.appendSlice(gpa, text);
+    if (text.len == 1) try out.append(gpa, std.ascii.toUpper(text[0])) else try out.appendSlice(gpa, text);
     return out.toOwnedSlice(gpa);
 }
 
@@ -66,7 +65,7 @@ test "shortcut labels" {
     const gpa = testing.allocator;
     const s = try shortcutString(gpa, map, "Mod1+Control+Shift+x");
     defer gpa.free(s);
-    try testing.expectEqualStrings("M1+^Sh+x", s);
+    try testing.expectEqualStrings("Alt+Ctrl+Shift+X", s);
     // Alt is not a modifier on Xwayland's keymap.
     const b = try shortcutString(gpa, map, "Alt+x");
     defer gpa.free(b);
@@ -74,6 +73,6 @@ test "shortcut labels" {
     const labels: [7]?[]const u8 = @splat(null);
     const k = (try shortcutKey(gpa, map, labels, Mod.mod1 | Mod.control, "m")).?;
     defer gpa.free(k);
-    try testing.expectEqualStrings("^M1+m", k);
+    try testing.expectEqualStrings("Ctrl+Alt+M", k);
     try testing.expectEqual(@as(?[]u8, null), try shortcutKey(gpa, map, labels, 0, null));
 }

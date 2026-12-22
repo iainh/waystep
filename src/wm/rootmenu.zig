@@ -1282,7 +1282,7 @@ test "RootMenu with shortcuts, submenus, menu files and directories" {
     try testing.expect(root.mapped);
     try testing.expectEqualStrings("Apps", root.title.?);
     try testing.expectEqual(@as(i32, 5), root.count());
-    try testing.expectEqualStrings("^t", root.entry(0).rtext.?);
+    try testing.expectEqualStrings("Ctrl+T", root.entry(0).rtext.?);
     try testing.expectEqual(@as(i32, 400 - @divTrunc(root.width, 2)), root.frame_x);
     try testing.expectEqualStrings("Inner", root.cascadeOf(root.entry(1)).?.entry(0).text);
     try testing.expectEqual(Command.exit_quick, entryCommand(root.entry(4)).?[0]);
