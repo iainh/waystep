@@ -995,19 +995,35 @@ fn legalText(d: *Dialog) []const u8 {
         wm_copyright_sentence ++ ".\n\n" ++ license_text, .{ waystepYears(&yb, currentYear()), waystep_holder }) catch license_text;
 }
 
+/// `text` with a newline wherever a line `width` wide ends.
+fn wrapText(a: std.mem.Allocator, f: *font.WMFont, text: []const u8, width: i32) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var rest = text;
+    while (rest.len > 0) {
+        const n = wings.fitText(rest, f, width, true);
+        try out.appendSlice(a, rest[0..n]);
+        rest = rest[n..];
+        if (rest.len > 0 and rest[0] != '\n') try out.append(a, '\n');
+        while (rest.len > 0 and rest[0] == '\n') : (rest = rest[1..]) try out.append(a, '\n');
+    }
+    return out.items;
+}
+
 /// wShowLegalPanel.
 pub fn showLegalPanel(ui: *Ui) !*Dialog {
     const scr = &ui.fonts;
-    const pw = scr.scaleX(440);
+    const pw = scr.scaleX(460);
     const ph = scr.scaleY(330);
     const d = try Dialog.create(ui, .legal, "Legal", true, pw, ph);
     errdefer d.destroy();
     const fr: wings.Rect = .{ .x = scr.scaleX(10), .y = scr.scaleY(10), .w = pw - 2 * scr.scaleX(10), .h = ph - 2 * scr.scaleY(10) };
     try d.frames.append(gpa, .{ .rect = fr, .relief = .groove });
+    const lw = fr.w - 2 * scr.scaleX(8);
     try d.labels.append(gpa, .{
-        .rect = .{ .x = fr.x + scr.scaleX(8), .y = fr.y + scr.scaleY(8), .w = pw - 4 * scr.scaleX(10), .h = ph - 4 * scr.scaleY(10) },
-        .text = legalText(d),
-        .wrap = true,
+        .rect = .{ .x = fr.x + scr.scaleX(8), .y = fr.y + scr.scaleY(8), .w = lw, .h = ph - 4 * scr.scaleY(10) },
+        // A label draws its text 4 pixels in, and a line can be drawn up
+        // to a few hundredths wider than it was measured.
+        .text = try wrapText(d.arena.allocator(), scr.normal, legalText(d), lw - 8 - @divTrunc(lw, 32)),
     });
     try ui.openDialog(d);
     return d;
