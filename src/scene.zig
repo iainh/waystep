@@ -39,6 +39,17 @@ pub fn clientCoord(v: i32) i32 {
     return std.math.clamp(v, -max_client_coord, max_client_coord);
 }
 
+const log = std.log.scoped(.scene);
+
+/// A size no caller should make negative. One that slipped through from
+/// a client's values is drawn empty, and logged, rather than ending the
+/// session.
+fn nonNegative(v: i32) i32 {
+    if (v >= 0) return v;
+    log.warn("a size of {d} was held to 0", .{v});
+    return 0;
+}
+
 const SyncPoint = struct { timeline: *c.struct_wlr_drm_syncobj_timeline, point: u64 };
 
 // --- Regions ---------------------------------------------------------
@@ -736,9 +747,8 @@ pub const Rect = struct {
     color_: [4]f32,
 
     pub fn create(parent_tree: *Tree, width: i32, height: i32, col: *const [4]f32) ?*Rect {
-        std.debug.assert(width >= 0 and height >= 0);
         const r = gpa.create(Rect) catch return null;
-        r.* = .{ .node_ = undefined, .width = width, .height = height, .color_ = col.* };
+        r.* = .{ .node_ = undefined, .width = nonNegative(width), .height = nonNegative(height), .color_ = col.* };
         r.node_.init(.rect, parent_tree);
         update(&r.node_, null);
         return r;
@@ -748,9 +758,10 @@ pub const Rect = struct {
         return @constCast(&r.node_);
     }
 
-    pub fn setSize(r: *Rect, width: i32, height: i32) void {
+    pub fn setSize(r: *Rect, width_: i32, height_: i32) void {
+        const width = nonNegative(width_);
+        const height = nonNegative(height_);
         if (r.width == width and r.height == height) return;
-        std.debug.assert(width >= 0 and height >= 0);
         r.width = width;
         r.height = height;
         update(&r.node_, null);
@@ -870,12 +881,12 @@ pub const Pieces = struct {
 
     /// Draws `pieces` of `img` (null: nothing), inside a box `w` x `h`.
     pub fn set(p: *Pieces, img: ?*Image, w: i32, h: i32, pieces: []const Piece) void {
-        std.debug.assert(pieces.len <= max and w >= 0 and h >= 0);
+        std.debug.assert(pieces.len <= max);
         if (img) |i| _ = i.ref();
         if (p.image_) |old| old.unref();
         p.image_ = img;
-        p.width = w;
-        p.height = h;
+        p.width = nonNegative(w);
+        p.height = nonNegative(h);
         @memcpy(p.pieces[0..pieces.len], pieces);
         p.count = pieces.len;
         update(&p.node_, null);
@@ -1173,9 +1184,10 @@ pub const Buffer = struct {
     }
 
     /// The size it is drawn at; 0 x 0 draws it at the buffer's size.
-    pub fn setDestSize(b: *Buffer, width: i32, height: i32) void {
+    pub fn setDestSize(b: *Buffer, width_: i32, height_: i32) void {
+        const width = nonNegative(width_);
+        const height = nonNegative(height_);
         if (b.dst_width == width and b.dst_height == height) return;
-        std.debug.assert(width >= 0 and height >= 0);
         b.dst_width = width;
         b.dst_height = height;
         update(&b.node_, null);
@@ -1199,9 +1211,9 @@ pub const Buffer = struct {
         update(&b.node_, null);
     }
 
-    pub fn setOpacity(b: *Buffer, alpha: f32) void {
+    pub fn setOpacity(b: *Buffer, alpha_: f32) void {
+        const alpha = std.math.clamp(alpha_, 0, 1);
         if (b.opacity_ == alpha) return;
-        std.debug.assert(alpha >= 0 and alpha <= 1);
         b.opacity_ = alpha;
         update(&b.node_, null);
     }

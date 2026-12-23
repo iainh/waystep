@@ -615,6 +615,10 @@ pub const View = struct {
     /// the client surface below the titlebar.
     pub fn layoutFrame(v: *View) void {
         const f = &v.frame;
+        // configureBorders unshades a window losing its titlebar; one
+        // that lost it unmapped is unshaded here, before its height
+        // (the titlebar less a pixel) goes negative.
+        if (f.top_width == 0) v.shaded = false;
         const h = if (v.shaded) f.top_width - 1 else f.top_width + v.client_h + f.bottom_width;
         // The edges resize a window that has a frame of ours to grab.
         const d = f.decorations;
