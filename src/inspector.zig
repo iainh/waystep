@@ -686,12 +686,13 @@ fn saveSettings(p: *Inspector) void {
     const cls = class(v);
     var update_defaults = false;
     var key_buf: [1024]u8 = undefined;
+    // The client may have dropped its names since the panel opened.
     const key: []const u8 = if (p.selected(p.inst_rb))
-        inst.?
+        inst orelse return
     else if (p.selected(p.cls_rb))
-        cls.?
+        cls orelse return
     else if (p.selected(p.both_rb))
-        std.fmt.bufPrint(&key_buf, "{s}.{s}", .{ inst.?, cls.? }) catch return
+        std.fmt.bufPrint(&key_buf, "{s}.{s}", .{ inst orelse return, cls orelse return }) catch return
     else if (p.btn(p.default_rb).state.on) blk: {
         update_defaults = true;
         break :blk "*";
