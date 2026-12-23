@@ -122,4 +122,18 @@ for cmd in undecorate fullscreen; do
 	kill "$P"
 done
 
+# 5. A panel on the right edge INT32_MAX wide, placed from that edge.
+hostile layer-size
+kill "$P"
+
+# 6. A window whose geometry is at INT32_MIN, which wlroots keeps when it
+# misses the surface, with a popup placed on the window's output.
+hostile geometry
+kill "$P"
+
+# 7. A framed window turned 180 degrees and clipped to a geometry that
+# ends at its buffer's edge: the source box comes back a hair below 0.
+hostile transform
+kill "$P"
+
 : >"$TMP/finished"

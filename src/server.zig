@@ -426,7 +426,13 @@ const Popup = struct {
         var lx: c_int = 0;
         var ly: c_int = 0;
         _ = tree.node().coords(&lx, &ly);
-        const geo = root.geometry;
+        // The client's window geometry, held as the surface tree's place is.
+        const geo: c.struct_wlr_box = .{
+            .x = scene.clientCoord(root.geometry.x),
+            .y = scene.clientCoord(root.geometry.y),
+            .width = scene.clientCoord(root.geometry.width),
+            .height = scene.clientCoord(root.geometry.height),
+        };
         const cx: f64 = @floatFromInt(lx + @divTrunc(geo.width, 2));
         const cy: f64 = @floatFromInt(ly + @divTrunc(geo.height, 2));
         var out = c.wlr_output_layout_output_at(s.output_layout, cx, cy);

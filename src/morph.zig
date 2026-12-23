@@ -367,10 +367,14 @@ pub const Copy = struct {
             const n = p.sb.node();
             const b = map.box(p);
             // Both edges are rounded, so neighbouring pieces stay joined.
-            const x0: i32 = @intFromFloat(@round(b[0]));
-            const y0: i32 = @intFromFloat(@round(b[1]));
-            const x1: i32 = @intFromFloat(@round(b[2]));
-            const y1: i32 = @intFromFloat(@round(b[3]));
+            // A client's surfaces can reach 2^20 past a frame 1 pixel
+            // wide, which stretches far past an i32: they are held far
+            // off every output.
+            const far = 1 << 24;
+            const x0: i32 = @intFromFloat(@round(std.math.clamp(b[0], -far, far)));
+            const y0: i32 = @intFromFloat(@round(std.math.clamp(b[1], -far, far)));
+            const x1: i32 = @intFromFloat(@round(std.math.clamp(b[2], -far, far)));
+            const y1: i32 = @intFromFloat(@round(std.math.clamp(b[3], -far, far)));
             if (x1 <= x0 or y1 <= y0) {
                 n.setEnabled(false);
                 continue;

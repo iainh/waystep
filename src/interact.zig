@@ -1027,7 +1027,9 @@ pub const Interact = struct {
             if (v.max.maximized != 0) {
                 switch (self.prefs.drag_maximized_window) {
                     .restore_geometry => {
-                        const ratio = @as(f32, @floatFromInt(m.data.mouse_x - v.frame_x)) / @as(f32, @floatFromInt(v.frame.width));
+                        // Where along the frame the pointer is; a client
+                        // can make its window 0 wide.
+                        const ratio = std.math.clamp(@as(f32, @floatFromInt(m.data.mouse_x - v.frame_x)) / @as(f32, @floatFromInt(@max(1, v.frame.width))), 0, 1);
                         const new_y = v.frame_y;
                         v.unmaximize();
                         const new_x: i32 = @intFromFloat(@as(f32, @floatFromInt(m.data.mouse_x)) - ratio * @as(f32, @floatFromInt(v.frame.width)));

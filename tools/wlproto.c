@@ -46,10 +46,13 @@
  *       (relative to the item); keys reaching the popup print "key N",
  *       and Escape closes it ("closed"). "icon N" sets the toplevel an
  *       xdg-toplevel-icon of one N x N buffer.
- *   wlproto hostile subsurface|margins
+ *   wlproto hostile subsurface|margins|layer-size|geometry|transform
  *       a client sending values at the ends of int32 that wlroots
- *       accepts: a window with subsurfaces at INT32_MAX and INT32_MIN, or
- *       a layer surface whose margins are wider than any output
+ *       accepts: a window with subsurfaces at INT32_MAX and INT32_MIN, a
+ *       layer surface whose margins are wider than any output, one on
+ *       the right edge INT32_MAX wide, a window whose geometry is at
+ *       INT32_MIN with a popup, or a framed 25x20 window turned 180
+ *       degrees whose geometry ends at its buffer's edge
  *
  * Long-running commands print "ready" once set up and run until killed.
  */
@@ -76,6 +79,7 @@
 #include "waystep-dock-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include "xdg-toplevel-icon-v1-client-protocol.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 
 static struct wl_display *display;
 static struct wl_compositor *compositor;
@@ -96,6 +100,7 @@ static struct zwlr_gamma_control_manager_v1 *gamma_mgr;
 static struct xdg_wm_base *wm_base;
 static struct waystep_dock_manager_v1 *dock_mgr;
 static struct xdg_toplevel_icon_manager_v1 *icon_mgr;
+static struct zxdg_decoration_manager_v1 *deco_mgr;
 
 static void die(const char *msg)
 {
@@ -171,6 +176,8 @@ static void global(void *data, struct wl_registry *r, uint32_t name, const char 
 		dock_mgr = wl_registry_bind(r, name, &waystep_dock_manager_v1_interface, 1);
 	else if (!strcmp(iface, xdg_toplevel_icon_manager_v1_interface.name))
 		icon_mgr = wl_registry_bind(r, name, &xdg_toplevel_icon_manager_v1_interface, 1);
+	else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name))
+		deco_mgr = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
 }
 
 static void global_remove(void *data, struct wl_registry *r, uint32_t name)
@@ -1152,12 +1159,14 @@ static void cmd_gamma(void)
 
 /* ---- hostile: values wlroots accepts that sums of overflow ---- */
 
+static int hostile_w = 100, hostile_h = 80;
+
 static void hostile_surface_configure(void *data, struct xdg_surface *xs, uint32_t serial)
 {
 	struct wl_surface *s = data;
 	xdg_surface_ack_configure(xs, serial);
-	wl_surface_attach(s, make_buffer(100, 80, 0xff804020), 0, 0);
-	wl_surface_damage(s, 0, 0, 100, 80);
+	wl_surface_attach(s, make_buffer(hostile_w, hostile_h, 0xff804020), 0, 0);
+	wl_surface_damage(s, 0, 0, hostile_w, hostile_h);
 	wl_surface_commit(s);
 }
 
@@ -1192,14 +1201,34 @@ static void cmd_hostile(int argc, char **argv)
 		wl_display_roundtrip(display);
 		zwlr_layer_surface_v1_set_margin(l->ls, 0, INT32_MAX, 0, INT32_MAX);
 		wl_surface_commit(l->surface);
+	} else if (!strcmp(argv[0], "layer-size")) {
+		if (!layer_shell)
+			die("no layer shell");
+		struct layer *l = make_layer(ZWLR_LAYER_SHELL_V1_LAYER_TOP, ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, INT32_MAX,
+					     10, 0, 0xff204080, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+		zwlr_layer_surface_v1_set_margin(l->ls, 0, 2000, 0, 0);
+		wl_surface_commit(l->surface);
 	} else {
+		int geometry = !strcmp(argv[0], "geometry"), transform = !strcmp(argv[0], "transform");
+		if (!geometry && !transform && strcmp(argv[0], "subsurface"))
+			usage();
 		struct wl_surface *s = wl_compositor_create_surface(compositor);
 		struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, s);
 		xdg_surface_add_listener(xs, &hostile_surface_listener, s);
 		struct xdg_toplevel *t = xdg_surface_get_toplevel(xs);
 		xdg_toplevel_set_title(t, "hostile");
-		if (strcmp(argv[0], "subsurface"))
-			usage();
+		if (geometry)
+			xdg_surface_set_window_geometry(xs, INT32_MIN, 0, 100, 100);
+		if (transform) {
+			if (!deco_mgr)
+				die("no xdg-decoration");
+			struct zxdg_toplevel_decoration_v1 *d = zxdg_decoration_manager_v1_get_toplevel_decoration(deco_mgr, t);
+			zxdg_toplevel_decoration_v1_set_mode(d, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+			hostile_w = 25;
+			hostile_h = 20;
+			xdg_surface_set_window_geometry(xs, 11, 0, 14, 20);
+			wl_surface_set_buffer_transform(s, WL_OUTPUT_TRANSFORM_180);
+		}
 		wl_surface_commit(s);
 		wl_display_roundtrip(display);
 		wl_display_roundtrip(display);
@@ -1207,6 +1236,17 @@ static void cmd_hostile(int argc, char **argv)
 			hostile_subsurface(s, INT32_MAX, INT32_MAX);
 			hostile_subsurface(s, INT32_MIN, INT32_MIN);
 			wl_surface_commit(s);
+		} else if (geometry) {
+			struct xdg_positioner *pos = xdg_wm_base_create_positioner(wm_base);
+			xdg_positioner_set_size(pos, 40, 40);
+			xdg_positioner_set_anchor_rect(pos, 0, 0, 1, 1);
+			popup_surface = wl_compositor_create_surface(compositor);
+			popup_colour = 0xff208040;
+			popup_w = popup_h = 40;
+			struct xdg_surface *pxs = xdg_wm_base_get_xdg_surface(wm_base, popup_surface);
+			xdg_surface_add_listener(pxs, &popup_surface_listener, NULL);
+			xdg_surface_get_popup(pxs, xs, pos);
+			wl_surface_commit(popup_surface);
 		}
 	}
 	wl_display_roundtrip(display);

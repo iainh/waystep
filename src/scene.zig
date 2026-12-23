@@ -35,7 +35,7 @@ const OutputTransform = @FieldType(c.struct_wlr_output, "transform");
 /// direction. wlroots takes any int32, and sums of those overflow.
 const max_client_coord = 1 << 20;
 
-fn clientCoord(v: i32) i32 {
+pub fn clientCoord(v: i32) i32 {
     return std.math.clamp(v, -max_client_coord, max_client_coord);
 }
 
@@ -208,8 +208,11 @@ pub const Node = struct {
             enabled = enabled and cur.enabled;
             cur = &(cur.parent_tree orelse break).node_;
         }
-        lx.* = x;
-        ly.* = y;
+        // Held far off every output (they lie within 2^20), where the
+        // callers can still negate it and scale it by an output's scale.
+        const far = 1 << 24;
+        lx.* = std.math.clamp(x, -far, far);
+        ly.* = std.math.clamp(y, -far, far);
         return enabled;
     }
 
@@ -362,7 +365,14 @@ pub const Node = struct {
 
     /// Clips a surface tree (from `subsurfaceTree` or `xdgSurfaceTree`) to
     /// `clip`, in the main surface's coordinates; null removes the clip.
-    pub fn setSurfaceClip(n: *Node, clip: ?*const Box) void {
+    pub fn setSurfaceClip(n: *Node, clip_: ?*const Box) void {
+        // Callers clip to a client's window geometry, which may be any
+        // int32: hold it as client places and sizes are.
+        var held: Box = undefined;
+        const clip: ?*const Box = if (clip_) |b| blk: {
+            held = .{ .x = clientCoord(b.x), .y = clientCoord(b.y), .width = clientCoord(b.width), .height = clientCoord(b.height) };
+            break :blk &held;
+        } else null;
         const found = SubsurfaceTree.setClipUnder(n, clip);
         std.debug.assert(found);
     }
@@ -1174,9 +1184,11 @@ pub const Buffer = struct {
     /// The part of the buffer shown, in buffer pixels; null or an empty
     /// box shows all of it.
     pub fn setSourceBox(b: *Buffer, box: ?*const FBox) void {
-        const nb = if (box) |p| p.* else std.mem.zeroes(FBox);
+        var nb = if (box) |p| p.* else std.mem.zeroes(FBox);
+        // A box worked out from a client's sizes may round a hair below
+        // 0 (or be NaN, which @max also takes to 0).
+        nb = .{ .x = @max(nb.x, 0), .y = @max(nb.y, 0), .width = @max(nb.width, 0), .height = @max(nb.height, 0) };
         if (c.wlr_fbox_equal(&b.src_box, &nb)) return;
-        std.debug.assert(nb.x >= 0 and nb.y >= 0 and nb.width >= 0 and nb.height >= 0);
         b.src_box = nb;
         update(&b.node_, null);
     }
@@ -1403,12 +1415,15 @@ const SceneSurface = struct {
 
             c.wlr_fbox_transform(&src_box, &src_box, state.transform, bw, bh);
             c.wlr_output_transform_coords(state.transform, &bw, &bh);
-            const sw: f64 = @floatFromInt(state.width);
-            const sh: f64 = @floatFromInt(state.height);
+            // The size it is drawn at, as `width` and `height` are held.
+            const sw: f64 = @floatFromInt(@min(state.width, max_client_coord));
+            const sh: f64 = @floatFromInt(@min(state.height, max_client_coord));
             src_box.x += @as(f64, @floatFromInt(clip.x)) * src_box.width / sw;
             src_box.y += @as(f64, @floatFromInt(clip.y)) * src_box.height / sh;
             src_box.width *= @as(f64, @floatFromInt(width)) / sw;
             src_box.height *= @as(f64, @floatFromInt(height)) / sh;
+            // Flipping back computes bw - x - w, which rounding can take a
+            // hair below 0: setSourceBox holds it to 0.
             c.wlr_fbox_transform(&src_box, &src_box, c.wlr_output_transform_invert(state.transform), bw, bh);
 
             c.pixman_region32_translate(&opaque_region, -clip.x, -clip.y);
@@ -1790,7 +1805,12 @@ pub const LayerSurface = struct {
         const ls = l.layer_surface;
         const st = &ls.current;
         const bnd = if (st.exclusive_zone == -1) full.* else usable.*;
-        var box = Box{ .x = 0, .y = 0, .width = @intCast(st.desired_width), .height = @intCast(st.desired_height) };
+        var box = Box{
+            .x = 0,
+            .y = 0,
+            .width = @intCast(@min(st.desired_width, max_client_coord)),
+            .height = @intCast(@min(st.desired_height, max_client_coord)),
+        };
         const ml = clientCoord(st.margin.left);
         const mr = clientCoord(st.margin.right);
         const mt = clientCoord(st.margin.top);
@@ -1831,23 +1851,26 @@ pub const LayerSurface = struct {
         l.tree_.node_.setPosition(box.x, box.y);
         _ = c.wlr_layer_surface_v1_configure(ls, @intCast(@max(1, box.width)), @intCast(@max(1, box.height)));
 
+        // Each zone takes part of what the panels before it left, never
+        // more and never less than nothing, so `usable` stays on the
+        // output however many surfaces there are.
         if (ls.surface.*.mapped and st.exclusive_zone > 0) {
             const zone = clientCoord(st.exclusive_zone);
             switch (c.wlr_layer_surface_v1_get_exclusive_edge(ls)) {
                 c.WLR_EDGE_TOP => {
-                    usable.y += zone + mt;
-                    usable.height -= zone + mt;
+                    const d = std.math.clamp(zone + mt, 0, usable.height);
+                    usable.y += d;
+                    usable.height -= d;
                 },
-                c.WLR_EDGE_BOTTOM => usable.height -= zone + mb,
+                c.WLR_EDGE_BOTTOM => usable.height -= std.math.clamp(zone + mb, 0, usable.height),
                 c.WLR_EDGE_LEFT => {
-                    usable.x += zone + ml;
-                    usable.width -= zone + ml;
+                    const d = std.math.clamp(zone + ml, 0, usable.width);
+                    usable.x += d;
+                    usable.width -= d;
                 },
-                c.WLR_EDGE_RIGHT => usable.width -= zone + mr,
+                c.WLR_EDGE_RIGHT => usable.width -= std.math.clamp(zone + mr, 0, usable.width),
                 else => return,
             }
-            usable.width = @max(usable.width, 0);
-            usable.height = @max(usable.height, 0);
         }
     }
 };
