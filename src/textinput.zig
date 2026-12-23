@@ -311,7 +311,8 @@ const Popup = struct {
         const t = r.focused() orelse return node.setEnabled(false);
         const surf = t.ti.focused_surface orelse return node.setEnabled(false);
         const origin = r.surfaceOrigin(surf) orelse return node.setEnabled(false);
-        // The client's rectangle, held to where the sums below fit.
+        // The client's rectangle and popup size (any int32 through a
+        // viewport), held to where the sums below fit.
         var rect = t.ti.current.cursor_rectangle;
         const lim = 1 << 20;
         rect.x = std.math.clamp(rect.x, -lim, lim);
@@ -319,8 +320,8 @@ const Popup = struct {
         rect.height = std.math.clamp(rect.height, 0, lim);
         const cx = origin[0] + rect.x;
         const cy = origin[1] + rect.y;
-        const pw = p.popup.surface.*.current.width;
-        const ph = p.popup.surface.*.current.height;
+        const pw = std.math.clamp(p.popup.surface.*.current.width, 0, lim);
+        const ph = std.math.clamp(p.popup.surface.*.current.height, 0, lim);
 
         const layout = r.server.output_layout;
         var box: c.struct_wlr_box = .{};
