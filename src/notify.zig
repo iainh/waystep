@@ -417,11 +417,30 @@ pub const Notifications = struct {
         if (c.dbus_message_iter_get_arg_type(&it) != c.DBUS_TYPE_ARRAY) return;
         var arr: c.DBusMessageIter = undefined;
         c.dbus_message_iter_recurse(&it, &arr);
-        while (c.dbus_message_iter_get_arg_type(&arr) == c.DBUS_TYPE_STRING) : (_ = c.dbus_message_iter_next(&arr)) {
-            note.actions.append(gpa, gpa.dupe(u8, dbus.string(&arr)) catch continue) catch {};
+        // The popup has room for a few buttons, and each repaint walks
+        // the list for each one: a caller sending thousands is cut short.
+        const max_buttons = 8;
+        var buttons: usize = 0;
+        while (c.dbus_message_iter_get_arg_type(&arr) == c.DBUS_TYPE_STRING) {
+            const key = dbus.string(&arr);
+            _ = c.dbus_message_iter_next(&arr);
+            // A key without a label is dropped.
+            if (c.dbus_message_iter_get_arg_type(&arr) != c.DBUS_TYPE_STRING) break;
+            const label = dbus.string(&arr);
+            _ = c.dbus_message_iter_next(&arr);
+            if (!std.mem.eql(u8, key, "default")) {
+                if (buttons == max_buttons) continue;
+                buttons += 1;
+            }
+            note.actions.ensureUnusedCapacity(gpa, 2) catch return;
+            const k = gpa.dupe(u8, key) catch return;
+            const l = gpa.dupe(u8, label) catch {
+                gpa.free(k);
+                return;
+            };
+            note.actions.appendAssumeCapacity(k);
+            note.actions.appendAssumeCapacity(l);
         }
-        // A key without a label is dropped.
-        if (note.actions.items.len % 2 == 1) gpa.free(note.actions.pop().?);
     }
 
     /// The icon the spec ranks first: image-data, image-path, app_icon,

@@ -158,4 +158,19 @@ check "critical ones: oldest dropped" "dropped" "$([ "$AGAIN" != "$FIRST" ] && e
 sleep 0.2
 check "settings change, logind silent: still answering" "ok" "$(timeout 0.5 "$CTL" mods none 2>/dev/null || echo stalled)"
 
+# 10. Thousands of actions are cut to the buttons that fit, rather than
+# walked again for each button every time the notification is drawn.
+ACTIONS=$(seq 1 50000 | sed 's/.*/-A &=L/')
+# shellcheck disable=SC2086
+notify-send -a Test $ACTIONS "Many" "body" >/dev/null 2>&1 &
+# Sending that many takes notify-send a while: ask throughout.
+answer=ok
+k=0
+while [ $k -lt 24 ]; do
+	timeout 2 "$CTL" mods none >/dev/null 2>&1 || answer=stalled
+	sleep 0.25
+	k=$((k + 1))
+done
+check "many actions: still answering" "ok" "$answer"
+
 touch "$TMP/finished"
