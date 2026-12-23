@@ -4,7 +4,7 @@
  *
  * Usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT]
  *                [-i normal|iconic] [-a APP_ID] [-k] [-T WxH] [-I SIZES] [-A]
- *                [-M MARGIN] [-C] [-m] [-Z WxH] [-F WxH]
+ *                [-M MARGIN] [-C] [-m] [-Z WxH] [-F WxH] [-U]
  *
  * Asks for server-side decorations. The position and -i are accepted for
  * compatibility with xsolid and ignored (xdg-shell cannot express them).
@@ -30,6 +30,9 @@
  * milliseconds before taking each new size, as a slow program does.
  * -Z WxH sets each window's minimum size, as any int32 values. -F WxH
  * sets both its minimum and maximum size, so it cannot be resized.
+ * -U reads lines from stdin: "undecorate" destroys each window's
+ * xdg-decoration, as a client that starts drawing its own frame does, and
+ * "fullscreen" asks for each window to be made fullscreen.
  * Runs until the compositor closes every window.
  */
 #define _GNU_SOURCE
@@ -37,6 +40,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -53,6 +57,7 @@ struct win {
 	struct xdg_surface *xdg;
 	struct xdg_toplevel *toplevel;
 	struct wl_buffer *buffer;
+	struct zxdg_toplevel_decoration_v1 *deco;
 	int width, height, pending_w, pending_h;
 	int open;
 	uint32_t colour;
@@ -85,7 +90,7 @@ static int max_w, max_h;
 static void usage(void)
 {
 	fprintf(stderr, "usage: wlsolid [-g WxH[+X+Y]] [-t TITLE] [-c RRGGBB] [-n COUNT] [-i normal|iconic] [-a APP_ID] [-k]\n"
-			"               [-T WxH] [-I SIZES] [-A] [-M MARGIN] [-C] [-m] [-D] [-S] [-E] [-P HANDLE] [-L MS] [-Z WxH] [-F WxH]\n");
+			"               [-T WxH] [-I SIZES] [-A] [-M MARGIN] [-C] [-m] [-D] [-S] [-E] [-P HANDLE] [-L MS] [-Z WxH] [-F WxH] [-U]\n");
 	exit(2);
 }
 
@@ -367,7 +372,7 @@ int main(int argc, char **argv)
 	int w = 300, h = 200, count = 1;
 	const char *title = "xsolid", *app_id = NULL;
 	int clicks = 0, tw = 0, th = 0, desktop_icon = 0, ssd = 1;
-	int modal = 0, inhibit = 0, export = 0;
+	int modal = 0, inhibit = 0, export = 0, commands = 0;
 	const char *icon_spec = NULL, *parent_handle = NULL;
 
 	for (int i = 1; i < argc; i++) {
@@ -397,6 +402,10 @@ int main(int argc, char **argv)
 		}
 		if (!strcmp(argv[i], "-E")) {
 			export = 1;
+			continue;
+		}
+		if (!strcmp(argv[i], "-U")) {
+			commands = 1;
 			continue;
 		}
 		if (i + 1 >= argc)
@@ -520,16 +529,38 @@ int main(int argc, char **argv)
 			xdg_toplevel_icon_v1_destroy(icon);
 		}
 		if (deco_mgr && ssd) {
-			struct zxdg_toplevel_decoration_v1 *d =
-				zxdg_decoration_manager_v1_get_toplevel_decoration(deco_mgr, win->toplevel);
-			zxdg_toplevel_decoration_v1_set_mode(d, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+			win->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(deco_mgr, win->toplevel);
+			zxdg_toplevel_decoration_v1_set_mode(win->deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 		}
 		wl_surface_commit(win->surface);
 		open_count++;
 	}
 
-	while (open_count > 0 && wl_display_dispatch(dpy) != -1)
-		;
+	struct pollfd fds[2] = { { wl_display_get_fd(dpy), POLLIN, 0 }, { commands ? 0 : -1, POLLIN, 0 } };
+	char line[64];
+	while (open_count > 0) {
+		if (wl_display_dispatch_pending(dpy) == -1)
+			break;
+		wl_display_flush(dpy);
+		if (poll(fds, 2, -1) < 0)
+			break;
+		if (fds[0].revents && wl_display_dispatch(dpy) == -1)
+			break;
+		if (!(fds[1].revents & (POLLIN | POLLHUP)))
+			continue;
+		if (!fgets(line, sizeof line, stdin)) {
+			fds[1].fd = -1;
+			continue;
+		}
+		for (int i = 0; i < win_count; i++) {
+			struct win *win = &wins[i];
+			if (!strncmp(line, "undecorate", 10) && win->deco) {
+				zxdg_toplevel_decoration_v1_destroy(win->deco);
+				win->deco = NULL;
+			} else if (!strncmp(line, "fullscreen", 10) && win->open)
+				xdg_toplevel_set_fullscreen(win->toplevel, NULL);
+		}
+	}
 	wl_display_disconnect(dpy);
 	return 0;
 }

@@ -101,4 +101,25 @@ Y=$(($2 + $4 + 30))
 alive "minsize: tiled resize"
 kill "$P"
 
+# 4. A window shaded by double-clicking its titlebar whose client then
+# takes its titlebar away: by destroying its xdg-decoration, as a browser
+# closing its window does, or by asking to be fullscreen.
+for cmd in undecorate fullscreen; do
+	mkfifo "$TMP/$cmd"
+	"$T/wlsolid" -g 200x150 -t shaded -U <"$TMP/$cmd" >/dev/null 2>&1 &
+	P=$!
+	exec 3>"$TMP/$cmd"
+	sleep 0.5
+	set -- $("$CTL" wm geometry)
+	"$CTL" motion $(($1 + 40)) $(($2 + 8)) >/dev/null
+	"$CTL" button 1 click >/dev/null
+	"$CTL" button 1 click >/dev/null
+	sleep 1
+	echo "$cmd" >&3
+	sleep 0.3
+	alive "shaded: $cmd"
+	exec 3>&-
+	kill "$P"
+done
+
 : >"$TMP/finished"

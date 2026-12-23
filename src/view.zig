@@ -828,7 +828,11 @@ pub const View = struct {
     /// (shade_animate).
     pub fn shade(v: *View) void {
         if (v.server.anim.shade_view == v) v.server.anim.finishNow();
-        if (v.shaded) return;
+        // Shading leaves only the titlebar, so a window needs one.
+        if (v.shaded or !v.frame.decorations.titlebar) {
+            v.skip_next_animation = false;
+            return;
+        }
         anim.shade(v, true, shadeDone);
     }
 
@@ -1059,7 +1063,15 @@ pub const View = struct {
     /// resizebar or border. The client keeps its place on the screen.
     pub fn configureBorders(v: *View) void {
         const oldh = v.frame.top_width;
-        v.frame.setDecorations(v.decorations());
+        const d = v.decorations();
+        // A shaded window shows only its titlebar: one that loses it, or
+        // is losing it while it shades, is unshaded at once.
+        if (!d.titlebar and (v.shaded or v.server.anim.shade_view == v)) {
+            v.skip_next_animation = true;
+            v.unshade();
+            v.skip_next_animation = false;
+        }
+        v.frame.setDecorations(d);
         v.layoutFrame();
         v.moveTo(v.frame_x, v.frame_y + oldh - v.frame.top_width);
     }
