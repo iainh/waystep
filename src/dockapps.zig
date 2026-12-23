@@ -384,13 +384,12 @@ pub fn configureRequest(xv: *XView, w: u16, h: u16) bool {
 pub fn destroyed(xv: *XView) void {
     const xw = xv.xw;
     const w = xv.xs.window_id;
-    if (forIconWindow(xw, w)) |d| {
+    // Several dockapps may name the same icon window: none keeps it.
+    for (xw.dockapps.items) |d| {
         if (d.xv == xv) d.xv = null;
-    }
-    if (forTileWindow(xw, w)) |d| {
         if (d.tile_xv == xv) d.tile_xv = null;
-        d.dropTree();
     }
+    if (forTileWindow(xw, w)) |d| d.dropTree();
     const d = find(xw, w) orelse return;
     if (d.app) |a| {
         d.app = null;

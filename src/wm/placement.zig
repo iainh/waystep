@@ -113,7 +113,9 @@ fn sumOfCoveredAreas(others: []const Other, x: i32, y: i32, w: i32, h: i32) i32 
     var sum: i32 = 0;
     for (others) |o| {
         if (o.sunken) continue;
-        if (o.visible) sum += intersectionArea(o.x, o.y, o.width, o.height, x, y, w, h);
+        // Saturating: a thousand windows each covering the head add up
+        // past an i32.
+        if (o.visible) sum +|= intersectionArea(o.x, o.y, o.width, o.height, x, y, w, h);
     }
     return sum;
 }
