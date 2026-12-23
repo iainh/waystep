@@ -54,11 +54,15 @@ if [ "${1:-}" = --inner ]; then
 		ctl output 1 remove
 		ctl motion 100 100
 		ctl button 1 release
+		# Unplugged while a program has it turned off: the output it
+		# would be turned back on as goes with it.
+		"$T/wlproto" power off >/dev/null 2>&1 || true
 		ctl output 0 remove
 		ctl button 3 click
 		ctl key Escape
 		ctl output add 640x480
 		sleep 0.3
+		ctl key Shift_L
 		ctl capture "$TMP/shot.png"
 		;;
 	busy)

@@ -302,6 +302,7 @@ pub const Output = struct {
         wl.disconnect(&o.request_state);
         wl.disconnect(&o.destroy);
         o.server.protocols.outputDestroyed(o.wlr_output);
+        o.server.idle.outputDestroyed(o.wlr_output);
         o.xor_drawn.deinit();
         const list = &o.server.outputs;
         for (list.items, 0..) |x, i| if (x == o) {

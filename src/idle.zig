@@ -144,6 +144,9 @@ pub const Idle = struct {
         i.blanked.deinit(gpa);
         for (i.powered_off.items) |b| i.turnOn(b);
         i.powered_off.deinit(gpa);
+        // The outputs are destroyed after this, and tell outputDestroyed.
+        i.blanked = .empty;
+        i.powered_off = .empty;
         for (i.switches.items) |sw| sw.destroy();
         i.switches.deinit(gpa);
         if (i.timer) |t| _ = c.wl_event_source_remove(t);
@@ -312,6 +315,14 @@ pub const Idle = struct {
         // Off already, by blanking or a program, or turned off now.
         const b = off orelse (if (out.enabled) turnOff(out) else null) orelse return;
         i.powered_off.append(gpa, b) catch i.turnOn(b);
+    }
+
+    /// An unplugged output is not turned back on: its entry, and the mode
+    /// it points to, go with it, so an output created later at the same
+    /// address is not given them.
+    pub fn outputDestroyed(i: *Idle, out: *c.struct_wlr_output) void {
+        _ = take(&i.blanked, out);
+        _ = take(&i.powered_off, out);
     }
 
     /// Removes `out`'s entry from `list` and returns it.
