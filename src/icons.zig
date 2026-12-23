@@ -749,6 +749,9 @@ pub const Icons = struct {
         else
             std.fmt.allocPrint(gpa, "{s}.png", .{(o.class orelse o.instance) orelse return}) catch return;
         defer gpa.free(name);
+        // The names are the client's: one with a slash, such as an app_id
+        // of "../../x", would name a file outside the cache.
+        std.mem.replaceScalar(u8, name, '/', '_');
         const path = std.fmt.allocPrintSentinel(gpa, "{s}{s}", .{ dir, name }, 0) catch return;
         defer gpa.free(path);
         const img = ic.storeImage(o);

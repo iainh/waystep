@@ -183,6 +183,13 @@ if [ "${1:-}" = --inner ]; then
 		ctl button 3 release
 		ctl capture "$TMP/shot.png"
 		;;
+	icon-cache-name)
+		# A docked application whose app_id has slashes starts, and
+		# its icon is cached.
+		"$T/wlsolid" -a a/b -I 48 -t ab >/dev/null 2>&1 &
+		sleep 1.5
+		ctl capture "$TMP/shot.png"
+		;;
 	dockapp-group)
 		# A dockapp with an ordinary window in its group loses its main
 		# window first; then the client goes, taking the other window.
@@ -412,6 +419,28 @@ done_home
 
 new_home
 check dockapp-group 640x480
+done_home
+
+# The icon cache names files after the application's instance and class,
+# which are the client's: slashes in them stay in the file name instead of
+# reaching other directories, here one made to catch it.
+new_home
+mkdir -p "$H/.local/state/waystep" "$H/.cache/waystep/CachedPixmaps/a/b.a"
+cat >"$H/.local/state/waystep/State" <<'EOF'
+{
+  Dock = { Position = "576,0"; Applications = (
+    { Command = "-"; Name = Logo.WMDock; Position = "0,0"; },
+    { Command = "true"; Name = "a/b.a/b"; Position = "0,1"; }
+  ); };
+}
+EOF
+check icon-cache-name 640x480
+if [ -e "$H/.cache/waystep/CachedPixmaps/a_b.a_b.png" ] && [ -z "$(ls -A "$H/.cache/waystep/CachedPixmaps/a/b.a")" ]; then
+	echo "ok   icon-cache-name: the file stays in the cache"
+else
+	echo "FAIL icon-cache-name: the icon was not cached as a_b.a_b.png alone"
+	failed=1
+fi
 done_home
 
 new_home
