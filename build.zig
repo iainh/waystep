@@ -71,7 +71,8 @@ pub fn build(b: *std.Build) void {
     tc.addIncludePath(.{ .cwd_relative = wlr_include });
     tc.addIncludePath(proto_dir.getDirectory());
     tc.addIncludePath(b.path("src"));
-    tc.addIncludePath(wstk.path("src"));
+    // wstk.h's own, with the include paths of the libraries it names.
+    @import("wstk").addIncludes(wstk, tc);
     tc.defineCMacro("WLR_USE_UNSTABLE", null);
     for (system_libs) |lib| tc.linkSystemLibrary(lib, .{});
     // libpulse's headers, for waystep-volume and the toolkit's sound.zig;
