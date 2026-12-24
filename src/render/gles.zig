@@ -298,8 +298,16 @@ pub const Shadow = struct {
     /// x0, y0, x1, y1.
     box: [4]f32,
     layers: [2]Layer,
+    /// Windows below, nearest first, as x0, y0, x1, y1: where one is
+    /// under a pixel, the boxes there are moved and blurred by its
+    /// `under_f` of their `dy` and blur, as a window that close casts
+    /// a tighter shadow on it. Elsewhere they fall on the desktop, whole.
+    under: [max_under][4]f32 = undefined,
+    under_f: [max_under]f32 = undefined,
+    under_n: u32 = 0,
 
     pub const Layer = struct { dy: f32, k: f32, alpha: f32 };
+    pub const max_under = 8;
 };
 
 const shadow_src =
@@ -313,6 +321,9 @@ const shadow_src =
     \\uniform vec4 box;   // x0, y0, x1, y1
     \\uniform vec3 l0;    // dy, k, alpha
     \\uniform vec3 l1;
+    \\uniform vec4 under[8];
+    \\uniform float under_f[8];
+    \\uniform int under_n;
     \\
     \\// Abramowitz and Stegun 7.1.26, as shadow.zig's erf.
     \\float erf(float x) {
@@ -327,15 +338,28 @@ const shadow_src =
     \\    return 0.5 * (erf((x - lo) * k) - erf((x - hi) * k));
     \\}
     \\
-    \\float layer(vec2 p, vec3 l) {
-    \\    return l.z * coverage(p.x, box.x, box.z, l.y) * coverage(p.y, box.y + l.x, box.w + l.x, l.y);
+    \\float layer(vec2 p, vec3 l, float d) {
+    \\    float k = l.y / d;
+    \\    float dy = l.x * d;
+    \\    return l.z * coverage(p.x, box.x, box.z, k) * coverage(p.y, box.y + dy, box.w + dy, k);
     \\}
     \\
     \\void main() {
     \\    vec2 f = gl_FragCoord.xy;
     \\    vec2 p = vec2(dot(map.xy, f), dot(map.zw, f)) + off;
-    \\    float a = layer(p, l0);
-    \\    float b = layer(p, l1);
+    \\    // How far down what is under the pixel is: the nearest window
+    \\    // below that covers it, else the desktop.
+    \\    float d = 1.0;
+    \\    for (int i = 0; i < 8; i++) {
+    \\        if (i >= under_n) break;
+    \\        vec4 r = under[i];
+    \\        if (p.x >= r.x && p.x < r.z && p.y >= r.y && p.y < r.w) {
+    \\            d = under_f[i];
+    \\            break;
+    \\        }
+    \\    }
+    \\    float a = layer(p, l0, d);
+    \\    float b = layer(p, l1, d);
     \\    a = b + a * (1.0 - b);
     \\    gl_FragColor = vec4(0.0, 0.0, 0.0, clamp(a, 0.0, 1.0));
     \\}
@@ -349,6 +373,9 @@ const ShadowProgram = struct {
     box: c.GLint,
     l0: c.GLint,
     l1: c.GLint,
+    under: c.GLint,
+    under_f: c.GLint,
+    under_n: c.GLint,
 };
 
 /// Draws `s` into the rectangles `rects` (device pixels) of the buffer
@@ -369,6 +396,9 @@ pub fn shadow(renderer: *c.struct_wlr_renderer, s: *const Shadow, map: [4]f32, o
             .box = c.glGetUniformLocation(id, "box"),
             .l0 = c.glGetUniformLocation(id, "l0"),
             .l1 = c.glGetUniformLocation(id, "l1"),
+            .under = c.glGetUniformLocation(id, "under"),
+            .under_f = c.glGetUniformLocation(id, "under_f"),
+            .under_n = c.glGetUniformLocation(id, "under_n"),
         };
     }
     if (rects.len == 0) return true;
@@ -381,6 +411,11 @@ pub fn shadow(renderer: *c.struct_wlr_renderer, s: *const Shadow, map: [4]f32, o
     const l = s.layers;
     c.glUniform3f(p.l0, l[0].dy, l[0].k, l[0].alpha);
     c.glUniform3f(p.l1, l[1].dy, l[1].k, l[1].alpha);
+    if (s.under_n > 0) {
+        c.glUniform4fv(p.under, @intCast(s.under_n), &s.under[0]);
+        c.glUniform1fv(p.under_f, @intCast(s.under_n), &s.under_f);
+    }
+    c.glUniform1i(p.under_n, @intCast(s.under_n));
     const pos: c.GLuint = @intCast(p.pos);
     c.glEnableVertexAttribArray(pos);
     const fw: f32 = @floatFromInt(w);

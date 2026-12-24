@@ -236,6 +236,7 @@ pub const Output = struct {
     fn onFrame(o: *Output, _: ?*anyopaque) void {
         const s = o.server;
         s.updateShadowSides();
+        s.updateShadowDepth();
         if (s.capture_path != null) {
             s.captureFrame(o);
         } else if (s.interact.overlayActive()) {
@@ -1209,6 +1210,59 @@ pub const Server = struct {
             v.frame.setShadowSides(tiling.coveredSides(self_rect, rects[0..total]));
             rects[i] = self_rect;
         }
+    }
+
+    /// Tells each window's shadow which windows below it falls on, and
+    /// how far down each is. Windows lie like sheets of paper: each rests
+    /// one step above the highest window below it that its shadow
+    /// reaches. A shadow falls on a window one step down at
+    /// `depth_step` of its size, tighter, and on one three steps down or
+    /// on the desktop at its whole size.
+    fn updateShadowDepth(s: *Server) void {
+        const Shadow = @import("shadow.zig").Shadow;
+        const depth_step = 0.35;
+        // Past the frame, as far as the lifted shadow reaches.
+        const reach = 96;
+        const Sheet = struct { x: i32, y: i32, w: i32, h: i32, height: u32 };
+        var sheets: [tiling.max_windows]Sheet = undefined;
+        var n: usize = 0;
+        for (s.levels) |tree| {
+            var next = tree.bottom();
+            while (next) |node| : (next = node.above()) {
+                const v = s.viewOfTree(node) orelse continue;
+                if (!v.isVisible() or n == sheets.len) continue;
+                const bw = v.frame.borderWidth();
+                var me: Sheet = .{ .x = v.frame_x, .y = v.frame_y, .w = v.frame.width + 2 * bw, .h = v.frame.height + 2 * bw, .height = 1 };
+                const near = struct {
+                    fn f(a: Sheet, b: Sheet) bool {
+                        return b.x < a.x + a.w + reach and a.x - reach < b.x + b.w and b.y < a.y + a.h + reach and a.y - reach < b.y + b.h;
+                    }
+                }.f;
+                for (sheets[0..n]) |b| if (near(me, b)) {
+                    me.height = @max(me.height, b.height + 1);
+                };
+                var under: [@import("render/gles.zig").Shadow.max_under]Shadow.Under = undefined;
+                var un: usize = 0;
+                var i = n;
+                while (i > 0 and un < under.len) {
+                    i -= 1;
+                    const b = sheets[i];
+                    if (!near(me, b)) continue;
+                    const steps: f32 = @floatFromInt(me.height - b.height);
+                    under[un] = .{ .x = b.x - me.x, .y = b.y - me.y, .w = b.w, .h = b.h, .depth = @min(1, depth_step * steps) };
+                    un += 1;
+                }
+                v.frame.shadow.setUnder(under[0..un]);
+                sheets[n] = me;
+                n += 1;
+            }
+        }
+    }
+
+    /// The view whose tree is `node`, a child of a level's tree.
+    fn viewOfTree(s: *Server, node: *scene.Node) ?*View {
+        for (s.views.items) |v| if (v.tree.node() == node) return v;
+        return null;
     }
 
     /// scr->totalUsableArea[head] and scr->usableArea[head]

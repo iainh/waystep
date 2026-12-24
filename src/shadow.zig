@@ -248,6 +248,13 @@ pub const Shadow = struct {
     start_ms: i64 = 0,
     duration_ms: i64 = 0,
     timer: ?*c.struct_wl_event_source = null,
+    /// The windows below that the shadow falls on (`setUnder`).
+    under: [gles.Shadow.max_under]Under = undefined,
+    under_n: usize = 0,
+
+    /// A window below, from the frame's corner, and how much of its
+    /// size the shadow takes on it: 1 for one far down, as the desktop.
+    pub const Under = struct { x: i32, y: i32, w: i32, h: i32, depth: f32 };
 
     /// Sides that cast no shadow: another window or the screen's edge
     /// is against them.
@@ -292,6 +299,18 @@ pub const Shadow = struct {
             }
         }
         s.frame = .{ .w = w, .h = h, .hide = hide };
+        s.show();
+    }
+
+    /// Sets the windows below the shadow falls on, nearest first; only
+    /// the first `gles.Shadow.max_under` count.
+    pub fn setUnder(s: *Shadow, list: []const Under) void {
+        const n = @min(list.len, s.under.len);
+        if (n == s.under_n and std.mem.eql(u8, std.mem.sliceAsBytes(s.under[0..n]), std.mem.sliceAsBytes(list[0..n]))) return;
+        @memcpy(s.under[0..n], list[0..n]);
+        s.under_n = n;
+        if (!shaderDraws()) return;
+        s.shown = null;
         s.show();
     }
 
@@ -377,7 +396,7 @@ pub const Shadow = struct {
             n += 1;
         };
         s.pieces.node().setPosition(-el, -et);
-        s.pieces.set(t.image, @max(0, el + w + er), @max(0, et + h + eb), list[0..n], if (shader) shaderOf(&boxes, el, et, w, h, hide) else null);
+        s.pieces.set(t.image, @max(0, el + w + er), @max(0, et + h + eb), list[0..n], if (shader) shaderOf(&boxes, el, et, w, h, hide, s.under[0..s.under_n]) else null);
     }
 };
 
@@ -385,7 +404,7 @@ pub const Shadow = struct {
 /// node. A hidden side's box runs on past it, so the sides beside it
 /// keep their whole shadow up to the frame's edge, as their texture
 /// columns and rows do.
-fn shaderOf(boxes: *const [2]Box, el: i32, et: i32, w: i32, h: i32, hide: Shadow.Sides) gles.Shadow {
+fn shaderOf(boxes: *const [2]Box, el: i32, et: i32, w: i32, h: i32, hide: Shadow.Sides, under: []const Shadow.Under) gles.Shadow {
     const far = 1e6;
     const x0: f32 = @floatFromInt(el);
     const y0: f32 = @floatFromInt(et);
@@ -401,6 +420,13 @@ fn shaderOf(boxes: *const [2]Box, el: i32, et: i32, w: i32, h: i32, hide: Shadow
         .layers = undefined,
     };
     for (&out.layers, boxes) |*l, b| l.* = .{ .dy = b.dy, .k = 1 / (b.blur / 2 * std.math.sqrt2), .alpha = b.alpha };
+    for (under, 0..) |u, i| {
+        const ux: f32 = @floatFromInt(u.x + el);
+        const uy: f32 = @floatFromInt(u.y + et);
+        out.under[i] = .{ ux, uy, ux + @as(f32, @floatFromInt(u.w)), uy + @as(f32, @floatFromInt(u.h)) };
+        out.under_f[i] = u.depth;
+    }
+    out.under_n = @intCast(under.len);
     return out;
 }
 
