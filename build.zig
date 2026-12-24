@@ -24,7 +24,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     // wstk, the WayStep Toolkit: the widgets, text, raster images,
     // defaults domains and themes, built from its source tree.
-    const wstk = b.dependency("wstk", .{ .target = target, .optimize = optimize });
+    const wstk = b.dependency("wstk", .{ .target = target, .optimize = optimize, .jpeg = true, .tiff = true, .webp = true, .svg = true });
     const wlr = findWlroots(b);
     const wlr_include = b.pathJoin(&.{ wlr.includedir, "wlroots-0.20" });
 
