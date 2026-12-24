@@ -7,9 +7,9 @@
 # the focused window goes: four fingers down tile the windows on the
 # pointer's head in a grid, and down again or up put them back; Window
 # Maker's own maximize actions give the expected cells. Four fingers up
-# open the overview, where clicking a thumbnail, or choosing it with the
-# arrow keys and pressing Return, focuses its window, and four fingers
-# down close it. Prints one line
+# open the overview, as the Mission Control key does, where clicking a
+# thumbnail, or choosing it with the arrow keys and pressing Return,
+# focuses its window, and four fingers down close it. Prints one line
 # per check and exits 1 if any failed. Captures go to
 # .amp/in/artifacts/gesture-*.png.
 set -eu
@@ -161,6 +161,12 @@ swipe 4 0 -300
 sleep 0.6
 check "Escape closes the overview" closed "$(ov)"
 check "Escape keeps the focus" "$start" "$(geom)"
+"$CTL" key XF86LaunchA >/dev/null
+check "the Mission Control key opens the overview" 3 "$(ov | tr ',' '\n' | grep -c .)"
+"$CTL" key XF86LaunchA >/dev/null
+sleep 0.6
+check "the Mission Control key closes the overview" closed "$(ov)"
+check "the Mission Control key keeps the focus" "$start" "$(geom)"
 swipe 4 0 -300
 swipe 4 0 -300
 check "swiping up again keeps the overview" 3 "$(ov | tr ',' '\n' | grep -c .)"

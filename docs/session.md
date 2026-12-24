@@ -445,9 +445,11 @@ keymap. A device counts as a touchpad when libinput says it can tap.
 Four-finger swipes on a touchpad are WayStep's. Swiping up shows every
 window on the current workspace side by side over the dimmed desktop,
 each on its own monitor and with its title under it, as macOS's Mission
-Control does. Clicking one raises and focuses it. The arrow keys move
-from the focused window to the others and Return picks the one chosen;
-Escape or swiping down closes the overview. Swiping down tiles the windows on
+Control does. The Mission Control key (F3 on Apple keyboards, the
+`XF86LaunchA` keysym) opens it too. Clicking one raises and focuses it.
+The arrow keys move from the focused window to the others and Return
+picks the one chosen; Escape, the Mission Control key or swiping down
+closes the overview. Swiping down tiles the windows on
 the current workspace and on the pointer's monitor in a grid, the most
 recently focused one in the top left. A window that cannot be resized
 keeps its size, centred in its cell. Swiping up or down again puts them

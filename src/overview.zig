@@ -1,10 +1,11 @@
 //! The overview, as macOS's Mission Control shows windows: a four-finger
-//! swipe up hides the windows on the current workspace and shows copies of
-//! them side by side over the dimmed desktop, each head's on that head.
-//! Each has its window's title under it. Clicking one closes the overview
-//! and raises and focuses its window, as Return does for the one the arrow
-//! keys or the pointer chose; Escape, another swipe or a click anywhere
-//! else closes it. The copies show what the windows showed when it opened.
+//! swipe up or the Mission Control key hides the windows on the current
+//! workspace and shows copies of them side by side over the dimmed
+//! desktop, each head's on that head. Each has its window's title under
+//! it. Clicking one closes the overview and raises and focuses its window,
+//! as Return does for the one the arrow keys or the pointer chose; Escape,
+//! the Mission Control key, another swipe or a click anywhere else closes
+//! it. The copies show what the windows showed when it opened.
 //! wm/overview.zig lays them out.
 
 const std = @import("std");
@@ -401,13 +402,20 @@ pub const Overview = struct {
         return o.phase != .idle;
     }
 
-    /// Escape closes it; the arrow keys move the choice, starting from the
-    /// focused window; Return chooses it, else the focused window.
+    /// The Mission Control key (XF86LaunchA, F3 on Apple keyboards) opens
+    /// and closes it. Escape closes it; the arrow keys move the choice,
+    /// starting from the focused window; Return chooses it, else the
+    /// focused window.
     pub fn handleKey(o: *Overview, kb: *c.struct_wlr_keyboard, keycode: u32, pressed: bool) bool {
-        if (o.phase == .idle) return false;
-        if (!pressed) return true;
-        const st = kb.xkb_state orelse return true;
+        const st = kb.xkb_state orelse return o.phase != .idle;
         const ks = c.xkb_state_key_get_one_sym(st, keycode + 8);
+        if (o.phase == .idle) {
+            const s = o.server;
+            if (!pressed or ks != c.XKB_KEY_XF86LaunchA or s.pointerGrabbed() or s.ui.cycle.active) return false;
+            o.open();
+            return o.phase != .idle;
+        }
+        if (!pressed) return true;
         const dir: ?layout.Dir = switch (ks) {
             c.XKB_KEY_Left, c.XKB_KEY_KP_Left => .left,
             c.XKB_KEY_Right, c.XKB_KEY_KP_Right => .right,
@@ -415,7 +423,7 @@ pub const Overview = struct {
             c.XKB_KEY_Down, c.XKB_KEY_KP_Down => .down,
             else => null,
         };
-        if (ks == c.XKB_KEY_Escape) {
+        if (ks == c.XKB_KEY_Escape or ks == c.XKB_KEY_XF86LaunchA) {
             o.close(null);
         } else if (ks == c.XKB_KEY_Return or ks == c.XKB_KEY_KP_Enter) {
             o.close(if (o.hover) |i| o.thumbs.items[i].v else o.server.focused);
