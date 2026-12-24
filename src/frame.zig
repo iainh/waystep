@@ -78,6 +78,8 @@ pub const Frame = struct {
     shadow_hide: Shadow.Sides = .{},
     /// Tiled: the shadow is the unfocused one whatever the focus.
     shadow_tiled: bool = false,
+    /// Being dragged: the shadow is the lifted one.
+    lifted: bool = false,
     border: *scene.Rect,
     resizebar: *scene.Buffer,
     titlebar: *scene.Buffer,
@@ -175,6 +177,7 @@ pub const Frame = struct {
     }
 
     pub fn deinit(f: *Frame) void {
+        f.shadow.deinit();
         f.dropTitleTextures();
         if (f.title) |t| gpa.free(t);
         f.tree.node().destroy();
@@ -432,11 +435,20 @@ pub const Frame = struct {
         f.paintShadow(f.height);
     }
 
+    /// Shows the window as lifted while it is dragged.
+    pub fn setLifted(f: *Frame, on: bool) void {
+        if (f.lifted == on) return;
+        f.lifted = on;
+        f.paintShadow(f.height);
+    }
+
     /// The shadow around the border of a core `height` high: larger for
-    /// the focused window, unless it is tiled.
+    /// the focused window, unless it is tiled, and larger still while
+    /// it is dragged.
     fn paintShadow(f: *Frame, height: i32) void {
         const bw = f.borderWidth();
-        f.shadow.update(f.width + 2 * bw, height + 2 * bw, f.state == .focused and !f.shadow_tiled, f.shadow_hide);
+        const level: @import("shadow.zig").Level = if (f.lifted) .lifted else if (f.state == .focused and !f.shadow_tiled) .active else .inactive;
+        f.shadow.update(f.width + 2 * bw, height + 2 * bw, level, f.shadow_hide);
     }
 
     fn titleTexture(f: *const Frame) *const texture.Texture {

@@ -767,6 +767,7 @@ pub const Server = struct {
         s.ui = try Ui.create(s);
         s.interact = try Interact.init(s);
         s.anim.init(s);
+        @import("shadow.zig").setup(s);
         try s.workspaces.init(s);
         s.pager.init(s);
         s.overview.init(s);

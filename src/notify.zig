@@ -590,7 +590,7 @@ pub const Notifications = struct {
         pb.present(note.buffer);
         // Popups cast the smaller shadow of windows without the focus.
         note.shadow.setEnabled(n.server.theme.window_shadows);
-        note.shadow.update(note.popupWidth(), note.h, false, .{});
+        note.shadow.update(note.popupWidth(), note.h, .inactive, .{});
     }
 
     /// A level popup: the icon, the summary with the level in percent,

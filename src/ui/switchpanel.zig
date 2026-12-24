@@ -280,7 +280,7 @@ pub const Panel = struct {
             if (p.bg == null and ui.server.theme.window_shadows) {
                 if (Shadow.init(t)) |shadow| {
                     var s = shadow;
-                    s.update(p.width, p.height, false, .{});
+                    s.update(p.width, p.height, .inactive, .{});
                 } else |_| {}
             }
             p.node = scene.Buffer.create(t, null);

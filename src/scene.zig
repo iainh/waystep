@@ -20,6 +20,7 @@ const std = @import("std");
 const c = @import("c");
 const wl = @import("wl.zig");
 const NodeTag = @import("frame.zig").NodeTag;
+const gles = @import("render/gles.zig");
 
 pub const Point = struct { x: i32, y: i32 };
 pub const Size = struct { w: i32, h: i32 };
@@ -858,6 +859,8 @@ pub const Pieces = struct {
     height: i32 = 0,
     pieces: [max]Piece = undefined,
     count: usize = 0,
+    /// What the GLES2 renderer draws in the pieces instead of the image.
+    shader: ?gles.Shadow = null,
 
     pub const max = 8;
 
@@ -879,8 +882,9 @@ pub const Pieces = struct {
         return @constCast(&p.node_);
     }
 
-    /// Draws `pieces` of `img` (null: nothing), inside a box `w` x `h`.
-    pub fn set(p: *Pieces, img: ?*Image, w: i32, h: i32, pieces: []const Piece) void {
+    /// Draws `pieces` of `img` (null: nothing), inside a box `w` x `h`;
+    /// on GLES2 `shader`, when given, fills the pieces instead.
+    pub fn set(p: *Pieces, img: ?*Image, w: i32, h: i32, pieces: []const Piece, shader: ?gles.Shadow) void {
         std.debug.assert(pieces.len <= max);
         if (img) |i| _ = i.ref();
         if (p.image_) |old| old.unref();
@@ -889,6 +893,7 @@ pub const Pieces = struct {
         p.height = nonNegative(h);
         @memcpy(p.pieces[0..pieces.len], pieces);
         p.count = pieces.len;
+        p.shader = shader;
         update(&p.node_, null);
     }
 
@@ -2082,6 +2087,9 @@ const RenderData = struct {
     origin_x: c_int = 0,
     origin_y: c_int = 0,
     pass: *c.struct_wlr_render_pass = undefined,
+    /// The size of the buffer the pass draws into.
+    buf_w: c_int = 0,
+    buf_h: c_int = 0,
     /// In buffer pixels.
     damage: Region = undefined,
     /// The point the pass signals when it is done: client buffers it
@@ -2092,6 +2100,38 @@ const RenderData = struct {
         scaleRegion(r, rd.scale, round_up);
         c.wlr_region_transform(r, r, c.wlr_output_transform_invert(rd.transform), rd.trans_width, rd.trans_height);
         c.pixman_region32_translate(r, -rd.origin_x, -rd.origin_y);
+    }
+
+    /// Draws `sh` in the pieces of `p`, a node at (x, y) on the output,
+    /// inside `clip` (buffer pixels). False when the renderer cannot.
+    fn drawShadow(rd: *const RenderData, renderer: *c.struct_wlr_renderer, p: *const Pieces, sh: *const gles.Shadow, x: i32, y: i32, clip: *const Region) bool {
+        if (!c.wlr_renderer_is_gles2(renderer)) return false;
+        // The output's scaled pixels go to the buffer's by a rotation or
+        // flip, B = A S + t; A is orthogonal, so S = A^T (B - t).
+        const inv = c.wlr_output_transform_invert(rd.transform);
+        var pts: [3]Box = .{ .{ .x = 0, .y = 0, .width = 0, .height = 0 }, .{ .x = 1, .y = 0, .width = 0, .height = 0 }, .{ .x = 0, .y = 1, .width = 0, .height = 0 } };
+        for (&pts) |*b| c.wlr_box_transform(b, b, inv, rd.trans_width, rd.trans_height);
+        const t = [2]f32{ @floatFromInt(pts[0].x - rd.origin_x), @floatFromInt(pts[0].y - rd.origin_y) };
+        const ex = [2]f32{ @floatFromInt(pts[1].x - pts[0].x), @floatFromInt(pts[1].y - pts[0].y) };
+        const ey = [2]f32{ @floatFromInt(pts[2].x - pts[0].x), @floatFromInt(pts[2].y - pts[0].y) };
+        // Logical, from the node's corner: S / scale - (x, y).
+        const m = [4]f32{ ex[0] / rd.scale, ex[1] / rd.scale, ey[0] / rd.scale, ey[1] / rd.scale };
+        const off = [2]f32{
+            -(m[0] * t[0] + m[1] * t[1]) - @as(f32, @floatFromInt(x)),
+            -(m[2] * t[0] + m[3] * t[1]) - @as(f32, @floatFromInt(y)),
+        };
+        var r: Region = undefined;
+        c.pixman_region32_init(&r);
+        defer c.pixman_region32_fini(&r);
+        for (p.list()) |piece| {
+            var d = Box{ .x = x + piece.dst.x, .y = y + piece.dst.y, .width = piece.dst.width, .height = piece.dst.height };
+            rd.transformBox(&d);
+            _ = c.pixman_region32_union_rect(&r, &r, d.x, d.y, dim(d.width), dim(d.height));
+        }
+        _ = c.pixman_region32_intersect(&r, &r, clip);
+        var n: c_int = 0;
+        const rects = c.pixman_region32_rectangles(&r, &n);
+        return gles.shadow(renderer, sh, m, off, rd.buf_w, rd.buf_h, rects[0..@intCast(n)]);
     }
 
     fn transformBox(rd: *const RenderData, box: *Box) void {
@@ -2439,6 +2479,8 @@ pub const Output = struct {
             return false;
         };
         rd.pass = pass;
+        rd.buf_w = buffer.width;
+        rd.buf_h = buffer.height;
 
         c.pixman_region32_init(&rd.damage);
         defer c.pixman_region32_fini(&rd.damage);
@@ -2533,6 +2575,8 @@ pub const Output = struct {
 
         const pass: *c.struct_wlr_render_pass = c.wlr_renderer_begin_buffer_pass(output.renderer, buffer, null) orelse return false;
         rd.pass = pass;
+        rd.buf_w = buffer.width;
+        rd.buf_h = buffer.height;
         c.pixman_region32_init_rect(&rd.damage, 0, 0, dim(buffer.width), dim(buffer.height));
         defer c.pixman_region32_fini(&rd.damage);
         var bg = std.mem.zeroes(c.struct_wlr_render_rect_options);
@@ -2685,6 +2729,7 @@ pub const Output = struct {
             },
             .pieces => {
                 const p = n.asPieces();
+                if (p.shader) |*sh| if (rd.drawShadow(o.wlr_output.renderer, p, sh, x, y, &region)) return;
                 const tex = p.image_.?.texture(o.wlr_output.renderer) orelse {
                     o.damage(&region);
                     return;

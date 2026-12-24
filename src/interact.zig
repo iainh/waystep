@@ -804,7 +804,10 @@ pub const Interact = struct {
 
     fn endSession(self: *Interact) void {
         switch (self.session) {
-            .move => |*m| m.data.deinit(gpa),
+            .move => |*m| {
+                m.view.frame.setLifted(false);
+                m.data.deinit(gpa);
+            },
             .resize => |r| if (r.group) |g| gpa.destroy(g),
             else => {},
         }
@@ -1047,6 +1050,7 @@ pub const Interact = struct {
                 }
             }
             m.started = true;
+            if (m.opaque_move) v.frame.setLifted(true);
             self.setCursor(.move);
             if (!m.group) self.mapPositionDisplay(v, m.data.real_x, m.data.real_y, m.data.win_width, m.data.win_height);
         }

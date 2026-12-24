@@ -5,12 +5,20 @@
 //! from the texture's corners and the sides stretch one row or column of
 //! it. Each texture is a scene.Image, uploaded once and shared by every
 //! shadow.
+//!
+//! On the GLES2 renderer a shader draws the same blurred boxes in those
+//! pieces instead, so a shadow can take any size between the textures':
+//! it grows and shrinks when the window gains or loses the focus, and
+//! grows further while the window is dragged, as if lifted. Other
+//! renderers show the textures and change at once.
 
 const std = @import("std");
 const c = @import("c");
 const scene = @import("scene.zig");
+const gles = @import("render/gles.zig");
 const buffer = @import("render/buffer.zig");
 const PixelBuffer = buffer.PixelBuffer;
+const Server = @import("server.zig").Server;
 
 /// One blurred box, as Breeze's ShadowParams: moved down `dy`, blurred
 /// like a CSS box-shadow with blur radius `blur` (a Gaussian of standard
@@ -32,6 +40,57 @@ const inactive: [2]Box = .{
     .{ .dy = 6, .blur = 24, .alpha = 0.45 },
     .{ .dy = 3, .blur = 12, .alpha = 0.15 },
 };
+
+/// A window being dragged: higher above the others, so its shadow is
+/// further down, softer and wider. Drawn only by the shader.
+const lifted: [2]Box = .{
+    .{ .dy = 16, .blur = 52, .alpha = 0.9 },
+    .{ .dy = 6, .blur = 22, .alpha = 0.3 },
+};
+
+/// How high a window is: its shadow is `inactive`, `active` or
+/// `lifted`, or one between them while it animates.
+pub const Level = enum(u2) { inactive, active, lifted };
+
+/// The boxes at a level from 0 (inactive) to 2 (lifted).
+fn boxesAt(level: f32) [2]Box {
+    const lo, const hi, const t = if (level <= 1) .{ &inactive, &active, level } else .{ &active, &lifted, level - 1 };
+    var out: [2]Box = undefined;
+    for (&out, lo, hi) |*o, a, b| o.* = .{
+        .dy = a.dy + (b.dy - a.dy) * t,
+        .blur = a.blur + (b.blur - a.blur) * t,
+        .alpha = a.alpha + (b.alpha - a.alpha) * t,
+    };
+    return out;
+}
+
+/// How far past each side of the frame the boxes' blur shows.
+const Extents = struct { left: i32, top: i32, right: i32, bottom: i32 };
+
+fn extentsOf(boxes: *const [2]Box) Extents {
+    var e: Extents = .{ .left = 0, .top = 0, .right = 0, .bottom = 0 };
+    for (boxes) |b| {
+        const s: f32 = @floatFromInt(spread(b));
+        e.left = @max(e.left, @as(i32, @intFromFloat(s - inset)));
+        e.top = @max(e.top, @as(i32, @intFromFloat(@ceil(s - inset - b.dy))));
+        e.bottom = @max(e.bottom, @as(i32, @intFromFloat(@ceil(s - inset + b.dy))));
+    }
+    e.right = e.left;
+    return e;
+}
+
+/// The server, for its renderer, event loop and DisableAnimations.
+var server: ?*Server = null;
+
+pub fn setup(s: *Server) void {
+    server = s;
+}
+
+/// Whether the renderer draws shadows with the shader.
+fn shaderDraws() bool {
+    const s = server orelse return false;
+    return c.wlr_renderer_is_gles2(s.renderer);
+}
 
 /// A shadow drawn for a frame `fw` x `fh`, in logical pixels: how far it
 /// spreads past each side of the frame, and how far into the frame a
@@ -178,7 +237,17 @@ pub const Shadow = struct {
     pieces: *scene.Pieces,
     enabled: bool = true,
     /// What it shows now, to skip updates that change nothing.
-    shown: ?struct { tex: *PixelBuffer, w: i32, h: i32, hide: Sides } = null,
+    shown: ?struct { tex: *PixelBuffer, w: i32, h: i32, hide: Sides, level: f32, shader: bool } = null,
+    /// The frame it goes around, from the last `update`.
+    frame: ?struct { w: i32, h: i32, hide: Sides } = null,
+    /// The level shown, from 0 (inactive) to 2 (lifted), and the one it
+    /// animates to from `from`, since `start_ms`.
+    level: f32 = 0,
+    target: f32 = 0,
+    from: f32 = 0,
+    start_ms: i64 = 0,
+    duration_ms: i64 = 0,
+    timer: ?*c.struct_wl_event_source = null,
 
     /// Sides that cast no shadow: another window or the screen's edge
     /// is against them.
@@ -189,30 +258,98 @@ pub const Shadow = struct {
         return .{ .pieces = p };
     }
 
+    /// Stops its animation. The frame's tree destroys the node.
+    pub fn deinit(s: *Shadow) void {
+        if (s.timer) |t| _ = c.wl_event_source_remove(t);
+        s.timer = null;
+    }
+
     pub fn setEnabled(s: *Shadow, on: bool) void {
         s.enabled = on;
         s.pieces.node().setEnabled(on);
     }
 
     /// Puts the shadow around a frame `w` x `h` with its corner at the
-    /// parent's origin. A side in `hide` loses its corners too: the
-    /// shadows of the sides beside it run straight to the frame's edge,
-    /// so windows side by side cast one shadow.
-    pub fn update(s: *Shadow, w: i32, h: i32, is_active: bool, hide: Sides) void {
-        const t = texture(is_active, w, h) orelse return;
-        if (s.shown) |o| if (o.tex == t.pb and o.w == w and o.h == h and o.hide == hide) return;
-        s.shown = .{ .tex = t.pb, .w = w, .h = h, .hide = hide };
+    /// parent's origin, for a window at `level`. A side in `hide` loses
+    /// its corners too: the shadows of the sides beside it run straight
+    /// to the frame's edge, so windows side by side cast one shadow.
+    /// When the shader draws it, a change of level animates.
+    pub fn update(s: *Shadow, w: i32, h: i32, level: Level, hide: Sides) void {
+        // Only the shader draws a lifted shadow.
+        const to: f32 = if (level == .lifted and !shaderDraws()) 1 else @floatFromInt(@intFromEnum(level));
+        if (to != s.target) {
+            if (s.frame != null and s.enabled and animates()) {
+                s.from = s.level;
+                s.target = to;
+                s.start_ms = nowMs();
+                // Picked up quickly, set down gently.
+                s.duration_ms = if (to == 2) 140 else if (s.from > 1) 260 else 180;
+                s.arm();
+            } else {
+                s.stop();
+                s.level = to;
+                s.target = to;
+            }
+        }
+        s.frame = .{ .w = w, .h = h, .hide = hide };
+        s.show();
+    }
+
+    fn animates() bool {
+        const srv = server orelse return false;
+        return shaderDraws() and !@import("anim.zig").disabled(srv);
+    }
+
+    fn arm(s: *Shadow) void {
+        const srv = server.?;
+        if (s.timer == null) s.timer = c.wl_event_loop_add_timer(srv.loop, onTimer, s);
+        const t = s.timer orelse return s.stop();
+        _ = c.wl_event_source_timer_update(t, stepMs());
+    }
+
+    /// Ends the animation where it is going.
+    fn stop(s: *Shadow) void {
+        s.level = s.target;
+        if (s.timer) |t| _ = c.wl_event_source_timer_update(t, 0);
+    }
+
+    fn onTimer(data: ?*anyopaque) callconv(.c) c_int {
+        const s: *Shadow = @ptrCast(@alignCast(data));
+        const u = std.math.clamp(@as(f32, @floatFromInt(nowMs() - s.start_ms)) / @as(f32, @floatFromInt(@max(1, s.duration_ms))), 0, 1);
+        // Ease out: quick at first, settling into place.
+        const e = 1 - (1 - u) * (1 - u) * (1 - u);
+        s.level = s.from + (s.target - s.from) * e;
+        if (u >= 1) s.level = s.target else _ = c.wl_event_source_timer_update(s.timer.?, stepMs());
+        s.show();
+        return 0;
+    }
+
+    /// Lays the pieces out for the frame and level.
+    fn show(s: *Shadow) void {
+        const f = s.frame orelse return;
+        const w = f.w;
+        const h = f.h;
+        const hide = f.hide;
+        // The texture of the nearer state shows the pieces where the
+        // shader does not draw them, as in a minimize's snapshot.
+        const t = texture(s.level >= 0.5, w, h) orelse return;
+        const shader = shaderDraws();
+        if (s.shown) |o| if (o.tex == t.pb and o.w == w and o.h == h and o.hide == hide and o.level == s.level and o.shader == shader) return;
+        s.shown = .{ .tex = t.pb, .w = w, .h = h, .hide = hide, .level = s.level, .shader = shader };
+        const boxes = boxesAt(s.level);
+        // How far the shadow shows past each side: the texture's, unless
+        // the shader draws a level between the textures'.
+        const ext: Extents = if (s.level == 0 or s.level == 1) .{ .left = t.left, .top = t.top, .right = t.right, .bottom = t.bottom } else extentsOf(&boxes);
         // How far each corner reaches into the frame: less on a frame too
         // small for two whole corners, none on a hidden side.
         const kl = if (hide.left) 0 else @min(t.reach, @divTrunc(w, 2));
         const kr = if (hide.right) 0 else @min(t.reach, w - kl);
         const kt = if (hide.top) 0 else @min(t.reach, @divTrunc(h, 2));
         const kb = if (hide.bottom) 0 else @min(t.reach, h - kt);
-        // How far the shadow shows past each side.
-        const el = if (hide.left) 0 else t.left;
-        const er = if (hide.right) 0 else t.right;
-        const et = if (hide.top) 0 else t.top;
-        const eb = if (hide.bottom) 0 else t.bottom;
+        const el = if (hide.left) 0 else ext.left;
+        const er = if (hide.right) 0 else ext.right;
+        const et = if (hide.top) 0 else ext.top;
+        const eb = if (hide.bottom) 0 else ext.bottom;
         // Source columns and rows in the texture, destination on screen.
         // A texture for a smaller frame is that frame's size, so its
         // corners meet with no side between them.
@@ -240,6 +377,40 @@ pub const Shadow = struct {
             n += 1;
         };
         s.pieces.node().setPosition(-el, -et);
-        s.pieces.set(t.image, @max(0, el + w + er), @max(0, et + h + eb), list[0..n]);
+        s.pieces.set(t.image, @max(0, el + w + er), @max(0, et + h + eb), list[0..n], if (shader) shaderOf(&boxes, el, et, w, h, hide) else null);
     }
 };
+
+/// The boxes for the shader, around a frame `w` x `h` at (el, et) in the
+/// node. A hidden side's box runs on past it, so the sides beside it
+/// keep their whole shadow up to the frame's edge, as their texture
+/// columns and rows do.
+fn shaderOf(boxes: *const [2]Box, el: i32, et: i32, w: i32, h: i32, hide: Shadow.Sides) gles.Shadow {
+    const far = 1e6;
+    const x0: f32 = @floatFromInt(el);
+    const y0: f32 = @floatFromInt(et);
+    const fw: f32 = @floatFromInt(w);
+    const fh: f32 = @floatFromInt(h);
+    var out: gles.Shadow = .{
+        .box = .{
+            if (hide.left) -far else x0 + inset,
+            if (hide.top) -far else y0 + inset,
+            if (hide.right) far else x0 + fw - inset,
+            if (hide.bottom) far else y0 + fh - inset,
+        },
+        .layers = undefined,
+    };
+    for (&out.layers, boxes) |*l, b| l.* = .{ .dy = b.dy, .k = 1 / (b.blur / 2 * std.math.sqrt2), .alpha = b.alpha };
+    return out;
+}
+
+fn nowMs() i64 {
+    var ts: c.struct_timespec = undefined;
+    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
+    return @as(i64, ts.tv_sec) * 1000 + @divTrunc(ts.tv_nsec, 1_000_000);
+}
+
+/// About one output frame.
+fn stepMs() c_int {
+    return @intCast(@max(1, @divTrunc(@import("morph.zig").stepUs(server.?), 1000)));
+}

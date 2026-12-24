@@ -128,6 +128,7 @@ const GenieProgram = struct {
 var built_for: ?*c.struct_wlr_renderer = null;
 var genie_prog: ?GenieProgram = null;
 var invert_prog: ?struct { id: c.GLuint, pos: c.GLint } = null;
+var shadow_prog: ?ShadowProgram = null;
 
 /// Drops programs built for another renderer.
 fn useRenderer(renderer: *c.struct_wlr_renderer) void {
@@ -135,6 +136,7 @@ fn useRenderer(renderer: *c.struct_wlr_renderer) void {
     built_for = renderer;
     genie_prog = null;
     invert_prog = null;
+    shadow_prog = null;
 }
 
 fn compile(kind: c.GLenum, src: []const u8) ?c.GLuint {
@@ -285,5 +287,120 @@ pub fn invert(renderer: *c.struct_wlr_renderer, w: i32, h: i32, boxes: anytype) 
     c.glColorMask(c.GL_TRUE, c.GL_TRUE, c.GL_TRUE, c.GL_TRUE);
     // wlroots' draws expect premultiplied blending.
     c.glBlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
+    return true;
+}
+
+/// A window shadow as shadow.zig works it out on the CPU: two blurred
+/// boxes painted one over the other, each the box `box` moved down `dy`
+/// and blurred by a Gaussian with `k` = 1 / (sigma * sqrt 2), at `alpha`.
+/// In logical pixels from the corner of the node that shows it.
+pub const Shadow = struct {
+    /// x0, y0, x1, y1.
+    box: [4]f32,
+    layers: [2]Layer,
+
+    pub const Layer = struct { dy: f32, k: f32, alpha: f32 };
+};
+
+const shadow_src =
+    \\#ifdef GL_FRAGMENT_PRECISION_HIGH
+    \\precision highp float;
+    \\#else
+    \\precision mediump float;
+    \\#endif
+    \\uniform vec4 map;   // device pixel to logical: x row, y row
+    \\uniform vec2 off;
+    \\uniform vec4 box;   // x0, y0, x1, y1
+    \\uniform vec3 l0;    // dy, k, alpha
+    \\uniform vec3 l1;
+    \\
+    \\// Abramowitz and Stegun 7.1.26, as shadow.zig's erf.
+    \\float erf(float x) {
+    \\    float ax = abs(x);
+    \\    float t = 1.0 / (1.0 + 0.3275911 * ax);
+    \\    float p = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    \\    float r = 1.0 - p * exp(-ax * ax);
+    \\    return x < 0.0 ? -r : r;
+    \\}
+    \\
+    \\float coverage(float x, float lo, float hi, float k) {
+    \\    return 0.5 * (erf((x - lo) * k) - erf((x - hi) * k));
+    \\}
+    \\
+    \\float layer(vec2 p, vec3 l) {
+    \\    return l.z * coverage(p.x, box.x, box.z, l.y) * coverage(p.y, box.y + l.x, box.w + l.x, l.y);
+    \\}
+    \\
+    \\void main() {
+    \\    vec2 f = gl_FragCoord.xy;
+    \\    vec2 p = vec2(dot(map.xy, f), dot(map.zw, f)) + off;
+    \\    float a = layer(p, l0);
+    \\    float b = layer(p, l1);
+    \\    a = b + a * (1.0 - b);
+    \\    gl_FragColor = vec4(0.0, 0.0, 0.0, clamp(a, 0.0, 1.0));
+    \\}
+;
+
+const ShadowProgram = struct {
+    id: c.GLuint,
+    pos: c.GLint,
+    map: c.GLint,
+    off: c.GLint,
+    box: c.GLint,
+    l0: c.GLint,
+    l1: c.GLint,
+};
+
+/// Draws `s` into the rectangles `rects` (device pixels) of the buffer
+/// `w` x `h` that the render pass open on `renderer` draws into, blended
+/// over what is there. A device pixel (x, y) is the logical point
+/// (map[0] x + map[1] y + off[0], map[2] x + map[3] y + off[1]) of `s`.
+/// False when the renderer is not GLES2 or the shader cannot be built.
+pub fn shadow(renderer: *c.struct_wlr_renderer, s: *const Shadow, map: [4]f32, off: [2]f32, w: i32, h: i32, rects: []const c.pixman_box32_t) bool {
+    if (!c.wlr_renderer_is_gles2(renderer)) return false;
+    useRenderer(renderer);
+    if (shadow_prog == null) {
+        const id = link(vertex_src, shadow_src) orelse return false;
+        shadow_prog = .{
+            .id = id,
+            .pos = c.glGetAttribLocation(id, "pos"),
+            .map = c.glGetUniformLocation(id, "map"),
+            .off = c.glGetUniformLocation(id, "off"),
+            .box = c.glGetUniformLocation(id, "box"),
+            .l0 = c.glGetUniformLocation(id, "l0"),
+            .l1 = c.glGetUniformLocation(id, "l1"),
+        };
+    }
+    if (rects.len == 0) return true;
+    const p = shadow_prog.?;
+    c.glUseProgram(p.id);
+    c.glEnable(c.GL_BLEND);
+    c.glUniform4f(p.map, map[0], map[1], map[2], map[3]);
+    c.glUniform2f(p.off, off[0], off[1]);
+    c.glUniform4f(p.box, s.box[0], s.box[1], s.box[2], s.box[3]);
+    const l = s.layers;
+    c.glUniform3f(p.l0, l[0].dy, l[0].k, l[0].alpha);
+    c.glUniform3f(p.l1, l[1].dy, l[1].k, l[1].alpha);
+    const pos: c.GLuint = @intCast(p.pos);
+    c.glEnableVertexAttribArray(pos);
+    const fw: f32 = @floatFromInt(w);
+    const fh: f32 = @floatFromInt(h);
+    const per = 64;
+    var verts: [per * 12]c.GLfloat = undefined;
+    var i: usize = 0;
+    while (i < rects.len) {
+        const n = @min(per, rects.len - i);
+        for (rects[i .. i + n], 0..) |r, k| {
+            const x0 = -1 + 2 * @as(f32, @floatFromInt(r.x1)) / fw;
+            const x1 = -1 + 2 * @as(f32, @floatFromInt(r.x2)) / fw;
+            const y0 = -1 + 2 * @as(f32, @floatFromInt(r.y1)) / fh;
+            const y1 = -1 + 2 * @as(f32, @floatFromInt(r.y2)) / fh;
+            @memcpy(verts[k * 12 ..][0..12], &[12]c.GLfloat{ x0, y0, x1, y0, x0, y1, x1, y0, x1, y1, x0, y1 });
+        }
+        c.glVertexAttribPointer(pos, 2, c.GL_FLOAT, c.GL_FALSE, 0, &verts);
+        c.glDrawArrays(c.GL_TRIANGLES, 0, @intCast(n * 6));
+        i += n;
+    }
+    c.glDisableVertexAttribArray(pos);
     return true;
 }
