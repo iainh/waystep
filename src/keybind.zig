@@ -1,6 +1,6 @@
 //! Window Maker's key bindings: the WKBD actions of keybind.h, bound by the
 //! *Key options of the WindowMaker domain, and handleKeyPress (event.c)
-//! running them.
+//! running them, and WayStep's own: OverviewKey and TileWindowsKey.
 //!
 //! X delivers a bound key to Window Maker through key grabs on the root
 //! window and on the frame of every window without NoKeyBindings; other
@@ -22,6 +22,7 @@ const view_mod = @import("view.zig");
 const View = view_mod.View;
 const docks = @import("docks.zig");
 const shortcuts = @import("shortcuts.zig");
+const pointer = @import("pointer.zig");
 
 const log = std.log.scoped(.keybind);
 
@@ -117,6 +118,9 @@ pub const Action = enum {
     print_screen,
     print_window,
     print_partial,
+    // WayStep's own.
+    overview,
+    tile_windows,
 
     /// The WindowMaker option that binds it.
     pub fn option(a: Action) []const u8 {
@@ -146,7 +150,7 @@ const option_names = [_][]const u8{
     "WindowShortcut6Key",     "WindowShortcut7Key",          "WindowShortcut8Key",          "WindowShortcut9Key",
     "WindowShortcut10Key",    "MoveTo12to6Head",             "MoveTo6to12Head",             "WindowRelaunchKey",
     "ScreenSwitchKey",        "RunKey",                      "ExitKey",                     "ScreenCaptureKey",
-    "WindowCaptureKey",       "PartialCaptureKey",
+    "WindowCaptureKey",       "PartialCaptureKey",           "OverviewKey",                 "TileWindowsKey",
 };
 
 comptime {
@@ -340,6 +344,11 @@ pub fn dispatch(s: *Server, action: Action) void {
         .print_screen, .print_window, .print_partial => log.info("not implemented: ScreenCapture", .{}),
         .clip_raise_lower => if (!d.flags.noclip) if (s.icons.currentClip()) |clip| docks.raiseLower(&s.icons, clip),
         .dock_raise_lower => if (!d.flags.nodock) if (s.icons.dock) |dock| docks.raiseLower(&s.icons, dock),
+        // The overview's own key handling closes it again.
+        .overview => if (!s.pointerGrabbed() and !s.ui.cycle.active) s.overview.open(),
+        .tile_windows => if (!s.pointerGrabbed() and !s.ui.cycle.active) {
+            _ = pointer.tileWindows(s, true);
+        },
     }
 }
 

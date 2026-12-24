@@ -213,19 +213,35 @@ pub fn swipeUpdate(s: *Server, time: u32, dx: f64, dy: f64) void {
     c.wlr_pointer_gestures_v1_send_swipe_update(s.gestures, s.seat, time, dx, dy);
 }
 
-/// Four fingers up open the overview and down tile the windows. Down
-/// closes the overview, and up puts tiled windows back.
+/// A four-finger swipe does what its direction's option says
+/// (SwipeUpAction and the others): by default up opens the overview, down
+/// tiles the windows, and left and right go to the next and previous
+/// workspace. A swipe that opens the overview puts tiled windows back
+/// instead; one that tiles them puts them back when they are tiled. While
+/// the overview shows, a swipe that does something else closes it.
 pub fn swipeEnd(s: *Server, time: u32, cancelled: bool) void {
     const sw = s.pointer.swipe orelse Swipe{ .own = false };
     s.pointer.swipe = null;
     if (!sw.own) return c.wlr_pointer_gestures_v1_send_swipe_end(s.gestures, s.seat, time, cancelled);
-    if (cancelled or @abs(sw.dy) <= @abs(sw.dx) or @abs(sw.dy) < swipe_distance) return;
-    const down = sw.dy > 0;
-    if (s.overview.active()) return if (down) s.overview.close(null);
+    if (cancelled) return;
+    const d = &s.settings.defaults;
+    const action = if (@abs(sw.dy) > @abs(sw.dx)) blk: {
+        if (@abs(sw.dy) < swipe_distance) return;
+        break :blk if (sw.dy < 0) d.enumeration("SwipeUpAction", config.SwipeAction) else d.enumeration("SwipeDownAction", config.SwipeAction);
+    } else blk: {
+        if (@abs(sw.dx) < swipe_distance) return;
+        break :blk if (sw.dx < 0) d.enumeration("SwipeLeftAction", config.SwipeAction) else d.enumeration("SwipeRightAction", config.SwipeAction);
+    };
+    if (action == .none) return;
+    if (s.overview.active()) return if (action != .overview) s.overview.close(null);
     if (s.pointerGrabbed() or s.ui.cycle.active) return;
-    if (down) {
-        _ = tileWindows(s, true);
-    } else if (!tileWindows(s, false)) s.overview.open();
+    switch (action) {
+        .overview => if (!tileWindows(s, false)) s.overview.open(),
+        .tile_windows => _ = tileWindows(s, true),
+        .next_workspace => s.workspaces.relativeChange(1),
+        .previous_workspace => s.workspaces.relativeChange(-1),
+        else => {},
+    }
 }
 
 /// Tiles the windows on the current workspace and the pointer's head in

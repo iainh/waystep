@@ -445,17 +445,30 @@ keymap. A device counts as a touchpad when libinput says it can tap.
 Four-finger swipes on a touchpad are WayStep's. Swiping up shows every
 window on the current workspace side by side over the dimmed desktop,
 each on its own monitor and with its title under it, as macOS's Mission
-Control does. The Mission Control key (F3 on Apple keyboards, the
-`XF86LaunchA` keysym) opens it too. Clicking one raises and focuses it.
-The arrow keys move from the focused window to the others and Return
-picks the one chosen; Escape, the Mission Control key or swiping down
-closes the overview. Swiping down tiles the windows on
-the current workspace and on the pointer's monitor in a grid, the most
-recently focused one in the top left. A window that cannot be resized
-keeps its size, centred in its cell. Swiping up or down again puts them
-back where they were, as dragging one away does for that window. Other
-swipes, pinches and holds go to the program under the pointer through
-pointer-gestures.
+Control does. `OverviewKey` opens it too: by default the window overview
+key (F3 on Apple keyboards, the `XF86LaunchA` keysym). Clicking one
+raises and focuses it. The arrow keys move from the focused window to
+the others and Return picks the one chosen; Escape, `OverviewKey` or
+another swipe closes the overview. Swiping down, or `TileWindowsKey`
+(none by default), tiles the windows on the current workspace and on
+the pointer's monitor in a grid, the most recently focused one in the
+top left. A window that cannot be resized keeps its size, centred in
+its cell. Swiping up or down again puts them back where they were, as
+dragging one away does for that window. Swiping left goes to the next
+workspace and right to the previous one, as macOS's swipes between
+Spaces do. Other swipes, pinches and holds go to the program under the
+pointer through pointer-gestures.
+
+`SwipeUpAction`, `SwipeDownAction`, `SwipeLeftAction` and
+`SwipeRightAction` choose what each swipe does: `Overview`,
+`TileWindows`, `NextWorkspace`, `PreviousWorkspace` or `None`. The
+Control Centre's Mouse & Touchpad page sets them, and its Keyboard
+Shortcuts page sets the key bindings:
+
+```sh
+waystep-wdwrite Settings SwipeLeftAction None
+waystep-wdwrite Settings OverviewKey '"Mod4+Tab"'
+```
 
 ### Notifications
 

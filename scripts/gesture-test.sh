@@ -7,10 +7,12 @@
 # the focused window goes: four fingers down tile the windows on the
 # pointer's head in a grid, and down again or up put them back; Window
 # Maker's own maximize actions give the expected cells. Four fingers up
-# open the overview, as the Mission Control key does, where clicking a
+# open the overview, as the window overview key does, where clicking a
 # thumbnail, or choosing it with the arrow keys and pressing Return,
-# focuses its window, and four fingers down close it. Prints one line
-# per check and exits 1 if any failed. Captures go to
+# focuses its window, and four fingers down close it. Sideways swipes
+# change workspace, and the swipe actions and the overview and tiling
+# keys follow their settings. Prints one line per check and exits 1 if
+# any failed. Captures go to
 # .amp/in/artifacts/gesture-*.png.
 set -eu
 
@@ -104,8 +106,6 @@ swipe 4 0 20
 check "a short swipe does not tile" "$start" "$(geom)"
 swipe 4 0 300 cancel
 check "a cancelled swipe does not tile" "$start" "$(geom)"
-swipe 4 400 300
-check "a mostly sideways swipe does not tile" "$start" "$(geom)"
 capture untiled
 
 # 4. Four fingers up open the overview of the three windows.
@@ -162,11 +162,11 @@ sleep 0.6
 check "Escape closes the overview" closed "$(ov)"
 check "Escape keeps the focus" "$start" "$(geom)"
 "$CTL" key XF86LaunchA >/dev/null
-check "the Mission Control key opens the overview" 3 "$(ov | tr ',' '\n' | grep -c .)"
+check "the window overview key opens the overview" 3 "$(ov | tr ',' '\n' | grep -c .)"
 "$CTL" key XF86LaunchA >/dev/null
 sleep 0.6
-check "the Mission Control key closes the overview" closed "$(ov)"
-check "the Mission Control key keeps the focus" "$start" "$(geom)"
+check "the window overview key closes the overview" closed "$(ov)"
+check "the window overview key keeps the focus" "$start" "$(geom)"
 swipe 4 0 -300
 swipe 4 0 -300
 check "swiping up again keeps the overview" 3 "$(ov | tr ',' '\n' | grep -c .)"
@@ -198,3 +198,48 @@ check "a fixed-size window moves to its cell" yes "$([ "$(geom)" != "$start" ] &
 capture tiled-fixed
 swipe 4 0 -300
 check "a fixed-size window goes back" "$start" "$(geom)"
+
+# 7. Four fingers sideways change workspace, and each direction's action
+# and the overview and tiling keys are settings.
+WDWRITE=$ROOT/zig-out/bin/waystep-wdwrite
+set_option() { "$WDWRITE" Settings "$1" "$2"; sleep 1.2; }
+ws() { "$CTL" workspace | awk '{ print $1 }'; }
+"$CTL" workspace new >/dev/null
+"$CTL" workspace switch 1 >/dev/null
+sleep 0.6
+swipe 4 -400 30
+check "four fingers left go to the next workspace" 2 "$(ws)"
+swipe 4 400 30
+check "four fingers right go to the previous workspace" 1 "$(ws)"
+start=$(geom)
+swipe 4 -400 300
+check "a mostly sideways swipe changes workspace" 2 "$(ws)"
+"$CTL" workspace switch 1 >/dev/null
+sleep 0.6
+check "a sideways swipe does not tile" "$start" "$(geom)"
+set_option SwipeLeftAction None
+swipe 4 -400 30
+check "a swipe set to None does nothing" 1 "$(ws)"
+set_option SwipeDownAction Overview
+swipe 4 0 300
+check "SwipeDownAction Overview opens the overview" yes "$([ "$(ov)" != closed ] && echo yes || echo no)"
+swipe 4 0 300
+check "the swipe that opened it keeps it" yes "$([ "$(ov)" != closed ] && echo yes || echo no)"
+swipe 4 400 30
+sleep 0.6
+check "a swipe that does something else closes it" closed "$(ov)"
+check "closing it with a workspace swipe stays on the workspace" 1 "$(ws)"
+set_option OverviewKey F5
+"$CTL" key XF86LaunchA >/dev/null
+check "the old overview key no longer opens it" closed "$(ov)"
+"$CTL" key F5 >/dev/null
+check "OverviewKey opens the overview" yes "$([ "$(ov)" != closed ] && echo yes || echo no)"
+"$CTL" key F5 >/dev/null
+sleep 0.6
+check "OverviewKey closes the overview" closed "$(ov)"
+set_option TileWindowsKey '"Mod4+t"'
+"$CTL" mods logo >/dev/null
+"$CTL" key t >/dev/null
+"$CTL" mods none >/dev/null
+sleep 0.6
+check "TileWindowsKey tiles the windows" 1024 "$(flags)"
