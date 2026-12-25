@@ -15,7 +15,8 @@ const buffer = @import("render/buffer.zig");
 const PixelBuffer = buffer.PixelBuffer;
 const wm_theme = @import("wstk").theme;
 const texture = @import("wstk").texture;
-const Shadow = @import("shadow.zig").Shadow;
+const shadow_mod = @import("shadow.zig");
+const Shadow = shadow_mod.Shadow;
 
 const gpa = @import("alloc.zig").gpa;
 
@@ -23,6 +24,8 @@ pub const RESIZEBAR_HEIGHT = 8;
 pub const RESIZEBAR_CORNER_WIDTH = 28;
 pub const RESIZEBAR_MIN_WIDTH = 20;
 pub const TITLEBAR_EXTEND_SPACE = 4;
+/// How round the frame's outer corners are, in logical pixels.
+pub const CORNER_RADIUS = 6;
 /// DEF_WINDOW_TITLE.
 const default_title = "Untitled";
 
@@ -80,7 +83,17 @@ pub const Frame = struct {
     shadow_tiled: bool = false,
     /// Being dragged: the shadow is the lifted one.
     lifted: bool = false,
+    /// The border, in three rectangles that leave out its rounded
+    /// corners (`placeBorder`): the rows between them across its width,
+    /// and the rows above and below between the corners.
     border: *scene.Rect,
+    border_top: *scene.Rect,
+    border_bottom: *scene.Rect,
+    /// The rounded corners of the border: top left, top right, bottom
+    /// left, bottom right.
+    border_corners: [4]*scene.Buffer,
+    /// The radius of each outer corner, in that order; 0 is square.
+    radii: [4]i32 = @splat(0),
     resizebar: *scene.Buffer,
     titlebar: *scene.Buffer,
     left_button: *scene.Buffer,
@@ -150,6 +163,9 @@ pub const Frame = struct {
             .shadow = shadow,
             .edges = edges,
             .border = scene.Rect.create(tree, 0, 0, &black) orelse return error.OutOfMemory,
+            .border_top = scene.Rect.create(tree, 0, 0, &black) orelse return error.OutOfMemory,
+            .border_bottom = scene.Rect.create(tree, 0, 0, &black) orelse return error.OutOfMemory,
+            .border_corners = undefined,
             // The resizebar is lowered below the titlebar, and the buttons
             // are mapped raised above it, as in framewin.c.
             .resizebar = scene.Buffer.create(tree, null) orelse return error.OutOfMemory,
@@ -174,6 +190,13 @@ pub const Frame = struct {
             e.node().setTag(&f.tags[4]);
             e.node().placeAbove(f.border.node());
         }
+        // The rest of the border lies just above it, under the edges.
+        for (&f.border_corners) |*b| {
+            b.* = scene.Buffer.create(tree, null) orelse return error.OutOfMemory;
+            b.*.node().placeAbove(f.border.node());
+        }
+        f.border_bottom.node().placeAbove(f.border.node());
+        f.border_top.node().placeAbove(f.border.node());
     }
 
     pub fn deinit(f: *Frame) void {
@@ -211,7 +234,97 @@ pub const Frame = struct {
         f.right_button.node().setEnabled(d.titlebar);
         f.resizebar.node().setEnabled(d.resizebar);
         f.border.node().setEnabled(d.border);
+        if (!d.border) {
+            f.border_top.node().setEnabled(false);
+            f.border_bottom.node().setEnabled(false);
+            for (f.border_corners) |b| b.node().setEnabled(false);
+        }
         f.updateShadow();
+    }
+
+    /// The radius of each outer corner of a core `height` high: top left,
+    /// top right, bottom left, bottom right. The titlebar's corners are
+    /// rounded, and the resizebar's unless `square_bottom`; a corner on a
+    /// side whose shadow is hidden is square, so tiled windows meet
+    /// edge to edge. No corner takes more than half the frame or more
+    /// than the part it is cut from.
+    fn cornerRadii(f: *const Frame, height: i32, square_bottom: bool) [4]i32 {
+        const d = f.decorations;
+        const bw = f.borderWidth();
+        const lim = @max(0, @min(@divTrunc(f.width + 2 * bw, 2), @divTrunc(height + 2 * bw, 2)));
+        const top: i32 = if (d.titlebar) @min(CORNER_RADIUS, f.top_width + bw, lim) else 0;
+        const has_bar = d.resizebar and height >= f.top_width + RESIZEBAR_HEIGHT;
+        const bottom: i32 = if (has_bar and !square_bottom) @min(CORNER_RADIUS, RESIZEBAR_HEIGHT + bw, lim) else 0;
+        const h = f.shadow_hide;
+        return .{
+            if (h.left or h.top) 0 else top,
+            if (h.right or h.top) 0 else top,
+            if (h.left or h.bottom) 0 else bottom,
+            if (h.right or h.bottom) 0 else bottom,
+        };
+    }
+
+    /// Lays the border out around a core `height` high, its corners
+    /// rounded to `radii`.
+    fn placeBorder(f: *Frame, height: i32) void {
+        const bw = f.borderWidth();
+        const w = f.width + 2 * bw;
+        const h = height + 2 * bw;
+        const r = f.radii;
+        const rt = @max(r[0], r[1]);
+        const rb = @max(r[2], r[3]);
+        f.border.node().setPosition(0, rt);
+        f.border.setSize(w, @max(0, h - rt - rb));
+        const strips = [2]struct { *scene.Rect, i32, i32, i32, i32 }{
+            .{ f.border_top, r[0], 0, w - r[0] - r[1], rt },
+            .{ f.border_bottom, r[2], h - rb, w - r[2] - r[3], rb },
+        };
+        for (strips) |st| {
+            const on = f.decorations.border and st[3] > 0 and st[4] > 0;
+            st[0].node().setEnabled(on);
+            if (!on) continue;
+            st[0].node().setPosition(st[1], st[2]);
+            st[0].setSize(st[3], st[4]);
+        }
+        f.paintCorners(height);
+    }
+
+    /// Paints the border's rounded corners around a core `height` high.
+    fn paintCorners(f: *Frame, height: i32) void {
+        const bw = f.borderWidth();
+        const w = f.width + 2 * bw;
+        const h = height + 2 * bw;
+        const col = f.borderColor();
+        var rad: [4]f32 = undefined;
+        for (&rad, f.radii) |*o, r| o.* = @floatFromInt(r);
+        for (f.border_corners, f.radii, 0..) |sb, r, i| {
+            const node = sb.node();
+            node.setEnabled(false);
+            if (!f.decorations.border or r <= 0) continue;
+            const x = if (i % 2 == 0) 0 else w - r;
+            const y = if (i < 2) 0 else h - r;
+            const pb = PixelBuffer.createChromeAt(x, y, @intCast(r), @intCast(r)) catch continue;
+            defer pb.drop();
+            fill(pb.canvas(), 0, 0, r, r, raster.Color.rgb(@intCast(col.red >> 8), @intCast(col.green >> 8), @intCast(col.blue >> 8)));
+            roundOff(pb, .{ 0, 0, @floatFromInt(w), @floatFromInt(h) }, rad);
+            node.setPosition(x, y);
+            pb.showOn(sb);
+            node.setEnabled(true);
+        }
+    }
+
+    /// The corners of a core `height` high again, and what they are cut
+    /// from: after the sides whose shadow is hidden changed.
+    fn roundCorners(f: *Frame) void {
+        const radii = f.cornerRadii(f.height, false);
+        if (std.mem.eql(i32, &radii, &f.radii)) return;
+        f.radii = radii;
+        f.placeBorder(f.height);
+        if (f.width == 0) return;
+        f.paintResizebar();
+        f.paintTitlebar();
+        f.paintButton(.left_button);
+        f.paintButton(.right_button);
     }
 
     /// Shows the shadow when WindowShadows is set and the frame has any
@@ -277,8 +390,8 @@ pub const Frame = struct {
         f.stale = false;
         f.width = width;
         f.height = height;
-        const bw = f.borderWidth();
-        f.border.setSize(width + 2 * bw, height + 2 * bw);
+        f.radii = f.cornerRadii(height, false);
+        f.placeBorder(height);
 
         // Buttons that do not fit are unmapped (k = 4 for the left button
         // with NewStyle, else 3; 2 for the right).
@@ -335,7 +448,9 @@ pub const Frame = struct {
     /// stays at `bar_y` and is clipped to the core. `configure` ends it.
     pub fn animResize(f: *Frame, height: i32, bar_y: i32) void {
         const bw = f.borderWidth();
-        f.border.setSize(f.width + 2 * bw, height + 2 * bw);
+        // The bottom is the client's, cut off, until `configure`.
+        f.radii = f.cornerRadii(height, true);
+        f.placeBorder(height);
         f.paintShadow(height);
         const rows = @min(bar_y + RESIZEBAR_HEIGHT, height) - bar_y;
         const on = f.decorations.resizebar and rows > 0 and f.resizebar_dest != null;
@@ -409,9 +524,13 @@ pub const Frame = struct {
         f.paintButton(.right_button);
     }
 
-    fn paintBorder(f: *Frame) void {
+    fn borderColor(f: *const Frame) @TypeOf(f.style.theme.frame_border_color) {
         const t = f.style.theme;
-        const col = if (f.border_selected) t.frame_selected_border_color else if (f.state == .focused) t.frame_focused_border_color else t.frame_border_color;
+        return if (f.border_selected) t.frame_selected_border_color else if (f.state == .focused) t.frame_focused_border_color else t.frame_border_color;
+    }
+
+    fn paintBorder(f: *Frame) void {
+        const col = f.borderColor();
         const rgba = [4]f32{
             @as(f32, @floatFromInt(col.red >> 8)) / 255.0,
             @as(f32, @floatFromInt(col.green >> 8)) / 255.0,
@@ -419,12 +538,16 @@ pub const Frame = struct {
             1,
         };
         f.border.setColor(&rgba);
+        f.border_top.setColor(&rgba);
+        f.border_bottom.setColor(&rgba);
+        f.paintCorners(f.height);
     }
 
     /// Hides the shadow on the sides in `hide`.
     pub fn setShadowSides(f: *Frame, hide: Shadow.Sides) void {
         if (f.shadow_hide == hide) return;
         f.shadow_hide = hide;
+        f.roundCorners();
         f.paintShadow(f.height);
     }
 
@@ -447,7 +570,10 @@ pub const Frame = struct {
     /// it is dragged.
     fn paintShadow(f: *Frame, height: i32) void {
         const bw = f.borderWidth();
-        const level: @import("shadow.zig").Level = if (f.lifted) .lifted else if (f.state == .focused and !f.shadow_tiled) .active else .inactive;
+        var rad: [4]f32 = undefined;
+        for (&rad, f.radii) |*o, r| o.* = @floatFromInt(r);
+        f.shadow.setCorners(rad);
+        const level: shadow_mod.Level = if (f.lifted) .lifted else if (f.state == .focused and !f.shadow_tiled) .active else .inactive;
         f.shadow.update(f.width + 2 * bw, height + 2 * bw, level, f.shadow_hide);
     }
 
@@ -477,6 +603,11 @@ pub const Frame = struct {
             sb.setBuffer(null);
             return;
         }
+        // Cut along the inside of the border's rounded corners.
+        var inner: [4]f32 = undefined;
+        for (&inner, f.radii) |*o, rr| o.* = @floatFromInt(@max(0, rr - bw));
+        const fb: f32 = @floatFromInt(bw);
+        roundOff(pb, .{ fb, fb, fb + @as(f32, @floatFromInt(f.width)), fb + @as(f32, @floatFromInt(f.height)) }, inner);
         sb.node().setPosition(bw + x0, bw + y0);
         pb.showOn(sb);
         if (x0 == r.x and y0 == r.y and x1 == r.x + r.w and y1 == r.y + r.h) {
@@ -757,6 +888,34 @@ pub const Frame = struct {
         f.resizebar_dest = if (sb.buffer() != null) .{ sb.destSize().w, sb.destSize().h } else null;
     }
 };
+
+/// Clears what of `pb`, a part at its base in the frame tree, lies outside
+/// the rectangle `r` (x0, y0, x1, y1) where its corners are rounded to
+/// `rad` (top left, top right, bottom left, bottom right; 0 is square),
+/// antialiased over a device pixel. The pixels become premultiplied, with
+/// the alpha used.
+fn roundOff(pb: *PixelBuffer, r: [4]f32, rad: [4]f32) void {
+    if (std.mem.allEqual(f32, &rad, 0)) return;
+    const s = pb.scale;
+    const ox = @round(@as(f32, @floatFromInt(pb.base_x)) * s);
+    const oy = @round(@as(f32, @floatFromInt(pb.base_y)) * s);
+    const top = r[1] + @max(rad[0], rad[1]);
+    const bottom = r[3] - @max(rad[2], rad[3]);
+    const pw: usize = pb.width;
+    var cut = false;
+    for (0..pb.height) |j| {
+        const y = (oy + @as(f32, @floatFromInt(j)) + 0.5) / s;
+        if (y >= top and y < bottom) continue;
+        for (0..pw) |i| {
+            const x = (ox + @as(f32, @floatFromInt(i)) + 0.5) / s;
+            const cov = shadow_mod.cornerCoverage(x, y, r, rad, 1 / s) orelse continue;
+            if (cov >= 1) continue;
+            for (pb.pixels[(j * pw + i) * 4 ..][0..4]) |*b| b.* = @intFromFloat(@round(@as(f32, @floatFromInt(b.*)) * cov));
+            cut = true;
+        }
+    }
+    if (cut) pb.format = c.DRM_FORMAT_ABGR8888;
+}
 
 /// What the titlebar texture was rendered for.
 const TexKey = struct { tex: *const texture.Texture, width: i32, height: i32, scale: f32, base: i32 };

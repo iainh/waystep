@@ -298,6 +298,12 @@ pub const Shadow = struct {
     /// x0, y0, x1, y1.
     box: [4]f32,
     layers: [2]Layer,
+    /// The frame that casts it, x0, y0, x1, y1: nothing is drawn under it
+    /// but in its rounded corners.
+    frame: [4]f32,
+    /// The radius of each of the frame's corners, and of the box's:
+    /// top left, top right, bottom left, bottom right. 0 is square.
+    rad: [4]f32 = @splat(0),
     /// Windows below, nearest first, as x0, y0, x1, y1: where one is
     /// under a pixel, the boxes there are moved and blurred by its
     /// `under_f` of their `dy` and blur, as a window that close casts
@@ -325,6 +331,8 @@ const shadow_src =
     \\uniform vec4 under[8];
     \\uniform float under_f[8];
     \\uniform int under_n;
+    \\uniform vec4 frame;  // x0, y0, x1, y1
+    \\uniform vec4 rad;    // corner radii: tl, tr, bl, br
     \\
     \\// Abramowitz and Stegun 7.1.26, as shadow.zig's erf.
     \\float erf(float x) {
@@ -339,10 +347,40 @@ const shadow_src =
     \\    return 0.5 * (erf((x - lo) * k) - erf((x - hi) * k));
     \\}
     \\
+    \\// A rounded corner of radius r leaves out of its box the part of the
+    \\// r x r square past the arc: SA r^2 of it, centred SC r in from the
+    \\// box's corner each way. It is small beside the blur, so what it
+    \\// takes away is the Gaussian there times its area, as shadow.zig.
+    \\const float SA = 0.21460184;
+    \\const float SC = 0.22336794;
+    \\float spandrel(vec2 p, vec2 c, float r, float k) {
+    \\    vec2 q = p - c;
+    \\    return r * r * SA * k * k * 0.31830989 * exp(-k * k * dot(q, q));
+    \\}
+    \\
     \\float layer(vec2 p, vec3 l, float d) {
     \\    float k = l.y / d;
     \\    float dy = l.x * d;
-    \\    return l.z * coverage(p.x, box.x, box.z, k) * coverage(p.y, box.y + dy, box.w + dy, k);
+    \\    vec4 b = box + vec4(0.0, dy, 0.0, dy);
+    \\    float a = coverage(p.x, b.x, b.z, k) * coverage(p.y, b.y, b.w, k);
+    \\    a -= spandrel(p, b.xy + rad.x * SC, rad.x, k);
+    \\    a -= spandrel(p, vec2(b.z - rad.y * SC, b.y + rad.y * SC), rad.y, k);
+    \\    a -= spandrel(p, vec2(b.x + rad.z * SC, b.w - rad.z * SC), rad.z, k);
+    \\    a -= spandrel(p, b.zw - rad.w * SC, rad.w, k);
+    \\    return l.z * max(a, 0.0);
+    \\}
+    \\
+    \\// How much of p, inside the rectangle r, a rounded corner of it
+    \\// covers, antialiased over aa; -1 away from its rounded corners.
+    \\float corner(vec2 p, vec4 r, vec4 rd, float aa) {
+    \\    float k;
+    \\    vec2 c;
+    \\    if (p.x < r.x + rd.x && p.y < r.y + rd.x) { k = rd.x; c = r.xy + k; }
+    \\    else if (p.x >= r.z - rd.y && p.y < r.y + rd.y) { k = rd.y; c = vec2(r.z - k, r.y + k); }
+    \\    else if (p.x < r.x + rd.z && p.y >= r.w - rd.z) { k = rd.z; c = vec2(r.x + k, r.w - k); }
+    \\    else if (p.x >= r.z - rd.w && p.y >= r.w - rd.w) { k = rd.w; c = r.zw - k; }
+    \\    else return -1.0;
+    \\    return clamp((k - length(p - c)) / aa + 0.5, 0.0, 1.0);
     \\}
     \\
     \\void main() {
@@ -363,6 +401,13 @@ const shadow_src =
     \\    float a = layer(p, l0, d);
     \\    float b = layer(p, l1, d);
     \\    a = b + a * (1.0 - b);
+    \\    // The frame hides what is under it, but where its corners are
+    \\    // rounded off.
+    \\    if (p.x >= frame.x && p.x < frame.z && p.y >= frame.y && p.y < frame.w) {
+    \\        float cv = corner(p, frame, rad, length(map.xy));
+    \\        if (cv < 0.0) discard;
+    \\        a *= 1.0 - cv;
+    \\    }
     \\    gl_FragColor = vec4(0.0, 0.0, 0.0, clamp(a, 0.0, 1.0));
     \\}
 ;
@@ -378,6 +423,8 @@ const ShadowProgram = struct {
     under: c.GLint,
     under_f: c.GLint,
     under_n: c.GLint,
+    frame: c.GLint,
+    rad: c.GLint,
 };
 
 /// Draws `s` into the rectangles `rects` (device pixels) of the buffer
@@ -401,6 +448,8 @@ pub fn shadow(renderer: *c.struct_wlr_renderer, s: *const Shadow, map: [4]f32, o
             .under = c.glGetUniformLocation(id, "under"),
             .under_f = c.glGetUniformLocation(id, "under_f"),
             .under_n = c.glGetUniformLocation(id, "under_n"),
+            .frame = c.glGetUniformLocation(id, "frame"),
+            .rad = c.glGetUniformLocation(id, "rad"),
         };
     }
     if (rects.len == 0) return true;
@@ -418,6 +467,8 @@ pub fn shadow(renderer: *c.struct_wlr_renderer, s: *const Shadow, map: [4]f32, o
         c.glUniform1fv(p.under_f, @intCast(s.under_n), &s.under_f);
     }
     c.glUniform1i(p.under_n, @intCast(s.under_n));
+    c.glUniform4f(p.frame, s.frame[0], s.frame[1], s.frame[2], s.frame[3]);
+    c.glUniform4f(p.rad, s.rad[0], s.rad[1], s.rad[2], s.rad[3]);
     const pos: c.GLuint = @intCast(p.pos);
     c.glEnableVertexAttribArray(pos);
     const fw: f32 = @floatFromInt(w);

@@ -111,27 +111,30 @@ const Texture = struct {
     right: i32,
     bottom: i32,
     reach: i32,
+    /// The radius of its top corners and of its bottom ones.
+    rt: f32,
+    rb: f32,
 };
 
-/// The square textures for inactive and active windows, and the last few
-/// for smaller frames. Each is made again when the chrome scale changes.
-/// Shadows keep the images they show.
-var textures: [2]?Texture = .{ null, null };
-var small: [6]?Texture = @splat(null);
-var small_next: usize = 0;
+/// The textures last drawn, for each focus state, frame size and corner
+/// radii. Each is made again when the chrome scale changes. Shadows keep
+/// the images they show.
+var textures: [16]?Texture = @splat(null);
+var textures_next: usize = 0;
 
-/// The texture for a frame `w` x `h`.
-fn texture(is_active: bool, w: i32, h: i32) ?*const Texture {
+/// The texture for a frame `w` x `h` whose top corners are rounded to
+/// `rt` and bottom ones to `rb`.
+fn texture(is_active: bool, w: i32, h: i32, rt: f32, rb: f32) ?*const Texture {
     const boxes = if (is_active) &active else &inactive;
     const sd = 2 * reachOf(boxes) + 1;
     const fw = std.math.clamp(w, 1, sd);
     const fh = std.math.clamp(h, 1, sd);
-    const slot = if (fw == sd and fh == sd) &textures[@intFromBool(is_active)] else for (&small) |*s| {
+    const slot = for (&textures) |*s| {
         const t = s.* orelse continue;
-        if (t.is_active == is_active and t.fw == fw and t.fh == fh) break s;
+        if (t.is_active == is_active and t.fw == fw and t.fh == fh and t.rt == rt and t.rb == rb) break s;
     } else blk: {
-        const s = &small[small_next];
-        small_next = (small_next + 1) % small.len;
+        const s = &textures[textures_next];
+        textures_next = (textures_next + 1) % textures.len;
         release(s);
         break :blk s;
     };
@@ -139,7 +142,7 @@ fn texture(is_active: bool, w: i32, h: i32) ?*const Texture {
         if (t.scale == buffer.chrome_scale) return t;
         release(slot);
     }
-    var t = render(boxes, buffer.chrome_scale, fw, fh) catch return null;
+    var t = render(boxes, buffer.chrome_scale, fw, fh, rt, rb) catch return null;
     t.is_active = is_active;
     t.image = scene.Image.create(&t.pb.base) orelse {
         t.pb.drop();
@@ -159,7 +162,6 @@ fn release(slot: *?Texture) void {
 /// Lets the textures go, once the scene no longer shows them.
 pub fn deinit() void {
     for (&textures) |*slot| release(slot);
-    for (&small) |*slot| release(slot);
 }
 
 /// How far past its edges a box's blur shows: three standard deviations.
@@ -173,8 +175,8 @@ fn reachOf(boxes: *const [2]Box) i32 {
     return r;
 }
 
-fn render(boxes: *const [2]Box, scale: f32, fw: i32, fh: i32) !Texture {
-    var t: Texture = .{ .pb = undefined, .scale = scale, .is_active = false, .fw = fw, .fh = fh, .left = 0, .top = 0, .right = 0, .bottom = 0, .reach = reachOf(boxes) };
+fn render(boxes: *const [2]Box, scale: f32, fw: i32, fh: i32, rt: f32, rb: f32) !Texture {
+    var t: Texture = .{ .pb = undefined, .scale = scale, .is_active = false, .fw = fw, .fh = fh, .left = 0, .top = 0, .right = 0, .bottom = 0, .reach = reachOf(boxes), .rt = rt, .rb = rb };
     for (boxes) |b| {
         const s = spread(b);
         const dy: i32 = @intFromFloat(b.dy);
@@ -194,25 +196,75 @@ fn render(boxes: *const [2]Box, scale: f32, fw: i32, fh: i32) !Texture {
     const fy0: f32 = @floatFromInt(t.top);
     const ffw: f32 = @floatFromInt(fw);
     const ffh: f32 = @floatFromInt(fh);
+    const lim = @min(ffw, ffh) / 2;
+    const rad = [4]f32{ @min(rt, lim), @min(rt, lim), @min(rb, lim), @min(rb, lim) };
     for (0..dh) |j| {
         const y = (@as(f32, @floatFromInt(j)) + 0.5) / scale - fy0;
         for (0..dw) |i| {
             const x = (@as(f32, @floatFromInt(i)) + 0.5) / scale - fx0;
-            if (x >= 0 and x < ffw and y >= 0 and y < ffh) continue;
+            // The frame hides the shadow, but where its corners are
+            // rounded off.
+            var keep: f32 = 1;
+            if (x >= 0 and x < ffw and y >= 0 and y < ffh) {
+                keep = 1 - (cornerCoverage(x, y, .{ 0, 0, ffw, ffh }, rad, 1 / scale) orelse continue);
+                if (keep <= 0) continue;
+            }
             // Painted one over the other, as Breeze's BoxShadowRenderer.
             var a: f32 = 0;
             for (boxes) |b| {
-                const sigma = b.blur / 2;
-                const bx = coverage(x, inset, ffw - inset, sigma);
-                const by = coverage(y, inset + b.dy, ffh - inset + b.dy, sigma);
-                const ba = b.alpha * bx * by;
+                const ba = boxAlpha(x, y, b, .{ inset, inset + b.dy, ffw - inset, ffh - inset + b.dy }, rad);
                 a = ba + a * (1 - ba);
             }
             // Black, premultiplied: only the alpha byte is set.
-            t.pb.pixels[(j * dw + i) * 4 + 3] = @intFromFloat(@round(std.math.clamp(a, 0, 1) * 255));
+            t.pb.pixels[(j * dw + i) * 4 + 3] = @intFromFloat(@round(std.math.clamp(a * keep, 0, 1) * 255));
         }
     }
     return t;
+}
+
+/// A rounded corner of radius r leaves out of its box the part of the
+/// r x r square past the arc: `spandrel_area` r^2 of it, centred
+/// `spandrel_at` r in from the box's corner each way. It is small beside
+/// the blur, so what it takes from the shadow is the Gaussian there times
+/// its area. The shader in render/gles.zig does the same.
+const spandrel_area: f32 = 1 - std.math.pi / 4.0;
+const spandrel_at: f32 = (10 - 3 * std.math.pi) / (3 * (4 - std.math.pi));
+
+/// What one blurred box `b` lying at `box` (x0, y0, x1, y1), its corners
+/// rounded to `rad` (top left, top right, bottom left, bottom right),
+/// brings to (x, y).
+fn boxAlpha(x: f32, y: f32, b: Box, box: [4]f32, rad: [4]f32) f32 {
+    const sigma = b.blur / 2;
+    const k = 1 / (sigma * std.math.sqrt2);
+    var a = coverage(x, box[0], box[2], sigma) * coverage(y, box[1], box[3], sigma);
+    for (rad, 0..) |r, i| {
+        if (r <= 0) continue;
+        const cx = if (i % 2 == 0) box[0] + r * spandrel_at else box[2] - r * spandrel_at;
+        const cy = if (i < 2) box[1] + r * spandrel_at else box[3] - r * spandrel_at;
+        const dx = x - cx;
+        const dy = y - cy;
+        a -= r * r * spandrel_area * k * k / std.math.pi * @exp(-k * k * (dx * dx + dy * dy));
+    }
+    return b.alpha * @max(a, 0);
+}
+
+/// How much of (x, y), inside the rectangle `r` (x0, y0, x1, y1), one of
+/// its corners rounded to `rad` (top left, top right, bottom left, bottom
+/// right; 0 is square) covers, antialiased over `aa`; null away from its
+/// rounded corners, where the rectangle covers all of it.
+pub fn cornerCoverage(x: f32, y: f32, r: [4]f32, rad: [4]f32, aa: f32) ?f32 {
+    const k, const cx, const cy = if (x < r[0] + rad[0] and y < r[1] + rad[0])
+        .{ rad[0], r[0] + rad[0], r[1] + rad[0] }
+    else if (x >= r[2] - rad[1] and y < r[1] + rad[1])
+        .{ rad[1], r[2] - rad[1], r[1] + rad[1] }
+    else if (x < r[0] + rad[2] and y >= r[3] - rad[2])
+        .{ rad[2], r[0] + rad[2], r[3] - rad[2] }
+    else if (x >= r[2] - rad[3] and y >= r[3] - rad[3])
+        .{ rad[3], r[2] - rad[3], r[3] - rad[3] }
+    else
+        return null;
+    const d = std.math.hypot(x - cx, y - cy);
+    return std.math.clamp((k - d) / aa + 0.5, 0, 1);
 }
 
 /// How much of the box [lo, hi) a Gaussian blur of standard deviation
@@ -237,7 +289,7 @@ pub const Shadow = struct {
     pieces: *scene.Pieces,
     enabled: bool = true,
     /// What it shows now, to skip updates that change nothing.
-    shown: ?struct { tex: *PixelBuffer, w: i32, h: i32, hide: Sides, level: f32, shader: bool } = null,
+    shown: ?struct { tex: *PixelBuffer, w: i32, h: i32, hide: Sides, level: f32, shader: bool, corners: [4]f32 } = null,
     /// The frame it goes around, from the last `update`.
     frame: ?struct { w: i32, h: i32, hide: Sides } = null,
     /// The level shown, from 0 (inactive) to 2 (lifted), and the one it
@@ -251,6 +303,8 @@ pub const Shadow = struct {
     /// The windows below that the shadow falls on (`setUnder`).
     under: [gles.Shadow.max_under]Under = undefined,
     under_n: usize = 0,
+    /// The radius of the frame's corners (`setCorners`).
+    corners: [4]f32 = @splat(0),
     /// The depth shown on each window below, which animates from
     /// `depth_from` to its `Under.depth` since `depth_start_ms`.
     depth: [gles.Shadow.max_under]f32 = undefined,
@@ -278,6 +332,13 @@ pub const Shadow = struct {
     pub fn deinit(s: *Shadow) void {
         if (s.timer) |t| _ = c.wl_event_source_remove(t);
         s.timer = null;
+    }
+
+    /// Rounds the frame's corners, and the shadow's with them, to `rad`:
+    /// top left, top right, bottom left, bottom right; 0 is square. The
+    /// next `update` shows it.
+    pub fn setCorners(s: *Shadow, rad: [4]f32) void {
+        s.corners = rad;
     }
 
     pub fn setEnabled(s: *Shadow, on: bool) void {
@@ -420,10 +481,11 @@ pub const Shadow = struct {
         const hide = f.hide;
         // The texture of the nearer state shows the pieces where the
         // shader does not draw them, as in a minimize's snapshot.
-        const t = texture(s.level >= 0.5, w, h) orelse return;
+        const cr = s.corners;
+        const t = texture(s.level >= 0.5, w, h, @max(cr[0], cr[1]), @max(cr[2], cr[3])) orelse return;
         const shader = shaderDraws();
-        if (s.shown) |o| if (o.tex == t.pb and o.w == w and o.h == h and o.hide == hide and o.level == s.level and o.shader == shader) return;
-        s.shown = .{ .tex = t.pb, .w = w, .h = h, .hide = hide, .level = s.level, .shader = shader };
+        if (s.shown) |o| if (o.tex == t.pb and o.w == w and o.h == h and o.hide == hide and o.level == s.level and o.shader == shader and std.mem.eql(f32, &o.corners, &cr)) return;
+        s.shown = .{ .tex = t.pb, .w = w, .h = h, .hide = hide, .level = s.level, .shader = shader, .corners = cr };
         const boxes = boxesAt(s.level);
         // How far the shadow shows past each side: the texture's, unless
         // the shader draws a level between the textures'.
@@ -465,7 +527,7 @@ pub const Shadow = struct {
             n += 1;
         };
         s.pieces.node().setPosition(-el, -et);
-        s.pieces.set(t.image, @max(0, el + w + er), @max(0, et + h + eb), list[0..n], if (shader) shaderOf(&boxes, el, et, w, h, hide, s.under[0..s.under_n], s.depth[0..s.under_n]) else null);
+        s.pieces.set(t.image, @max(0, el + w + er), @max(0, et + h + eb), list[0..n], if (shader) shaderOf(&boxes, el, et, w, h, hide, cr, s.under[0..s.under_n], s.depth[0..s.under_n]) else null);
     }
 };
 
@@ -473,7 +535,7 @@ pub const Shadow = struct {
 /// node. A hidden side's box runs on past it, so the sides beside it
 /// keep their whole shadow up to the frame's edge, as their texture
 /// columns and rows do.
-fn shaderOf(boxes: *const [2]Box, el: i32, et: i32, w: i32, h: i32, hide: Shadow.Sides, under: []const Shadow.Under, depth: []const f32) gles.Shadow {
+fn shaderOf(boxes: *const [2]Box, el: i32, et: i32, w: i32, h: i32, hide: Shadow.Sides, rad: [4]f32, under: []const Shadow.Under, depth: []const f32) gles.Shadow {
     const far = 1e6;
     const x0: f32 = @floatFromInt(el);
     const y0: f32 = @floatFromInt(et);
@@ -487,6 +549,8 @@ fn shaderOf(boxes: *const [2]Box, el: i32, et: i32, w: i32, h: i32, hide: Shadow
             if (hide.bottom) far else y0 + fh - inset,
         },
         .layers = undefined,
+        .frame = .{ x0, y0, x0 + fw, y0 + fh },
+        .rad = rad,
     };
     for (&out.layers, boxes) |*l, b| l.* = .{ .dy = b.dy, .k = 1 / (b.blur / 2 * std.math.sqrt2), .alpha = b.alpha };
     for (under, 0..) |u, i| {
