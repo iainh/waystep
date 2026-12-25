@@ -379,7 +379,7 @@ pub const Frame = struct {
     fn rightRect(f: *const Frame) Rect {
         const bs = f.bsize();
         if (f.inset()) return .{ .x = f.width - bs - 3, .y = @divTrunc(f.top_width - bs, 2), .w = bs, .h = bs };
-        return .{ .x = f.width - bs + 1, .y = 0, .w = bs, .h = bs };
+        return .{ .x = f.width - bs, .y = 0, .w = bs, .h = bs };
     }
 
     fn resizebarRect(f: *const Frame) Rect {
@@ -404,10 +404,12 @@ pub const Frame = struct {
         f.lbutton_dont_fit = width < f.top_width * @as(i32, if (f.inset()) 3 else 4);
         f.rbutton_dont_fit = width < f.top_width * 2;
 
-        // updateTitlebar: the titlebar spans the core plus one pixel, minus
-        // the NewStyle buttons that are shown; inset buttons sit on it.
+        // updateTitlebar: the titlebar spans the core, minus the NewStyle
+        // buttons that are shown; inset buttons sit on it. Window Maker
+        // makes it a pixel wider, which the core clips, cutting off the
+        // right edge's bevel and a pushed close button's outline.
         var x: i32 = 0;
-        var w: i32 = width + 1;
+        var w: i32 = width;
         if (!f.inset()) {
             if (f.buttonShown(.left_button)) {
                 x = f.bsize();
@@ -643,12 +645,12 @@ pub const Frame = struct {
     }
 
     /// renderTexture: the titlebar texture of the current state rendered
-    /// at the core width + 1, at device pixels: rendered once for the
+    /// at the core width, at device pixels: rendered once for the
     /// titlebar and both buttons, and again only when the size or the
     /// scale changes.
     fn titleTextureImage(f: *Frame) ?*raster.Image {
         const i = @backingInt(f.titleState());
-        const key: TexKey = .{ .tex = f.titleTexture(), .width = f.width + 1, .height = f.top_width, .scale = buffer.chrome_scale, .base = f.borderWidth() };
+        const key: TexKey = .{ .tex = f.titleTexture(), .width = f.width, .height = f.top_width, .scale = buffer.chrome_scale, .base = f.borderWidth() };
         if (f.title_tex[i]) |t| {
             if (std.meta.eql(f.title_tex_key[i], key)) return t;
             t.release();
@@ -776,7 +778,7 @@ pub const Frame = struct {
                 fill(cv, 0, 0, r.w, r.h, tex.normal);
                 if (tex.isSolid()) {
                     tex.drawBevel(cv, .{ .x = 0, .y = 0, .w = r.w, .h = r.h }, .raised, style);
-                } else if (f.titleBack(if (part == .left_button) 0 else f.width + 1 - r.w, r.w)) |img| {
+                } else if (f.titleBack(if (part == .left_button) 0 else f.width - r.w, r.w)) |img| {
                     defer img.release();
                     raster.toCanvas(img, cv.pixels, cv.width, cv.height, 0, 0);
                 }
