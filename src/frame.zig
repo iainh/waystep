@@ -255,9 +255,11 @@ pub const Frame = struct {
         const d = f.decorations;
         const bw = f.borderWidth();
         const lim = @max(0, @min(@divTrunc(f.width + 2 * bw, 2), @divTrunc(height + 2 * bw, 2)));
-        const top: i32 = if (d.titlebar) @min(radius, f.top_width + bw, lim) else 0;
+        // Clear of the bevel along the part's other side, which the
+        // corner takes its edges' look from beside.
+        const top: i32 = if (d.titlebar) @min(radius, f.top_width - 2 + bw, lim) else 0;
         const has_bar = d.resizebar and height >= f.top_width + RESIZEBAR_HEIGHT;
-        const bottom: i32 = if (has_bar and !square_bottom) @min(radius, RESIZEBAR_HEIGHT + bw, lim) else 0;
+        const bottom: i32 = if (has_bar and !square_bottom) @min(radius, RESIZEBAR_HEIGHT - 2 + bw, lim) else 0;
         const h = f.shadow_hide;
         return .{
             if (h.left or h.top) 0 else top,
@@ -901,29 +903,123 @@ pub const Frame = struct {
     }
 };
 
-/// Clears what of `pb`, a part at its base in the frame tree, lies outside
-/// the rectangle `r` (x0, y0, x1, y1) where its corners are rounded to
-/// `rad` (top left, top right, bottom left, bottom right; 0 is square),
-/// antialiased over a device pixel. The pixels become premultiplied, with
-/// the alpha used.
+/// Rounds off the corners of `pb`, a part at its base in the frame tree,
+/// that fall at the corners of the rectangle `r` (x0, y0, x1, y1) rounded
+/// to `rad` (top left, top right, bottom left, bottom right; 0 is square).
+///
+/// The part's edges turn the corner with the arc: each pixel near it takes
+/// what the two straight edges beside the corner show at its depth, mixed
+/// by which way the arc faces there, as a surface lit from the top left
+/// would be. A bevel's light top and left lines stay light round the top
+/// left corner and turn into the dark right ones round the top right,
+/// whatever the texture, title style or pushed button drew. Outside the
+/// arc the part is cleared, antialiased over a device pixel. The pixels
+/// become premultiplied, with the alpha used.
 fn roundOff(pb: *PixelBuffer, r: [4]f32, rad: [4]f32) void {
-    if (std.mem.allEqual(f32, &rad, 0)) return;
     const s = pb.scale;
     const ox = @round(@as(f32, @floatFromInt(pb.base_x)) * s);
     const oy = @round(@as(f32, @floatFromInt(pb.base_y)) * s);
-    const top = r[1] + @max(rad[0], rad[1]);
-    const bottom = r[3] - @max(rad[2], rad[3]);
-    const pw: usize = pb.width;
+    const pw: i32 = @intCast(pb.width);
+    const ph: i32 = @intCast(pb.height);
+    // Where logical x and y fall in the part's device pixels.
+    const devx = struct {
+        fn f(v: f32, sc: f32, o: f32) i32 {
+            return @as(i32, @intFromFloat(@round(v * sc) - o));
+        }
+    }.f;
+    // A bevel is no deeper than this; deeper in, the part keeps its own
+    // pixels, such as a gradient or a button's image.
+    const bevel_max = 4 * hairline() + 1;
+    const Px = [4]f32;
+    const read = struct {
+        fn f(b: *PixelBuffer, x: i32, y: i32) Px {
+            const cx: usize = @intCast(std.math.clamp(x, 0, @as(i32, @intCast(b.width)) - 1));
+            const cy: usize = @intCast(std.math.clamp(y, 0, @as(i32, @intCast(b.height)) - 1));
+            const p = b.pixels[(cy * b.width + cx) * 4 ..][0..4];
+            return .{ @floatFromInt(p[0]), @floatFromInt(p[1]), @floatFromInt(p[2]), @floatFromInt(p[3]) };
+        }
+    }.f;
     var cut = false;
-    for (0..pb.height) |j| {
-        const y = (oy + @as(f32, @floatFromInt(j)) + 0.5) / s;
-        if (y >= top and y < bottom) continue;
-        for (0..pw) |i| {
-            const x = (ox + @as(f32, @floatFromInt(i)) + 0.5) / s;
-            const cov = shadow_mod.cornerCoverage(x, y, r, rad, 1 / s) orelse continue;
-            if (cov >= 1) continue;
-            for (pb.pixels[(j * pw + i) * 4 ..][0..4]) |*b| b.* = @intFromFloat(@round(@as(f32, @floatFromInt(b.*)) * cov));
-            cut = true;
+    for (rad, 0..) |k, ci| {
+        if (k <= 0) continue;
+        const left = ci % 2 == 0;
+        const top = ci < 2;
+        // The corner's square and the edges beside it, in device pixels.
+        const ex = devx(if (left) r[0] else r[2], s, ox);
+        const ey = devx(if (top) r[1] else r[3], s, oy);
+        const sx0 = devx(if (left) r[0] else r[2] - k, s, ox);
+        const sx1 = devx(if (left) r[0] + k else r[2], s, ox);
+        const sy0 = devx(if (top) r[1] else r[3] - k, s, oy);
+        const sy1 = devx(if (top) r[1] + k else r[3], s, oy);
+        if (sx1 <= 0 or sy1 <= 0 or sx0 >= pw or sy0 >= ph) continue;
+        // What each edge shows at each depth, read where the square meets
+        // the straight part of it, before the corner is drawn over: the
+        // top or bottom edge down the square's column farthest from the
+        // side, the side down its row farthest from the top or bottom.
+        var edge_h: [16]Px = undefined;
+        var edge_v: [16]Px = undefined;
+        const n: usize = @intCast(@min(bevel_max, 16));
+        const col = if (left) sx1 - 1 else sx0;
+        const row = if (top) sy1 - 1 else sy0;
+        for (0..n) |q| {
+            const qi: i32 = @intCast(q);
+            edge_h[q] = read(pb, col, if (top) ey + qi else ey - 1 - qi);
+            edge_v[q] = read(pb, if (left) ex + qi else ex - 1 - qi, row);
+        }
+        // How deep the edges' lines go: below that both are the same
+        // colour all the way.
+        var depth_end: usize = 0;
+        for (1..n) |q| {
+            if (!std.mem.eql(f32, &edge_h[q], &edge_h[n - 1]) or !std.mem.eql(f32, &edge_v[q], &edge_v[n - 1])) depth_end = q;
+        }
+        const lines: f32 = @floatFromInt(depth_end + 1);
+        const sample = struct {
+            fn f(e: []const Px, at: f32) Px {
+                const p = std.math.clamp(at, 0, @as(f32, @floatFromInt(e.len - 1)));
+                const ii: usize = @intFromFloat(@floor(p));
+                const jj = @min(ii + 1, e.len - 1);
+                const t = p - @floor(p);
+                var o: Px = undefined;
+                for (&o, e[ii], e[jj]) |*v, a, b| v.* = a + (b - a) * t;
+                return o;
+            }
+        }.f;
+        const cx = if (left) r[0] + k else r[2] - k;
+        const cy = if (top) r[1] + k else r[3] - k;
+        var j = @max(sy0, 0);
+        while (j < @min(sy1, ph)) : (j += 1) {
+            const y = (oy + @as(f32, @floatFromInt(j)) + 0.5) / s;
+            var i = @max(sx0, 0);
+            while (i < @min(sx1, pw)) : (i += 1) {
+                const x = (ox + @as(f32, @floatFromInt(i)) + 0.5) / s;
+                // Towards the corner from the arc's centre.
+                const ux = @max(0, if (left) cx - x else x - cx);
+                const uy = @max(0, if (top) cy - y else y - cy);
+                const d = std.math.hypot(ux, uy);
+                const cov = std.math.clamp((k - d) * s + 0.5, 0, 1);
+                const p = pb.pixels[(@as(usize, @intCast(j)) * pb.width + @as(usize, @intCast(i))) * 4 ..][0..4];
+                if (cov < 1) cut = true;
+                if (cov <= 0) {
+                    @memset(p, 0);
+                    continue;
+                }
+                // Device pixels in from the arc, at the pixel's centre.
+                const depth = (k - d) * s - 0.5;
+                var px: Px = .{ @floatFromInt(p[0]), @floatFromInt(p[1]), @floatFromInt(p[2]), @floatFromInt(p[3]) };
+                if (depth < lines) {
+                    // Facing the top or bottom edge at 0, the side at a
+                    // right angle; lit from the top left, a facing turns
+                    // from one edge's look to the other's as cos - sin.
+                    const th = std.math.atan2(ux, uy);
+                    const wh = (1 + @cos(th) - @sin(th)) / 2;
+                    const a = sample(edge_h[0..n], depth);
+                    const b = sample(edge_v[0..n], depth);
+                    // Into the part's own pixels over the last one.
+                    const keep = std.math.clamp(depth - (lines - 1), 0, 1);
+                    for (&px, a, b) |*v, va, vb| v.* = (va * wh + vb * (1 - wh)) * (1 - keep) + v.* * keep;
+                }
+                for (p, px) |*o, v| o.* = @intFromFloat(@round(std.math.clamp(v * cov, 0, 255)));
+            }
         }
     }
     if (cut) pb.format = c.DRM_FORMAT_ABGR8888;
