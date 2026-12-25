@@ -24,8 +24,6 @@ pub const RESIZEBAR_HEIGHT = 8;
 pub const RESIZEBAR_CORNER_WIDTH = 28;
 pub const RESIZEBAR_MIN_WIDTH = 20;
 pub const TITLEBAR_EXTEND_SPACE = 4;
-/// How round the frame's outer corners are, in logical pixels.
-pub const CORNER_RADIUS = 6;
 /// DEF_WINDOW_TITLE.
 const default_title = "Untitled";
 
@@ -83,6 +81,8 @@ pub const Frame = struct {
     shadow_tiled: bool = false,
     /// Being dragged: the shadow is the lifted one.
     lifted: bool = false,
+    /// Maximized: every corner is square.
+    square: bool = false,
     /// The border, in three rectangles that leave out its rounded
     /// corners (`placeBorder`): the rows between them across its width,
     /// and the rows above and below between the corners.
@@ -244,17 +244,20 @@ pub const Frame = struct {
 
     /// The radius of each outer corner of a core `height` high: top left,
     /// top right, bottom left, bottom right. The titlebar's corners are
-    /// rounded, and the resizebar's unless `square_bottom`; a corner on a
-    /// side whose shadow is hidden is square, so tiled windows meet
-    /// edge to edge. No corner takes more than half the frame or more
-    /// than the part it is cut from.
+    /// rounded to FrameCornerRadius, and the resizebar's unless
+    /// `square_bottom`; a corner on a side whose shadow is hidden is
+    /// square, so tiled windows meet edge to edge, and so is every corner
+    /// of a maximized window. No corner takes more than half the frame or
+    /// more than the part it is cut from.
     fn cornerRadii(f: *const Frame, height: i32, square_bottom: bool) [4]i32 {
+        if (f.square) return @splat(0);
+        const radius: i32 = @intCast(@min(f.style.theme.frame_corner_radius, 1 << 12));
         const d = f.decorations;
         const bw = f.borderWidth();
         const lim = @max(0, @min(@divTrunc(f.width + 2 * bw, 2), @divTrunc(height + 2 * bw, 2)));
-        const top: i32 = if (d.titlebar) @min(CORNER_RADIUS, f.top_width + bw, lim) else 0;
+        const top: i32 = if (d.titlebar) @min(radius, f.top_width + bw, lim) else 0;
         const has_bar = d.resizebar and height >= f.top_width + RESIZEBAR_HEIGHT;
-        const bottom: i32 = if (has_bar and !square_bottom) @min(CORNER_RADIUS, RESIZEBAR_HEIGHT + bw, lim) else 0;
+        const bottom: i32 = if (has_bar and !square_bottom) @min(radius, RESIZEBAR_HEIGHT + bw, lim) else 0;
         const h = f.shadow_hide;
         return .{
             if (h.left or h.top) 0 else top,
@@ -314,7 +317,8 @@ pub const Frame = struct {
     }
 
     /// The corners of a core `height` high again, and what they are cut
-    /// from: after the sides whose shadow is hidden changed.
+    /// from: after the sides whose shadow is hidden, or whether the window
+    /// is maximized, changed.
     fn roundCorners(f: *Frame) void {
         const radii = f.cornerRadii(f.height, false);
         if (std.mem.eql(i32, &radii, &f.radii)) return;
@@ -555,6 +559,14 @@ pub const Frame = struct {
     pub fn setShadowTiled(f: *Frame, tiled: bool) void {
         if (f.shadow_tiled == tiled) return;
         f.shadow_tiled = tiled;
+        f.paintShadow(f.height);
+    }
+
+    /// Squares every corner while the window is maximized.
+    pub fn setSquare(f: *Frame, on: bool) void {
+        if (f.square == on) return;
+        f.square = on;
+        f.roundCorners();
         f.paintShadow(f.height);
     }
 

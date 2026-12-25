@@ -607,6 +607,11 @@ bar, get none. Turn shadows off with
 `waystep-wdwrite Settings WindowShadows NO`; a running WayStep applies
 it at once.
 
+Frames have rounded outer corners, 6 pixels by default, and their shadows
+follow them. Corners stay square where a tiled window meets another or the
+screen's edge, and on maximized windows. Set the radius with
+`waystep-wdwrite Settings FrameCornerRadius 10`, or 0 for square corners.
+
 ## Checking a setup
 
 `scripts/protocols-test.sh` runs these protocols against a headless

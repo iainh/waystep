@@ -1172,7 +1172,8 @@ pub const Server = struct {
         };
     }
 
-    /// Drops the shadow from the sides of each tiled window that other
+    /// Squares the corners of maximized windows. Drops the shadow from the
+    /// sides of each tiled window that other
     /// tiled windows, or the edges of its head or the usable area, are
     /// against, and gives tiled windows the unfocused shadow, so windows
     /// tiled side by side cast one even shadow around them all. Other
@@ -1185,6 +1186,8 @@ pub const Server = struct {
         for (s.views.items) |v| {
             const tiled = v.isTiled() and s.anim.shade_view != v;
             v.frame.setShadowTiled(tiled);
+            const m = v.max.maximized;
+            v.frame.setSquare(m & view_mod.MAX_MAXIMUS != 0 or m & (view_mod.MAX_VERTICAL | view_mod.MAX_HORIZONTAL) == view_mod.MAX_VERTICAL | view_mod.MAX_HORIZONTAL);
             if (!tiled) v.frame.setShadowSides(.{});
             if (!tiled or n == owners.len) continue;
             const bw = v.frame.borderWidth();
