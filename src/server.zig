@@ -1223,7 +1223,7 @@ pub const Server = struct {
         const depth_step = 0.35;
         // Past the frame, as far as the lifted shadow reaches.
         const reach = 96;
-        const Sheet = struct { x: i32, y: i32, w: i32, h: i32, height: u32 };
+        const Sheet = struct { id: usize, x: i32, y: i32, w: i32, h: i32, height: u32 };
         var sheets: [tiling.max_windows]Sheet = undefined;
         var n: usize = 0;
         for (s.levels) |tree| {
@@ -1232,7 +1232,7 @@ pub const Server = struct {
                 const v = s.viewOfTree(node) orelse continue;
                 if (!v.isVisible() or n == sheets.len) continue;
                 const bw = v.frame.borderWidth();
-                var me: Sheet = .{ .x = v.frame_x, .y = v.frame_y, .w = v.frame.width + 2 * bw, .h = v.frame.height + 2 * bw, .height = 1 };
+                var me: Sheet = .{ .id = @intFromPtr(v), .x = v.frame_x, .y = v.frame_y, .w = v.frame.width + 2 * bw, .h = v.frame.height + 2 * bw, .height = 1 };
                 const near = struct {
                     fn f(a: Sheet, b: Sheet) bool {
                         return b.x < a.x + a.w + reach and a.x - reach < b.x + b.w and b.y < a.y + a.h + reach and a.y - reach < b.y + b.h;
@@ -1249,7 +1249,7 @@ pub const Server = struct {
                     const b = sheets[i];
                     if (!near(me, b)) continue;
                     const steps: f32 = @floatFromInt(me.height - b.height);
-                    under[un] = .{ .x = b.x - me.x, .y = b.y - me.y, .w = b.w, .h = b.h, .depth = @min(1, depth_step * steps) };
+                    under[un] = .{ .id = b.id, .x = b.x - me.x, .y = b.y - me.y, .w = b.w, .h = b.h, .depth = @min(1, depth_step * steps) };
                     un += 1;
                 }
                 v.frame.shadow.setUnder(under[0..un]);

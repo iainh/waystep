@@ -301,7 +301,8 @@ pub const Shadow = struct {
     /// Windows below, nearest first, as x0, y0, x1, y1: where one is
     /// under a pixel, the boxes there are moved and blurred by its
     /// `under_f` of their `dy` and blur, as a window that close casts
-    /// a tighter shadow on it. Elsewhere they fall on the desktop, whole.
+    /// a tighter shadow on it, blended across its edges. Elsewhere they
+    /// fall on the desktop, whole.
     under: [max_under][4]f32 = undefined,
     under_f: [max_under]f32 = undefined,
     under_n: u32 = 0,
@@ -347,16 +348,17 @@ const shadow_src =
     \\void main() {
     \\    vec2 f = gl_FragCoord.xy;
     \\    vec2 p = vec2(dot(map.xy, f), dot(map.zw, f)) + off;
-    \\    // How far down what is under the pixel is: the nearest window
-    \\    // below that covers it, else the desktop.
+    \\    // How far down what is under the pixel is: the desktop, with
+    \\    // each window below laid over it from the farthest to the
+    \\    // nearest, each fading in over `soft` across its edges so the
+    \\    // shadow bends over them instead of stepping.
+    \\    const float soft = 48.0;
     \\    float d = 1.0;
-    \\    for (int i = 0; i < 8; i++) {
-    \\        if (i >= under_n) break;
+    \\    for (int i = 7; i >= 0; i--) {
+    \\        if (i >= under_n) continue;
     \\        vec4 r = under[i];
-    \\        if (p.x >= r.x && p.x < r.z && p.y >= r.y && p.y < r.w) {
-    \\            d = under_f[i];
-    \\            break;
-    \\        }
+    \\        vec4 e = clamp((vec4(p - r.xy, r.zw - p)) / soft + 0.5, 0.0, 1.0);
+    \\        d = mix(d, under_f[i], e.x * e.y * e.z * e.w);
     \\    }
     \\    float a = layer(p, l0, d);
     \\    float b = layer(p, l1, d);

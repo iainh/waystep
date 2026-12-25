@@ -251,10 +251,19 @@ pub const Shadow = struct {
     /// The windows below that the shadow falls on (`setUnder`).
     under: [gles.Shadow.max_under]Under = undefined,
     under_n: usize = 0,
+    /// The depth shown on each window below, which animates from
+    /// `depth_from` to its `Under.depth` since `depth_start_ms`.
+    depth: [gles.Shadow.max_under]f32 = undefined,
+    depth_from: [gles.Shadow.max_under]f32 = undefined,
+    depth_start_ms: i64 = 0,
+    depth_animating: bool = false,
 
     /// A window below, from the frame's corner, and how much of its
     /// size the shadow takes on it: 1 for one far down, as the desktop.
-    pub const Under = struct { x: i32, y: i32, w: i32, h: i32, depth: f32 };
+    /// `id` tells the same window apart from one frame to the next.
+    pub const Under = struct { id: usize, x: i32, y: i32, w: i32, h: i32, depth: f32 };
+
+    const depth_ms = 220;
 
     /// Sides that cast no shadow: another window or the screen's edge
     /// is against them.
@@ -304,11 +313,49 @@ pub const Shadow = struct {
 
     /// Sets the windows below the shadow falls on, nearest first; only
     /// the first `gles.Shadow.max_under` count.
+    /// A window that comes under it, or whose depth changes, as when a
+    /// window is raised over it, eases to its new depth from the one it
+    /// showed, or from the desktop's.
     pub fn setUnder(s: *Shadow, list: []const Under) void {
         const n = @min(list.len, s.under.len);
-        if (n == s.under_n and std.mem.eql(u8, std.mem.sliceAsBytes(s.under[0..n]), std.mem.sliceAsBytes(list[0..n]))) return;
+        const same = n == s.under_n and for (list[0..n], s.under[0..n]) |a, b| {
+            if (a.id != b.id or a.x != b.x or a.y != b.y or a.w != b.w or a.h != b.h or a.depth != b.depth) break false;
+        } else true;
+        if (same) return;
+        // Each window's depth shown now and where it eases from, matched
+        // by id; a window new under the shadow starts from the desktop.
+        var depth: [gles.Shadow.max_under]f32 = undefined;
+        var from: [gles.Shadow.max_under]f32 = undefined;
+        var retarget = false;
+        for (list[0..n], 0..) |u, i| {
+            const old = for (s.under[0..s.under_n], 0..) |o, j| {
+                if (o.id == u.id) break j;
+            } else null;
+            if (old) |j| {
+                depth[i] = s.depth[j];
+                from[i] = s.depth_from[j];
+                if (s.under[j].depth != u.depth) retarget = true;
+            } else {
+                depth[i] = 1;
+                from[i] = 1;
+                if (u.depth != 1) retarget = true;
+            }
+        }
         @memcpy(s.under[0..n], list[0..n]);
         s.under_n = n;
+        if (retarget and s.frame != null and s.enabled and animates()) {
+            // From where each one is now.
+            @memcpy(s.depth_from[0..n], depth[0..n]);
+            @memcpy(s.depth[0..n], depth[0..n]);
+            s.depth_start_ms = nowMs();
+            s.depth_animating = true;
+            s.arm();
+        } else if (s.depth_animating) {
+            @memcpy(s.depth[0..n], depth[0..n]);
+            @memcpy(s.depth_from[0..n], from[0..n]);
+        } else {
+            for (s.depth[0..n], list[0..n]) |*d, u| d.* = u.depth;
+        }
         if (!shaderDraws()) return;
         s.shown = null;
         s.show();
@@ -326,19 +373,41 @@ pub const Shadow = struct {
         _ = c.wl_event_source_timer_update(t, stepMs());
     }
 
-    /// Ends the animation where it is going.
+    /// Ends the animations where they are going.
     fn stop(s: *Shadow) void {
         s.level = s.target;
+        if (s.depth_animating) {
+            s.depth_animating = false;
+            for (s.depth[0..s.under_n], s.under[0..s.under_n]) |*d, u| d.* = u.depth;
+            s.shown = null;
+        }
         if (s.timer) |t| _ = c.wl_event_source_timer_update(t, 0);
+    }
+
+    /// How far an animation started at `start` and lasting `ms` is, eased
+    /// out: quick at first, settling into place. 1 at its end.
+    fn eased(start: i64, ms: i64) f32 {
+        const u = std.math.clamp(@as(f32, @floatFromInt(nowMs() - start)) / @as(f32, @floatFromInt(@max(1, ms))), 0, 1);
+        return 1 - (1 - u) * (1 - u) * (1 - u);
     }
 
     fn onTimer(data: ?*anyopaque) callconv(.c) c_int {
         const s: *Shadow = @ptrCast(@alignCast(data));
-        const u = std.math.clamp(@as(f32, @floatFromInt(nowMs() - s.start_ms)) / @as(f32, @floatFromInt(@max(1, s.duration_ms))), 0, 1);
-        // Ease out: quick at first, settling into place.
-        const e = 1 - (1 - u) * (1 - u) * (1 - u);
-        s.level = s.from + (s.target - s.from) * e;
-        if (u >= 1) s.level = s.target else _ = c.wl_event_source_timer_update(s.timer.?, stepMs());
+        var more = false;
+        if (s.level != s.target) {
+            const e = eased(s.start_ms, s.duration_ms);
+            s.level = if (e >= 1) s.target else s.from + (s.target - s.from) * e;
+            more = e < 1;
+        }
+        if (s.depth_animating) {
+            const e = eased(s.depth_start_ms, depth_ms);
+            for (s.depth[0..s.under_n], s.depth_from[0..s.under_n], s.under[0..s.under_n]) |*d, f, u|
+                d.* = if (e >= 1) u.depth else f + (u.depth - f) * e;
+            s.depth_animating = e < 1;
+            more = more or e < 1;
+            s.shown = null;
+        }
+        if (more) _ = c.wl_event_source_timer_update(s.timer.?, stepMs());
         s.show();
         return 0;
     }
@@ -396,7 +465,7 @@ pub const Shadow = struct {
             n += 1;
         };
         s.pieces.node().setPosition(-el, -et);
-        s.pieces.set(t.image, @max(0, el + w + er), @max(0, et + h + eb), list[0..n], if (shader) shaderOf(&boxes, el, et, w, h, hide, s.under[0..s.under_n]) else null);
+        s.pieces.set(t.image, @max(0, el + w + er), @max(0, et + h + eb), list[0..n], if (shader) shaderOf(&boxes, el, et, w, h, hide, s.under[0..s.under_n], s.depth[0..s.under_n]) else null);
     }
 };
 
@@ -404,7 +473,7 @@ pub const Shadow = struct {
 /// node. A hidden side's box runs on past it, so the sides beside it
 /// keep their whole shadow up to the frame's edge, as their texture
 /// columns and rows do.
-fn shaderOf(boxes: *const [2]Box, el: i32, et: i32, w: i32, h: i32, hide: Shadow.Sides, under: []const Shadow.Under) gles.Shadow {
+fn shaderOf(boxes: *const [2]Box, el: i32, et: i32, w: i32, h: i32, hide: Shadow.Sides, under: []const Shadow.Under, depth: []const f32) gles.Shadow {
     const far = 1e6;
     const x0: f32 = @floatFromInt(el);
     const y0: f32 = @floatFromInt(et);
@@ -424,7 +493,7 @@ fn shaderOf(boxes: *const [2]Box, el: i32, et: i32, w: i32, h: i32, hide: Shadow
         const ux: f32 = @floatFromInt(u.x + el);
         const uy: f32 = @floatFromInt(u.y + et);
         out.under[i] = .{ ux, uy, ux + @as(f32, @floatFromInt(u.w)), uy + @as(f32, @floatFromInt(u.h)) };
-        out.under_f[i] = u.depth;
+        out.under_f[i] = depth[i];
     }
     out.under_n = @intCast(under.len);
     return out;
