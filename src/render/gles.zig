@@ -271,7 +271,8 @@ pub fn invert(renderer: *c.struct_wlr_renderer, w: i32, h: i32, boxes: anytype) 
     var verts: [per * 12]c.GLfloat = undefined;
     var i: usize = 0;
     while (i < boxes.len) {
-        const n = @min(per, boxes.len - i);
+        // @min infers u7 for a batch of 64. Six vertices per box need more.
+        const n: usize = @min(per, boxes.len - i);
         for (boxes[i .. i + n], 0..) |b, k| {
             const x0 = -1 + 2 * @as(f32, @floatFromInt(b.x)) / fw;
             const x1 = -1 + 2 * @as(f32, @floatFromInt(b.x + b.w)) / fw;
@@ -484,7 +485,8 @@ pub fn shadow(renderer: *c.struct_wlr_renderer, s: *const Shadow, map: [4]f32, o
     var verts: [per * 12]c.GLfloat = undefined;
     var i: usize = 0;
     while (i < rects.len) {
-        const n = @min(per, rects.len - i);
+        // As in `invert`: not a u7.
+        const n: usize = @min(per, rects.len - i);
         for (rects[i .. i + n], 0..) |r, k| {
             const x0 = -1 + 2 * @as(f32, @floatFromInt(r.x1)) / fw;
             const x1 = -1 + 2 * @as(f32, @floatFromInt(r.x2)) / fw;
