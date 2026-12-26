@@ -29,8 +29,6 @@ const title_back: wings.Rgb = .gray(0x50);
 
 /// SCREEN_BORDER_SPACING.
 const screen_border_spacing = 2 * 20;
-/// ICON_BORDER.
-const icon_border = 2;
 
 /// wPreferences.swtileImage and swbackImage (setSwPOptions).
 pub const Images = struct {
@@ -135,19 +133,6 @@ fn assemblePuzzle(images: *const [9]*raster.Image, width: u32, height: u32) ?*ra
         raster.copyArea(img, src, 0, 0, src.width, src.height, k[1], k[2]);
     }
     return img;
-}
-
-/// wIconValidateIconSize.
-fn validateIconSize(icon: *raster.Image, max_size: u32) *raster.Image {
-    if (max_size + icon_border < icon.width or max_size + icon_border < icon.height) {
-        const scaled = (if (icon.width > icon.height)
-            raster.scaleImage(icon, max_size - icon_border, icon.height * (max_size - icon_border) / icon.width)
-        else
-            raster.scaleImage(icon, icon.width * (max_size - icon_border) / icon.height, max_size - icon_border)) catch return icon;
-        icon.release();
-        return scaled;
-    }
-    return icon;
 }
 
 /// The window's wm_class: WM_CLASS's class, or an xdg app_id.
@@ -266,7 +251,7 @@ pub const Panel = struct {
         for (p.windows.items) |v| {
             const inst, const cls = session.instanceClass(v);
             var img = dock.loadIcon(ui.iconSource(), inst orelse "", cls orelse "", @intCast(p.tile_size));
-            if (img) |im| img = validateIconSize(im, @intCast(p.icon_size));
+            if (img) |im| img = icon_paint.fitIcon(im, @intCast(p.icon_size), icon_paint.tile_border);
             // At device pixels, from the icon's best source.
             if (img) |im| if (sc != 1) {
                 img = icon_paint.deviceImage(im, sc).retain();

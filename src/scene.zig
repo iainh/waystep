@@ -1928,11 +1928,6 @@ pub const Scene = struct {
         return s;
     }
 
-    /// Destroys the scene and every node in it.
-    pub fn destroy(s: *Scene) void {
-        s.tree_.node_.destroy();
-    }
-
     /// Until `releaseHits`, hit tests on the whole scene at one point share
     /// a walk of it while the scene stays the same. Hold them only while
     /// no client request can run, as within the handling of one event:

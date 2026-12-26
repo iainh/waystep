@@ -228,9 +228,12 @@ const mtable = [9][6]Dfa{
 
 /// wtokensplit: the command's words, honouring quotes and backslashes.
 /// Free with `freeTokens`.
-pub fn tokenSplit(gpa: Allocator, command: []const u8) ![][]u8 {
-    var list: std.ArrayList([]u8) = .empty;
-    errdefer freeTokens(gpa, list.items);
+pub fn tokenSplit(gpa: Allocator, command: []const u8) ![][:0]u8 {
+    var list: std.ArrayList([:0]u8) = .empty;
+    errdefer {
+        for (list.items) |word| gpa.free(word);
+        list.deinit(gpa);
+    }
     var pos: usize = 0;
     var more = true;
     while (more) {
@@ -260,22 +263,25 @@ pub fn tokenSplit(gpa: Allocator, command: []const u8) ![][]u8 {
             tok.deinit(gpa);
             break;
         }
-        try list.append(gpa, try tok.toOwnedSlice(gpa));
+        try list.ensureUnusedCapacity(gpa, 1);
+        list.appendAssumeCapacity(try tok.toOwnedSliceSentinel(gpa, 0));
     }
     return list.toOwnedSlice(gpa);
 }
 
-pub fn freeTokens(gpa: Allocator, tokens: []const []u8) void {
+pub fn freeTokens(gpa: Allocator, tokens: []const [:0]u8) void {
     for (tokens) |t| gpa.free(t);
     gpa.free(tokens);
 }
 
-/// wtokenjoin: the words joined by spaces, those with blanks in double
-/// quotes; empty words are skipped (but still get their separator).
-pub fn tokenJoin(gpa: Allocator, words: []const []const u8) ![]u8 {
+/// Join the NUL-separated words of WM_COMMAND or /proc/PID/cmdline as
+/// wtokenjoin does. A blank in a word calls for double quotes.
+pub fn joinCommand(gpa: Allocator, data: []const u8) !?[]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
-    for (words, 0..) |w, i| {
+    var words = std.mem.splitScalar(u8, data, 0);
+    var i: usize = 0;
+    while (words.next()) |w| : (i += 1) {
         if (w.len == 0) continue;
         if (i > 0) try out.append(gpa, ' ');
         const quote = std.mem.indexOfAny(u8, w, " \t") != null;
@@ -283,7 +289,8 @@ pub fn tokenJoin(gpa: Allocator, words: []const []const u8) ![]u8 {
         try out.appendSlice(gpa, w);
         if (quote) try out.append(gpa, '"');
     }
-    return out.toOwnedSlice(gpa);
+    if (out.items.len == 0) return null;
+    return try out.toOwnedSlice(gpa);
 }
 
 // ---- iconify animations (actions.c, wconfig.h) ----
@@ -516,9 +523,14 @@ test "wtokensplit honours quotes and escapes" {
     try testing.expectEqualStrings("two words", toks[2]);
     try testing.expectEqualStrings("it's", toks[3]);
     try testing.expectEqualStrings("a bc", toks[4]);
-    const joined = try tokenJoin(gpa, &.{ "xsolid", "-t", "two words" });
+}
+
+test "joinCommand skips empty words and quotes words with blanks" {
+    const gpa = testing.allocator;
+    const joined = (try joinCommand(gpa, "xsolid\x00-t\x00\x00two words")).?;
     defer gpa.free(joined);
     try testing.expectEqualStrings("xsolid -t \"two words\"", joined);
+    try testing.expect(try joinCommand(gpa, "\x00") == null);
 }
 
 test "the zoom animation has steps + 1 drawings that end on the icon" {

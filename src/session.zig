@@ -72,12 +72,6 @@ pub fn commandLineFlags() config.Flags {
     return .{ .nodock = flags.no_dock, .noclip = flags.no_clip, .nodrawer = flags.no_drawer };
 }
 
-/// The State dictionary, for the Dock, Clip, workspaces and drawers to
-/// restore and save their keys.
-pub fn state() ?*PropList {
-    return session_state;
-}
-
 /// Releases the State dictionary and the saved window states no window
 /// took, at exit.
 pub fn deinit() void {
@@ -335,13 +329,8 @@ fn same(a: ?[]const u8, b: ?[]const u8) bool {
 fn execCommand(command: []const u8) i32 {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
-    const a = arena.allocator();
-    const args = tokenSplit(a, command) catch return -1;
-    if (args.len == 0) return 0;
-    const argv = a.alloc(?[*:0]u8, args.len + 1) catch return -1;
-    for (args, 0..) |x, i| argv[i] = x.ptr;
-    argv[args.len] = null;
-    return child.spawn(argv.ptr);
+    const args = tokenSplit(arena.allocator(), command) catch return -1;
+    return child.spawn(args);
 }
 
 /// wtokensplit: words separated by blanks, with "..." and '...' quoting

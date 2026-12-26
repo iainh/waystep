@@ -2,6 +2,7 @@
 
 const posix = @import("std").posix;
 const c = @import("c");
+const gpa = @import("alloc.zig").gpa;
 
 pub fn installReaper() void {
     // SIG_IGN survives exec and would stop Xwayland waiting for xkbcomp.
@@ -30,11 +31,15 @@ fn fork(detach: bool) c.pid_t {
     return pid;
 }
 
-/// Run a null-terminated argument vector in a new session. Returns -1 on fork failure.
-pub fn spawn(argv: [*]const ?[*:0]u8) c.pid_t {
+/// Run the command in a new session. Returns its pid, 0 for no arguments or -1 on failure.
+pub fn spawn(args: []const [:0]u8) c.pid_t {
+    if (args.len == 0) return 0;
+    const argv = gpa.allocSentinel(?[*:0]u8, args.len, null) catch return -1;
+    defer gpa.free(argv);
+    for (args, 0..) |arg, i| argv[i] = arg.ptr;
     const pid = fork(true);
     if (pid == 0) {
-        _ = c.execvp(argv[0].?, @ptrCast(argv));
+        _ = c.execvp(args[0].ptr, @ptrCast(argv.ptr));
         c._exit(111);
     }
     return pid;

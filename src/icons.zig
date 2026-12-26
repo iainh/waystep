@@ -2240,19 +2240,7 @@ pub const Icons = struct {
             if (n <= 0) break;
             data.appendSlice(gpa, chunk[0..@intCast(n)]) catch return null;
         }
-        var words: std.ArrayList([]const u8) = .empty;
-        defer words.deinit(gpa);
-        var bytes = data.items;
-        if (bytes.len > 0 and bytes[bytes.len - 1] == 0) bytes = bytes[0 .. bytes.len - 1];
-        if (bytes.len == 0) return null;
-        var it = std.mem.splitScalar(u8, bytes, 0);
-        while (it.next()) |w| words.append(gpa, w) catch return null;
-        const cmd = iconyard.tokenJoin(gpa, words.items) catch return null;
-        if (cmd.len == 0) {
-            gpa.free(cmd);
-            return null;
-        }
-        return cmd;
+        return iconyard.joinCommand(gpa, data.items) catch null;
     }
 
     // ---- omnipresence and drawers (the latter in drawers code) ----

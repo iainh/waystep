@@ -31,17 +31,7 @@ const Command = enum { up, down, set, mute, @"mic-mute", get };
 pub fn run(ctx: *Ctx, args: []const []const u8) !u8 {
     var quiet = false;
     var rest = args;
-    while (rest.len > 0 and rest[0].len > 1 and rest[0][0] == '-') : (rest = rest[1..]) {
-        const a = rest[0];
-        if (std.mem.eql(u8, a, "-q")) {
-            quiet = true;
-        } else if (std.mem.eql(u8, a, "-v") or std.mem.eql(u8, a, "--version")) {
-            return ctx.printVersion();
-        } else {
-            ctx.print(usage, .{ctx.prog});
-            return if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) 0 else 1;
-        }
-    }
+    if (osd.options(ctx, usage, &rest, &quiet)) |status| return status;
     const cmd = if (rest.len > 0) std.meta.stringToEnum(Command, rest[0]) else null;
     const amount: ?i32 = if (rest.len > 1) std.fmt.parseInt(i32, std.mem.trimEnd(u8, rest[1], "%"), 10) catch null else null;
     if (cmd == null or rest.len > 2 or (rest.len > 1 and (amount == null or amount.? < 0)) or (cmd.? == .set and amount == null)) {

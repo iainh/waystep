@@ -517,12 +517,6 @@ pub const Menus = struct {
 
     // ---- input ----
 
-    /// Whether menus hold the pointer (a press on a menu is being tracked,
-    /// or a title or close button is held).
-    pub fn grabbing(m: *const Menus) bool {
-        return m.ctx.grabbing();
-    }
-
     /// Pointer motion. True when a menu grab takes it from everything else.
     pub fn motion(m: *Menus) bool {
         const p = m.pointer();

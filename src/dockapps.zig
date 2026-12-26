@@ -219,7 +219,7 @@ pub const DockApp = struct {
         if (r.*.format != 8 or r.*.type == 0) return null;
         const n: usize = @intCast(c.xcb_get_property_value_length(r));
         const p: [*]const u8 = @ptrCast(c.xcb_get_property_value(r));
-        return joinCommand(p[0..n]);
+        return iconyard.joinCommand(gpa, p[0..n]) catch null;
     }
 
     /// wClientKill.
@@ -257,24 +257,6 @@ fn selectsButtonPress(xc: *c.xcb_connection_t, w: c.xcb_window_t) bool {
     const r = c.xcb_get_window_attributes_reply(xc, c.xcb_get_window_attributes(xc, w), null) orelse return false;
     defer c.free(r);
     return r.*.all_event_masks & ButtonPressMask != 0;
-}
-
-/// XGetCommand's split of WM_COMMAND at its NULs, then wtokenjoin. Null
-/// when the command is empty.
-fn joinCommand(data: []const u8) ?[]u8 {
-    var bytes = data;
-    if (bytes.len > 0 and bytes[bytes.len - 1] == 0) bytes = bytes[0 .. bytes.len - 1];
-    if (bytes.len == 0) return null;
-    var words: std.ArrayList([]const u8) = .empty;
-    defer words.deinit(gpa);
-    var it = std.mem.splitScalar(u8, bytes, 0);
-    while (it.next()) |w| words.append(gpa, w) catch return null;
-    const cmd = iconyard.tokenJoin(gpa, words.items) catch return null;
-    if (cmd.len == 0) {
-        gpa.free(cmd);
-        return null;
-    }
-    return cmd;
 }
 
 // ---- lifecycle ----
@@ -428,11 +410,4 @@ test "centre keeps Window Maker's unsigned arithmetic" {
     try std.testing.expectEqual(@as(i32, 8), centre(64, 48));
     try std.testing.expectEqual(@as(i32, 3), centre(64, 57));
     try std.testing.expectEqual(@as(i32, -8), centre(64, 80));
-}
-
-test "joinCommand splits WM_COMMAND and quotes words with spaces" {
-    const cmd = joinCommand("xdockapp\x00-c\x00ff0000\x00a b\x00").?;
-    defer gpa.free(cmd);
-    try std.testing.expectEqualStrings("xdockapp -c ff0000 \"a b\"", cmd);
-    try std.testing.expect(joinCommand("\x00") == null);
 }

@@ -23,11 +23,6 @@ const fill = @import("frame.zig").fill;
 const gpa = @import("alloc.zig").gpa;
 const Environ = std.process.Environ;
 
-/// CLIP_BUTTON_SIZE in wconfig.h.
-const clip_button_size = 23;
-/// ICON_BORDER in wconfig.h.
-const icon_border = 2;
-
 /// What icon lookups need: the WMWindowAttributes domain and IconPath.
 pub const IconSource = struct {
     attributes: ?*const PropList,
@@ -79,23 +74,10 @@ pub fn loadIcon(src: IconSource, instance: []const u8, class: []const u8, max_si
     const p = path orelse return null;
     defer gpa.free(p);
     const image = raster.loadImage(gpa, p, .{}) catch return null;
-    const res = validateIconSize(image, max_size);
+    const res = icon_paint.fitIcon(image, max_size, icon_paint.tile_border);
     // HiDPI tiles draw from the file at their size.
     if (res.source == null) res.source = gpa.dupeSentinel(u8, p, 0) catch null;
     return res;
-}
-
-/// wIconValidateIconSize.
-fn validateIconSize(icon: *raster.Image, max_size: u32) *raster.Image {
-    if (max_size + icon_border < icon.width or max_size + icon_border < icon.height) {
-        const scaled = (if (icon.width > icon.height)
-            raster.scaleImage(icon, max_size - icon_border, icon.height * (max_size - icon_border) / icon.width)
-        else
-            raster.scaleImage(icon, icon.width * (max_size - icon_border) / icon.height, max_size - icon_border)) catch return icon;
-        icon.release();
-        return scaled;
-    }
-    return icon;
 }
 
 /// icon_update_pixmap without a title: the icon image centred on a copy
@@ -262,12 +244,12 @@ pub fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *
     const ws_number = std.fmt.bufPrint(&nbuf, "{d}", .{state.workspace + 1}) catch "?";
     const fh: i32 = @intCast(clip_font.height);
 
-    const tx = clip_button_size * icon_size / 64;
+    const pt = icon_paint.clip_button_size * icon_size / 64;
     const ty = icon_size - fh - 3;
     // Up to the bevel on the right.
     var name_buf: [256]u8 = undefined;
-    const name = widgets.fit(clip_font, state.name, icon_size - tx - 3, &name_buf);
-    if (state.show_title) clip_font.drawString(cv, color, tx, ty, name) catch {};
+    const name = widgets.fit(clip_font, state.name, icon_size - pt - 3, &name_buf);
+    if (state.show_title) clip_font.drawString(cv, color, pt, ty, name) catch {};
     const nw = clip_font.widthOfString(ws_number) catch 0;
     clip_font.drawString(cv, color, @divTrunc(icon_size / 2 - nw, 2), 2, ws_number) catch {};
 
@@ -278,7 +260,6 @@ pub fn paintClipText(cv: font.Canvas, theme: *const wm_theme.Theme, clip_font: *
     const ink = raster.Color.rgb(@intCast(normal.red >> 8), @intCast(normal.green >> 8), @intCast(normal.blue >> 8));
     const black = raster.Color.rgb(0, 0, 0);
     const white = raster.Color.rgb(255, 255, 255);
-    const pt = clip_button_size * icon_size / 64;
     const tp = icon_size - pt;
     const as = pt - 15;
     if (state.right_pushed) {

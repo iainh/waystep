@@ -15,6 +15,23 @@ const timeout_ms = 1500;
 
 const tag = "waystep-level";
 
+/// Consume leading options, returning an exit status if no command should run.
+pub fn options(ctx: *common.Ctx, comptime usage: []const u8, rest: *[]const []const u8, quiet: *bool) ?u8 {
+    while (rest.len > 0) {
+        const a = rest.*[0];
+        if (a.len < 2 or a[0] != '-') break;
+        if (std.mem.eql(u8, a, "-q")) {
+            quiet.* = true;
+            rest.* = rest.*[1..];
+            continue;
+        }
+        if (std.mem.eql(u8, a, "-v") or std.mem.eql(u8, a, "--version")) return ctx.printVersion();
+        ctx.print(usage, .{ctx.prog});
+        return if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) 0 else 1;
+    }
+    return null;
+}
+
 /// Shows `summary` and the icon `icon` (WayStep's Icons/ICON.png) with a
 /// bar at `value`. Whether a notification server took it.
 pub fn show(env: *const common.Env, icon: []const u8, summary: [:0]const u8, value: i32) bool {

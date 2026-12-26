@@ -84,8 +84,8 @@ pub const Look = struct {
 
 /// CLIP_BUTTON_SIZE.
 pub const clip_button_size = 23;
-/// ICON_BORDER in icon.c.
-const icon_border = 3;
+/// ICON_BORDER in wconfig.h, used by the Dock and switch panel.
+pub const tile_border = 2;
 
 /// A line of a tile's bevel from logical pixel (x0, y0) to (x1, y1)
 /// (both drawn), on a tile rendered at `scale`: at device pixels, as many
@@ -215,11 +215,18 @@ pub fn validateIconSize(image: *raster.Image, max_size: u32, enforce_margin: boo
             } else |_| {}
         }
     }
-    if (max_size + icon_border < icon.width or max_size + icon_border < icon.height) {
+    // icon.c uses a three-pixel border for application icons.
+    return fitIcon(icon, max_size, 3);
+}
+
+/// Takes ownership of the image and returns it or its scaled replacement.
+pub fn fitIcon(icon: *raster.Image, max_size: u32, border: u32) *raster.Image {
+    if (max_size + border < icon.width or max_size + border < icon.height) {
+        const size = max_size - border;
         const scaled = (if (icon.width > icon.height)
-            raster.scaleImage(icon, max_size - icon_border, icon.height * (max_size - icon_border) / icon.width)
+            raster.scaleImage(icon, size, icon.height * size / icon.width)
         else
-            raster.scaleImage(icon, icon.width * (max_size - icon_border) / icon.height, max_size - icon_border)) catch return icon;
+            raster.scaleImage(icon, icon.width * size / icon.height, size)) catch return icon;
         icon.release();
         return scaled;
     }

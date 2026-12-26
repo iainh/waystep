@@ -1004,17 +1004,7 @@ pub fn execCommand(command: []const u8, drop: ?[]const u8) c.pid_t {
     defer gpa.free(line);
     const argv = iconyard.tokenSplit(gpa, line) catch return 0;
     defer iconyard.freeTokens(gpa, argv);
-    if (argv.len == 0) return 0;
-    var cargs = gpa.alloc(?[*:0]u8, argv.len + 1) catch return 0;
-    defer gpa.free(cargs);
-    var made: usize = 0;
-    defer for (cargs[0..made]) |a| gpa.free(std.mem.span(a.?));
-    for (argv, 0..) |a, i| {
-        cargs[i] = (gpa.dupeSentinel(u8, a, 0) catch return 0).ptr;
-        made += 1;
-    }
-    cargs[argv.len] = null;
-    const pid = @import("child.zig").spawn(cargs.ptr);
+    const pid = @import("child.zig").spawn(argv);
     return if (pid < 0) 0 else pid;
 }
 
