@@ -183,12 +183,12 @@ fn windowState(s: *Server, info: *const PropList, instance: ?[]const u8, class: 
     if (getString(info, "Maximized")) |m| st.maximized = std.fmt.parseInt(u32, std.mem.trimStart(u8, if (std.ascii.startsWithIgnoreCase(m, "0x")) m[2..] else m, " "), 16) catch 0;
     if (getString(info, "ShortcutMask")) |m| st.shortcuts = @bitCast(scanInt(m) orelse 0);
     if (getString(info, "Geometry")) |g| {
-        if (parseGeometry(g)) |r| if (r[0] > 0 and r[1] > 0) {
+        if (parseGeometry(g)) |r| {
             st.w = r[0];
             st.h = r[1];
             st.x = r[2];
             st.y = r[3];
-        };
+        }
     }
     return st;
 }
@@ -198,12 +198,17 @@ fn parseGeometry(g: []const u8) ?[4]i32 {
     const x = std.mem.indexOfScalar(u8, g, 'x') orelse return null;
     const p1 = std.mem.indexOfScalarPos(u8, g, x + 1, '+') orelse return null;
     const p2 = std.mem.indexOfScalarPos(u8, g, p1 + 1, '+') orelse return null;
-    return .{
+    const rect = [4]i32{
         scanInt(g[0..x]) orelse return null,
         scanInt(g[x + 1 .. p1]) orelse return null,
         scanInt(g[p1 + 1 .. p2]) orelse return null,
         scanInt(g[p2 + 1 ..]) orelse return null,
     };
+    // Leave room for frame extents and position arithmetic. Use the size
+    // limit from normal hints and the position limit from OutputLayout.
+    for (rect[0..2]) |size| if (size <= 0 or size > 32767) return null;
+    for (rect[2..]) |pos| if (@abs(pos) > 1 << 20) return null;
+    return rect;
 }
 
 /// wSessionRestoreState: starts every saved application that is not in a
@@ -676,4 +681,10 @@ test "window names and numbers" {
     try std.testing.expectEqual(8, scanInt("010"));
     try std.testing.expectEqual(null, scanInt("Main"));
     try std.testing.expectEqual([4]i32{ 300, 200, 10, -5 }, parseGeometry("300x200+10+-5").?);
+}
+
+test "unsafe saved geometry falls back to normal placement" {
+    for ([_][]const u8{ "800x2147483647+0+0", "32768x600+0+0", "0x600+0+0", "800x600+-2147483648+0", "800x600+0+2147483647" }) |g|
+        try std.testing.expectEqual(null, parseGeometry(g));
+    try std.testing.expectEqual([4]i32{ 32767, 600, -1048576, 0 }, parseGeometry("32767x600+-1048576+0").?);
 }
