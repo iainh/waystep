@@ -566,18 +566,29 @@ pub const Cycle = struct {
         if (cy.panel) |p| p.destroy();
         cy.panel = null;
         if (cy.new_focused) |v| if (!cy.esc_cancel) {
+            const s = cy.ui.server;
+            if (v.iconic.hidden) if (v.iconic.app) |a| {
+                // Let the application walk raise the chosen window last.
+                // Its other miniwindows should stay minimized.
+                a.last_focused = v;
+                s.icons.unhideApplication(a, false, false);
+                if (v.iconic.miniaturized) s.anim.then(restoreMini, v);
+                return;
+            };
+            if (v.iconic.miniaturized) return s.icons.deiconify(v);
             v.raise();
-            if (v.hidden) {
-                v.hidden = false;
-                v.show();
-            }
-            cy.ui.server.focusView(v);
+            s.focusView(v);
         };
         if (cy.esc_cancel) {
             // The visual focus goes back to the window that has it.
             if (cy.old_focused) |o| if (cy.ui.server.focused != o) o.setFocused(false);
             if (cy.ui.server.focused) |f| f.setFocused(true);
         }
+    }
+
+    fn restoreMini(ctx: ?*anyopaque) void {
+        const v: *View = @ptrCast(@alignCast(ctx));
+        if (v.mapped and !v.iconic.hidden) v.server.icons.deiconify(v);
     }
 
     pub fn viewGone(cy: *Cycle, v: *View) void {

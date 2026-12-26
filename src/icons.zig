@@ -1408,7 +1408,11 @@ pub const Icons = struct {
     /// wApplicationDestroy and the miniwindow part of wUnmanageWindow, run
     /// when a window goes away (unmapped or destroyed).
     pub fn viewUnmanaged(ic: *Icons, v: *View) void {
+        // Finish any restore or slide before freeing the mini's scene node
+        // or allowing a new map of this toplevel.
+        if (v.hidden or v.iconic.mini != null) ic.server.anim.finishNow();
         if (v.iconic.mini) |m| ic.destroyMini(v, m);
+        v.hidden = false;
         v.iconic.miniaturized = false;
         v.iconic.hidden = false;
         const a = v.iconic.app orelse return;
@@ -1684,6 +1688,9 @@ pub const Icons = struct {
     /// window to it ends.
     pub fn iconify(ic: *Icons, v: *View) void {
         const st = &v.iconic;
+        // A restore clears miniaturized before it shows the window and
+        // destroys its mini. Finish that callback before replacing the mini.
+        if (!st.miniaturized and (st.mini != null or v.hidden)) ic.server.anim.finishNow();
         if (st.miniaturized or !v.mapped) return;
         if (v.transientOwner()) |o| if (o.iconic.miniaturized) return;
         unmapTransientsFor(v, 0);
@@ -1807,6 +1814,7 @@ pub const Icons = struct {
         const v: *View = @ptrCast(@alignCast(ctx));
         const ic = &v.server.icons;
         v.iconic.skip_next_animation = false;
+        if (!v.mapped) return;
         if (v.iconic.mini) |m| {
             setMiniMapped(m, ic.stickyOrPresent(v));
             m.node().lowerToBottom();
@@ -1819,7 +1827,10 @@ pub const Icons = struct {
     /// miniwindow ends.
     pub fn deiconify(ic: *Icons, v: *View) void {
         const st = &v.iconic;
-        if (!st.miniaturized) return;
+        if (!st.miniaturized or !v.mapped) return;
+        // Finish iconification and any slide before hiding or freeing its mini.
+        ic.server.anim.finishNow();
+        if (!st.miniaturized or !v.mapped) return;
         st.miniaturized = false;
         if (st.mini) |m| setMiniMapped(m, false);
         if (ic.animationGeometry(v)) |from|
@@ -1832,6 +1843,7 @@ pub const Icons = struct {
         const ic = &v.server.icons;
         const st = &v.iconic;
         st.skip_next_animation = false;
+        if (!v.mapped) return;
         mapTransientsFor(v, 0);
         setShown(v, true);
         v.raise();
@@ -2008,7 +2020,7 @@ pub const Icons = struct {
         while (wk.i < wk.list.len) {
             const w = wk.list[wk.i];
             wk.i += 1;
-            if (w.iconic.app != a) continue;
+            if (!w.mapped or w.iconic.app != a) continue;
             if (w.focused) wk.focused = w else if (wk.focused == null or !wk.focused.?.focused) wk.focused = w;
             const st = &w.iconic;
             if (st.miniaturized) {
@@ -2045,8 +2057,8 @@ pub const Icons = struct {
             if (lf.mapped and !lf.hidden) {
                 lf.raise();
                 s.focusView(lf);
-            } else if (focused) |f| if (!f.hidden) s.focusView(f);
-        } else if (focused) |f| if (!f.hidden) s.focusView(f);
+            } else if (focused) |f| if (f.mapped and !f.hidden) s.focusView(f);
+        } else if (focused) |f| if (f.mapped and !f.hidden) s.focusView(f);
         a.last_focused = null;
         if (ic.prefs.auto_arrange) ic.arrange(true);
         if (a.app_icon) |ai| ic.paintAppIcon(ai);
@@ -2056,6 +2068,7 @@ pub const Icons = struct {
     fn unhideDone(ctx: ?*anyopaque) void {
         const w: *View = @ptrCast(@alignCast(ctx));
         w.iconic.skip_next_animation = false;
+        if (!w.mapped) return;
         setShown(w, true);
         w.raise();
     }
