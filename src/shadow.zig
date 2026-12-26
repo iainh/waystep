@@ -552,13 +552,16 @@ fn shaderOf(boxes: *const [2]Box, el: i32, et: i32, w: i32, h: i32, hide: Shadow
         .rad = rad,
     };
     for (&out.layers, boxes) |*l, b| l.* = .{ .dy = b.dy, .k = 1 / (b.blur / 2 * std.math.sqrt2), .alpha = b.alpha };
-    for (under, 0..) |u, i| {
+    // The shader starts at desktop depth and blends farthest first. Only
+    // the far end at that depth is redundant. Use the animated depths.
+    const n = std.mem.trimEnd(f32, depth, &.{1}).len;
+    for (under[0..n], 0..) |u, i| {
         const ux: f32 = @floatFromInt(u.x + el);
         const uy: f32 = @floatFromInt(u.y + et);
         out.under[i] = .{ ux, uy, ux + @as(f32, @floatFromInt(u.w)), uy + @as(f32, @floatFromInt(u.h)) };
         out.under_f[i] = depth[i];
     }
-    out.under_n = @intCast(under.len);
+    out.under_n = @intCast(n);
     return out;
 }
 

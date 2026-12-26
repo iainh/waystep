@@ -362,6 +362,13 @@ const shadow_src =
     \\    float k = l.y / d;
     \\    float dy = l.x * d;
     \\    vec4 b = box + vec4(0.0, dy, 0.0, dy);
+    \\    // Along a straight edge one axis has full coverage. Measure from
+    \\    // the innermost corner centre: past 5 in erf units the Gaussian
+    \\    // there is below exp(-25), even as the depth changes.
+    \\    float inset = max(max(rad.x, rad.y), max(rad.z, rad.w)) * SC;
+    \\    vec2 dist = (min(p - b.xy, b.zw - p) - inset) * k;
+    \\    if (dist.x > 5.0) return l.z * max(coverage(p.y, b.y, b.w, k), 0.0);
+    \\    if (dist.y > 5.0) return l.z * max(coverage(p.x, b.x, b.z, k), 0.0);
     \\    float a = coverage(p.x, b.x, b.z, k) * coverage(p.y, b.y, b.w, k);
     \\    a -= spandrel(p, b.xy + rad.x * SC, rad.x, k);
     \\    a -= spandrel(p, vec2(b.z - rad.y * SC, b.y + rad.y * SC), rad.y, k);
