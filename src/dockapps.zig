@@ -377,9 +377,8 @@ pub fn destroyed(xv: *XView) void {
         d.app = null;
         a.dockapp = null;
         // The dockapp's references go, however many windows it withdrew.
-        // An ordinary window of its group, such as its preferences
-        // window, keeps the application.
-        var held: u32 = 0;
+        // Ordinary windows and the bouncer each keep their own reference.
+        var held: u32 = @intFromBool(a.bouncing);
         for (xw.server.views.items) |v| {
             if (v.iconic.app == a) held += 1;
         }

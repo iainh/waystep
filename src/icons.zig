@@ -196,6 +196,11 @@ pub const Application = struct {
     net_icon: ?*raster.Image = null,
     wm_hints: ?c.xcb_icccm_wm_hints_t = null,
 
+    fn setLeader(a: *Application, v: ?*View) void {
+        a.leader = v;
+        if (a.app_icon) |ai| ai.owner = v;
+    }
+
     /// icon->owner of the application icon, for wIconUpdate.
     fn owner(a: *const Application) Owner {
         return .{ .instance = a.instance, .class = a.class, .net_icon = a.net_icon, .wm_hints = a.wm_hints };
@@ -1127,6 +1132,8 @@ pub const Icons = struct {
         if (ic.appOf(key)) |a| {
             a.refcount += 1;
             v.iconic.app = a;
+            // A bounce may have kept the application alive between windows.
+            if (a.leader == null and a.dockapp == null and a.dock_item == null) a.setLeader(v);
             if (v.urgent) bounce.whileUrgent(ic, a);
             if (a.app_icon) |ai| if (ai.docked and ai.relaunching) ic.finishLaunch(ai);
             if (!v.isVisible()) ic.bounceApp(a);
@@ -1170,8 +1177,7 @@ pub const Icons = struct {
         for (ic.apps.items) |x| if (x == a) return bounce.bounce(ic, a);
     }
 
-    /// wApplicationDestroy's reference drop, for a reference other than a
-    /// window's.
+    /// Drops a window's or bouncer's reference to the application.
     pub fn releaseApplication(ic: *Icons, a: *Application) void {
         a.refcount -|= 1;
         if (a.refcount == 0) ic.destroyApplication(a);
@@ -1395,18 +1401,14 @@ pub const Icons = struct {
         const a = v.iconic.app orelse return;
         v.iconic.app = null;
         if (a.last_focused == v) a.last_focused = null;
-        a.refcount -= 1;
-        if (a.refcount > 0) {
-            if (a.leader == v) {
-                for (ic.server.views.items) |o| if (o != v and o.iconic.app == a) {
-                    a.leader = o;
-                    if (a.app_icon) |ai| ai.owner = o;
-                    break;
-                };
-            }
-            return;
+        if (a.leader == v) {
+            a.setLeader(null);
+            if (a.refcount > 1) for (ic.server.views.items) |o| if (o.iconic.app == a) {
+                a.setLeader(o);
+                break;
+            };
         }
-        ic.destroyApplication(a);
+        ic.releaseApplication(a);
     }
 
     /// The end of wApplicationDestroy, once no window holds the

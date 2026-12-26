@@ -36,6 +36,9 @@ const Bouncer = struct {
 
 /// wAppBounce.
 pub fn bounce(ic: *Icons, a: *Application) void {
+    // Dropping the last reference finishes pending launch callbacks before
+    // the application leaves the list. They must not start a new timer.
+    if (a.refcount == 0) return;
     if (ic.prefs.no_animations or a.bouncing or ic.prefs.no_bounce) return;
     const ai = a.app_icon orelse return;
     // The application arrived: this bounce takes over from the launch one.
