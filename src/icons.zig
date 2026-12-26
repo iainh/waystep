@@ -2167,7 +2167,7 @@ pub const Icons = struct {
     }
 
     /// trackDeadProcess (the exit status is not known: children are
-    /// reaped by SIGCHLD = SIG_IGN, so the "Could not execute" dialog for
+    /// reaped by the SIGCHLD handler, so the "Could not execute" dialog for
     /// status 111 is not shown).
     fn trackDeadProcess(ic: *Icons, d: *Dock, pid: c.pid_t) void {
         if (!ic.dockAlive(d)) return;

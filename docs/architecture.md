@@ -24,8 +24,8 @@ library: `menus.zig` puts `wm/menu.zig`'s menus on screen,
 `wm/moveres.zig`, and `pager.zig` animates `wm/wsmap.zig`.
 
 `src/c.h` lists every C header. The build translates it once and modules
-import it as `@import("c")`. `src/shim.c` holds the C that Zig cannot
-express or translate, such as wlroots' variadic log call.
+import it as `@import("c")`. The compositor calls wlroots and libpng
+directly. `child.zig` launches commands and reaps child processes.
 
 ## The server
 

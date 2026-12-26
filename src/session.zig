@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const child = @import("child.zig");
 const build_options = @import("build_options");
 const Server = @import("server.zig").Server;
 const View = @import("view.zig").View;
@@ -340,7 +341,7 @@ fn execCommand(command: []const u8) i32 {
     const argv = a.alloc(?[*:0]u8, args.len + 1) catch return -1;
     for (args, 0..) |x, i| argv[i] = x.ptr;
     argv[args.len] = null;
-    return c.ws_spawn_argv(@ptrCast(argv.ptr));
+    return child.spawn(argv.ptr);
 }
 
 /// wtokensplit: words separated by blanks, with "..." and '...' quoting
@@ -421,8 +422,8 @@ fn execScript(s: *Server, name: []const u8, wait: bool) void {
     defer gpa.free(paths);
     const file = dock.findFile(.{ .attributes = null, .icon_path = paths, .env = env, .home = home }, name) orelse return;
     defer gpa.free(file);
-    const failed = if (wait) c.ws_system(file.ptr) != 0 else c.ws_spawn(file.ptr) != 0;
-    if (failed) log.err("{s}:could not execute {s} script", .{ file, if (wait) "exit" else "initialization" });
+    if (!child.shell(file, if (wait) .wait else .detach))
+        log.err("{s}:could not execute {s} script", .{ file, if (wait) "exit" else "initialization" });
 }
 
 /// The installed data directory, or $WAYSTEP_PKGDATADIR.

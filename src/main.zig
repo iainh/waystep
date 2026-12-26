@@ -36,7 +36,7 @@ fn logToWlroots(comptime level: std.log.Level, comptime scope: @EnumLiteral(), c
         buf[buf.len - 1] = 0;
         break :blk buf[0 .. buf.len - 1 :0];
     };
-    c.ws_log(importance, msg.ptr);
+    c._wlr_log(importance, "%s", msg.ptr);
 }
 
 /// print_help, with waystep's own options after Window Maker's.
@@ -195,11 +195,11 @@ pub fn main(init: std.process.Init) u8 {
     opts.startup_cmds = cmds.items;
     session.arguments = all.items;
 
-    c.ws_log_init(if (debug) c.WLR_DEBUG else c.WLR_INFO);
+    c.wlr_log_init(if (debug) c.WLR_DEBUG else c.WLR_INFO, null);
     alloc.init();
     xdg_paths.renameOldDomains(gpa, init.environ_map, gnustep_paths.homeDir(init.environ_map));
     if (!session.flags.no_updates) wmaker_inst.checkDefaults(init.environ_map);
-    c.ws_reap_children();
+    @import("child.zig").installReaper();
     const server = Server.create(opts) catch |err| {
         std.debug.print("waystep: cannot start: {s}\n", .{@errorName(err)});
         return 1;

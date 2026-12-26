@@ -658,7 +658,7 @@ pub const Server = struct {
     /// The outputs (bit per index in `outputs`) still to capture, and the
     /// image they go into.
     capture_pending: u32 = 0,
-    capture_pixels: []u32 = &.{},
+    capture_pixels: [][3]u8 = &.{},
     capture_w: i32 = 0,
     capture_h: i32 = 0,
     exit_after_capture: bool = false,
@@ -873,7 +873,7 @@ pub const Server = struct {
     pub fn runStartup(s: *Server) void {
         s.importActivationEnvironment();
         wm_session.startup(s);
-        for (s.opts.startup_cmds) |cmd| _ = c.ws_spawn(cmd.ptr);
+        for (s.opts.startup_cmds) |cmd| _ = @import("child.zig").shell(cmd, .detach);
     }
 
     /// The defaults domains, the theme they describe and its fonts.
@@ -2419,8 +2419,8 @@ pub const Server = struct {
         if (s.capture_pixels.len == 0) {
             s.capture_w = @intFromFloat(@ceil(@as(f32, @floatFromInt(layout.width)) * scale));
             s.capture_h = @intFromFloat(@ceil(@as(f32, @floatFromInt(layout.height)) * scale));
-            s.capture_pixels = gpa.alloc(u32, @intCast(s.capture_w * s.capture_h)) catch &.{};
-            @memset(s.capture_pixels, 0);
+            s.capture_pixels = gpa.alloc([3]u8, @intCast(s.capture_w * s.capture_h)) catch &.{};
+            @memset(s.capture_pixels, .{ 0, 0, 0 });
         }
         if (s.capture_pixels.len > 0) {
             const bw = state.buffer.*.width;
@@ -2443,7 +2443,10 @@ pub const Server = struct {
                         const dx = ox + x;
                         if (dx < 0 or dx >= s.capture_w) continue;
                         const sx = @min(bw - 1, @as(i32, @intFromFloat(@as(f32, @floatFromInt(x)) / f)));
-                        s.capture_pixels[@intCast(dy * s.capture_w + dx)] = row[@intCast(sx)];
+                        const pixel = row[@intCast(sx)];
+                        s.capture_pixels[@intCast(dy * s.capture_w + dx)] = .{
+                            @truncate(pixel >> 16), @truncate(pixel >> 8), @truncate(pixel),
+                        };
                     }
                 }
             }
@@ -2504,11 +2507,18 @@ pub const Server = struct {
 
     /// Writes the capture to `path` and frees it.
     fn writeCapture(s: *Server, path: [:0]const u8) bool {
-        const ok = s.capture_pixels.len > 0 and
-            c.ws_write_png_xrgb(path.ptr, s.capture_pixels.ptr, s.capture_w, s.capture_h, s.capture_w * 4) == 0;
-        gpa.free(s.capture_pixels);
-        s.capture_pixels = &.{};
-        return ok;
+        if (s.capture_pixels.len == 0) return false;
+        defer {
+            gpa.free(s.capture_pixels);
+            s.capture_pixels = &.{};
+        }
+        var image: c.png_image = .{
+            .version = c.PNG_IMAGE_VERSION,
+            .width = @intCast(s.capture_w),
+            .height = @intCast(s.capture_h),
+            .format = c.PNG_FORMAT_RGB,
+        };
+        return c.png_image_write_to_file(&image, path.ptr, 0, s.capture_pixels.ptr, 0, null) != 0;
     }
 
     fn captureFrame(s: *Server, o: *Output) void {

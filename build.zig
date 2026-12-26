@@ -103,7 +103,6 @@ pub fn build(b: *std.Build) void {
     exe_mod.addLibraryPath(.{ .cwd_relative = wlr.libdir });
     if (wlr.private) exe_mod.addRPath(.{ .cwd_relative = wlr.libdir });
     exe_mod.linkSystemLibrary("wlroots-0.20", .{ .use_pkg_config = .no });
-    exe_mod.addCSourceFile(.{ .file = b.path("src/shim.c"), .flags = &.{"-DWLR_USE_UNSTABLE"} });
     exe_mod.addCSourceFile(.{ .file = dock_glue });
     const exe = b.addExecutable(.{ .name = "waystep", .root_module = exe_mod });
     // Only a private wlroots needs a RUNPATH, added above.

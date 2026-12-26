@@ -1014,8 +1014,7 @@ pub fn execCommand(command: []const u8, drop: ?[]const u8) c.pid_t {
         made += 1;
     }
     cargs[argv.len] = null;
-    // Without the signals the event loop blocks, which exec would keep.
-    const pid = c.ws_spawn_argv(@ptrCast(cargs.ptr));
+    const pid = @import("child.zig").spawn(cargs.ptr);
     return if (pid < 0) 0 else pid;
 }
 

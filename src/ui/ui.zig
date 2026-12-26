@@ -826,7 +826,7 @@ const Expansion = struct {
         const cmd = gpa.dupeSentinel(u8, e.out.items, 0) catch return e.destroy();
         defer gpa.free(cmd);
         e.destroy();
-        if (c.ws_spawn(cmd.ptr) != 0) log.err("cannot fork a new process", .{});
+        if (!@import("../child.zig").shell(cmd, .detach)) log.err("cannot fork a new process", .{});
     }
 
     /// parseuserinputpart: the text up to one of `ends` at depth 0, after

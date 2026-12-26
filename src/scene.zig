@@ -2463,7 +2463,7 @@ pub const Output = struct {
         const scanout = result == .success;
         if (o.prev_scanout != scanout) {
             o.prev_scanout = scanout;
-            c.ws_log(c.WLR_DEBUG, if (scanout) "Direct scan-out enabled" else "Direct scan-out disabled");
+            c._wlr_log(c.WLR_DEBUG, if (scanout) "Direct scan-out enabled" else "Direct scan-out disabled");
         }
         if (scanout) return true;
 

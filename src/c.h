@@ -2,7 +2,7 @@
  * uses the same module; wstk.h has the headers it needs. */
 #include "wstk.h"
 #include <signal.h>
-#include <setjmp.h>
+#include <png.h>
 #include <malloc.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -90,4 +90,3 @@
 #include "waystep-dock-v1-protocol.h"
 #include <dbus/dbus.h>
 #include <pulse/pulseaudio.h>
-#include "shim.h"
