@@ -649,6 +649,7 @@ fn outputBit(o: *const Output) u64 {
 fn updateOutputs(n: *Node, scn: *Scene, ignore: ?*Output, force: ?*Output) void {
     if (n.kind_ != .buffer) return;
     const b = n.asBuffer();
+    const ss = b.surface_ orelse return;
 
     var largest: u32 = 0;
     const old_primary = b.primary_output;
@@ -692,7 +693,6 @@ fn updateOutputs(n: *Node, scn: *Scene, ignore: ?*Output, force: ?*Output) void 
     const forced = if (force) |f| active & outputBit(f) != 0 else false;
     if (old_active == active and !forced and old_primary == b.primary_output) return;
 
-    const ss = b.surface_ orelse return;
     var list: [64]*Output = undefined;
     var count: usize = 0;
     var it = scn.outputIter();
@@ -2375,7 +2375,7 @@ pub const Output = struct {
     /// Adds the rects and buffers to draw, top to bottom.
     const ListBuilder = struct {
         o: *Output,
-        box: Box,
+        box: c.pixman_box32_t,
         calculate_visibility: bool,
         fractional: bool,
 
@@ -2403,15 +2403,23 @@ pub const Output = struct {
                     .tree, .pieces => {},
                 }
             }
-            var inter: Region = undefined;
-            c.pixman_region32_init(&inter);
-            defer c.pixman_region32_fini(&inter);
-            _ = c.pixman_region32_intersect_rect(&inter, &n.visible, d.box.x, d.box.y, dim(d.box.width), dim(d.box.height));
-            if (regionEmpty(&inter)) return false;
+            if (c.pixman_region32_contains_rectangle(&n.visible, &d.box) == c.PIXMAN_REGION_OUT) return false;
             d.o.render_list.append(gpa, .{ .node = n, .x = lx, .y = ly }) catch {};
             return false;
         }
     };
+
+    fn buildRenderList(o: *Output, box: *const Box, fractional: bool) []const Entry {
+        o.render_list.clearRetainingCapacity();
+        var builder = ListBuilder{
+            .o = o,
+            .box = .{ .x1 = box.x, .y1 = box.y, .x2 = box.x +| box.width, .y2 = box.y +| box.height },
+            .calculate_visibility = o.scene.calculate_visibility,
+            .fractional = fractional,
+        };
+        _ = nodesInBox(&o.scene.tree_.node_, box, &builder);
+        return o.render_list.items;
+    }
 
     /// Renders a frame into `state` without committing it.
     pub fn buildState(o: *Output, state: *c.struct_wlr_output_state) bool {
@@ -2451,10 +2459,7 @@ pub const Output = struct {
         rd.logical.height = @intFromFloat(@as(f32, @floatFromInt(rd.trans_height)) / rd.scale);
 
         const fractional = isFractional(rd.scale);
-        o.render_list.clearRetainingCapacity();
-        var builder = ListBuilder{ .o = o, .box = rd.logical, .calculate_visibility = scn.calculate_visibility, .fractional = fractional };
-        _ = nodesInBox(&scn.tree_.node_, &rd.logical, &builder);
-        const list = o.render_list.items;
+        const list = o.buildRenderList(&rd.logical, fractional);
 
         c.wlr_output_state_set_damage(state, &o.pending_commit_damage);
 
@@ -2494,7 +2499,7 @@ pub const Output = struct {
         _ = c.pixman_region32_copy(&background, &rd.damage);
         if (scn.calculate_visibility) {
             var i = list.len;
-            while (i > 0) {
+            while (i > 0 and !regionEmpty(&background)) {
                 i -= 1;
                 const e = list[i];
                 // Only the visible part: a black rect left out of the list
@@ -2551,7 +2556,6 @@ pub const Output = struct {
     /// The output's own frames and damage are left alone.
     pub fn renderRegion(o: *Output, x: c_int, y: c_int, buffer: *c.struct_wlr_buffer) bool {
         const output = o.wlr_output;
-        const scn = o.scene;
         var rd = RenderData{
             .transform = c.WL_OUTPUT_TRANSFORM_NORMAL,
             .scale = output.scale,
@@ -2570,10 +2574,7 @@ pub const Output = struct {
         const ly1: c_int = @intFromFloat(@ceil(@as(f64, @floatFromInt(y + buffer.height)) / s));
         const box = Box{ .x = o.x + lx0, .y = o.y + ly0, .width = lx1 - lx0, .height = ly1 - ly0 };
 
-        o.render_list.clearRetainingCapacity();
-        var builder = ListBuilder{ .o = o, .box = box, .calculate_visibility = scn.calculate_visibility, .fractional = isFractional(rd.scale) };
-        _ = nodesInBox(&scn.tree_.node_, &box, &builder);
-        const list = o.render_list.items;
+        const list = o.buildRenderList(&box, isFractional(rd.scale));
 
         const pass: *c.struct_wlr_render_pass = c.wlr_renderer_begin_buffer_pass(output.renderer, buffer, null) orelse return false;
         rd.pass = pass;
@@ -2662,14 +2663,6 @@ pub const Output = struct {
         var dst = Box{ .x = x, .y = y, .width = s.w, .height = s.h };
         rd.transformBox(&dst);
 
-        // The part drawn that is not opaque.
-        var transparent: Region = undefined;
-        c.pixman_region32_init(&transparent);
-        defer c.pixman_region32_fini(&transparent);
-        n.opaqueAt(x, y, &transparent);
-        rd.logicalToBuffer(&transparent, false);
-        _ = c.pixman_region32_subtract(&transparent, &region, &transparent);
-
         switch (n.kind_) {
             .tree => unreachable,
             .rect => {
@@ -2715,10 +2708,16 @@ pub const Output = struct {
                 opts.clip = &region;
                 opts.alpha = &b.opacity_;
                 opts.filter_mode = b.filter_mode;
-                opts.blend_mode = if (!o.scene.calculate_visibility or !regionEmpty(&transparent))
-                    c.WLR_RENDER_BLEND_MODE_PREMULTIPLIED
-                else
-                    c.WLR_RENDER_BLEND_MODE_NONE;
+                opts.blend_mode = c.WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
+                if (o.scene.calculate_visibility) {
+                    var transparent: Region = undefined;
+                    c.pixman_region32_init(&transparent);
+                    defer c.pixman_region32_fini(&transparent);
+                    n.opaqueAt(x, y, &transparent);
+                    rd.logicalToBuffer(&transparent, false);
+                    _ = c.pixman_region32_subtract(&transparent, &region, &transparent);
+                    if (regionEmpty(&transparent)) opts.blend_mode = c.WLR_RENDER_BLEND_MODE_NONE;
+                }
                 opts.transfer_function = b.transfer_function;
                 opts.primaries = if (b.primaries != 0) &primaries else null;
                 opts.luminance_multiplier = &luminance;
