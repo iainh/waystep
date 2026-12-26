@@ -629,5 +629,13 @@ and missing configuration, a missing install, Xwayland failing to start,
 clients killed in the middle of a move or resize, and outputs unplugged
 while in use. Give it a build made with `-Dleak-check`, so that memory
 left allocated at exit fails it too.
+
+`scripts/keybinding-test.sh PREFIX` presses every key binding with no
+window, with Wayland, X and shaded windows, and with a client killed right
+after the press. It repeats the Wayland window and the killed client for
+each `IconificationStyle` but `Random`, which picks one of the others. It
+runs with the software renderer and, where there is a render node, with
+GLES2: `--headless` alone never runs the GLES2 drawing code.
+
 [release-checklist.md](release-checklist.md) lists the checks that need
 real hardware.
