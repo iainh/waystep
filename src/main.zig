@@ -91,6 +91,8 @@ fn parseOutput(v: []const u8) ?HeadlessOutput {
     var scale: f32 = 1;
     if (at) |i| scale = std.fmt.parseFloat(f32, v[i + 1 ..]) catch return null;
     if (!(scale >= 0.25 and scale <= 8)) return null;
+    // The largest output `waystepctl output add` takes, in device pixels.
+    for ([_]u32{ w, h }) |n| if (@as(f32, @floatFromInt(n)) * scale > 16384) return null;
     return .{ .w = w, .h = h, .scale = scale };
 }
 
