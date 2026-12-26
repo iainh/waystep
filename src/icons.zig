@@ -942,6 +942,24 @@ pub const Icons = struct {
         }
     }
 
+    fn cancelGrab(ic: *Icons) void {
+        if (ic.grab.moving()) cursors.set(ic.server, .root);
+        ic.grab = .none;
+        ic.hideShadow();
+    }
+
+    /// The shared Clip tile and running applications can outlive their Dock.
+    pub fn dockGoingAway(ic: *Icons, d: *Dock) void {
+        switch (ic.grab) {
+            .dock_move => |g| if (g.dock == d) ic.cancelGrab(),
+            .appicon => |g| if (g.original == d or g.last == d) {
+                ic.moveAppIcon(g.ai, g.old_x, g.old_y);
+                ic.cancelGrab();
+            },
+            else => {},
+        }
+    }
+
     /// wAppIconDestroy.
     pub fn destroyAppIcon(ic: *Icons, ai: *AppIcon) void {
         ic.server.anim.finishNow();
@@ -950,12 +968,7 @@ pub const Icons = struct {
             .dock_move => |g| g.ai == ai,
             else => false,
         };
-        if (dragged) {
-            // Its application quit while it was being dragged.
-            if (ic.grab.moving()) cursors.set(ic.server, .root);
-            ic.grab = .none;
-            ic.hideShadow();
-        }
+        if (dragged) ic.cancelGrab();
         bounce.stopLaunch(ai);
         ic.closeSettingsPanel(ai);
         ic.removeFromList(ai);
@@ -1631,7 +1644,7 @@ pub const Icons = struct {
     }
 
     fn destroyMini(ic: *Icons, v: *View, m: *Icon) void {
-        if (ic.grab == .mini and ic.grab.mini.v == v) ic.grab = .none;
+        if (ic.grab == .mini and ic.grab.mini.v == v) ic.cancelGrab();
         if (ic.server.last_click_window == @as(?*const anyopaque, m)) ic.server.last_click_window = null;
         m.node().destroy();
         ic.server.ui.balloon.forget(m);
@@ -3060,10 +3073,13 @@ pub const Icons = struct {
 
     fn appIconMoveDrop(ic: *Icons, g: AppIconMove) void {
         const ai = g.ai;
+        ic.hideShadow();
+        if (!ic.appIconAlive(ai)) return;
+        if (g.original) |orig| if (!ic.dockAlive(orig)) return;
         if (g.ondock) {
             const last = g.last.?;
+            if (!ic.dockAlive(last)) return ic.moveAppIcon(ai, g.old_x, g.old_y);
             ic.moveAppIcon(ai, g.shad_x, g.shad_y);
-            ic.hideShadow();
             if (g.original == last) {
                 docks.reattachIcon(ic, last, ai, g.ix, g.iy);
                 ic.moveAppIcon(ai, ai.x_pos, ai.y_pos);
@@ -3078,7 +3094,6 @@ pub const Icons = struct {
                 docks.attachIconAsking(ic, last, ai, g.ix, g.iy, dockedLater, t);
             return;
         }
-        ic.hideShadow();
         if (g.original) |orig| {
             // DoKaboom is not drawn.
             docks.detach(ic, orig, ai);
@@ -3098,7 +3113,9 @@ pub const Icons = struct {
         const ic = the_icons orelse return;
         const ai = g.ai;
         const last = g.last.?;
-        if (!ic.appIconAlive(ai) or !ic.dockAlive(last)) return;
+        if (!ic.appIconAlive(ai)) return;
+        if (g.original) |orig| if (!ic.dockAlive(orig)) return;
+        if (!ic.dockAlive(last)) return ic.moveAppIcon(ai, g.old_x, g.old_y);
         if (!docked) {
             // Rejected (no command): it slides back.
             if (last.kind == .drawer) drawers.fillTheGap(ic, last, ai, false);

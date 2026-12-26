@@ -85,6 +85,7 @@ pub fn create(icons: *Icons, kind: Kind, name: ?[]const u8) !*Dock {
 
 /// wDockDestroy.
 pub fn destroy(icons: *Icons, d: *Dock) void {
+    icons.dockGoingAway(d);
     var i: usize = if (d.kind == .clip) 1 else 0;
     while (i < d.maxIcons()) : (i += 1) {
         const ai = d.icon_array[i] orelse continue;
@@ -349,9 +350,10 @@ fn onAnswer(ctx: ?*anyopaque, ans: dialog.Answer) void {
     const a = t.*;
     gpa.destroy(t);
     const ai = a.ai;
-    if (!a.icons.appIconAlive(ai) or !a.icons.dockAlive(a.d)) return a.done(a.ctx, false);
-    if (a.src) |src| if (!a.icons.dockAlive(src)) return a.done(a.ctx, false);
+    if (!a.icons.appIconAlive(ai)) return a.done(a.ctx, false);
     ai.editing = false;
+    if (!a.icons.dockAlive(a.d)) return a.done(a.ctx, false);
+    if (a.src) |src| if (!a.icons.dockAlive(src)) return a.done(a.ctx, false);
     if (ans.result == .default) {
         const text = ans.text orelse "";
         if (text.len > 0 and !std.mem.eql(u8, text, "-")) ai.command = gpa.dupe(u8, text) catch null;

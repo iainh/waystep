@@ -115,6 +115,7 @@ pub fn needsConfirmation(d: *const Dock) bool {
 /// drawerDestroy: a lone icon takes the drawer's Dock slot; several are
 /// detached and placed like undocked icons.
 pub fn remove(ic: *Icons, drawer: *Dock) void {
+    ic.dockGoingAway(drawer);
     const main = drawer.main().?;
     purgeInfo(ic, main.wm_instance, main.wm_class);
     if (drawer.icon_count == 2) {
