@@ -16,6 +16,7 @@ const c = @import("c");
 const icons_mod = @import("icons.zig");
 const Icons = icons_mod.Icons;
 const AppIcon = icons_mod.AppIcon;
+const XWayland = @import("xwayland.zig").XWayland;
 
 const gpa = @import("alloc.zig").gpa;
 
@@ -51,6 +52,7 @@ pub const Proxy = struct {
 };
 
 pub const Xdnd = struct {
+    owner: *XWayland,
     xc: *c.xcb_connection_t,
     root: c.xcb_window_t,
     source: ?*c.struct_wl_event_source = null,
@@ -58,8 +60,8 @@ pub const Xdnd = struct {
     /// selected_typelist: the first type of the last XdndEnter.
     selected: c.xcb_atom_t = 0,
 
-    pub fn create(loop: *c.struct_wl_event_loop, display: [*:0]const u8) ?*Xdnd {
-        const xc = c.xcb_connect(display, null) orelse return null;
+    pub fn create(owner: *XWayland) ?*Xdnd {
+        const xc = c.xcb_connect(owner.wlr.display_name, null) orelse return null;
         if (c.xcb_connection_has_error(xc) != 0) {
             c.xcb_disconnect(xc);
             return null;
@@ -68,7 +70,7 @@ pub const Xdnd = struct {
             c.xcb_disconnect(xc);
             return null;
         };
-        x.* = .{ .xc = xc, .root = c.xcb_setup_roots_iterator(c.xcb_get_setup(xc)).data.*.root };
+        x.* = .{ .owner = owner, .xc = xc, .root = c.xcb_setup_roots_iterator(c.xcb_get_setup(xc)).data.*.root };
         var cookies: [atom_names.len]c.xcb_intern_atom_cookie_t = undefined;
         for (atom_names, 0..) |n, i| cookies[i] = c.xcb_intern_atom(xc, 0, @intCast(n.len), n.ptr);
         for (cookies, 0..) |ck, i| {
@@ -76,12 +78,25 @@ pub const Xdnd = struct {
             defer c.free(r);
             x.atoms[i] = r.*.atom;
         }
-        x.source = c.wl_event_loop_add_fd(loop, c.xcb_get_file_descriptor(xc), c.WL_EVENT_READABLE, onReadable, x);
+        if (c.xcb_connection_has_error(xc) != 0) {
+            x.destroy();
+            return null;
+        }
+        x.source = c.wl_event_loop_add_fd(owner.server.loop, c.xcb_get_file_descriptor(xc), c.WL_EVENT_READABLE, onReadable, x) orelse {
+            x.destroy();
+            return null;
+        };
         return x;
     }
 
     pub fn destroy(x: *Xdnd) void {
         if (x.source) |s| _ = c.wl_event_source_remove(s);
+        // Drop windows belong to this connection. A new X server may
+        // reuse their IDs, even for windows belonging to other clients.
+        if (x.owner.xdnd == x) {
+            x.owner.xdnd = null;
+            for (x.owner.server.icons.appicons.items) |ai| ai.dnd = .{};
+        }
         c.xcb_disconnect(x.xc);
         gpa.destroy(x);
     }
@@ -152,8 +167,12 @@ pub const Xdnd = struct {
         return null;
     }
 
-    fn onReadable(_: c_int, _: u32, data: ?*anyopaque) callconv(.c) c_int {
+    fn onReadable(_: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
         const x: *Xdnd = @ptrCast(@alignCast(data));
+        if (mask & (c.WL_EVENT_HANGUP | c.WL_EVENT_ERROR) != 0) {
+            x.destroy();
+            return 0;
+        }
         while (c.xcb_poll_for_event(x.xc)) |ev| {
             defer c.free(ev);
             switch (ev.*.response_type & 0x7f) {
@@ -162,6 +181,7 @@ pub const Xdnd = struct {
                 else => {},
             }
         }
+        if (c.xcb_connection_has_error(x.xc) != 0) x.destroy();
         return 0;
     }
 

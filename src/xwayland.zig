@@ -124,6 +124,8 @@ pub const XWayland = struct {
     }
 
     fn onReady(self: *XWayland, _: ?*anyopaque) void {
+        // A restart can reach ready before the old drop connection's hangup.
+        if (self.xdnd) |x| x.destroy();
         const xc = self.conn() orelse return self.start();
         var cookies: [atom_names.len + window_types.len]c.xcb_intern_atom_cookie_t = undefined;
         for (atom_names, 0..) |n, i| cookies[i] = c.xcb_intern_atom(xc, 0, @intCast(n.len), n.ptr);
@@ -139,7 +141,7 @@ pub const XWayland = struct {
         self.root = c.xcb_setup_roots_iterator(c.xcb_get_setup(xc)).data.*.root;
         log.info("XWayland ready on DISPLAY={s}", .{std.mem.span(self.wlr.display_name)});
         self.server.protocols.publishWorkarea();
-        self.xdnd = xdnd.Xdnd.create(self.server.loop, self.wlr.display_name);
+        self.xdnd = xdnd.Xdnd.create(self);
         self.server.icons.syncDrops();
         self.setDefaultCursor();
         if (c.xcb_randr_query_version_reply(xc, c.xcb_randr_query_version(xc, 1, 6), null)) |r| {
