@@ -87,7 +87,7 @@ pub fn setup(s: *Server) void {
 }
 
 /// Whether the renderer draws shadows with the shader.
-fn shaderDraws() bool {
+pub fn shaderDraws() bool {
     const s = server orelse return false;
     return c.wlr_renderer_is_gles2(s.renderer);
 }
@@ -417,7 +417,6 @@ pub const Shadow = struct {
         } else {
             for (s.depth[0..n], list[0..n]) |*d, u| d.* = u.depth;
         }
-        if (!shaderDraws()) return;
         s.shown = null;
         s.show();
     }

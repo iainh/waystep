@@ -236,7 +236,7 @@ pub const Output = struct {
     fn onFrame(o: *Output, _: ?*anyopaque) void {
         const s = o.server;
         s.updateShadowSides();
-        s.updateShadowDepth();
+        if (@import("shadow.zig").shaderDraws()) s.updateShadowDepth();
         if (s.capture_path != null) {
             s.captureFrame(o);
         } else if (s.interact.overlayActive()) {
@@ -614,6 +614,15 @@ pub const Server = struct {
     scale_memory: std.ArrayList(RememberedScale) = .empty,
     /// The rectangles `heads` returns.
     head_rects: [xinerama.max_heads]xinerama.Rect = undefined,
+
+    // Shadow geometry is shared by all outputs. The shader's animated
+    // levels and depths live on the shadows themselves.
+    tile_owners: [tiling.max_windows]*View = undefined,
+    tile_rects: [tiling.max_windows + 8 * xinerama.max_heads]tiling.Rect = undefined,
+    tile_count: usize = 0,
+    tile_total: usize = 0,
+    sheets: [tiling.max_windows]Sheet = undefined,
+    sheet_count: usize = 0,
 
     cursor_mode: CursorMode = .passthrough,
     grab_view: ?*View = null,
@@ -1151,12 +1160,11 @@ pub const Server = struct {
     pub fn primaryOutput(s: *Server) ?*c.struct_wlr_output {
         const h = s.heads();
         if (h.rects.len == 0) return null;
-        return s.headOutput(h.primary);
+        return s.headOutput(h.rectFor(h.primary));
     }
 
-    /// The output that shows `head`, if one does.
-    fn headOutput(s: *Server, head: usize) ?*c.struct_wlr_output {
-        const r = s.heads().rectFor(head);
+    /// The output that shows the head at `r`, if one does.
+    fn headOutput(s: *Server, r: xinerama.Rect) ?*c.struct_wlr_output {
         return c.wlr_output_layout_output_at(s.output_layout, @floatFromInt(r.x), @floatFromInt(r.y));
     }
 
@@ -1180,8 +1188,9 @@ pub const Server = struct {
     /// windows keep their whole shadow, as does a window while it shades
     /// or unshades: its frame then is not the height tiling sees.
     fn updateShadowSides(s: *Server) void {
-        var rects: [tiling.max_windows + 8 * xinerama.max_heads]tiling.Rect = undefined;
-        var owners: [tiling.max_windows]*View = undefined;
+        const rects = &s.tile_rects;
+        const owners = &s.tile_owners;
+        var changed = false;
         var n: usize = 0;
         for (s.views.items) |v| {
             const tiled = v.isTiled() and s.anim.shade_view != v;
@@ -1191,21 +1200,30 @@ pub const Server = struct {
             if (!tiled) v.frame.setShadowSides(.{});
             if (!tiled or n == owners.len) continue;
             const bw = v.frame.borderWidth();
-            rects[n] = .{ .x = v.frame_x, .y = v.frame_y, .w = v.frame.width + 2 * bw, .h = v.frame.height + 2 * bw };
+            const rect: tiling.Rect = .{ .x = v.frame_x, .y = v.frame_y, .w = v.frame.width + 2 * bw, .h = v.frame.height + 2 * bw };
+            if (n >= s.tile_count or owners[n] != v or !std.meta.eql(rects[n], rect)) changed = true;
+            rects[n] = rect;
             owners[n] = v;
             n += 1;
         }
+        if (n != s.tile_count) changed = true;
+        s.tile_count = n;
+        if (n == 0) return;
         var total = n;
         const hs = s.heads();
         for (0..hs.count()) |h| {
             const r = hs.rectFor(h);
-            const areas = [2]tiling.Area{ .{ .x1 = r.x, .y1 = r.y, .x2 = r.x + r.w, .y2 = r.y + r.h }, s.headUsable(h).windows };
+            const areas = [2]tiling.Area{ .{ .x1 = r.x, .y1 = r.y, .x2 = r.x + r.w, .y2 = r.y + r.h }, s.usableForRect(r).windows };
             for (areas) |a| {
                 if (total + 4 > rects.len) break;
-                rects[total..][0..4].* = tiling.walls(a);
+                const walls = tiling.walls(a);
+                if (!changed and (total + 4 > s.tile_total or !std.meta.eql(rects[total..][0..4].*, walls))) changed = true;
+                rects[total..][0..4].* = walls;
                 total += 4;
             }
         }
+        if (!changed and total == s.tile_total) return;
+        s.tile_total = total;
         for (owners[0..n], 0..) |v, i| {
             // Every rect but its own.
             const self_rect = rects[i];
@@ -1214,6 +1232,8 @@ pub const Server = struct {
             rects[i] = self_rect;
         }
     }
+
+    const Sheet = struct { id: usize, x: i32, y: i32, w: i32, h: i32, height: u32 };
 
     /// Tells each window's shadow which windows below it falls on, and
     /// how far down each is. Windows lie like sheets of paper: each rests
@@ -1226,16 +1246,27 @@ pub const Server = struct {
         const depth_step = 0.35;
         // Past the frame, as far as the lifted shadow reaches.
         const reach = 96;
-        const Sheet = struct { id: usize, x: i32, y: i32, w: i32, h: i32, height: u32 };
-        var sheets: [tiling.max_windows]Sheet = undefined;
+        const sheets = &s.sheets;
         var n: usize = 0;
-        for (s.levels) |tree| {
+        levels: for (s.levels) |tree| {
             var next = tree.bottom();
             while (next) |node| : (next = node.above()) {
-                const v = s.viewOfTree(node) orelse continue;
-                if (!v.isVisible() or n == sheets.len) continue;
+                if (n == sheets.len) break :levels;
+                if (node.kind() != .tree) continue;
+                const v = View.fromFrame(node.asTree().frame orelse continue);
+                if (!v.isVisible()) continue;
                 const bw = v.frame.borderWidth();
                 var me: Sheet = .{ .id = @intFromPtr(v), .x = v.frame_x, .y = v.frame_y, .w = v.frame.width + 2 * bw, .h = v.frame.height + 2 * bw, .height = 1 };
+                // Only the sheets below affect this one. Keep the unchanged
+                // bottom of the stack, including its computed heights.
+                if (n < s.sheet_count) {
+                    const old = sheets[n];
+                    if (old.id == me.id and old.x == me.x and old.y == me.y and old.w == me.w and old.h == me.h) {
+                        n += 1;
+                        continue;
+                    }
+                    s.sheet_count = n;
+                }
                 const near = struct {
                     fn f(a: Sheet, b: Sheet) bool {
                         return b.x < a.x + a.w + reach and a.x - reach < b.x + b.w and b.y < a.y + a.h + reach and a.y - reach < b.y + b.h;
@@ -1260,21 +1291,19 @@ pub const Server = struct {
                 n += 1;
             }
         }
-    }
-
-    /// The view whose tree is `node`, a child of a level's tree.
-    fn viewOfTree(s: *Server, node: *scene.Node) ?*View {
-        for (s.views.items) |v| if (v.tree.node() == node) return v;
-        return null;
+        s.sheet_count = n;
     }
 
     /// scr->totalUsableArea[head] and scr->usableArea[head]
     /// (wScreenUpdateUsableArea), with layer-shell panels and the strip
     /// beside a camera notch as the struts.
     pub fn headUsable(s: *Server, head: usize) xinerama.Usable {
-        const r = s.heads().rectFor(head);
+        return s.usableForRect(s.heads().rectFor(head));
+    }
+
+    fn usableForRect(s: *Server, r: xinerama.Rect) xinerama.Usable {
         var strut: ?xinerama.Area = null;
-        if (s.headOutput(head)) |out| {
+        if (s.headOutput(r)) |out| {
             if (s.protocols.usableArea(out)) |u| {
                 strut = .{ .x1 = u.x, .y1 = u.y, .x2 = u.x + u.width, .y2 = u.y + u.height };
             }
@@ -2275,6 +2304,9 @@ pub const Server = struct {
     }
 
     pub fn viewDestroyed(s: *Server, v: *View) void {
+        // A new view may reuse this address before the next frame.
+        s.tile_count = 0;
+        s.sheet_count = 0;
         s.viewUnmapped(v);
     }
 

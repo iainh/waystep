@@ -158,6 +158,7 @@ pub const View = struct {
         };
         try v.frame.init(tree, &server.style);
         v.surface_tree = surface_tree(tree, shell) orelse return error.OutOfMemory;
+        tree.frame = &v.frame;
         v.client_tag = .{ .frame = &v.frame, .part = .client };
         v.surface_tree.node().setTag(&v.client_tag);
         tree.node().setEnabled(false);
@@ -459,8 +460,8 @@ pub const View = struct {
     /// Tiled: snapped to a half or quarter of the screen, or put in a cell
     /// of the grid tiling every window makes, and still there.
     pub fn isTiled(v: *const View) bool {
-        return v.isVisible() and !v.shaded and !v.fullscreen and v.isResizable() and
-            v.max.maximized & (Max.lefthalf | Max.righthalf | Max.tophalf | Max.bottomhalf | Max.grid) != 0;
+        return v.max.maximized & (Max.lefthalf | Max.righthalf | Max.tophalf | Max.bottomhalf | Max.grid) != 0 and
+            v.isVisible() and !v.shaded and !v.fullscreen and v.isResizable();
     }
 
     /// Mapped, on the current workspace (or omnipresent) and not iconified:

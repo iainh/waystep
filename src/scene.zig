@@ -707,6 +707,8 @@ fn updateOutputs(n: *Node, scn: *Scene, ignore: ?*Output, force: ?*Output) void 
 pub const Tree = struct {
     node_: Node,
     children: c.struct_wl_list = undefined,
+    /// Only the outer tree of a managed window, for stacking walks.
+    frame: ?*@import("frame.zig").Frame = null,
     /// Set when the tree shows a surface and its subsurfaces.
     subsurface: ?*SubsurfaceTree = null,
 
