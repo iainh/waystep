@@ -399,7 +399,7 @@ fn restoreLastWorkspace(s: *Server) void {
 
 /// execInitScript and ExecExitScript: `name` on
 /// "<user config>:<pkgdatadir>",
-/// run with /bin/sh. The exit script runs to completion; the autostart
+/// run with /bin/sh. The exit script has a time limit; the autostart
 /// script runs alongside, since the compositor must answer the clients
 /// it starts.
 fn execScript(s: *Server, name: []const u8, wait: bool) void {

@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const child = @import("../child.zig");
 const menu_mod = @import("menu.zig");
 const menucmd = @import("menucmd.zig");
 const menuparser = @import("menuparser.zig");
@@ -1036,20 +1037,23 @@ fn readPipe(gpa: Allocator, cmd: []const u8, timeout_ms: i64) ?[]u8 {
     if (pid < 0) return null;
     // Also here, so the group exists before any kill below.
     _ = c.setpgid(pid, pid);
-    const out = readFd(gpa, fds[0], timeout_ms);
-    if (out == null) _ = c.kill(-pid, c.SIGKILL);
-    _ = c.waitpid(pid, null, 0);
-    return out;
+    // Closing stdout does not mean the command has exited.
+    const deadline = child.nowMs() + timeout_ms;
+    if (readFd(gpa, fds[0], deadline)) |out| {
+        if (child.waitUntil(pid, null, deadline)) return out;
+        gpa.free(out);
+    }
+    child.killGroup(pid);
+    return null;
 }
 
 /// What `fd` gives until its end, or null past menuparser.max_file_size
-/// or after `timeout_ms`.
-fn readFd(gpa: Allocator, fd: c_int, timeout_ms: i64) ?[]u8 {
+/// or after `deadline`.
+fn readFd(gpa: Allocator, fd: c_int, deadline: i64) ?[]u8 {
     var out: std.ArrayList(u8) = .empty;
-    const deadline = nowMs() + timeout_ms;
     var chunk: [4096]u8 = undefined;
     while (true) {
-        const left = deadline - nowMs();
+        const left = deadline - child.nowMs();
         if (left <= 0) break;
         var pfd: c.struct_pollfd = .{ .fd = fd, .events = c.POLLIN, .revents = 0 };
         const ready = c.poll(&pfd, 1, @intCast(left));
@@ -1065,12 +1069,6 @@ fn readFd(gpa: Allocator, fd: c_int, timeout_ms: i64) ?[]u8 {
     }
     out.deinit(gpa);
     return null;
-}
-
-fn nowMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
-    return @as(i64, ts.tv_sec) * 1000 + @divTrunc(ts.tv_nsec, 1_000_000);
 }
 
 fn exists(path: []const u8) bool {
@@ -1169,10 +1167,11 @@ test "a pipe menu command that never stops is cut off" {
 }
 
 test "a pipe menu command that does not finish in time is cut off and killed" {
-    const t0 = nowMs();
+    const t0 = child.nowMs();
     // The background sleep holds the pipe open after the shell is gone.
     try testing.expectEqual(@as(?[]u8, null), readPipe(testing.allocator, "echo T EXEC x; sleep 30 & wait", 200));
-    try testing.expect(nowMs() - t0 < 5000);
+    try testing.expectEqual(@as(?[]u8, null), readPipe(testing.allocator, "echo T EXEC x; exec >&-; sleep 30", 200));
+    try testing.expect(child.nowMs() - t0 < 5000);
     const out = readPipe(testing.allocator, "echo T EXEC x", 5000).?;
     defer testing.allocator.free(out);
     try testing.expectEqualStrings("T EXEC x\n", out);
