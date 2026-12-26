@@ -198,9 +198,6 @@ pub const Context = struct {
     style: Style,
     prefs: Prefs = .{},
     hooks: Hooks,
-    /// app_menu_x/y: where new menus start.
-    app_menu_x: i32 = 0,
-    app_menu_y: i32 = 0,
 
     tracker: ?Tracker = null,
     title_grab: ?TitleGrab = null,
@@ -249,7 +246,6 @@ pub const Menu = struct {
     main_menu: bool,
     titled: bool,
     realized: bool = false,
-    app_menu: bool = false,
     mapped: bool = false,
     buttoned: bool = false,
     open_to_left: bool = false,
@@ -291,17 +287,7 @@ pub const Menu = struct {
             .main_menu = main_menu,
             .titled = title != null,
             .title = if (title) |t| try ctx.gpa.dupe(u8, t) else null,
-            .frame_x = ctx.app_menu_x,
-            .frame_y = ctx.app_menu_y,
         };
-        return m;
-    }
-
-    /// wMenuCreateForApp.
-    pub fn createForApp(ctx: *Context, title: ?[]const u8, main_menu: bool) !*Menu {
-        const m = try create(ctx, title, main_menu);
-        m.app_menu = true;
-        m.brother.app_menu = true;
         return m;
     }
 
@@ -580,18 +566,6 @@ pub const Menu = struct {
         m.brother.mapAt(x, y, false);
     }
 
-    /// wMenuMap.
-    pub fn map(m: *Menu) void {
-        m.ensureRealized();
-        if (m.app_menu and m.parent == null) {
-            m.frame_x = m.ctx.app_menu_x;
-            m.frame_y = m.ctx.app_menu_y;
-        }
-        m.mapped = true;
-        m.changed();
-        m.ctx.hooks.raise(m.ctx.hooks.ctx, m);
-    }
-
     /// wMenuUnmap.
     pub fn unmap(m: *Menu) void {
         m.buttoned = false;
@@ -678,11 +652,11 @@ pub const Menu = struct {
     /// closeCascade.
     pub fn closeCascade(m: *Menu) void {
         var parent = m.parent;
-        if (m.is_brother or (!m.buttoned and (!m.app_menu or m.parent != null))) {
+        if (m.is_brother or !m.buttoned) {
             m.selectEntry(-1);
             m.unmap();
             while (parent) |p| {
-                if (!((p.parent != null or !p.app_menu or p.is_brother) and !p.buttoned)) break;
+                if (p.buttoned) break;
                 p.selectEntry(-1);
                 p.unmap();
                 parent = p.parent;
@@ -1602,9 +1576,7 @@ fn trackRelease(ctx: *Context, t: Tracker) void {
     if (t.menu) |menu| if (menu.selected >= 0) {
         const e = menu.entry(menu.selected);
         if (e.callback != null and e.enabled and e.cascade < 0) {
-            if (!menu.buttoned and (!menu.app_menu or menu.parent != null)) {
-                menu.closeCascade();
-            } else menu.selectEntry(-1);
+            if (menu.buttoned) menu.selectEntry(-1) else menu.closeCascade();
             e.callback.?(menu, e);
         } else if (e.callback != null and e.cascade < 0) {
             menu.selectEntry(-1);
@@ -1633,7 +1605,7 @@ fn titleMouseDown(ctx: *Context, m: *Menu, p: Press) void {
         if (lower) h_.lower(h_.ctx, c) else h_.raise(h_.ctx, c);
         tmp = c;
     }
-    if (!m.buttoned and !m.is_brother and (!m.app_menu or m.parent != null)) {
+    if (!m.buttoned and !m.is_brother) {
         m.buttoned = true;
         m.changed();
         if (m.parent) |par| {
@@ -1756,8 +1728,8 @@ fn startScroll(ctx: *Context, m: *Menu) void {
     const omenu = m.parentMenu();
     // The pending jump back keeps its place but its timer stops.
     if (omenu.has_jump_back) hk(ctx).cancel_timer(hk(ctx).ctx, .jump_back);
-    const jump_back = !ctx.prefs.wrap_menus or omenu.app_menu;
-    if (!ctx.prefs.wrap_menus) omenu.raiseMenus(1) else m.raiseMenus(0);
+    const jump_back = !ctx.prefs.wrap_menus;
+    if (jump_back) omenu.raiseMenus(1) else m.raiseMenus(0);
     ctx.scroll = .{ .menu = m, .omenu = omenu, .jump_back = jump_back, .old_x = omenu.frame_x, .old_y = omenu.frame_y };
     if (!m.timer) m.scrollCallback();
 }
