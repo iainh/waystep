@@ -229,6 +229,8 @@ pub const Output = struct {
     /// OutputLayout turns it off, but it was the only display when it
     /// came: it goes off once another one is on (settleOutputs).
     left_on: bool = false,
+    /// The capture under way still needs a frame of it.
+    capture_pending: bool = false,
     frame: c.struct_wl_listener = .{},
     request_state: c.struct_wl_listener = .{},
     destroy: c.struct_wl_listener = .{},
@@ -249,6 +251,8 @@ pub const Output = struct {
         var ts: c.struct_timespec = undefined;
         _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
         o.scene_output.sendFrameDone(&ts);
+        // Last: what a waiting client sent next may remove this output.
+        s.finishCapture();
     }
 
     /// Commits the scene's frame, with adaptive sync turned on or off for
@@ -655,9 +659,7 @@ pub const Server = struct {
     /// Grabbing popups on dock items that took the keyboard, the last
     /// one having it.
     popup_keyboard: std.ArrayList(*Popup) = .empty,
-    /// The outputs (bit per index in `outputs`) still to capture, and the
-    /// image they go into.
-    capture_pending: u32 = 0,
+    /// The image the outputs are captured into.
     capture_pixels: [][3]u8 = &.{},
     capture_w: i32 = 0,
     capture_h: i32 = 0,
@@ -937,6 +939,10 @@ pub const Server = struct {
             wl.disconnect(&kb.modifiers);
         }
         s.stopSessionTarget();
+        if (s.capture_path) |p| gpa.free(p);
+        s.capture_path = null;
+        gpa.free(s.capture_pixels);
+        s.capture_pixels = &.{};
         // Saved while the docked applications still run, also when the
         // display stopped without Shutdown (quit, captures).
         s.anim.finishNow();
@@ -2324,13 +2330,12 @@ pub const Server = struct {
     /// is one.
     pub fn requestCapture(s: *Server, path: []const u8, waiter: ?*ipc_mod.Client) !void {
         if (s.outputs.items.len == 0) return error.NoOutput;
+        const copy = try gpa.dupeSentinel(u8, path, 0);
+        errdefer gpa.free(copy);
         if (waiter) |w| try s.capture_waiters.append(gpa, w);
         if (s.capture_path) |old| gpa.free(old);
-        s.capture_path = try gpa.dupeSentinel(u8, path, 0);
-        s.capture_pending = 0;
-        for (s.outputs.items, 0..) |o, i| {
-            if (c.wlr_output_layout_get(s.output_layout, o.wlr_output) != null) s.capture_pending |= @as(u32, 1) << @intCast(i);
-        }
+        s.capture_path = copy;
+        for (s.outputs.items) |o| o.capture_pending = true;
         // Damage the whole screen so the next frame renders everything.
         s.background.node().setEnabled(false);
         s.background.node().setEnabled(true);
@@ -2419,7 +2424,7 @@ pub const Server = struct {
         if (s.capture_pixels.len == 0) {
             s.capture_w = @intFromFloat(@ceil(@as(f32, @floatFromInt(layout.width)) * scale));
             s.capture_h = @intFromFloat(@ceil(@as(f32, @floatFromInt(layout.height)) * scale));
-            s.capture_pixels = gpa.alloc([3]u8, @intCast(s.capture_w * s.capture_h)) catch &.{};
+            s.capture_pixels = gpa.alloc([3]u8, @as(usize, @intCast(s.capture_w)) * @as(usize, @intCast(s.capture_h))) catch &.{};
             @memset(s.capture_pixels, .{ 0, 0, 0 });
         }
         if (s.capture_pixels.len > 0) {
@@ -2444,7 +2449,7 @@ pub const Server = struct {
                         if (dx < 0 or dx >= s.capture_w) continue;
                         const sx = @min(bw - 1, @as(i32, @intFromFloat(@as(f32, @floatFromInt(x)) / f)));
                         const pixel = row[@intCast(sx)];
-                        s.capture_pixels[@intCast(dy * s.capture_w + dx)] = .{
+                        s.capture_pixels[@as(usize, @intCast(dy)) * @as(usize, @intCast(s.capture_w)) + @as(usize, @intCast(dx))] = .{
                             @truncate(pixel >> 16), @truncate(pixel >> 8), @truncate(pixel),
                         };
                     }
@@ -2522,26 +2527,33 @@ pub const Server = struct {
     }
 
     fn captureFrame(s: *Server, o: *Output) void {
-        const index = std.mem.indexOfScalar(*Output, s.outputs.items, o) orelse return;
-        const bit = @as(u32, 1) << @intCast(index);
-        if (s.capture_pending & bit == 0) {
-            _ = o.scene_output.commit(.{});
-            return;
-        }
-        // Nothing rendered yet: try the next frame.
-        s.renderInto(o) orelse {
-            c.wlr_output_schedule_frame(o.wlr_output);
-            return;
-        };
-        s.capture_pending &= ~bit;
-        if (s.capture_pending != 0) return;
+        if (o.capture_pending) {
+            // Nothing rendered yet: try the next frame.
+            s.renderInto(o) orelse {
+                c.wlr_output_schedule_frame(o.wlr_output);
+                return;
+            };
+            o.capture_pending = false;
+        } else _ = o.scene_output.commit(.{});
+    }
 
-        const path = s.capture_path.?;
+    /// Writes the capture and replies once no output is left to draw.
+    fn finishCapture(s: *Server) void {
+        const path = s.capture_path orelse return;
+        // One unplugged or turned off since the request has no more frames.
+        for (s.outputs.items) |x| {
+            if (x.capture_pending and c.wlr_output_layout_get(s.output_layout, x.wlr_output) != null) return;
+        }
+
         const ok = s.writeCapture(path);
         gpa.free(path);
         s.capture_path = null;
-        for (s.capture_waiters.items) |w| w.reply(if (ok) "ok" else "error: capture failed");
-        s.capture_waiters.clearRetainingCapacity();
+        // A reply runs the lines its client sent meanwhile, and another
+        // capture among them adds a waiter.
+        var waiters = s.capture_waiters;
+        s.capture_waiters = .empty;
+        defer waiters.deinit(gpa);
+        for (waiters.items) |w| w.reply(if (ok) "ok" else "error: capture failed");
         if (s.exit_after_capture) {
             if (!ok) log.err("capture failed", .{});
             c.wl_display_terminate(s.display);
@@ -3210,6 +3222,8 @@ pub const Server = struct {
     pub fn layoutChanged(s: *Server) void {
         // Its thumbnails are laid out for the old heads.
         s.overview.closeNow();
+        // A capture may have waited for an output that just went.
+        if (s.capture_path != null) for (s.outputs.items) |o| c.wlr_output_schedule_frame(o.wlr_output);
         s.followLayout();
         if (s.xwayland) |x| x.syncPrimary();
         if (s.adding_outputs or s.tiles == null) return;
