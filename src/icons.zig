@@ -696,13 +696,6 @@ pub const Icons = struct {
         return res;
     }
 
-    /// set_icon_image_from_database: the instance.class Icon, without
-    /// the "*" default.
-    fn databaseImage(ic: *Icons, instance: ?[]const u8, class: ?[]const u8) ?*raster.Image {
-        const file = window_attributes.iconFile(ic.server.settings.attributes, instance, class, false, ignoreWarning) orelse return null;
-        return ic.loadFile(file);
-    }
-
     /// set_icon_image_from_database on an icon, which keeps its image when
     /// there is no database entry, then wIconUpdate.
     fn setUserImage(ic: *Icons, i: *Icon, instance: ?[]const u8, class: ?[]const u8, owner: ?Owner) void {
@@ -837,12 +830,6 @@ pub const Icons = struct {
             ic.def_image = ic.loadFile(file);
         }
         return if (ic.def_image) |i| i.retain() else null;
-    }
-
-    /// The database image, else the default (set_icon_image_from_database
-    /// then wIconUpdate for an icon without a client image).
-    fn iconImage(ic: *Icons, instance: ?[]const u8, class: ?[]const u8) ?*raster.Image {
-        return ic.databaseImage(instance, class) orelse ic.defaultImage();
     }
 
     /// wIconChangeImageFile: false when the file is not found on

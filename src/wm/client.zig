@@ -24,9 +24,7 @@ pub const POPUP_LEVEL = 101;
 
 /// WM_SIZE_HINTS flags.
 pub const USPosition = 1 << 0;
-pub const USSize = 1 << 1;
 pub const PPosition = 1 << 2;
-pub const PSize = 1 << 3;
 pub const PMinSize = 1 << 4;
 pub const PMaxSize = 1 << 5;
 pub const PResizeInc = 1 << 6;
@@ -324,9 +322,6 @@ pub fn handleWindowType(f: *ClientFlags, t: WindowType, owner_fullscreen: bool) 
     if (f.floating and FLOATING_LEVEL > layer) layer = FLOATING_LEVEL;
     return layer;
 }
-
-/// The window state flags wmaker reads at manage time.
-pub const InitialState = enum { normal, iconic, withdrawn };
 
 /// getFocusMode == WFM_NO_INPUT: the input hint is false and the client
 /// does not take WM_TAKE_FOCUS.

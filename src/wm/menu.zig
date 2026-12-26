@@ -215,10 +215,6 @@ pub const Context = struct {
     /// entry callbacks to find.
     owner: ?*anyopaque = null,
 
-    fn h(ctx: *Context) *const Hooks {
-        return &ctx.hooks;
-    }
-
     /// Whether a pointer grab of the menus is running.
     pub fn grabbing(ctx: *const Context) bool {
         return ctx.tracker != null or ctx.title_grab != null or ctx.close_grab != null;
@@ -259,7 +255,6 @@ pub const Menu = struct {
     /// The close button is drawn pushed.
     close_pushed: bool = false,
     on_destroy: ?*const fn (m: *Menu) void = null,
-    on_edit: ?*const fn (m: *Menu, e: *Entry) void = null,
     /// For the compositor: which menu this is, and its scene node.
     tag: usize = 0,
     node: ?*anyopaque = null,

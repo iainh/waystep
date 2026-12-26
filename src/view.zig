@@ -38,7 +38,6 @@ pub const MAX_TOPHALF = Max.tophalf;
 pub const MAX_BOTTOMHALF = Max.bottomhalf;
 pub const MAX_MAXIMUS = Max.maximus;
 pub const MAX_CENTRAL = Max.central;
-pub const MAX_KEYBOARD = Max.keyboard;
 
 /// MIN_WINDOW_SIZE in wconfig.h.
 const MIN_WINDOW_SIZE = 5;

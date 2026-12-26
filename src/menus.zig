@@ -1429,7 +1429,6 @@ pub const Menus = struct {
     pub fn makeWorkspaceMenu(m: *Menus, title: ?[]const u8) !*Menu {
         const ws = try Menu.create(&m.ctx, title, false);
         errdefer ws.destroy(true);
-        ws.on_edit = onWorkspaceEdited;
         _ = try ws.addCallback("New", newWorkspaceCommand, 0);
         _ = try ws.addCallback("Destroy Last", deleteWorkspaceCommand, 0);
         const e = try ws.addCallback("Last Used", lastWorkspaceCommand, 0);
@@ -1511,10 +1510,6 @@ pub const Menus = struct {
 
     fn switchWorkspaceCommand(mm: *Menu, e: *Entry) void {
         menusOf(mm).server.workspaces.switchTo(@intCast(e.data));
-    }
-
-    fn onWorkspaceEdited(mm: *Menu, e: *Entry) void {
-        menusOf(mm).server.workspaces.rename(@intCast(e.data), e.text);
     }
 
     // ---- menus of other modules ----

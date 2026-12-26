@@ -533,10 +533,8 @@ pub const Server = struct {
     cursor: *c.struct_wlr_cursor,
     /// Null in a headless session, whose captures have no cursor.
     cursor_mgr: ?*c.struct_wlr_xcursor_manager = null,
-    /// The xcursor theme and size, as XCURSOR_THEME and XCURSOR_SIZE give
-    /// them to clients.
+    /// The xcursor theme passed to clients through XCURSOR_THEME.
     cursor_theme: ?[:0]u8 = null,
-    cursor_size: u32 = 0,
     seat: *c.struct_wlr_seat,
     /// Touchpad swipes, pinches and holds that clients get.
     gestures: *c.struct_wlr_pointer_gestures_v1,
@@ -2963,7 +2961,6 @@ pub const Server = struct {
         const theme = gpa.dupeSentinel(u8, ch.theme, 0) catch return;
         if (s.cursor_theme) |t| gpa.free(t);
         s.cursor_theme = theme;
-        s.cursor_size = ch.size;
         var size_buf: [16]u8 = undefined;
         const size_z = std.fmt.bufPrintSentinel(&size_buf, "{d}", .{ch.size}, 0) catch unreachable;
         _ = c.setenv("XCURSOR_THEME", theme.ptr, 1);

@@ -75,7 +75,6 @@ pub const Prefs = struct {
     double_click_fullscreen: bool = false,
     window_placement: defaults.Placement = .auto,
     icon_size: i32 = 64,
-    resize_increment: i32 = 0,
     /// How far outside its frame a window's edges can be grabbed to
     /// resize it (0: only the resizebar).
     resize_edge_width: i32 = 8,
@@ -106,7 +105,6 @@ pub const Prefs = struct {
             .double_click_fullscreen = d.boolean("DbClickFullScreen"),
             .window_placement = d.enumeration("WindowPlacement", defaults.Placement),
             .icon_size = d.int("IconSize"),
-            .resize_increment = d.int("ResizeIncrement"),
             .resize_edge_width = d.int("ResizeEdgeWidth"),
             .resize_snap = d.int("ResizeSnapDistance"),
         };
