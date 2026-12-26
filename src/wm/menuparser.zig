@@ -420,24 +420,28 @@ pub const Parser = struct {
         }
     }
 
-    fn readFile(gpa: Allocator, path: []const u8) ?[]u8 {
+    /// A menu or include must be a regular file. Open nonblocking so even
+    /// a FIFO without a writer cannot stall the compositor before fstat.
+    pub fn readFile(gpa: Allocator, path: []const u8) ?[]u8 {
+        const c = @import("c");
         const z = gpa.dupeSentinel(u8, path, 0) catch return null;
         defer gpa.free(z);
-        const f = std.c.fopen(z.ptr, "rb") orelse return null;
-        defer _ = std.c.fclose(f);
+        const fd = c.open(z.ptr, c.O_RDONLY | c.O_NONBLOCK | c.O_CLOEXEC);
+        if (fd < 0) return null;
+        defer _ = c.close(fd);
+        var st: c.struct_stat = undefined;
+        if (c.fstat(fd, &st) != 0 or st.st_mode & c.S_IFMT != c.S_IFREG) return null;
         var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(gpa);
         var chunk: [4096]u8 = undefined;
         while (true) {
-            const n = std.c.fread(&chunk, 1, chunk.len, f);
+            const n = c.read(fd, &chunk, chunk.len);
+            if (n < 0 and c.__errno_location().* == c.EINTR) continue;
+            if (n < 0) return null;
             if (n == 0) break;
-            if (out.items.len + n > max_file_size) {
-                out.deinit(gpa);
-                return null;
-            }
-            out.appendSlice(gpa, chunk[0..n]) catch {
-                out.deinit(gpa);
-                return null;
-            };
+            const got = chunk[0..@intCast(n)];
+            if (out.items.len + got.len > max_file_size) return null;
+            out.appendSlice(gpa, got) catch return null;
         }
         return out.toOwnedSlice(gpa) catch null;
     }
@@ -1075,6 +1079,18 @@ test "a macro expanded inside a long token is truncated, not overrun" {
     defer l.deinit(testing.allocator);
     try testing.expect(std.mem.startsWith(u8, l.parameter.?, &dashes ++ "xxx"));
     try testing.expect(l.parameter.?.len <= MAXLINE + 1);
+}
+
+test "menu files and includes reject a FIFO without a writer" {
+    const c = @import("c");
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = buf[0..try tmp.dir.realPath(testing.io, &buf)];
+    const path = try std.fmt.allocPrintSentinel(testing.allocator, "{s}/fifo", .{dir}, 0);
+    defer testing.allocator.free(path);
+    try testing.expect(c.mkfifo(path.ptr, 0o600) == 0);
+    try testing.expectEqual(null, Parser.readFile(testing.allocator, path));
 }
 
 test "a file that includes itself twice opens a bounded number of files" {

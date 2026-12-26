@@ -172,7 +172,16 @@ pub const Loader = struct {
     }
 
     fn readPropList(l: *Loader, path: []const u8) ?*PropList {
-        return defaults.readDomainFile(l.gpa, l.io, path, l.actions.warn) catch null;
+        // The property-list probe runs before the text menu reader. Both
+        // must reject a FIFO without waiting for a writer.
+        const data = menuparser.Parser.readFile(l.gpa, path) orelse return null;
+        defer l.gpa.free(data);
+        var diag: proplist.Diagnostic = .{};
+        return proplist.parse(l.gpa, data, &diag) catch {
+            if (diag.complaints > 0) l.warn("syntax error in file {s}, line {d}: {s}", .{ path, diag.line, diag.message });
+            if (diag.comment_hint) l.actions.warn("Comments are not allowed inside WayStep owned domain files.");
+            return null;
+        };
     }
 
     fn mtime(l: *Loader, path: []const u8) ?i64 {
@@ -192,7 +201,7 @@ pub const Loader = struct {
         if (l.domain == null) {
             const global = xdg_paths.globalDefaultsPath(l.gpa, l.env, l.pkgconfdir, "RootMenu") catch return;
             defer l.gpa.free(global);
-            l.domain = defaults.readGlobalDomain(l.gpa, l.io, global, false, l.actions.warn) catch null;
+            l.domain = l.readPropList(global);
         }
         l.mergeGlobalMenus();
     }
@@ -506,7 +515,7 @@ pub const Loader = struct {
 
     /// readMenuFile.
     fn readMenuFile(l: *Loader, file_name: []const u8) anyerror!?*Menu {
-        const data = readWholeFile(l.gpa, file_name) orelse {
+        const data = menuparser.Parser.readFile(l.gpa, file_name) orelse {
             l.warn("could not open menu file \"{s}\"", .{file_name});
             return null;
         };
@@ -1001,14 +1010,6 @@ fn pipeCommand(flat: []const u8) []const u8 {
     return flat[if (flat.len > 1 and flat[1] == '|') 2 else 1..];
 }
 
-fn readWholeFile(gpa: Allocator, path: []const u8) ?[]u8 {
-    const z = gpa.dupeSentinel(u8, path, 0) catch return null;
-    defer gpa.free(z);
-    const f = c.fopen(z.ptr, "rb") orelse return null;
-    defer _ = c.fclose(f);
-    return readStream(gpa, f);
-}
-
 /// How long a pipe menu's command may run. The menu waits for it with
 /// the compositor stopped, so one that takes longer is killed, with what
 /// it started, and its menu is not opened.
@@ -1070,25 +1071,6 @@ fn nowMs() i64 {
     var ts: c.struct_timespec = undefined;
     _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
     return @as(i64, ts.tv_sec) * 1000 + @divTrunc(ts.tv_nsec, 1_000_000);
-}
-
-/// The whole stream, or null past menuparser.max_file_size.
-fn readStream(gpa: Allocator, f: *c.FILE) ?[]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    var chunk: [4096]u8 = undefined;
-    while (true) {
-        const n = c.fread(&chunk, 1, chunk.len, f);
-        if (n == 0) break;
-        if (out.items.len + n > menuparser.max_file_size) {
-            out.deinit(gpa);
-            return null;
-        }
-        out.appendSlice(gpa, chunk[0..n]) catch {
-            out.deinit(gpa);
-            return null;
-        };
-    }
-    return out.toOwnedSlice(gpa) catch null;
 }
 
 fn exists(path: []const u8) bool {
