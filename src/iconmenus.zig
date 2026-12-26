@@ -694,13 +694,26 @@ fn confirmKill(ic: *Icons, name: []const u8, cb: dialog.Callback, ctx: ?*anyopaq
 
 /// wClientKill for every window of the application.
 fn killApplication(ic: *Icons, a: *Application) void {
-    const list = gpa.dupe(*@import("view.zig").View, ic.server.views.items) catch return;
-    defer gpa.free(list);
-    for (list) |v| if (v.iconic.app == a) v.kill();
-    // wClientKill of the main window, which a dockapp does not show, or
-    // of a dock item's program.
+    const c = @import("c");
+    // A dock item has its own application, with no ordinary windows.
+    if (a.dock_item) |d| return d.kill();
+    // X kills only queue requests. A Wayland disconnect synchronously
+    // destroys every view of that client and may free `a` too.
+    var clients: std.ArrayList(*c.struct_wl_client) = .empty;
+    defer clients.deinit(gpa);
+    for (ic.server.views.items) |v| {
+        if (v.iconic.app != a) continue;
+        switch (v.shell) {
+            .xwayland => |xv| xv.kill(),
+            .xdg => |t| {
+                const client = c.wl_resource_get_client(t.resource) orelse continue;
+                if (std.mem.indexOfScalar(*c.struct_wl_client, clients.items, client) == null)
+                    clients.append(gpa, client) catch return;
+            },
+        }
+    }
     if (a.dockapp) |d| d.kill();
-    if (a.dock_item) |d| d.kill();
+    for (clients.items) |client| c.wl_client_destroy(client);
 }
 
 fn killCb(_: *Menu, e: *Entry) void {
