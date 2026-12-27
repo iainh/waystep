@@ -13,8 +13,7 @@
 //! used them is done, as wlr_scene does.
 //!
 //! Left out, because WayStep does not use them: color management, gamma
-//! LUTs applied by the scene, dmabuf feedback, timers and the
-//! WLR_SCENE_DEBUG_DAMAGE options.
+//! LUTs applied by the scene, timers and the WLR_SCENE_DEBUG_DAMAGE options.
 
 const std = @import("std");
 const c = @import("c");
@@ -690,6 +689,9 @@ fn updateOutputs(n: *Node, scn: *Scene, ignore: ?*Output, force: ?*Output) void 
 
     const old_active = b.active_outputs;
     b.active_outputs = active;
+    if (old_primary != b.primary_output) {
+        if (old_primary) |o| if (o.candidate == ss) o.clearFeedback();
+    }
     const forced = if (force) |f| active & outputBit(f) != 0 else false;
     if (old_active == active and !forced and old_primary == b.primary_output) return;
 
@@ -1313,6 +1315,7 @@ const SceneSurface = struct {
 
     /// When its buffer node is destroyed.
     fn finish(ss: *SceneSurface) void {
+        if (ss.buffer.primary_output) |o| if (o.candidate == ss) o.clearFeedback();
         ss.unmarkClientBuffer();
         wl.disconnect(&ss.surface_destroy);
         wl.disconnect(&ss.surface_commit);
@@ -1908,6 +1911,7 @@ pub const Scene = struct {
     outputs: c.struct_wl_list = undefined,
     restack_xwayland: bool = true,
     direct_scanout: bool = true,
+    dmabuf: ?*c.struct_wlr_linux_dmabuf_v1 = null,
     calculate_visibility: bool = true,
     /// Counts the changes to the scene that can change what a point hits.
     changes: u64 = 0,
@@ -2175,17 +2179,93 @@ pub const Output = struct {
     out_timeline: ?*c.struct_wlr_drm_syncobj_timeline = null,
     in_point: u64 = 0,
     out_point: u64 = 0,
-    prev_scanout: bool = false,
+    candidate: ?*SceneSurface = null,
+    feedback_frames: u8 = 0,
+    feedback: enum { unavailable, default, scanout, failed } = .unavailable,
+    pending: Frame = .{},
+    last: Frame = .{},
+    commits: u64 = 0,
+    direct: u64 = 0,
+    last_present_ns: i64 = 0,
+    intervals: [120]u32 = undefined,
+    interval_count: usize = 0,
+    interval_index: usize = 0,
     render_list: std.ArrayList(Entry) = .empty,
     events_destroy: c.struct_wl_signal = undefined,
     output_commit: c.struct_wl_listener = .{},
+    output_present: c.struct_wl_listener = .{},
     output_damage: c.struct_wl_listener = .{},
     output_needs_frame: c.struct_wl_listener = .{},
 
     /// A rect or buffer to draw, at (x, y) in layout coordinates.
     const Entry = struct { node: *Node, x: i32, y: i32 };
 
-    const Scanout = enum { ineligible, candidate, success };
+    const Scanout = enum {
+        no_frame,
+        disabled,
+        empty,
+        multiple,
+        non_buffer,
+        modeset,
+        locked,
+        no_buffer,
+        transform,
+        colour,
+        copy_failed,
+        rejected,
+        direct,
+    };
+
+    const Frame = struct {
+        reason: Scanout = .no_frame,
+        entries: usize = 0,
+        width: i32 = 0,
+        height: i32 = 0,
+        format: u32 = 0,
+        modifier: u64 = 0,
+        explicit_sync: bool = false,
+    };
+
+    fn clearFeedback(o: *Output) void {
+        if (o.feedback == .scanout) {
+            _ = c.wlr_linux_dmabuf_v1_set_surface_feedback(o.scene.dmabuf.?, o.candidate.?.surface, null);
+        }
+        o.candidate = null;
+        o.feedback_frames = 0;
+        if (o.feedback != .unavailable) o.feedback = .default;
+    }
+
+    // As in wlroots, wait 30 frames in either direction so a brief overlay
+    // doesn't make the client rebuild its swapchain. A failed plane test is
+    // exactly when the client may need a different format or modifier.
+    fn updateFeedback(o: *Output, target: ?*SceneSurface) void {
+        if (o.feedback == .unavailable) return;
+        if (target == null) {
+            if (o.candidate == null) return;
+            o.feedback_frames -= 1;
+            if (o.feedback_frames == 0) o.clearFeedback();
+            return;
+        }
+        if (o.candidate != target) {
+            o.clearFeedback();
+            o.candidate = target;
+        }
+        const threshold = 30;
+        if (o.feedback_frames == threshold) return;
+        o.feedback_frames += 1;
+        if (o.feedback_frames < threshold or o.feedback == .scanout) return;
+
+        var fb: c.struct_wlr_linux_dmabuf_feedback_v1 = .{};
+        o.feedback = .failed;
+        if (!c.wlr_linux_dmabuf_feedback_v1_init_with_options(&fb, &.{
+            .main_renderer = o.wlr_output.renderer,
+            .scanout_primary_output = o.wlr_output,
+        })) return;
+        defer c.wlr_linux_dmabuf_feedback_v1_finish(&fb);
+        // A secondary GPU may only provide the renderer's fallback tranche.
+        if (fb.tranches.size <= @sizeOf(c.struct_wlr_linux_dmabuf_feedback_v1_tranche)) return;
+        if (c.wlr_linux_dmabuf_v1_set_surface_feedback(o.scene.dmabuf.?, target.?.surface, &fb)) o.feedback = .scanout;
+    }
 
     const addon_impl = c.struct_wlr_addon_interface{ .name = "waystep_scene_output", .destroy = onAddonDestroy };
 
@@ -2208,6 +2288,7 @@ pub const Output = struct {
         }
 
         const drm_fd = c.wlr_backend_get_drm_fd(wlr_output.backend);
+        if (drm_fd >= 0 and s.dmabuf != null) o.feedback = .default;
         const renderer: ?*c.struct_wlr_renderer = wlr_output.renderer;
         if (drm_fd >= 0 and wlr_output.backend.*.features.timeline and renderer != null and renderer.?.features.timeline) {
             o.in_timeline = c.wlr_drm_syncobj_timeline_create(drm_fd);
@@ -2228,6 +2309,7 @@ pub const Output = struct {
         c.wl_list_insert(prev_link, &o.link);
         c.wl_signal_init(&o.events_destroy);
         wl.connect(&wlr_output.events.commit, Output, "output_commit", o, onCommit);
+        wl.connect(&wlr_output.events.present, Output, "output_present", o, onPresent);
         wl.connect(&wlr_output.events.damage, Output, "output_damage", o, onDamage);
         wl.connect(&wlr_output.events.needs_frame, Output, "output_needs_frame", o, onNeedsFrame);
         o.updateGeometry(false);
@@ -2242,6 +2324,7 @@ pub const Output = struct {
         c.pixman_region32_fini(&o.pending_commit_damage);
         c.wl_list_remove(&o.link);
         wl.disconnect(&o.output_commit);
+        wl.disconnect(&o.output_present);
         wl.disconnect(&o.output_damage);
         wl.disconnect(&o.output_needs_frame);
         for ([_]?*c.struct_wlr_drm_syncobj_timeline{ o.in_timeline, o.out_timeline }) |tl| if (tl) |t| {
@@ -2302,11 +2385,35 @@ pub const Output = struct {
         c.pixman_region32_fini(&r);
     }
 
+    fn onPresent(o: *Output, data: ?*anyopaque) void {
+        const ev: *const c.struct_wlr_output_event_present = @ptrCast(@alignCast(data.?));
+        if (!ev.presented) return;
+        const now = ev.when.tv_sec * std.time.ns_per_s + ev.when.tv_nsec;
+        const delta = now - o.last_present_ns;
+        if (delta <= 0) return;
+        o.last_present_ns = now;
+        if (delta >= std.time.ns_per_s) {
+            o.interval_count = 0;
+            o.interval_index = 0;
+            return;
+        }
+        o.intervals[o.interval_index] = @intCast(delta);
+        o.interval_index = (o.interval_index + 1) % o.intervals.len;
+        o.interval_count = @min(o.interval_count + 1, o.intervals.len);
+    }
+
     fn onCommit(o: *Output, data: ?*anyopaque) void {
         const event: *c.struct_wlr_output_event_commit = @ptrCast(@alignCast(data.?));
         const state: *const c.struct_wlr_output_state = event.state;
         // Damage committed with a buffer reached the backend.
         if (state.committed & c.WLR_OUTPUT_STATE_BUFFER != 0) {
+            const direct = o.pending.reason == .direct;
+            if ((o.last.reason == .direct) != direct)
+                c._wlr_log(c.WLR_DEBUG, if (direct) "Direct scan-out enabled" else "Direct scan-out disabled");
+            o.last = o.pending;
+            o.pending = .{};
+            o.commits += 1;
+            if (direct) o.direct += 1;
             if (state.committed & c.WLR_OUTPUT_STATE_DAMAGE != 0) {
                 _ = c.pixman_region32_subtract(&o.pending_commit_damage, &o.pending_commit_damage, &state.damage);
             } else {
@@ -2459,13 +2566,19 @@ pub const Output = struct {
         c.wlr_output_state_set_damage(state, &o.pending_commit_damage);
 
         // A lone buffer can go to the display as it is.
-        const result: Scanout = if (list.len == 1) o.tryScanout(&list[0], state, &rd) else .ineligible;
-        const scanout = result == .success;
-        if (o.prev_scanout != scanout) {
-            o.prev_scanout = scanout;
-            c._wlr_log(c.WLR_DEBUG, if (scanout) "Direct scan-out enabled" else "Direct scan-out disabled");
+        o.pending = .{ .entries = list.len };
+        o.pending.reason = if (!scn.direct_scanout) .disabled else switch (list.len) {
+            0 => .empty,
+            1 => o.tryScanout(&list[0], state, &rd),
+            else => .multiple,
+        };
+        if (o.pending.reason == .direct or o.pending.reason == .rejected) {
+            const b = list[0].node.asBuffer();
+            o.updateFeedback(if (b.primary_output == o) b.surface_ else null);
+        } else {
+            o.updateFeedback(null);
         }
-        if (scanout) return true;
+        if (o.pending.reason == .direct) return true;
 
         if (!c.wlr_output_configure_primary_swapchain(output, state, &output.swapchain)) return false;
         const buffer: *c.struct_wlr_buffer = c.wlr_swapchain_acquire(output.swapchain) orelse return false;
@@ -2591,27 +2704,26 @@ pub const Output = struct {
     }
 
     fn tryScanout(o: *Output, e: *const Entry, state: *c.struct_wlr_output_state, rd: *const RenderData) Scanout {
-        if (!o.scene.direct_scanout) return .ineligible;
-        if (e.node.kind_ != .buffer) return .ineligible;
+        if (e.node.kind_ != .buffer) return .non_buffer;
         // Legacy DRM breaks on a modeset with a scanout buffer.
-        if (state.committed & (c.WLR_OUTPUT_STATE_MODE | c.WLR_OUTPUT_STATE_ENABLED | c.WLR_OUTPUT_STATE_RENDER_FORMAT) != 0) return .ineligible;
-        if (!c.wlr_output_is_direct_scanout_allowed(o.wlr_output)) return .ineligible;
+        if (state.committed & (c.WLR_OUTPUT_STATE_MODE | c.WLR_OUTPUT_STATE_ENABLED | c.WLR_OUTPUT_STATE_RENDER_FORMAT) != 0) return .modeset;
+        if (!c.wlr_output_is_direct_scanout_allowed(o.wlr_output)) return .locked;
 
         const b = e.node.asBuffer();
-        const buf = b.buffer_ orelse return .ineligible;
+        const buf = b.buffer_ orelse return .no_buffer;
         var dw: c_int = buf.width;
         var dh: c_int = buf.height;
         c.wlr_output_transform_coords(b.transform_, &dw, &dh);
         const default_box = FBox{ .x = 0, .y = 0, .width = @floatFromInt(dw), .height = @floatFromInt(dh) };
-        if (b.transform_ != rd.transform) return .ineligible;
+        if (b.transform_ != rd.transform) return .transform;
 
         const img: ?*const c.struct_wlr_output_image_description = if (state.committed & c.WLR_OUTPUT_STATE_IMAGE_DESCRIPTION != 0) state.image_description else o.wlr_output.image_description;
-        if (!scanoutColorAllowed(img, b)) return .ineligible;
+        if (!scanoutColorAllowed(img, b)) return .colour;
 
         var pending: c.struct_wlr_output_state = undefined;
         c.wlr_output_state_init(&pending);
         defer c.wlr_output_state_finish(&pending);
-        if (!c.wlr_output_state_copy(&pending, state)) return .candidate;
+        if (!c.wlr_output_state_copy(&pending, state)) return .copy_failed;
 
         if (!c.wlr_fbox_empty(&b.src_box) and !c.wlr_fbox_equal(&b.src_box, &default_box)) pending.buffer_src_box = b.src_box;
         const s = e.node.size();
@@ -2626,19 +2738,27 @@ pub const Output = struct {
                 out_buf = sb;
             };
         }
+        o.pending.width = out_buf.width;
+        o.pending.height = out_buf.height;
+        o.pending.explicit_sync = b.wait != null;
+        var attrs: c.struct_wlr_dmabuf_attributes = undefined;
+        if (c.wlr_buffer_get_dmabuf(out_buf, &attrs)) {
+            o.pending.format = attrs.format;
+            o.pending.modifier = attrs.modifier;
+        }
         c.wlr_output_state_set_buffer(&pending, out_buf);
         if (b.wait) |w| c.wlr_output_state_set_wait_timeline(&pending, w.timeline, w.point);
         if (o.out_timeline) |t| {
             o.out_point += 1;
             c.wlr_output_state_set_signal_timeline(&pending, t, o.out_point);
         }
-        if (!c.wlr_output_test_state(o.wlr_output, &pending)) return .candidate;
+        if (!c.wlr_output_test_state(o.wlr_output, &pending)) return .rejected;
 
-        _ = c.wlr_output_state_copy(state, &pending);
+        if (!c.wlr_output_state_copy(state, &pending)) return .copy_failed;
         // Released at the point the commit signals, as in wlr_scene.
         const release: ?SyncPoint = if (o.out_timeline) |t| .{ .timeline = t, .point = o.out_point } else null;
         if (b.surface_) |ss| ss.sampled(o, true, release);
-        return .success;
+        return .direct;
     }
 
     fn renderEntry(o: *Output, e: *const Entry, rd: *RenderData) void {

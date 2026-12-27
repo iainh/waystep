@@ -120,6 +120,28 @@ directories, or else sets them up from the installed defaults, as Window
 Maker's `wmaker.inst` does. [docs/session.md](docs/session.md#files-waystep-uses)
 lists where each file goes. `waystep --help` lists the options.
 
+### Checking direct scan-out
+
+Run `waystepctl presentation` for all outputs, or `waystepctl presentation eDP-1`
+for one output by name or index. Query it from another machine or log it
+in the background: opening a terminal over the game can force composition.
+
+- `path=direct` means WayStep handed the buffer to the backend without a
+  composition pass. `direct=42/50` counts direct commits out of all buffer
+  commits since the output appeared. A nested backend can still pass the
+  buffer to another compositor.
+- `path=composited` includes a reason. `multiple` means more than one scene
+  entry needs drawing, `locked` means the output requires rendering and
+  `rejected` means the backend refused the proposed state. For a tested
+  buffer, check its size, explicit sync, DMA-BUF format and modifier.
+- `feedback=scanout` means WayStep recommends the output's preferred formats
+  to the candidate surface. It does not guarantee direct scan-out. WayStep
+  waits for 30 candidate frames before switching from `default` and counts
+  back down during composition. `unavailable` means the output lacks DMA-BUF
+  feedback support. `failed` means WayStep couldn't offer scan-out formats.
+- `fps` and `p99_ms` describe the output's last 120 presentation intervals,
+  not the game's internal render time. A gap of one second resets the sample.
+
 ## Configuration tools
 
 Window Maker's command-line tools write to `~/GNUstep`, which WayStep no

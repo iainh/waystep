@@ -71,6 +71,21 @@ capture() {
 	"$CTL" capture "$ART/proto-$1.png" >/dev/null
 }
 
+# The headless backend can accept a single fullscreen buffer without a
+# DMA-BUF device. Capturing forces a rendered frame, so query it directly.
+echo fullscreen | "$T/wlsolid" -U -a scanout-test >/dev/null 2>&1 &
+FULL=$!
+i=0
+until "$CTL" presentation HEADLESS-1 | grep -q 'path=direct '; do
+	i=$((i + 1))
+	[ "$i" -lt 50 ] || break
+	sleep 0.1
+done
+check "fullscreen buffer scans out without DMA-BUF" "path=direct feedback=unavailable fullscreen=wayland:scanout-test" \
+	"$("$CTL" presentation HEADLESS-1 | tr ' ' '\n' | grep -E '^(path|feedback|fullscreen)=' | paste -sd ' ' -)"
+kill "$FULL"
+wait "$FULL" 2>/dev/null || true
+
 # 1. A top panel takes 30 pixels; a new window is placed below it.
 "$T/wlproto" panel top 30 cc3333 >"$TMP/panel" 2>&1 &
 PANEL=$!
@@ -81,6 +96,7 @@ sleep 0.5
 "$T/wlsolid" -g 200x100 -t B -a appB -c ffffff >/dev/null 2>&1 &
 B=$!
 sleep 0.5
+check "panel and windows require composition" yes "$("$CTL" presentation 0 | grep -q 'path=composited reason=multiple ' && echo yes)"
 capture panel
 
 # 2. Taskbars see both windows; B was mapped last and has the focus.

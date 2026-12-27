@@ -80,6 +80,7 @@
 #include <wlr/util/transform.h>
 #include <wlr/types/wlr_damage_ring.h>
 #include <wlr/render/drm_syncobj.h>
+#include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
 #include <wlr/types/wlr_tearing_control_v1.h>
 #include <GLES2/gl2.h>

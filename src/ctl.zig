@@ -10,6 +10,8 @@
 //!   mods [shift] [ctrl] [alt] [logo]  modifiers held from now on (none clears)
 //!   key KEYSYM                        type a key, e.g. Return or a
 //!   capture FILE                      write the next frame as a PNG
+//!   presentation [N]                  scan-out, DMA-BUF feedback and timing
+//!                                     for all outputs or one name or index
 //!   output [N scale S]                list the outputs (the primary one
 //!                                     marked), or set output N's scale
 //!                                     (fractional scales work)

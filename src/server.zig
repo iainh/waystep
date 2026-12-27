@@ -712,7 +712,14 @@ pub const Server = struct {
         } else try nonNull(c.wlr_backend_autocreate(loop, @ptrCast(&session)));
         const renderer = try nonNull(c.wlr_renderer_autocreate(backend));
         buffer_mod.argb_alpha = !c.wlr_renderer_is_gles2(renderer) and !c.wlr_renderer_is_pixman(renderer);
-        _ = c.wlr_renderer_init_wl_display(renderer, display);
+        // Split wlroots' display initialization so the scene can send feedback
+        // through the same linux-dmabuf global that clients bind.
+        if (!c.wlr_renderer_init_wl_shm(renderer, display)) return error.WlrootsFailed;
+        const drm_fd = c.wlr_renderer_get_drm_fd(renderer);
+        const dmabuf = if (drm_fd >= 0 and c.wlr_renderer_get_texture_formats(renderer, c.WLR_BUFFER_CAP_DMABUF) != null)
+            try nonNull(c.wlr_linux_dmabuf_v1_create_with_renderer(display, 4, renderer))
+        else
+            null;
         const allocator = try nonNull(c.wlr_allocator_autocreate(backend, renderer));
 
         const compositor = try nonNull(c.wlr_compositor_create(display, 6, renderer));
@@ -731,7 +738,6 @@ pub const Server = struct {
         // Explicit sync, which the scene honours, where the renderer and
         // the backend both handle DRM syncobj timelines. Xwayland and
         // NVIDIA's driver need it.
-        const drm_fd = c.wlr_renderer_get_drm_fd(renderer);
         if (drm_fd >= 0 and renderer.*.features.timeline and backend.*.features.timeline) {
             if (c.wlr_linux_drm_syncobj_manager_v1_create(display, 1, drm_fd) == null) log.err("cannot offer explicit sync", .{});
         }
@@ -739,6 +745,7 @@ pub const Server = struct {
         _ = try nonNull(c.wlr_xdg_output_manager_v1_create(display, output_layout));
 
         const scn = try nonNull(scene.Scene.create());
+        scn.dmabuf = dmabuf;
         const scene_layout = scn.attachOutputLayout(output_layout) orelse return error.WlrootsFailed;
         var levels: [level_count]*scene.Tree = undefined;
         for (&levels) |*l| l.* = try nonNull(scene.Tree.create(scn.tree()));
@@ -2562,6 +2569,64 @@ pub const Server = struct {
 
     // ---- control socket ----
 
+    fn presentationCommand(s: *Server, it: *std.mem.TokenIterator(u8, .any)) []const u8 {
+        const which = it.next();
+        if (it.next() != null) return "error: usage: presentation [output]";
+        var w: std.Io.Writer = .fixed(&s.reply_buf);
+        for (s.outputs.items, 0..) |o, i| {
+            const out = o.wlr_output;
+            const name = std.mem.span(out.name);
+            if (which) |arg| {
+                if (!std.mem.eql(u8, arg, name) and (std.fmt.parseInt(usize, arg, 10) catch null) != i) continue;
+            }
+            if (w.end != 0) w.writeAll("; ") catch return "error: select one output";
+            const so = o.scene_output;
+            const f = so.last;
+            const path: []const u8 = if (!out.enabled) "off" else switch (f.reason) {
+                .no_frame => "unknown",
+                .direct => "direct",
+                else => "composited",
+            };
+            w.print("{s} {d}x{d}", .{ name, out.width, out.height }) catch return "error: select one output";
+            if (out.refresh > 0) w.print("@{d:.2}Hz", .{@as(f64, @floatFromInt(out.refresh)) / 1000}) catch return "error: select one output";
+            w.print(" path={s} reason={s} entries={d} direct={d}/{d} feedback={s}", .{
+                path, @tagName(f.reason), f.entries, so.direct, so.commits, @tagName(so.feedback),
+            }) catch return "error: select one output";
+            if (!out.enabled) continue;
+            if (s.fullscreenOn(out)) |v| {
+                const app: []const u8 = switch (v.shell) {
+                    .xdg => |t| if (t.app_id) |id| std.mem.span(id) else "unknown",
+                    .xwayland => |x| x.class orelse "unknown",
+                };
+                w.print(" fullscreen={s}:", .{if (v.shell == .xdg) "wayland" else "xwayland"}) catch return "error: select one output";
+                for (app[0..@min(app.len, 96)]) |ch| w.writeByte(if (ch <= ' ' or ch == ';') '_' else ch) catch return "error: select one output";
+            }
+            if (f.width > 0) {
+                w.print(" buffer={d}x{d} explicit_sync={s}", .{ f.width, f.height, if (f.explicit_sync) "yes" else "no" }) catch return "error: select one output";
+                if (f.format != 0) {
+                    var fourcc: [4]u8 = undefined;
+                    std.mem.writeInt(u32, &fourcc, f.format & 0x7fffffff, .little);
+                    w.print(" format={s} modifier=0x{x}", .{ fourcc, f.modifier }) catch return "error: select one output";
+                }
+            }
+            // Sort a copy only on request, never on the frame path.
+            var now: c.struct_timespec = undefined;
+            _ = c.clock_gettime(c.CLOCK_MONOTONIC, &now);
+            const age = now.tv_sec * std.time.ns_per_s + now.tv_nsec - so.last_present_ns;
+            if (so.interval_count != 0 and age < std.time.ns_per_s) {
+                var samples = so.intervals;
+                const times = samples[0..so.interval_count];
+                std.mem.sort(u32, times, {}, std.sort.asc(u32));
+                var sum: u64 = 0;
+                for (times) |t| sum += t;
+                const fps = @as(f64, @floatFromInt(times.len * std.time.ns_per_s)) / @as(f64, @floatFromInt(sum));
+                const p99 = times[(times.len * 99 - 1) / 100];
+                w.print(" fps={d:.1} p99_ms={d:.2}", .{ fps, @as(f64, @floatFromInt(p99)) / std.time.ns_per_ms }) catch return "error: select one output";
+            }
+        }
+        return if (w.end == 0) "error: no such output" else w.buffered();
+    }
+
     /// `output`: each output (name, layout box, scale, then "off" and
     /// "primary" when they apply) separated by "; ", or
     /// `output N scale S` to set output N's scale (N counts from 0, or is
@@ -3349,6 +3414,8 @@ pub const Server = struct {
             return s.interact.runCommand(&it);
         } else if (std.mem.eql(u8, cmd, "icons")) {
             return icons_mod.runCommand(&s.icons, &it);
+        } else if (std.mem.eql(u8, cmd, "presentation")) {
+            return s.presentationCommand(&it);
         } else if (std.mem.eql(u8, cmd, "output")) {
             return s.outputCommand(&it);
         } else if (s.ui.runCommand(cmd, &it, line)) |r| {
