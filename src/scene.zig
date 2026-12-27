@@ -2,8 +2,8 @@
 //! rectangles and buffers), the trees that show client surfaces, and the
 //! outputs it is rendered to. Every module goes through this API.
 //!
-//! It began as a port of wlroots 0.20's wlr_scene and draws the same
-//! pixels: each node keeps the part of it no opaque node above covers,
+//! It began as a port of wlroots 0.20's wlr_scene. Each node keeps
+//! the part of it no opaque node above covers,
 //! changes damage what they uncover or cover on each output, and outputs
 //! draw their damage with wlroots render passes, which every wlroots
 //! renderer (Pixman, GLES2, Vulkan) implements.
@@ -2147,6 +2147,59 @@ const RenderData = struct {
         box.x -= rd.origin_x;
         box.y -= rd.origin_y;
     }
+
+    // Clients round the buffer size once. We round both edges so adjacent
+    // surfaces meet, which can give us one more or one fewer pixel. Only
+    // correct full, native-resolution viewports, never crops or zooms.
+    fn roundingMismatch(rd: *const RenderData, b: *const Buffer, dst: Box) bool {
+        const ss = b.surface_ orelse return false;
+        if (!isFractional(rd.scale) or !ss.surface.current.viewport.has_dst or
+            b.src_box.width != @as(f64, @floatFromInt(b.buffer_width)) or
+            b.src_box.height != @as(f64, @floatFromInt(b.buffer_height))) return false;
+
+        var w = b.buffer_width;
+        var h = b.buffer_height;
+        c.wlr_output_transform_coords(b.transform_, &w, &h);
+        var dw = dst.width;
+        var dh = dst.height;
+        c.wlr_output_transform_coords(rd.transform, &dw, &dh);
+        if (dw == w and dh == h) return false;
+        return dw > 0 and dh > 0 and @abs(dw - w) <= 1 and @abs(dh - h) <= 1 and
+            @abs(@as(f64, @floatFromInt(b.dst_width)) * rd.scale - @as(f64, @floatFromInt(w))) < 1 and
+            @abs(@as(f64, @floatFromInt(b.dst_height)) * rd.scale - @as(f64, @floatFromInt(h))) < 1;
+    }
+
+    fn drawAligned(rd: *const RenderData, b: *const Buffer, opts: *c.struct_wlr_render_texture_options) void {
+        const dst = opts.dst_box;
+        var w = b.buffer_width;
+        var h = b.buffer_height;
+        c.wlr_output_transform_coords(b.transform_, &w, &h);
+        var dw = dst.width;
+        var dh = dst.height;
+        c.wlr_output_transform_coords(rd.transform, &dw, &dh);
+
+        // Keep the outer border. Repeat the last pixel or skip the one
+        // just inside it rather than filtering every pixel in the window.
+        const right = dw - @as(i32, @intFromBool(dw != w));
+        const bottom = dh - @as(i32, @intFromBool(dh != h));
+        for ([_]i32{ 0, bottom }, [_]i32{ bottom, dh - bottom }) |y, height| {
+            if (height == 0) continue;
+            for ([_]i32{ 0, right }, [_]i32{ right, dw - right }) |x, width| {
+                if (width == 0) continue;
+                var piece = Box{ .x = x, .y = y, .width = width, .height = height };
+                var src = piece;
+                if (x == right) src.x = w - 1;
+                if (y == bottom) src.y = h - 1;
+                c.wlr_box_transform(&src, &src, c.wlr_output_transform_invert(b.transform_), w, h);
+                c.wlr_box_transform(&piece, &piece, c.wlr_output_transform_invert(rd.transform), dw, dh);
+                piece.x += dst.x;
+                piece.y += dst.y;
+                opts.src_box = .{ .x = @floatFromInt(src.x), .y = @floatFromInt(src.y), .width = @floatFromInt(src.width), .height = @floatFromInt(src.height) };
+                opts.dst_box = piece;
+                c.wlr_render_pass_add_texture(rd.pass, opts);
+            }
+        }
+    }
 };
 
 fn scaleLength(length: c_int, offset: c_int, scale: f32) c_int {
@@ -2729,6 +2782,7 @@ pub const Output = struct {
         const s = e.node.size();
         pending.buffer_dst_box = .{ .x = e.x - o.x, .y = e.y - o.y, .width = s.w, .height = s.h };
         rd.transformBox(&pending.buffer_dst_box);
+        if (rd.roundingMismatch(b, pending.buffer_dst_box)) return .transform;
 
         var out_buf: *c.struct_wlr_buffer = buf;
         const cb: ?*c.struct_wlr_client_buffer = c.wlr_client_buffer_get(buf);
@@ -2840,7 +2894,10 @@ pub const Output = struct {
                     opts.wait_timeline = w.timeline;
                     opts.wait_point = w.point;
                 }
-                c.wlr_render_pass_add_texture(rd.pass, &opts);
+                if (rd.roundingMismatch(b, dst))
+                    rd.drawAligned(b, &opts)
+                else
+                    c.wlr_render_pass_add_texture(rd.pass, &opts);
                 if (b.surface_) |ss| ss.sampled(o, false, rd.release);
             },
             .pieces => {
