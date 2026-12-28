@@ -668,6 +668,7 @@ pub const Server = struct {
 
     new_output: c.struct_wl_listener = .{},
     new_input: c.struct_wl_listener = .{},
+    new_surface: c.struct_wl_listener = .{},
     new_xdg_toplevel: c.struct_wl_listener = .{},
     new_xdg_popup: c.struct_wl_listener = .{},
     new_decoration: c.struct_wl_listener = .{},
@@ -802,6 +803,7 @@ pub const Server = struct {
 
         wl.connect(&backend.*.events.new_output, Server, "new_output", s, onNewOutput);
         wl.connect(&backend.*.events.new_input, Server, "new_input", s, onNewInput);
+        wl.connect(&compositor.*.events.new_surface, Server, "new_surface", s, onNewSurface);
         wl.connect(&s.xdg_shell.events.new_toplevel, Server, "new_xdg_toplevel", s, onNewToplevel);
         wl.connect(&s.xdg_shell.events.new_popup, Server, "new_xdg_popup", s, onNewPopup);
         wl.connect(&s.xdg_deco.events.new_toplevel_decoration, Server, "new_decoration", s, onNewDecoration);
@@ -983,6 +985,7 @@ pub const Server = struct {
         s.pointer.deinit();
         s.shortcuts.deinit();
         if (s.capture_timer) |t| _ = c.wl_event_source_remove(t);
+        wl.disconnect(&s.new_surface);
         inline for (.{ "new_output", "new_input", "new_xdg_toplevel", "new_xdg_popup", "new_decoration", "new_kde_decoration", "cursor_motion", "cursor_motion_absolute", "cursor_button", "cursor_axis", "cursor_frame", "swipe_begin", "swipe_update", "swipe_end", "pinch_begin", "pinch_update", "pinch_end", "hold_begin", "hold_end", "request_cursor", "request_set_selection", "request_set_primary_selection", "request_start_drag", "start_drag" }) |f|
             wl.disconnect(&@field(s, f));
         s.vkbd_handler.deinit();
@@ -1976,6 +1979,24 @@ pub const Server = struct {
     }
 
     // ---- views and focus ----
+
+    // Vulkan can ask for feedback before the surface has a role or app ID.
+    fn onNewSurface(s: *Server, data: ?*anyopaque) void {
+        if (s.scene.dmabuf == null or !s.settings.has_linear_xr24) return;
+        const surf: *c.struct_wlr_surface = @ptrCast(@alignCast(data.?));
+        var pid: c.pid_t = 0;
+        c.wl_client_get_credentials(c.wl_resource_get_client(surf.resource), &pid, null, null);
+        if (pid <= 0) return;
+        var buf: [64]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&buf, "/proc/{d}/comm", .{pid}, 0) catch return;
+        const fd = c.open(path.ptr, c.O_RDONLY | c.O_CLOEXEC);
+        if (fd < 0) return;
+        defer _ = c.close(fd);
+        const n = c.read(fd, &buf, buf.len);
+        if (n <= 1 or n >= buf.len) return;
+        const name = std.mem.cutSuffix(u8, buf[0..@intCast(n)], "\n") orelse return;
+        if (s.settings.linearXR24(name)) s.scene.linearXR24(surf, s.renderer);
+    }
 
     fn onNewToplevel(s: *Server, data: ?*anyopaque) void {
         const toplevel: *c.struct_wlr_xdg_toplevel = @ptrCast(@alignCast(data));

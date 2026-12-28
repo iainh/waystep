@@ -301,6 +301,27 @@ on and wlroots 0.20 does not report them, so X programs' bells are not
 heard or seen; an Xwayland built with xdg-system-bell support sends them
 through the protocol like any other program's.
 
+### Linear XR24 buffers for a game
+
+If a game chooses a tiled buffer that the display cannot scan out, try
+`LinearXR24` in `WindowAttributes`. For example, if `RDR2.exe` has no
+existing entry, run:
+
+```sh
+waystep-wdwrite WindowAttributes RDR2.exe '{ LinearXR24 = YES; }'
+```
+
+If the entry already exists, add `LinearXR24 = YES;` to it to keep its
+other settings. Restart the game. WayStep matches the Wayland client's
+Linux process name (`/proc/PID/comm`, up to 15 bytes), because the game
+can allocate buffers before it sets a window ID. The `*` rule doesn't apply.
+
+For each new matching surface, WayStep advertises only the linear layout
+for XRGB8888 if the renderer can import it. Other formats stay available.
+The hint lasts for the surface's lifetime, even outside fullscreen. It
+doesn't force direct scan-out. Set `LinearXR24` to `NO` and restart the
+game to restore normal feedback.
+
 ### Output scales
 
 Each monitor starts at the scale KDE Plasma would choose for it, from the

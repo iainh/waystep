@@ -74,6 +74,7 @@ pub const Settings = struct {
     defaults: config.Defaults = undefined,
     /// The merged WindowAttributes domain.
     attributes: ?*PropList = null,
+    has_linear_xr24: bool = false,
     window_maker: Domain,
     window_attr: Domain,
     /// The user's Global domain (the toolkit's settings, such as the
@@ -124,7 +125,31 @@ pub const Settings = struct {
         try s.makeSearchPaths();
         errdefer s.freeSearchPaths();
         s.attributes = try config.readDomain(gpa, io, s.window_attr.global_path, s.window_attr.user_path, true, config.logWarning);
+        s.checkLinearXR24();
         return s;
+    }
+
+    // Avoid a /proc lookup on every new surface in the default configuration.
+    fn checkLinearXR24(s: *Settings) void {
+        s.has_linear_xr24 = false;
+        const attrs = s.attributes orelse return;
+        var it = attrs.iterator();
+        while (it.next()) |entry| {
+            const name = entry.key.getString() orelse continue;
+            if (s.linearXR24(name)) {
+                s.has_linear_xr24 = true;
+                return;
+            }
+        }
+    }
+
+    pub fn linearXR24(s: *const Settings, name: []const u8) bool {
+        if (std.mem.eql(u8, name, "*")) return false;
+        const rule = s.attributes.?.getStr(name) orelse return false;
+        if (!rule.isDictionary()) return false;
+        const value = rule.getStr("LinearXR24") orelse return false;
+        const text = value.getString() orelse return false;
+        return wattr.attributeBool(text, config.logWarning);
     }
 
     fn domain(env: *const std.process.Environ.Map, home_dir: []const u8, name: []const u8) !Domain {
@@ -365,6 +390,7 @@ pub const Settings = struct {
         }
         if (s.attributes) |old| old.release();
         s.attributes = merged;
+        s.checkLinearXR24();
         return true;
     }
 

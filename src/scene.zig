@@ -1932,6 +1932,36 @@ pub const Scene = struct {
         return s;
     }
 
+    const linear_impl = c.struct_wlr_addon_interface{ .name = "waystep_linear_xr24", .destroy = destroyLinear };
+
+    fn destroyLinear(addon: [*c]c.struct_wlr_addon) callconv(.c) void {
+        c.wlr_addon_finish(addon);
+        gpa.destroy(@as(*c.struct_wlr_addon, addon));
+    }
+
+    pub fn linearXR24(s: *Scene, surf: *c.struct_wlr_surface, renderer: *c.struct_wlr_renderer) void {
+        var fb: c.struct_wlr_linux_dmabuf_feedback_v1 = .{};
+        if (!c.wlr_linux_dmabuf_feedback_v1_init_with_options(&fb, &.{ .main_renderer = renderer })) return;
+        defer c.wlr_linux_dmabuf_feedback_v1_finish(&fb);
+        // Renderer-only feedback owns a single fallback tranche. Keep every
+        // other format intact and never advertise a modifier we can't import.
+        const tranche: *c.struct_wlr_linux_dmabuf_feedback_v1_tranche = @ptrCast(@alignCast(fb.tranches.data));
+        const formats = &tranche.formats;
+        if (!c.wlr_drm_format_set_has(formats, c.DRM_FORMAT_XRGB8888, 0)) return;
+        for (formats.formats[0..formats.len]) |*fmt| {
+            if (fmt.format != c.DRM_FORMAT_XRGB8888) continue;
+            fmt.modifiers[0] = 0;
+            fmt.len = 1;
+            break;
+        }
+        const marker = gpa.create(c.struct_wlr_addon) catch return;
+        if (!c.wlr_linux_dmabuf_v1_set_surface_feedback(s.dmabuf.?, surf, &fb)) {
+            gpa.destroy(marker);
+            return;
+        }
+        c.wlr_addon_init(marker, &surf.addons, s, &linear_impl);
+    }
+
     /// Until `releaseHits`, hit tests on the whole scene at one point share
     /// a walk of it while the scene stays the same. Hold them only while
     /// no client request can run, as within the handling of one event:
@@ -2234,7 +2264,7 @@ pub const Output = struct {
     out_point: u64 = 0,
     candidate: ?*SceneSurface = null,
     feedback_frames: u8 = 0,
-    feedback: enum { unavailable, default, scanout, failed } = .unavailable,
+    feedback: enum { unavailable, default, linear, scanout, failed } = .unavailable,
     pending: Frame = .{},
     last: Frame = .{},
     commits: u64 = 0,
@@ -2302,11 +2332,13 @@ pub const Output = struct {
         if (o.candidate != target) {
             o.clearFeedback();
             o.candidate = target;
+            // Keep the initial allocation policy through fullscreen transitions.
+            if (c.wlr_addon_find(&target.?.surface.addons, o.scene, &Scene.linear_impl) != null) o.feedback = .linear;
         }
         const threshold = 30;
         if (o.feedback_frames == threshold) return;
         o.feedback_frames += 1;
-        if (o.feedback_frames < threshold or o.feedback == .scanout) return;
+        if (o.feedback_frames < threshold or o.feedback == .scanout or o.feedback == .linear) return;
 
         var fb: c.struct_wlr_linux_dmabuf_feedback_v1 = .{};
         o.feedback = .failed;
