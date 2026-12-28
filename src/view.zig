@@ -66,6 +66,7 @@ pub const View = struct {
     mapped: bool = false,
     /// Ever mapped (placement runs once).
     placed: bool = false,
+    onepassword_prompt: bool = false,
     focused: bool = false,
     /// The owner of the focused transient: drawn PFOCUSED.
     semi_focused: bool = false,
@@ -366,6 +367,8 @@ pub const View = struct {
             v.layoutFrame();
             if (v.live_anchor != null)
                 v.placeAnchored()
+            else if (v.onepassword_prompt and !v.fullscreen and v.max.maximized == 0)
+                v.centrePrompt(v.server.viewHead(v))
             else if (grew and v.max.maximized == 0 and !v.fullscreen) v.keepOnHead();
         }
         if (v.live_anchor != null) {
@@ -392,6 +395,11 @@ pub const View = struct {
         if (x != v.frame_x or y != v.frame_y) v.moveTo(x, y);
     }
 
+    fn centrePrompt(v: *View, head: usize) void {
+        const r = v.server.heads().rectFor(head);
+        v.moveTo(r.x + @divTrunc(r.w - v.client_w, 2), r.y + @divTrunc(r.h - v.client_h, 2));
+    }
+
     fn onMap(v: *View, _: ?*anyopaque) void {
         v.remap_serial = null;
         // map fires before the commit listener sees the size: read it here.
@@ -405,6 +413,12 @@ pub const View = struct {
         }
         v.mapped = true;
         v.layoutFrame();
+        if (v.onepassword_prompt) {
+            v.placed = true;
+            v.workspace = v.startWorkspace();
+            v.centrePrompt(v.server.heads().forPointer());
+            return v.show();
+        }
         if (!v.placed) {
             v.placed = true;
             v.workspace = v.startWorkspace();
@@ -563,6 +577,11 @@ pub const View = struct {
     /// stands for both parts of WM_CLASS.
     fn applyAttributes(v: *View) void {
         const app_id: ?[]const u8 = if (v.shell.xdg.app_id) |a| std.mem.span(a) else null;
+        // Electron gives AuthPromptWindow the main window's title and app ID.
+        // Match its two widths and height range only on first map. The main
+        // window has a minimum width of 640 and Quick Access is 550 wide.
+        v.onepassword_prompt = std.mem.eql(u8, app_id orelse "", "com.onepassword.OnePassword") and
+            (v.client_w == 400 or v.client_w == 600) and v.client_h >= 370 and v.client_h <= 790;
         const a = v.server.settings.windowAttributes(app_id, app_id);
         v.attributes = a;
         v.user = v.server.settings.userAttributes(app_id, app_id);
@@ -589,7 +608,7 @@ pub const View = struct {
     pub fn decorations(v: *const View) frame_mod.Decorations {
         const a = v.attributes;
         const f = v.flags;
-        const deco = !v.fullscreen and !v.ownDecorations();
+        const deco = !v.fullscreen and !v.onepassword_prompt and !v.ownDecorations();
         return .{
             .titlebar = deco and !a.contains(.no_titlebar) and !f.no_titlebar,
             .resizebar = deco and !a.contains(.no_resizebar) and !f.no_resizebar and v.isResizable(),

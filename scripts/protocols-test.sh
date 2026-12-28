@@ -86,6 +86,18 @@ check "fullscreen buffer scans out without DMA-BUF" "path=direct feedback=unavai
 kill "$FULL"
 wait "$FULL" 2>/dev/null || true
 
+# The browser unlock prompt asks for server decorations but supplies its
+# own chrome. Its entire frame should be the client, centred on 640x480.
+"$T/wlsolid" -a com.onepassword.OnePassword -t 1Password -g 400x370 -F 400x370 >/dev/null 2>&1 &
+AUTH=$!
+sleep 0.5
+"$CTL" overview open >/dev/null
+check "1Password unlock prompt is frameless and centred" "120 55 400 370" "$("$CTL" overview | cut -d' ' -f1-4)"
+"$CTL" overview close >/dev/null
+kill "$AUTH"
+wait "$AUTH" 2>/dev/null || true
+sleep 0.3
+
 # 1. A top panel takes 30 pixels; a new window is placed below it.
 "$T/wlproto" panel top 30 cc3333 >"$TMP/panel" 2>&1 &
 PANEL=$!
