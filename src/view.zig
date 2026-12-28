@@ -602,14 +602,21 @@ pub const View = struct {
     /// HAS_BORDER and the hidden buttons): what its attributes and an X
     /// client's hints allow, none when fullscreen, and no resizebar when
     /// it cannot be resized. X windows' flags already have the user's
-    /// attributes merged in (WFLAGP). A client that draws its own
-    /// decorations gets none, like an X client whose Motif hints ask for
-    /// none.
+    /// attributes merged in (WFLAGP). Hiding the frame keeps the shadow
+    /// unless the client handles its own decorations.
     pub fn decorations(v: *const View) frame_mod.Decorations {
         const a = v.attributes;
         const f = v.flags;
-        const deco = !v.fullscreen and !v.onepassword_prompt and !v.ownDecorations();
+        const managed = !v.fullscreen and !v.ownDecorations();
+        const deco = managed and !v.onepassword_prompt;
         return .{
+            .shadow = managed and switch (v.shell) {
+                .xdg => true,
+                .xwayland => |x| switch (x.window_type orelse .normal) {
+                    .desktop, .dock, .dnd, .notification => false,
+                    else => true,
+                },
+            },
             .titlebar = deco and !a.contains(.no_titlebar) and !f.no_titlebar,
             .resizebar = deco and !a.contains(.no_resizebar) and !f.no_resizebar and v.isResizable(),
             .border = deco and !a.contains(.no_border) and !f.no_border,

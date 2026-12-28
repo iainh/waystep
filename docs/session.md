@@ -621,10 +621,11 @@ Running nested or headless, WayStep leaves the backlight alone.
 
 ### Window shadows
 
-Framed windows cast a soft drop shadow, a size smaller than KDE Breeze's
-default; the focused window's is larger and darker. Windows without a
-frame, such as fullscreen windows and programs that draw their own title
-bar, get none. Turn shadows off with
+WayStep draws a soft shadow around windows it decorates, even when the
+title bar, resize bar and border are hidden. The shadow is a size smaller
+than KDE Breeze's default and grows larger and darker on the focused
+window. WayStep skips fullscreen windows and leaves applications that
+draw their own title bars to draw their own shadows. Turn shadows off with
 `waystep-wdwrite Settings WindowShadows NO`; a running WayStep applies
 it at once.
 

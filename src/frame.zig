@@ -66,6 +66,7 @@ pub const Decorations = struct {
     titlebar: bool = true,
     resizebar: bool = true,
     border: bool = true,
+    shadow: bool = true,
     hide_left_button: bool = false,
     hide_right_button: bool = false,
 };
@@ -334,11 +335,9 @@ pub const Frame = struct {
         f.paintButton(.right_button);
     }
 
-    /// Shows the shadow when WindowShadows is set and the frame has any
-    /// decoration.
+    /// Apply WindowShadows independently of the visible frame parts.
     pub fn updateShadow(f: *Frame) void {
-        const d = f.decorations;
-        f.shadow.setEnabled(f.style.theme.window_shadows and (d.titlebar or d.resizebar or d.border));
+        f.shadow.setEnabled(f.style.theme.window_shadows and f.decorations.shadow);
     }
 
     pub fn setSelected(f: *Frame, selected: bool) void {
