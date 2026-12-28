@@ -354,8 +354,8 @@ pub const Idle = struct {
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
         c.wlr_output_state_set_enabled(&state, true);
-        Server.setRenderFormat(b.out, &state);
         if (b.mode) |m| c.wlr_output_state_set_mode(&state, m) else c.wlr_output_state_set_custom_mode(&state, b.width, b.height, b.refresh);
+        Server.setRenderFormat(b.out, &state);
         if (!c.wlr_output_commit_state(b.out, &state)) log.err("{s} could not be turned back on", .{std.mem.span(b.out.name)});
         c.wlr_output_schedule_frame(b.out);
     }

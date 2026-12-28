@@ -1014,17 +1014,18 @@ pub const Server = struct {
 
     // ---- outputs ----
 
-    /// Adds the render format to a state that turns the output on.
-    /// wlroots renders XRGB8888 by default. Apple's external displays on
-    /// firmware 27 offer only formats with alpha, so they get ARGB8888.
-    /// wlroots keeps the format only once a commit succeeds, so every
-    /// commit that turns an output on sets it.
+    /// Call after setting the mode and scale, before attaching a buffer.
+    /// A reconnect can leave XRGB advertised but unusable until firmware
+    /// has displayed a frame with alpha. Test the actual activation state.
     pub fn setRenderFormat(out: *c.struct_wlr_output, state: *c.struct_wlr_output_state) void {
         const allocator = out.allocator orelse return;
         const formats = c.wlr_output_get_primary_formats(out, allocator.*.buffer_caps) orelse return;
-        if (c.wlr_drm_format_set_get(formats, c.DRM_FORMAT_XRGB8888) == null and
-            c.wlr_drm_format_set_get(formats, c.DRM_FORMAT_ARGB8888) != null)
-            c.wlr_output_state_set_render_format(state, c.DRM_FORMAT_ARGB8888);
+        if (c.wlr_drm_format_set_get(formats, c.DRM_FORMAT_ARGB8888) == null) return;
+        if (c.wlr_drm_format_set_get(formats, c.DRM_FORMAT_XRGB8888) != null) {
+            if (out.enabled or out.render_format != c.DRM_FORMAT_XRGB8888 or c.wlr_output_test_state(out, state)) return;
+            log.info("{s}: XRGB activation failed, trying ARGB", .{std.mem.span(out.name)});
+        }
+        c.wlr_output_state_set_render_format(state, c.DRM_FORMAT_ARGB8888);
     }
 
     fn onNewOutput(s: *Server, data: ?*anyopaque) void {
@@ -1034,7 +1035,6 @@ pub const Server = struct {
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
         c.wlr_output_state_set_enabled(&state, true);
-        setRenderFormat(wlr_output, &state);
         // OutputLayout's mode for the display, else its preferred one.
         const entry = s.layoutEntry(wlr_output);
         const mode = (if (entry) |e| if (e.mode) |m| layoutMode(wlr_output, m) else null else null) orelse
@@ -1049,6 +1049,7 @@ pub const Server = struct {
         const scale = s.rememberedScale(wlr_output) orelse configured orelse
             headless_scale orelse s.automaticScale(wlr_output, w, h);
         c.wlr_output_state_set_scale(&state, scale);
+        setRenderFormat(wlr_output, &state);
         // A display that already has the size it is about to get, such as
         // one still showing the login screen, is lit with the scene's
         // first frame, so it goes from that picture straight to the
@@ -2775,11 +2776,11 @@ pub const Server = struct {
         c.wlr_output_state_init(&state);
         defer c.wlr_output_state_finish(&state);
         c.wlr_output_state_set_enabled(&state, true);
-        setRenderFormat(out, &state);
         const entry = s.layoutEntry(out);
         const mode = (if (entry) |e| if (e.mode) |m| layoutMode(out, m) else null else null) orelse
             if (out.current_mode == null) c.wlr_output_preferred_mode(out) else null;
         if (mode) |m| c.wlr_output_state_set_mode(&state, m);
+        setRenderFormat(out, &state);
         if (!c.wlr_output_commit_state(out, &state)) return log.err("{s} could not be turned on", .{std.mem.span(out.name)});
         s.layoutAdd(out, pos);
     }
@@ -2846,7 +2847,7 @@ pub const Server = struct {
             s.lid_off = null;
         };
         var others: usize = 0;
-        for (s.outputs.items) |o| if (s.inLayout(o.wlr_output) and !o.left_on and !(o.builtin and s.lid_closed)) {
+        for (s.outputs.items) |o| if (o.wlr_output.enabled and s.inLayout(o.wlr_output) and !o.left_on and !(o.builtin and s.lid_closed)) {
             others += 1;
         };
         if (others > 0) for (s.outputs.items) |o| if (s.inLayout(o.wlr_output)) {
@@ -2939,12 +2940,12 @@ pub const Server = struct {
             defer c.wlr_output_state_finish(&state);
             var commit = !out.enabled;
             c.wlr_output_state_set_enabled(&state, true);
-            setRenderFormat(out, &state);
             const mode = if (e.mode) |m| layoutMode(out, m) else if (!out.enabled) c.wlr_output_preferred_mode(out) else null;
             if (mode) |m| if (m != out.current_mode) {
                 c.wlr_output_state_set_mode(&state, m);
                 commit = true;
             };
+            if (commit) setRenderFormat(out, &state);
             if (commit and !c.wlr_output_commit_state(out, &state)) {
                 log.err("{s} refused its OutputLayout mode", .{std.mem.span(out.name)});
                 continue;
