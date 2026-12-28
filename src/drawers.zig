@@ -16,8 +16,6 @@ const AppIcon = icons_mod.AppIcon;
 const docks = @import("docks.zig");
 const Dock = docks.Dock;
 const PropList = @import("wstk").proplist.PropList;
-const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
-const icon_paint = @import("wm/icon.zig");
 const font = @import("wstk").font;
 
 const gpa = @import("alloc.zig").gpa;
@@ -30,14 +28,7 @@ fn size(ic: *const Icons) i32 {
 /// wDrawerIconPaint: the icon on the drawer tile, then the arrow pointing
 /// away from the Dock, in the Clip title colour (CClipTitleColor while
 /// collapsed).
-pub fn paint(ic: *Icons, ai: *AppIcon) void {
-    const sz: u32 = @intCast(size(ic));
-    const pb = PixelBuffer.createChrome(sz, sz) catch return;
-    defer pb.drop();
-    var p = ai.icon.p;
-    p.image = ai.icon.image;
-    p.title = ai.icon.title;
-    icon_paint.render(&ic.look, p, pb.canvas()) catch {};
+pub fn paintArrow(ic: *Icons, ai: *AppIcon, cv: font.Canvas) void {
     if (ai.dock) |d| {
         const theme = &ic.server.theme;
         const col = if (d.collapsed) theme.cclip_title_color else theme.clip_title_color;
@@ -48,9 +39,8 @@ pub fn paint(ic: *Icons, ai: *AppIcon) void {
         const h: f32 = @floatFromInt(@divTrunc(size(ic), 2));
         const right: f32 = if (d.on_right_side) 11 else @as(f32, @floatFromInt(size(ic))) - 11;
         const tip: f32 = if (d.on_right_side) 5 else @as(f32, @floatFromInt(size(ic))) - 5;
-        pb.canvas().triangle(.{ .{ right, h - 5 }, .{ right, h + 6 }, .{ tip, h + 0.5 } }, ink);
+        cv.triangle(.{ .{ right, h - 5 }, .{ right, h + 6 }, .{ tip, h + 0.5 } }, ink);
     }
-    pb.present(ai.icon.buf);
 }
 
 /// getDrawer: the drawer in Dock slot `y_index`.
@@ -268,7 +258,7 @@ pub fn snap(ic: *Icons, d: *Dock, ai: *AppIcon, ex_x_in: i32, ex_y: i32, redocki
 pub fn moveMotion(ic: *Icons, d: *Dock, ai: *AppIcon, x: i32, y: i32, shad: *[2]i32) void {
     if (ic.dock) |dk| if (docks.snapIcon(ic, dk, ai, x, y, true)) |slot| {
         shad.* = .{ dk.x_pos + slot[0] * size(ic), dk.y_pos + slot[1] * size(ic) };
-        ic.moveShadow(shad[0], shad[1]);
+        ic.moveShadow(ai, shad[0], shad[1]);
     };
     docks.moveDock(ic, d, x, y);
 }

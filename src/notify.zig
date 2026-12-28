@@ -100,6 +100,7 @@ const Note = struct {
     tree: ?*scene.Tree = null,
     buffer: *scene.Buffer = undefined,
     shadow: Shadow = undefined,
+    painted_scale: f32 = 0,
     /// Where it is, in layout coordinates, its height and its title
     /// bar's height (0 for a level popup).
     x: i32 = 0,
@@ -276,7 +277,7 @@ pub const Notifications = struct {
 
     /// Redraws every notification, for a new chrome scale.
     pub fn redraw(n: *Notifications) void {
-        for (n.notes.items) |x| n.paint(x);
+        for (n.notes.items) |x| x.painted_scale = 0;
         n.layout();
     }
 
@@ -407,7 +408,7 @@ pub const Notifications = struct {
         note.ms = if (note.critical or expire == 0) 0 else if (expire > 0) expire else std.math.clamp(d.int("NotificationTimeout"), 1, 3600) * 1000;
         if (note.timer == null) note.timer = c.wl_event_loop_add_timer(n.server.loop, Note.onTimer, note);
         n.startTimer(note);
-        n.paint(note);
+        note.painted_scale = 0;
         n.layout();
         return note.id;
     }
@@ -450,11 +451,11 @@ pub const Notifications = struct {
         const found = img orelse (if (app_icon.len > 0) n.namedIcon(app_icon) else null) orelse
             (if (hints.desktop_entry.len > 0) toplevelicon.appIdIcon(n.server, hints.desktop_entry) else null) orelse return null;
         defer found.release();
-        // Fits it in the icon square at the device pixels it is drawn
-        // at, keeping its shape.
-        const size = buffer.devicePixels(icon_size, buffer.chrome_scale);
+        // Keep a bounded source for Canvas.image to resample when the
+        // output scale changes while the notification is visible.
+        const size = icon_size * 4;
         const big = @max(found.width, found.height);
-        if (big == size) return found.retain();
+        if (big <= size) return found.retain();
         const w: u32 = @max(1, found.width * size / big);
         const h: u32 = @max(1, found.height * size / big);
         return raster.smoothScaleImage(found, w, h, .lanczos3) catch null;
@@ -513,8 +514,8 @@ pub const Notifications = struct {
 
     // ---- drawing ----
 
-    fn paint(n: *Notifications, note: *Note) void {
-        if (note.value != null) return n.paintLevel(note);
+    fn paint(n: *Notifications, note: *Note, chrome: buffer.Chrome) void {
+        if (note.value != null) return n.paintLevel(note, chrome);
         const scr = &n.server.ui.fonts;
         const bold = scr.bold;
         const normal = scr.normal;
@@ -534,7 +535,7 @@ pub const Notifications = struct {
         if (note.buttonCount() > 0) h += button_h + gap;
         note.h = h;
 
-        const pb = PixelBuffer.createChrome(width, @intCast(h)) catch return;
+        const pb = chrome.create(width, @intCast(h)) catch return;
         defer pb.drop();
         const cv = pb.canvas();
         wings.fill(cv, 0, 0, width, h, body_back);
@@ -588,15 +589,16 @@ pub const Notifications = struct {
             note.tree = tree;
         }
         pb.present(note.buffer);
+        note.painted_scale = pb.scale;
         // Popups cast the smaller shadow of windows without the focus.
         note.shadow.setEnabled(n.server.theme.window_shadows);
-        note.shadow.update(note.popupWidth(), note.h, .inactive, .{});
+        note.shadow.update(note.popupWidth(), note.h, .inactive, .{}, pb.scale);
     }
 
     /// A level popup: the icon, the summary with the level in percent,
     /// and a thin track under them filled to the level, with a knob at
     /// its end.
-    fn paintLevel(n: *Notifications, note: *Note) void {
+    fn paintLevel(n: *Notifications, note: *Note, chrome: buffer.Chrome) void {
         const scr = &n.server.ui.fonts;
         const bold = scr.bold;
         const value = note.value.?;
@@ -607,7 +609,7 @@ pub const Notifications = struct {
         note.h = h;
         note.title_h = 0;
         const w = level_width;
-        const pb = PixelBuffer.createChrome(w, @intCast(h)) catch return;
+        const pb = chrome.create(w, @intCast(h)) catch return;
         defer pb.drop();
         const cv = pb.canvas();
         wings.fill(cv, 0, 0, w, h, body_back);
@@ -652,6 +654,8 @@ pub const Notifications = struct {
         const s = n.server;
         if (n.notes.items.len == 0 or s.heads().count() == 0) return;
         const a = popupArea(s);
+        // The stack and the level popup share one head.
+        const chrome = buffer.chromeFor(a.x1, a.y1, a.x2 - a.x1, a.y2 - a.y1);
         const pos = s.settings.defaults.enumeration("NotificationPosition", Position);
         const bottom = pos == .bottom_right or pos == .bottom_left;
         const x: i32 = switch (pos) {
@@ -664,13 +668,13 @@ pub const Notifications = struct {
         while (i > 0) {
             i -= 1;
             const note = n.notes.items[i];
+            if (note.painted_scale != chrome.scale) n.paint(note, chrome);
             const node = note.tree orelse continue;
             // A level sits apart, at the bottom centre, a little up.
             if (note.value != null) {
-                note.x = a.x1 + @divTrunc(a.x2 - a.x1 - level_width, 2);
-                note.y = a.y2 - @divTrunc(a.y2 - a.y1, 8) - note.h;
+                note.x, note.y = chrome.snap(.{ note.x, note.y }, a.x1 + @divTrunc(a.x2 - a.x1 - level_width, 2), a.y2 - @divTrunc(a.y2 - a.y1, 8) - note.h);
                 node.node().setEnabled(true);
-                buffer.place(node.node(), note.x, note.y);
+                node.node().setPosition(note.x, note.y);
                 node.node().raiseToTop();
                 continue;
             }
@@ -681,9 +685,8 @@ pub const Notifications = struct {
             const fits = if (bottom) y - note.h >= a.y1 else y + note.h <= a.y2;
             node.node().setEnabled(fits);
             if (!fits) continue;
-            note.x = x;
-            note.y = if (bottom) y - note.h else y;
-            buffer.place(node.node(), note.x, note.y);
+            note.x, note.y = chrome.snap(.{ note.x, note.y }, x, if (bottom) y - note.h else y);
+            node.node().setPosition(note.x, note.y);
             node.node().raiseToTop();
             y = if (bottom) note.y - gap else note.y + note.h + gap;
         }

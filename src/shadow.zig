@@ -116,33 +116,26 @@ const Texture = struct {
     rb: f32,
 };
 
-/// The textures last drawn, for each focus state, frame size and corner
-/// radii. Each is made again when the chrome scale changes. Shadows keep
-/// the images they show.
+/// Cache textures by focus state, frame size, corner radii and output
+/// scale. Shadows keep the images they show.
 var textures: [16]?Texture = @splat(null);
 var textures_next: usize = 0;
 
 /// The texture for a frame `w` x `h` whose top corners are rounded to
 /// `rt` and bottom ones to `rb`.
-fn texture(is_active: bool, w: i32, h: i32, rt: f32, rb: f32) ?*const Texture {
+fn texture(is_active: bool, w: i32, h: i32, rt: f32, rb: f32, scale: f32) ?*const Texture {
     const boxes = if (is_active) &active else &inactive;
     const sd = 2 * reachOf(boxes) + 1;
     const fw = std.math.clamp(w, 1, sd);
     const fh = std.math.clamp(h, 1, sd);
-    const slot = for (&textures) |*s| {
+    for (&textures) |*s| {
         const t = s.* orelse continue;
-        if (t.is_active == is_active and t.fw == fw and t.fh == fh and t.rt == rt and t.rb == rb) break s;
-    } else blk: {
-        const s = &textures[textures_next];
-        textures_next = (textures_next + 1) % textures.len;
-        release(s);
-        break :blk s;
-    };
-    if (slot.*) |*t| {
-        if (t.scale == buffer.chrome_scale) return t;
-        release(slot);
+        if (t.scale == scale and t.is_active == is_active and t.fw == fw and t.fh == fh and t.rt == rt and t.rb == rb) return &s.*.?;
     }
-    var t = render(boxes, buffer.chrome_scale, fw, fh, rt, rb) catch return null;
+    const slot = &textures[textures_next];
+    textures_next = (textures_next + 1) % textures.len;
+    release(slot);
+    var t = render(boxes, scale, fw, fh, rt, rb) catch return null;
     t.is_active = is_active;
     t.image = scene.Image.create(&t.pb.base) orelse {
         t.pb.drop();
@@ -291,7 +284,7 @@ pub const Shadow = struct {
     /// What it shows now, to skip updates that change nothing.
     shown: ?struct { tex: *PixelBuffer, w: i32, h: i32, hide: Sides, level: f32, shader: bool, corners: [4]f32 } = null,
     /// The frame it goes around, from the last `update`.
-    frame: ?struct { w: i32, h: i32, hide: Sides } = null,
+    frame: ?struct { w: i32, h: i32, hide: Sides, scale: f32 } = null,
     /// The level shown, from 0 (inactive) to 2 (lifted), and the one it
     /// animates to from `from`, since `start_ms`.
     level: f32 = 0,
@@ -351,9 +344,9 @@ pub const Shadow = struct {
     /// its corners too: the shadows of the sides beside it run straight
     /// to the frame's edge, so windows side by side cast one shadow.
     /// When the shader draws it, a change of level animates.
-    pub fn update(s: *Shadow, w: i32, h: i32, level: Level, hide: Sides) void {
+    pub fn update(s: *Shadow, w: i32, h: i32, level: Level, hide: Sides, scale: f32) void {
         // Only the shader draws a lifted shadow.
-        const to: f32 = if (level == .lifted and !shaderDraws()) 1 else @floatFromInt(@intFromEnum(level));
+        const to: f32 = if (level == .lifted and !shaderDraws()) 1 else @floatFromInt(@backingInt(level));
         if (to != s.target) {
             if (s.frame != null and s.enabled and animates()) {
                 s.from = s.level;
@@ -368,7 +361,7 @@ pub const Shadow = struct {
                 s.target = to;
             }
         }
-        s.frame = .{ .w = w, .h = h, .hide = hide };
+        s.frame = .{ .w = w, .h = h, .hide = hide, .scale = scale };
         s.show();
     }
 
@@ -481,7 +474,7 @@ pub const Shadow = struct {
         // The texture of the nearer state shows the pieces where the
         // shader does not draw them, as in a minimize's snapshot.
         const cr = s.corners;
-        const t = texture(s.level >= 0.5, w, h, @max(cr[0], cr[1]), @max(cr[2], cr[3])) orelse return;
+        const t = texture(s.level >= 0.5, w, h, @max(cr[0], cr[1]), @max(cr[2], cr[3]), f.scale) orelse return;
         const shader = shaderDraws();
         if (s.shown) |o| if (o.tex == t.pb and o.w == w and o.h == h and o.hide == hide and o.level == s.level and o.shader == shader and std.mem.eql(f32, &o.corners, &cr)) return;
         s.shown = .{ .tex = t.pb, .w = w, .h = h, .hide = hide, .level = s.level, .shader = shader, .corners = cr };

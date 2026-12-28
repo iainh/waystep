@@ -20,7 +20,7 @@ const Key = @import("wstk").ui.Key;
 const panel = @import("panel.zig");
 const Ui = @import("ui.zig").Ui;
 const complete = @import("complete.zig");
-const PixelBuffer = @import("../render/buffer.zig").PixelBuffer;
+const buffer = @import("../render/buffer.zig");
 
 const gpa = @import("../alloc.zig").gpa;
 
@@ -157,6 +157,12 @@ pub const Dialog = struct {
         try d.results.ensureUnusedCapacity(gpa, 1);
         d.buttons.appendAssumeCapacity(b);
         d.results.appendAssumeCapacity(r);
+    }
+
+    pub fn moveTo(d: *Dialog, x: i32, y: i32) void {
+        d.win.moveTo(x, y);
+        if (d.win.last) |last| if (last.scale != d.win.frame.chrome.scale) d.paint();
+        if (d.menu != null) d.paintMenu();
     }
 
     pub fn paint(d: *Dialog) void {
@@ -462,26 +468,30 @@ pub const Dialog = struct {
     /// popUpMenu, then the press's highlight of the selected item.
     fn openMenu(d: *Dialog, index: usize) void {
         const pb = &d.popups.items[index];
-        const o = d.origin();
         const node: *scene.Buffer = scene.Buffer.create(d.ui.server.level(.popup), null) orelse return;
         d.menu = .{
             .popup = index,
             .node = node,
-            .x = o[0] + pb.rect.x,
-            .y = o[1] + pb.rect.y - pb.rect.h * @as(i32, @intCast(pb.selected orelse 0)),
+            .x = 0,
+            .y = 0,
             .highlighted = pb.selected,
             .inside = true,
             .lit = true,
         };
-        node.node().setPosition(d.menu.?.x, d.menu.?.y);
         d.paintMenu();
     }
 
     fn paintMenu(d: *Dialog) void {
-        const m = &(d.menu orelse return);
+        const m = &d.menu.?;
         const pb = &d.popups.items[m.popup];
-        const buf = PixelBuffer.createChrome(@intCast(pb.rect.w), @intCast(pb.menuHeight())) catch return;
+        const o = d.origin();
+        const x = o[0] + pb.rect.x;
+        const y = o[1] + pb.rect.y - pb.rect.h * @as(i32, @intCast(pb.selected orelse 0));
+        const chrome = buffer.chromeFor(x, y, pb.rect.w, pb.menuHeight());
+        const buf = chrome.create(@intCast(pb.rect.w), @intCast(pb.menuHeight())) catch return;
         defer buf.drop();
+        m.x, m.y = chrome.snap(.{ m.x, m.y }, x, y);
+        m.node.node().setPosition(m.x, m.y);
         pb.paintMenu(&d.ui.fonts, &d.ui.palette, buf.canvas(), if (m.lit) m.highlighted else null);
         buf.present(m.node);
     }

@@ -263,7 +263,7 @@ pub const Balloon = struct {
     }
 
     /// Puts a drawn balloon on the screen at (x, y).
-    fn map(b: *Balloon, pb: *PixelBuffer, x: i32, y: i32) void {
+    fn map(b: *Balloon, chrome: buffer.Chrome, pb: *PixelBuffer, x: i32, y: i32) void {
         if (b.node == null) b.node = scene.Buffer.create(b.ui.server.level(.popup), null);
         const n = b.node orelse {
             pb.drop();
@@ -271,7 +271,7 @@ pub const Balloon = struct {
         };
         pb.present(n);
         pb.drop();
-        buffer.place(n.node(), x, y);
+        chrome.place(n.node(), x, y);
         n.node().raiseToTop();
         n.node().setEnabled(true);
         b.mapped = true;
@@ -293,22 +293,21 @@ pub const Balloon = struct {
             if (short) |s| title_h = countLines(s) * fh + 4;
             height += title_h;
         }
-        const scr_w = b.ui.server.icons.scr_width;
-        var x = x_;
+        const heads = b.ui.server.heads();
+        const head = heads.rectFor(heads.forPoint(.{ .x = x_, .y = y_ }));
+        const x = std.math.clamp(x_, head.x, head.x + @max(0, head.w - width - 2));
         var y = y_;
-        if (x < 0) {
-            x = 0;
-        } else if (x + width > scr_w - 1) x = scr_w - width - 1;
-        if (y - height - 2 < 0) {
+        if (y - height - 2 < head.y) {
             y += @intCast(b.ui.server.theme.icon_size);
-            if (y < 0) y = 0;
+            if (y < head.y) y = head.y;
         } else y -= height + 2;
         if (width <= 0 or height <= 0) return;
 
         // The window's 1-pixel border (border_pixel 0) around its contents.
         const pw: u32 = @intCast(width + 2);
         const ph: u32 = @intCast(height + 2);
-        const pb = PixelBuffer.createChrome(pw, ph) catch return;
+        const chrome = buffer.chromeFor(x, y, width + 2, height + 2);
+        const pb = chrome.create(pw, ph) catch return;
         const cv = pb.canvas();
         const theme = &b.ui.server.theme;
         const bg = theme.title_textures[0].normal;
@@ -329,19 +328,21 @@ pub const Balloon = struct {
         const n = size - minipreview_border * 2;
         const at = 1 + minipreview_border;
         cv.within(.{ .x = 1, .y = 1, .w = @intCast(pw - 2), .h = @intCast(ph - 2) }).image(preview, .{ .x = at, .y = at + title_h, .w = n, .h = n });
-        b.map(pb, x, y);
+        b.map(chrome, pb, x, y);
     }
 
     /// showText (shaped): the balloon for an object at (x, y), h high and
     /// w wide.
     pub fn show(b: *Balloon, x: i32, y: i32, h: i32, w: i32, text: []const u8) void {
-        b.showWith(b.ui.info_font, b.ui.server.usableArea().x2, 1, x, y, h, w, text);
+        b.showWith(b.ui.info_font, 1, x, y, h, w, text);
     }
 
-    /// showText (shaped) of a balloon of `font`, kept within `scr_w`,
+    /// showText (shaped) of a balloon kept on its object's head,
     /// whose window has a border `bw` pixels wide outside its shape.
     /// The text is centred in the balloon, which is at least 16 high.
-    fn showWith(b: *Balloon, f: *font.WMFont, scr_w: i32, bw: i32, x: i32, y: i32, h: i32, w: i32, text: []const u8) void {
+    fn showWith(b: *Balloon, f: *font.WMFont, bw: i32, x: i32, y: i32, h: i32, w: i32, text: []const u8) void {
+        const heads = b.ui.server.heads();
+        const head = heads.rectFor(heads.forRect(.{ .x = x, .y = y, .w = w, .h = h }));
         const fh: i32 = @intCast(f.height);
         // countLines and getMaxStringWidth.
         const lines = countLines(text);
@@ -354,17 +355,16 @@ pub const Balloon = struct {
         if (width < height) width = height;
         var side: u8 = 0;
         var bx: i32 = undefined;
-        if (x + width > scr_w) {
+        if (x + width > head.x + head.w) {
             side = RIGHT;
             bx = x - width + @divTrunc(w, 2);
-            if (bx < 0) bx = 0;
         } else {
             bx = x + @divTrunc(w, 2);
         }
-        if (bx + width > scr_w) bx = scr_w - width;
+        bx = std.math.clamp(bx, head.x, head.x + @max(0, head.w - width - 2 * bw));
         var by: i32 = undefined;
         var ty: i32 = undefined;
-        if (y - (height + SPACE) < 0) {
+        if (y - (height + SPACE) < head.y) {
             by = y + h - 1;
             ty = SPACE;
         } else {
@@ -375,7 +375,8 @@ pub const Balloon = struct {
         // width by height + SPACE: the box and its tail.
         const pw: u32 = @intCast(width);
         const ph: u32 = @intCast(height + SPACE);
-        const pb = PixelBuffer.createChromeAlpha(pw, ph) catch return;
+        const chrome = buffer.chromeFor(bx + bw, by + bw, width, height + SPACE);
+        const pb = chrome.createAlpha(pw, ph) catch return;
         const cv = pb.canvas();
         drawBalloon(cv, 0, if (side & BOTTOM != 0) 0 else SPACE, width, height, side);
         // drawMultiLineString at (8, ty + 2), W_PaintText centred.
@@ -386,7 +387,7 @@ pub const Balloon = struct {
             ly += fh;
         }
         // The window's border lies outside the shape.
-        b.map(pb, bx + bw, by + bw);
+        b.map(chrome, pb, bx + bw, by + bw);
     }
 };
 
@@ -486,12 +487,12 @@ pub const HelpBalloon = struct {
         return 0;
     }
 
-    /// showBalloon: the screen's normal font, kept on the whole screen,
+    /// showBalloon: the screen's normal font, kept on the widget's head,
     /// in a window without a border.
     fn showBalloon(h: *HelpBalloon) void {
         const ui = h.balloon.ui;
         const r = h.rect;
-        h.balloon.showWith(ui.fonts.normal, ui.server.icons.scr_width, 0, r.x, r.y, r.h, r.w, h.text);
+        h.balloon.showWith(ui.fonts.normal, 0, r.x, r.y, r.h, r.w, h.text);
         h.no_delay = true;
     }
 };

@@ -21,7 +21,6 @@ const maximize = @import("wm/maximize.zig");
 const xinerama = @import("wm/xinerama.zig");
 const tiling = @import("wm/tiling.zig");
 const font = @import("wstk").font;
-const PixelBuffer = @import("render/buffer.zig").PixelBuffer;
 const buffer_mod = @import("render/buffer.zig");
 const gles = @import("render/gles.zig");
 const look = @import("wstk").ui.look;
@@ -273,6 +272,7 @@ pub const Interact = struct {
     gview_node: *scene.Buffer,
     gview: GView = .{},
     gview_painted: ?GView = null,
+    gview_scale: f32 = 0,
     /// The rubber band from a root window press, drawn as the toolkit
     /// draws one, and the rectangle last painted on it.
     band_node: *scene.Buffer,
@@ -530,9 +530,9 @@ pub const Interact = struct {
 
     /// geomview.c's paint: the text centred on the background, in white,
     /// and a black WRSimple relief.
-    fn paintGView(self: *Interact) void {
+    fn paintGView(self: *Interact, chrome: buffer_mod.Chrome) void {
         const f = self.gview_font orelse return;
-        const pb = PixelBuffer.createChrome(@intCast(self.gview_w), @intCast(self.gview_h)) catch return;
+        const pb = chrome.create(@intCast(self.gview_w), @intCast(self.gview_h)) catch return;
         defer pb.drop();
         const cv = pb.canvas();
         const bg = moveres.GEOMVIEW_BG;
@@ -544,9 +544,16 @@ pub const Interact = struct {
         f.drawString(cv, font.Color.rgb8(0xff, 0xff, 0xff), @divTrunc(self.gview_w - text_w, 2), @divTrunc(self.gview_h - @as(i32, @intCast(f.height)), 2), text) catch {};
         cv.outline(all, .gray(0));
         pb.present(self.gview_node);
+        self.gview_scale = chrome.scale;
     }
 
     // ---- redrawing ----
+
+    pub fn chromeChanged(self: *Interact) void {
+        if (!self.active()) return;
+        self.band_painted = null;
+        self.sync();
+    }
 
     /// Rebuilds the outline from the session and updates the geometry view.
     fn sync(self: *Interact) void {
@@ -593,8 +600,9 @@ pub const Interact = struct {
             self.gview_node.node().setEnabled(false);
         } else {
             const p = self.gview_painted;
-            if (p == null or p.?.show_position != g.show_position or p.?.a != g.a or p.?.b != g.b or !p.?.mapped) self.paintGView();
-            buffer_mod.place(self.gview_node.node(), g.x, g.y);
+            const chrome = buffer_mod.chromeFor(g.x, g.y, self.gview_w, self.gview_h);
+            if (self.gview_scale != chrome.scale or p == null or p.?.show_position != g.show_position or p.?.a != g.a or p.?.b != g.b or !p.?.mapped) self.paintGView(chrome);
+            chrome.place(self.gview_node.node(), g.x, g.y);
             self.gview_node.node().raiseToTop();
             self.gview_node.node().setEnabled(true);
         }
@@ -624,14 +632,15 @@ pub const Interact = struct {
             return;
         };
         if (r[2] <= 0 or r[3] <= 0) return;
+        const chrome = buffer_mod.chromeFor(r[0], r[1], r[2], r[3]);
         if (self.band_painted == null or !std.mem.eql(i32, &self.band_painted.?, &r)) {
-            const pb = PixelBuffer.createChromeAlpha(@intCast(r[2]), @intCast(r[3])) catch return;
+            const pb = chrome.createAlpha(@intCast(r[2]), @intCast(r[3])) catch return;
             defer pb.drop();
             look.selectionBand(pb.canvas(), &self.server.ui.palette, .{ .w = r[2], .h = r[3] });
             pb.present(self.band_node);
             self.band_painted = r;
         }
-        self.band_node.node().setPosition(r[0], r[1]);
+        chrome.place(self.band_node.node(), r[0], r[1]);
         self.band_node.node().raiseToTop();
         self.band_node.node().setEnabled(true);
     }

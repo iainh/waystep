@@ -624,7 +624,9 @@ pub const View = struct {
         const d = f.decorations;
         const edges = !v.shaded and v.isResizable() and (d.titlebar or d.resizebar or d.border);
         f.edge_width = if (edges) v.server.interact.prefs.resize_edge_width else 0;
+        if (!v.placed) f.chrome = buffer.chromeFor(v.frame_x, v.frame_y, v.client_w + 2 * v.bw(), h + 2 * v.bw());
         f.configure(v.client_w, h);
+        if (v.placed) v.alignFrame();
         v.surface_tree.node().setEnabled(!v.shaded);
         v.positionSurface();
     }
@@ -655,7 +657,18 @@ pub const View = struct {
     /// its chrome, and a client drawing at the output's scale, show
     /// unresampled at a fractional scale.
     pub fn moveTo(v: *View, x_: i32, y_: i32) void {
-        const x, const y = buffer.snap(.{ v.frame_x, v.frame_y }, x_, y_);
+        v.placeFrame(x_, y_, true);
+    }
+
+    pub fn alignFrame(v: *View) void {
+        v.placeFrame(v.frame_x, v.frame_y, false);
+    }
+
+    fn placeFrame(v: *View, x_: i32, y_: i32, force_configure: bool) void {
+        const chrome = buffer.chromeFor(x_, y_, v.frame.width + 2 * v.bw(), v.frame.height + 2 * v.bw());
+        v.frame.setChrome(chrome);
+        const x, const y = chrome.snap(.{ v.frame_x, v.frame_y }, x_, y_);
+        if (!force_configure and x == v.frame_x and y == v.frame_y) return;
         v.frame_x = x;
         v.frame_y = y;
         v.tree.node().setPosition(x, y);

@@ -312,14 +312,14 @@ depend on them, so your Window Maker files carry over:
   waystep-lock, its own locker (built separately), after blanking and
   before the computer sleeps. See
   [docs/session.md](docs/session.md).
-- Scaled outputs: the frames, menus, panels, icons, Dock and Clip are
-  drawn at the highest output scale with the same logical layout, and text
-  is drawn at device pixels. An icon looks for a bigger copy in a `128` or
+- WayStep draws frames, menus, panels, icons, the Dock and the Clip at
+  each display's scale. When a window spans displays, its frame uses the
+  scale of the display that shows most of it. Dragging it across redraws
+  the frame without changing its logical size. Text aligns to device
+  pixels. An icon looks for a bigger copy in a `128` or
   `256` directory next to its file, else it is smooth-scaled. Xwayland
   windows are not scaled, because wlroots 0.20 has no Xwayland scale.
-  The images in panels and the workspace name shown when you switch
-  workspaces are enlarged from their scale 1 drawing, so they look soft
-  at scale 2.
+  Panel images enlarged from a scale 1 drawing can look soft at scale 2.
 - When an output is unplugged or made smaller, the windows on it stay
   where they were, which can leave them off screen.
 - On a MacBook whose boot loader shows the camera notch (Asahi's

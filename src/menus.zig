@@ -476,10 +476,11 @@ pub const Menus = struct {
             }
             const w = mm.outerWidth();
             const h = mm.outerHeight();
-            const stale = if (n.last) |l| l.scale != buffer.chrome_scale else true;
+            const chrome = buffer.chromeFor(mm.frame_x, mm.frame_y, w, h);
+            const stale = if (n.last) |l| l.scale != chrome.scale else true;
             if (!n.painted or stale or n.version != mm.version or w != n.width or h != n.height) {
                 if (w > 0 and h > 0) {
-                    const pb = PixelBuffer.createChrome(@intCast(w), @intCast(h)) catch continue;
+                    const pb = chrome.create(@intCast(w), @intCast(h)) catch continue;
                     menu.render(mm, pb.canvas());
                     pb.present(n.buffer);
                     n.keep(pb);
@@ -505,11 +506,11 @@ pub const Menus = struct {
             n.selected = mm.selected;
             // Menus cast the smaller shadow of windows without the focus.
             n.shadow.setEnabled(m.server.theme.window_shadows);
-            n.shadow.update(w, h, .inactive, .{});
+            n.shadow.update(w, h, .inactive, .{}, chrome.scale);
             // On a device pixel, so the menu shows unresampled; input
             // follows it there.
             const at = n.tree.node();
-            mm.frame_x, mm.frame_y = buffer.snap(.{ at.x, at.y }, mm.frame_x, mm.frame_y);
+            mm.frame_x, mm.frame_y = chrome.snap(.{ at.x, at.y }, mm.frame_x, mm.frame_y);
             n.tree.node().setPosition(mm.frame_x, mm.frame_y);
             n.tree.node().setEnabled(true);
         }

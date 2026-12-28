@@ -12,7 +12,6 @@ const raster = @import("wstk").raster;
 const font = @import("wstk").font;
 const widgets = @import("wstk").widgets;
 const buffer = @import("render/buffer.zig");
-const PixelBuffer = buffer.PixelBuffer;
 const icon_paint = @import("wm/icon.zig");
 const wm_theme = @import("wstk").theme;
 const window_attributes = @import("wstk").defaults.window_attributes;
@@ -112,6 +111,8 @@ pub const Tiles = struct {
     /// The Clip's tile with its logo (what wIconPaint draws), kept for
     /// repainting.
     clip_base: ?*raster.Image = null,
+    clip_logo: ?*raster.Image = null,
+    clip_grid: buffer.Chrome = undefined,
     theme: *const wm_theme.Theme = undefined,
     clip_font: *font.WMFont = undefined,
 
@@ -119,6 +120,7 @@ pub const Tiles = struct {
         if (t.dock) |d| d.node().destroy();
         if (t.clip) |cl| cl.node().destroy();
         if (t.clip_base) |b| b.release();
+        if (t.clip_logo) |i| i.release();
         t.* = .{};
     }
 
@@ -126,40 +128,52 @@ pub const Tiles = struct {
     /// (x + width - icon_size, y), on `tree`.
     pub fn create(tree: *scene.Tree, theme: *const wm_theme.Theme, clip_font: *font.WMFont, src: IconSource, x: i32, y: i32, width: i32) !Tiles {
         const size = theme.icon_size;
-        const scale = buffer.chrome_scale;
-        const icon_tile = try theme.renderIconTileAt(scale);
+        const sz: i32 = @intCast(size);
+        const dock_x = x + width - sz;
+        const grid = buffer.chromeFor(dock_x, y, sz, sz);
+        const icon_tile = try theme.renderIconTileAt(grid.scale);
         defer icon_tile.release();
-        var t: Tiles = .{ .theme = theme, .clip_font = clip_font };
+        var t: Tiles = .{ .theme = theme, .clip_font = clip_font, .clip_grid = buffer.chromeFor(x, y, sz, sz) };
+        errdefer t.deinit();
 
         // The Dock: Logo.WMDock on the icon tile.
         {
             const icon = loadIcon(src, "Logo", "WMDock", size);
             defer if (icon) |i| i.release();
-            const img = try composeIcon(icon_tile, icon, size, scale);
+            const img = try composeIcon(icon_tile, icon, size, grid.scale);
             defer img.release();
-            const pb = try PixelBuffer.createChrome(size, size);
+            const pb = try grid.create(size, size);
             defer pb.drop();
             raster.toCanvas(img, pb.pixels, pb.width, pb.height, 0, 0);
             t.dock = scene.Buffer.create(tree, null);
             if (t.dock) |d| pb.present(d);
-            if (t.dock) |d| buffer.place(d.node(), x + width - @as(i32, @intCast(size)), y);
+            if (t.dock) |d| grid.place(d.node(), dock_x, y);
         }
 
         // The Clip: Logo.WMClip on the clip tile, then wClipIconPaint.
         {
-            const clip_tile = try icon_paint.clipMakeTile(icon_tile, size, scale);
+            const scale = t.clip_grid.scale;
+            const tile = if (grid.scale == scale) icon_tile.retain() else try theme.renderIconTileAt(scale);
+            defer tile.release();
+            const clip_tile = try icon_paint.clipMakeTile(tile, size, scale);
             defer clip_tile.release();
-            const icon = loadIcon(src, "Logo", "WMClip", size);
-            defer if (icon) |i| i.release();
-            t.clip_base = try composeIcon(clip_tile, icon, size, scale);
-            errdefer t.clip_base.?.release();
-            const pb = try PixelBuffer.create(size, size);
-            defer pb.drop();
-            t.clip = scene.Buffer.create(tree, &pb.base);
-            if (t.clip) |cl| buffer.place(cl.node(), x, y);
+            t.clip_logo = loadIcon(src, "Logo", "WMClip", size);
+            t.clip_base = try composeIcon(clip_tile, t.clip_logo, size, scale);
+            t.clip = scene.Buffer.create(tree, null);
+            if (t.clip) |cl| t.clip_grid.place(cl.node(), x, y);
             t.paintClip(.{});
         }
         return t;
+    }
+
+    /// The Clip has one shared scene node. Recompose its logo from the
+    /// source image rather than stretching the previous head's tile.
+    pub fn rescaleClip(t: *Tiles, grid: buffer.Chrome, tile: *raster.Image, state: ClipState) void {
+        const base = composeIcon(tile, t.clip_logo, t.theme.icon_size, grid.scale) catch return;
+        if (t.clip_base) |old| old.release();
+        t.clip_base = base;
+        t.clip_grid = grid;
+        t.paintClip(state);
     }
 
     /// wClipIconPaint: the Clip's tile, then the workspace's name and
@@ -168,7 +182,7 @@ pub const Tiles = struct {
         const node = t.clip orelse return;
         const base = t.clip_base orelse return;
         const size = t.theme.icon_size;
-        const pb = PixelBuffer.createChrome(size, size) catch return;
+        const pb = t.clip_grid.create(size, size) catch return;
         defer pb.drop();
         raster.toCanvas(base, pb.pixels, pb.width, pb.height, 0, 0);
         paintClipText(pb.canvas(), t.theme, t.clip_font, state);
@@ -182,11 +196,11 @@ pub const Tiles = struct {
         const node = t.clip orelse return;
         const base = t.clip_base orelse return;
         const size = t.theme.icon_size;
-        const pb = PixelBuffer.createChrome(size, size) catch return;
+        const pb = t.clip_grid.create(size, size) catch return;
         defer pb.drop();
         raster.toCanvas(base, pb.pixels, pb.width, pb.height, 0, 0);
         paintClipText(pb.canvas(), t.theme, t.clip_font, state);
-        const bare = PixelBuffer.createChrome(size, size) catch return;
+        const bare = t.clip_grid.create(size, size) catch return;
         defer bare.drop();
         raster.toCanvas(base, bare.pixels, bare.width, bare.height, 0, 0);
         var ox: c_int = 0;

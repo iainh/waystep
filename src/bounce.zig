@@ -183,7 +183,7 @@ fn onLaunchTick(data: ?*anyopaque) callconv(.c) c_int {
         .top => .{ ai.x_pos, ai.y_pos + off },
         .bottom => .{ ai.x_pos, ai.y_pos - off },
     };
-    buffer.place(ai.icon.node(), x, y);
+    buffer.chromeFor(ai.x_pos, ai.y_pos, l.ic.iconSize(), l.ic.iconSize()).place(ai.icon.node(), x, y);
     l.ic.server.anim.captureExternal();
     return 0;
 }
@@ -196,7 +196,7 @@ fn stopLaunchNow(l: *Launcher) c_int {
 /// Ends `ai`'s launch bounce, if any, with the icon back at its place.
 pub fn stopLaunch(ai: *AppIcon) void {
     const l = ai.launch_bounce orelse return;
-    buffer.place(ai.icon.node(), ai.x_pos, ai.y_pos);
+    buffer.chromeFor(ai.x_pos, ai.y_pos, l.ic.iconSize(), l.ic.iconSize()).place(ai.icon.node(), ai.x_pos, ai.y_pos);
     l.ic.server.anim.captureExternal();
     if (l.timer) |t| _ = c.wl_event_source_remove(t);
     ai.launch_bounce = null;

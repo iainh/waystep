@@ -71,6 +71,7 @@ pub const Decorations = struct {
 };
 
 pub const Frame = struct {
+    chrome: buffer.Chrome = .{},
     style: *const Style,
     tree: *scene.Tree,
     /// Below the border; see `updateShadow`.
@@ -308,7 +309,7 @@ pub const Frame = struct {
             if (!f.decorations.border or r <= 0) continue;
             const x = if (i % 2 == 0) 0 else w - r;
             const y = if (i < 2) 0 else h - r;
-            const pb = PixelBuffer.createChromeAt(x, y, @intCast(r), @intCast(r)) catch continue;
+            const pb = f.chrome.createAt(x, y, @intCast(r), @intCast(r)) catch continue;
             defer pb.drop();
             fill(pb.canvas(), 0, 0, r, r, raster.Color.rgb(@intCast(col.red >> 8), @intCast(col.green >> 8), @intCast(col.blue >> 8)));
             roundOff(pb, .{ 0, 0, @floatFromInt(w), @floatFromInt(h) }, rad);
@@ -467,7 +468,7 @@ pub const Frame = struct {
         f.resizebar.node().setPosition(bw, bw + bar_y);
         // The source box is in buffer pixels: device pixels at a scale,
         // rounded from the frame's corner as the buffer was painted.
-        const sc = buffer.chrome_scale;
+        const sc = f.chrome.scale;
         const src: c.struct_wlr_fbox = .{
             .x = 0,
             .y = 0,
@@ -522,6 +523,12 @@ pub const Frame = struct {
     }
 
     // ---- painting ----
+
+    pub fn setChrome(f: *Frame, chrome: buffer.Chrome) void {
+        const repaint = f.chrome.scale != chrome.scale;
+        f.chrome = chrome;
+        if (repaint and f.width > 0) f.paint();
+    }
 
     fn paint(f: *Frame) void {
         f.paintBorder();
@@ -590,7 +597,7 @@ pub const Frame = struct {
         for (&rad, f.radii) |*o, r| o.* = @floatFromInt(r);
         f.shadow.setCorners(rad);
         const level: shadow_mod.Level = if (f.lifted) .lifted else if (f.state == .focused and !f.shadow_tiled) .active else .inactive;
-        f.shadow.update(f.width + 2 * bw, height + 2 * bw, level, f.shadow_hide);
+        f.shadow.update(f.width + 2 * bw, height + 2 * bw, level, f.shadow_hide, f.chrome.scale);
     }
 
     fn titleTexture(f: *const Frame) *const texture.Texture {
@@ -601,7 +608,7 @@ pub const Frame = struct {
     /// on inside the frame tree.
     fn createPart(f: *const Frame, r: Rect) !*PixelBuffer {
         const bw = f.borderWidth();
-        return PixelBuffer.createChromeAt(bw + r.x, bw + r.y, @intCast(r.w), @intCast(r.h));
+        return f.chrome.createAt(bw + r.x, bw + r.y, @intCast(r.w), @intCast(r.h));
     }
 
     /// Puts `pb`, painted for the part at `r` in logical pixels, into
@@ -650,7 +657,7 @@ pub const Frame = struct {
     /// scale changes.
     fn titleTextureImage(f: *Frame) ?*raster.Image {
         const i = @backingInt(f.titleState());
-        const key: TexKey = .{ .tex = f.titleTexture(), .width = f.width, .height = f.top_width, .scale = buffer.chrome_scale, .base = f.borderWidth() };
+        const key: TexKey = .{ .tex = f.titleTexture(), .width = f.width, .height = f.top_width, .scale = f.chrome.scale, .base = f.borderWidth() };
         if (f.title_tex[i]) |t| {
             if (std.meta.eql(f.title_tex_key[i], key)) return t;
             t.release();
@@ -677,12 +684,12 @@ pub const Frame = struct {
     fn titleBack(f: *Frame, x: i32, w: i32) ?*raster.Image {
         const img = f.titleTextureImage() orelse return null;
         const bw = f.borderWidth();
-        const s = buffer.chrome_scale;
+        const s = f.chrome.scale;
         const dx: u32 = @intCast(font.Canvas.devFrom(bw, x, s));
         if (dx >= img.width) return null;
         const dw = @min(@as(u32, @intCast(font.Canvas.devFrom(bw, x + w, s))) - dx, img.width - dx);
         const part = raster.getSubImage(img, dx, 0, dw, img.height) catch return null;
-        raster.bevelImageThick(part, .raised2, hairline());
+        raster.bevelImageThick(part, .raised2, hairline(s));
         return part;
     }
 
@@ -880,7 +887,7 @@ pub const Frame = struct {
             defer img.release();
             const light = raster.Color{ .red = 80, .green = 80, .blue = 80, .alpha = 0 };
             const dark = raster.Color{ .red = 40, .green = 40, .blue = 40, .alpha = 0 };
-            const t = hairline();
+            const t = hairline(f.chrome.scale);
             const dw: i32 = @intCast(img.width);
             const dh: i32 = @intCast(img.height);
             const dev = struct {
@@ -931,7 +938,7 @@ fn roundOff(pb: *PixelBuffer, r: [4]f32, rad: [4]f32) void {
     }.f;
     // A bevel is no deeper than this; deeper in, the part keeps its own
     // pixels, such as a gradient or a button's image.
-    const bevel_max = 4 * hairline() + 1;
+    const bevel_max = 4 * hairline(pb.scale) + 1;
     const Px = [4]f32;
     const read = struct {
         fn f(b: *PixelBuffer, x: i32, y: i32) Px {
@@ -1031,8 +1038,8 @@ fn roundOff(pb: *PixelBuffer, r: [4]f32, rad: [4]f32) void {
 const TexKey = struct { tex: *const texture.Texture, width: i32, height: i32, scale: f32, base: i32 };
 
 /// A one-pixel line's thickness in device pixels at the chrome scale.
-fn hairline() i32 {
-    return @max(1, @as(i32, @intFromFloat(@floor(buffer.chrome_scale))));
+fn hairline(scale: f32) i32 {
+    return @max(1, @as(i32, @intFromFloat(@floor(scale))));
 }
 
 /// The device pixels of `img` from (x0, y0) up to (x1, y1) changed by

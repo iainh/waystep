@@ -228,7 +228,7 @@ pub const DockItem = struct {
         };
         const tile = x.icon.buf.node();
         if (n.parent() != tile.parent()) n.reparent(tile.parent().?);
-        n.setPosition(x.icon.x, x.icon.y);
+        n.setPosition(tile.x, tile.y);
         n.placeAbove(tile);
         n.setEnabled(x.icon.mapped and d.mapped);
         var lx: c_int = 0;

@@ -284,7 +284,7 @@ pub fn swap(icons: *Icons, d: *Dock) void {
     // A display that does not reach the edge would leave it on none.
     const size = icons.iconSize();
     const dy = icons.server.heads().sidewaysY(.{ .x = d.x_pos, .y = d.y_pos, .w = size, .h = size }, x) - d.y_pos;
-    icons.look.setDockSide(d.on_right_side) catch {};
+    icons.setDockSide(d.on_right_side);
     for (icons.drawers.items) |dr| swapDrawer(icons, dr, x, dy);
     d.x_pos = x;
     d.y_pos += dy;

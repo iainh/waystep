@@ -11,7 +11,6 @@ const raster = @import("wstk").raster;
 const font = @import("wstk").font;
 const buffer = @import("../render/buffer.zig");
 const icon_paint = @import("../wm/icon.zig");
-const PixelBuffer = buffer.PixelBuffer;
 const View = @import("../view.zig").View;
 const dock = @import("../dock.zig");
 const PropList = @import("wstk").proplist.PropList;
@@ -163,6 +162,8 @@ const ICON_DIM = 1 << 2;
 
 pub const Panel = struct {
     ui: *Ui,
+    chrome: buffer.Chrome = .{},
+    shadow: ?Shadow = null,
     windows: std.ArrayList(*View) = .empty,
     images: std.ArrayList(?*raster.Image) = .empty,
     flags: std.ArrayList(u8) = .empty,
@@ -234,47 +235,62 @@ pub const Panel = struct {
             return p;
         };
         const height = p.label_height + p.tile_size;
-        // The pictures are made at the chrome's device pixels.
-        const sc = buffer.chrome_scale;
-        const dts = buffer.devicePixels(@intCast(p.tile_size), sc);
-        p.tile = raster.smoothScaleImage(images.tile, dts, dts, .mitchell) catch images.tile.retain();
         if (images.back) |*b| p.bg = assemblePuzzle(b, @intCast(width + 2 * p.border_space), @intCast(height + 2 * p.border_space));
         p.font = scr.boldOfSize(scr.scaleY(12)) catch null;
         // The panel without a back image has a label below the icons.
         const extra: i32 = if (p.bg == null) 5 else 0;
         p.width = width + 2 * p.border_space;
         p.height = height + extra + 2 * p.border_space;
-        p.x = area.x1 + @divTrunc(head_w - p.width, 2);
-        p.y = area.y1 + @divTrunc(area.y2 - area.y1 - p.height, 2);
-        if (p.bg) |bg| p.makeBase(bg, sc);
 
         for (p.windows.items) |v| {
             const inst, const cls = session.instanceClass(v);
             var img = dock.loadIcon(ui.iconSource(), inst orelse "", cls orelse "", @intCast(p.tile_size));
             if (img) |im| img = icon_paint.fitIcon(im, @intCast(p.icon_size), icon_paint.tile_border);
-            // At device pixels, from the icon's best source.
-            if (img) |im| if (sc != 1) {
-                img = icon_paint.deviceImage(im, sc).retain();
-                im.release();
-            };
             p.images.append(gpa, img) catch {};
         }
         p.tree = scene.Tree.create(ui.server.level(.popup));
         if (p.tree) |t| {
             // A back image has its own shape, which the shadow would not fit.
             if (p.bg == null and ui.server.theme.window_shadows) {
-                if (Shadow.init(t)) |shadow| {
-                    var s = shadow;
-                    s.update(p.width, p.height, .inactive, .{});
-                } else |_| {}
+                p.shadow = Shadow.init(t) catch null;
             }
             p.node = scene.Buffer.create(t, null);
-            buffer.place(t.node(), p.x, p.y);
         }
         p.current = p.indexOf(curwin) orelse -1;
         if (p.current >= 0) p.flags.items[@intCast(p.current)] = ICON_SELECTED;
-        p.paint();
+        p.chromeChanged();
         return p;
+    }
+
+    pub fn chromeChanged(p: *Panel) void {
+        const tree = p.tree orelse return;
+        const area = p.ui.server.usableArea();
+        const x = area.x1 + @divTrunc(area.x2 - area.x1 - p.width, 2);
+        const y = area.y1 + @divTrunc(area.y2 - area.y1 - p.height, 2);
+        const chrome = buffer.chromeFor(x, y, p.width, p.height);
+        p.x, p.y = chrome.snap(.{ p.x, p.y }, x, y);
+        tree.node().setPosition(p.x, p.y);
+        const rebuild = p.tile == null or p.chrome.scale != chrome.scale;
+        p.chrome = chrome;
+        if (!rebuild) return;
+        if (p.shadow) |*s| s.update(p.width, p.height, .inactive, .{}, chrome.scale);
+        const images = p.ui.switchImages() orelse return;
+        if (p.tile) |tile| {
+            tile.release();
+            // Start from the original pieces, not the previous device image.
+            if (p.bg) |bg| {
+                if (assemblePuzzle(&images.back.?, @intCast(p.width), @intCast(p.height))) |fresh| {
+                    bg.release();
+                    p.bg = fresh;
+                }
+                gpa.free(p.base);
+                p.base = &.{};
+            }
+        }
+        const dts = buffer.devicePixels(@intCast(p.tile_size), chrome.scale);
+        p.tile = raster.smoothScaleImage(images.tile, dts, dts, .mitchell) catch images.tile.retain();
+        if (p.bg) |bg| p.makeBase(bg, chrome.scale);
+        p.paint();
     }
 
     /// The back image at the device size of the panel, and the pixels
@@ -305,6 +321,7 @@ pub const Panel = struct {
 
     /// wSwitchPanelDestroy.
     pub fn destroy(p: *Panel) void {
+        if (p.shadow) |*s| s.deinit();
         if (p.tree) |t| t.node().destroy();
         for (p.images.items) |i| if (i) |im| im.release();
         p.images.deinit(gpa);
@@ -426,7 +443,7 @@ pub const Panel = struct {
     /// changeImage draws it, and the title.
     fn paint(p: *Panel) void {
         const node = p.node orelse return;
-        const pb = PixelBuffer.createChrome(@intCast(p.width), @intCast(p.height)) catch return;
+        const pb = p.chrome.create(@intCast(p.width), @intCast(p.height)) catch return;
         const cv = pb.canvas();
         if (p.bg != null and p.base.len == cv.pixels.len) {
             pb.format = c.DRM_FORMAT_ABGR8888;
@@ -461,7 +478,8 @@ pub const Panel = struct {
         if (flags & ICON_SELECTED != 0) if (p.tile) |t| {
             raster.combineArea(back, t, 0, 0, t.width, t.height, @divTrunc(tw - @as(i32, @intCast(t.width)), 2), @divTrunc(th - @as(i32, @intCast(t.height)), 2));
         };
-        if (p.images.items[@intCast(i)]) |img| {
+        if (p.images.items[@intCast(i)]) |source| {
+            const img = icon_paint.deviceImage(source, p.chrome.scale);
             var opaq: i32 = if (flags & ICON_DIM != 0) 75 else 255;
             if (canReceiveFocus(p.at(i)) < 0) opaq = 50;
             raster.combineAreaWithOpaqueness(back, img, 0, 0, img.width, img.height, @divTrunc(tw - @as(i32, @intCast(img.width)), 2), @divTrunc(th - @as(i32, @intCast(img.height)), 2), opaq);

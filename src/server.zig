@@ -1110,7 +1110,7 @@ pub const Server = struct {
     fn screenReady(s: *Server) void {
         if (s.outputs.items.len == 0) return;
         const sc = s.chromeScale();
-        s.updateGrid();
+        _ = s.updateGrid();
         if (sc != buffer_mod.chrome_scale) {
             buffer_mod.chrome_scale = sc;
             cursors.forget(s);
@@ -3124,9 +3124,7 @@ pub const Server = struct {
         return null;
     }
 
-    /// The scale waystep draws its own chrome at: the highest output
-    /// scale, so it is sharp there (outputs at lower scales show it
-    /// reduced).
+    /// The highest output scale, for captures and shared assets.
     pub fn chromeScale(s: *Server) f32 {
         var m: f32 = 0;
         for (s.outputs.items) |o| {
@@ -3135,36 +3133,19 @@ pub const Server = struct {
         return if (m > 0) m else 1;
     }
 
-    /// Sets the device pixel grid chrome snaps to: that of the first
-    /// output at the chrome scale.
-    fn updateGrid(s: *Server) void {
-        const sc = s.chromeScale();
-        for (s.outputs.items) |o| {
-            if (o.wlr_output.scale != sc) continue;
-            var box: c.struct_wlr_box = undefined;
-            c.wlr_output_layout_get_box(s.output_layout, o.wlr_output, &box);
+    fn updateGrid(s: *Server) bool {
+        var grids: [xinerama.max_heads]buffer_mod.Grid = undefined;
+        var n: usize = 0;
+        var it = wl.ListIter(c.struct_wlr_output_layout_output, "link").init(&s.output_layout.outputs);
+        while (it.next()) |lo| {
+            if (n == grids.len) break;
+            var box: c.struct_wlr_box = .{};
+            c.wlr_output_layout_get_box(s.output_layout, lo.output, &box);
             if (c.wlr_box_empty(&box)) continue;
-            buffer_mod.grid_x = box.x;
-            buffer_mod.grid_y = box.y;
-            buffer_mod.grid_step = buffer_mod.gridStep(sc);
-            return;
+            grids[n] = .{ .rect = .{ .x = box.x, .y = box.y, .w = box.width, .h = box.height }, .scale = lo.output.*.scale };
+            n += 1;
         }
-        buffer_mod.grid_step = 1;
-    }
-
-    /// Redraws the chrome when the chrome scale changed, and puts the
-    /// windows back on the device pixel grid when it moved.
-    fn updateScale(s: *Server) void {
-        const old = .{ buffer_mod.grid_x, buffer_mod.grid_y, buffer_mod.grid_step };
-        s.updateGrid();
-        if (!std.meta.eql(old, .{ buffer_mod.grid_x, buffer_mod.grid_y, buffer_mod.grid_step })) {
-            for (s.views.items) |v| if (v.placed) v.moveTo(v.frame_x, v.frame_y);
-        }
-        const sc = s.chromeScale();
-        if (sc == buffer_mod.chrome_scale) return;
-        buffer_mod.chrome_scale = sc;
-        cursors.forget(s);
-        settings_mod.retheme(s) catch |e| std.log.err("cannot redraw at scale {d}: {t}", .{ sc, e });
+        return buffer_mod.setGrids(grids[0..n]);
     }
 
     /// Moves the outputs so that the layout starts at (0,0), as an X
@@ -3289,12 +3270,23 @@ pub const Server = struct {
         s.overview.closeNow();
         // A capture may have waited for an output that just went.
         if (s.capture_path != null) for (s.outputs.items) |o| c.wlr_output_schedule_frame(o.wlr_output);
+        const changed = s.updateGrid();
         s.followLayout();
         if (s.xwayland) |x| x.syncPrimary();
         if (s.adding_outputs or s.tiles == null) return;
         defer s.notches.rebuild();
         defer s.notifications.redraw();
-        s.updateScale();
+        if (changed) {
+            const sc = s.chromeScale();
+            if (sc != buffer_mod.chrome_scale) {
+                buffer_mod.chrome_scale = sc;
+                cursors.forget(s);
+            }
+            for (s.views.items) |v| if (v.placed) v.alignFrame();
+            s.menus.sync();
+            s.ui.chromeChanged();
+            s.redrawDock();
+        }
         var box: c.struct_wlr_box = undefined;
         c.wlr_output_layout_get_box(s.output_layout, null, &box);
         s.background.node().setPosition(box.x, box.y);

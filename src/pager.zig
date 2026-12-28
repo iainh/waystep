@@ -16,7 +16,6 @@ const keybind = @import("keybind.zig");
 const font = @import("wstk").font;
 const raster = @import("wstk").raster;
 const buffer = @import("render/buffer.zig");
-const PixelBuffer = buffer.PixelBuffer;
 const config = @import("wstk").defaults;
 
 const gpa = @import("alloc.zig").gpa;
@@ -63,6 +62,7 @@ pub const Pager = struct {
 
     // While open.
     geo: wsmap.Geometry = undefined,
+    chrome: buffer.Chrome = undefined,
     state: wsmap.State = .{},
     exposed: bool = false,
     slide: wsmap.Slide = undefined,
@@ -125,6 +125,9 @@ pub const Pager = struct {
         const f = srv.fonts.getFont(info_font_name) catch return;
         self.info_font = f;
         self.geo = wsmap.Geometry.init(box.width, box.height, @intCast(f.height), wss.count());
+        // Keep the shown strip's scale and grid throughout the slide, even
+        // when most of the window is still off screen.
+        self.chrome = buffer.chromeFor(box.x, box.y + self.geo.shown_y, self.geo.wswidth, self.geo.height());
         self.realize() catch {
             log.err("cannot draw the workspace pager", .{});
             self.freeWindow();
@@ -156,7 +159,7 @@ pub const Pager = struct {
         const t = &srv.theme;
         const g = self.geo;
         // At the device pixels the window is painted at.
-        const sc = buffer.chrome_scale;
+        const sc = self.chrome.scale;
         self.frame = try t.title_textures[0].renderAt(gpa, @intCast(g.wswidth), wsmap.BORDER_WIDTH, .flat, sc);
         self.label_bg[0] = try t.title_textures[0].renderAt(gpa, @intCast(g.mini_w), @intCast(g.font_h), .flat, sc);
         self.label_bg[1] = try t.title_textures[1].renderAt(gpa, @intCast(g.mini_w), @intCast(g.font_h), .flat, sc);
@@ -238,6 +241,7 @@ pub const Pager = struct {
         switch (self.phase) {
             .showing => {
                 self.y = self.geo.shown_y;
+                self.move();
                 self.phase = .shown;
                 self.shown();
             },
@@ -263,7 +267,7 @@ pub const Pager = struct {
             if (srv.fonts.getFont(name)) |bold| {
                 defer bold.release();
                 const back = srv.theme.title_textures[1].normal;
-                if (wsmap.questionImage(gpa, self.geo, back, bold, buffer.chrome_scale)) |q| {
+                if (wsmap.questionImage(gpa, self.geo, back, bold, self.chrome.scale)) |q| {
                     defer q.release();
                     self.state.focusIn(srv.workspaces.count(), Images{ .pager = self }, q);
                 } else |_| {}
@@ -279,9 +283,9 @@ pub const Pager = struct {
         const srv = self.server;
         const g = self.geo;
         const buf = (if (self.back_mask != null)
-            PixelBuffer.createChromeAlpha(@intCast(g.wswidth), @intCast(g.height()))
+            self.chrome.createAlpha(@intCast(g.wswidth), @intCast(g.height()))
         else
-            PixelBuffer.createChrome(@intCast(g.wswidth), @intCast(g.height()))) catch return;
+            self.chrome.create(@intCast(g.wswidth), @intCast(g.height()))) catch return;
         defer buf.drop();
         var names: [wsmap.MAX_SHOWN * 10][]const u8 = undefined;
         const n = @min(srv.workspaces.count(), names.len);
@@ -315,7 +319,7 @@ pub const Pager = struct {
     /// Puts the window at its slide position.
     fn move(self: *Pager) void {
         const node = self.node orelse return;
-        buffer.place(node.node(), self.origin[0], self.origin[1] + self.y);
+        self.chrome.place(node.node(), self.origin[0], self.origin[1] + self.y);
     }
 
     fn colorOf(col: config.Color) font.Color {
@@ -343,11 +347,18 @@ pub const Pager = struct {
 
     // ---- input: the pager grabs the pointer and keyboard ----
 
+    /// Hit testing and confinement follow the snapped window.
+    fn position(self: *const Pager) [2]i32 {
+        if (self.node) |n| return .{ n.node().x, n.node().y };
+        return .{ self.origin[0], self.origin[1] + self.y };
+    }
+
     fn pointer(self: *const Pager) [2]i32 {
         const cur = self.server.cursor;
+        const pos = self.position();
         return .{
-            @as(i32, @intFromFloat(@floor(cur.x))) - self.origin[0],
-            @as(i32, @intFromFloat(@floor(cur.y))) - self.origin[1] - self.y,
+            @as(i32, @intFromFloat(@floor(cur.x))) - pos[0],
+            @as(i32, @intFromFloat(@floor(cur.y))) - pos[1],
         };
     }
 
@@ -380,8 +391,9 @@ pub const Pager = struct {
         const srv = self.server;
         if (self.phase == .shown) {
             // XGrabPointer's confine_to.
-            const x0: f64 = @floatFromInt(self.origin[0]);
-            const y0: f64 = @floatFromInt(self.origin[1] + self.y);
+            const pos = self.position();
+            const x0: f64 = @floatFromInt(pos[0]);
+            const y0: f64 = @floatFromInt(pos[1]);
             const x = std.math.clamp(srv.cursor.x, x0, x0 + @as(f64, @floatFromInt(self.geo.wswidth - 1)));
             const y = std.math.clamp(srv.cursor.y, y0, y0 + @as(f64, @floatFromInt(self.geo.height() - 1)));
             if (x != srv.cursor.x or y != srv.cursor.y) c.wlr_cursor_warp_closest(srv.cursor, null, x, y);

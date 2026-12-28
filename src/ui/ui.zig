@@ -288,6 +288,16 @@ pub const Ui = struct {
 
     // ---- dialogs ----
 
+    pub fn chromeChanged(ui: *Ui) void {
+        for (ui.dialogs.items) |d| d.moveTo(d.win.x, d.win.y);
+        if (ui.cycle.panel) |p| p.chromeChanged();
+        // Hover targets may have moved with the output layout.
+        ui.balloon.entered(null);
+        ui.balloon.hide();
+        ui.help.reset();
+        ui.server.interact.chromeChanged();
+    }
+
     pub fn openDialog(ui: *Ui, d: *Dialog) !void {
         try ui.dialogs.append(gpa, d);
         ui.focusDialog(d);

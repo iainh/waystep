@@ -18,7 +18,6 @@ const keybind = @import("keybind.zig");
 const View = @import("view.zig").View;
 const gpa = @import("alloc.zig").gpa;
 const buffer = @import("render/buffer.zig");
-const PixelBuffer = buffer.PixelBuffer;
 const font = @import("wstk").font;
 const wings = @import("wstk").wings;
 const widgets = @import("wstk").widgets;
@@ -307,14 +306,17 @@ pub const Overview = struct {
         const short = widgets.fit(f, title, @max(t.slot.w - 2 * label_pad_x, 1), &short_buf);
         const w = @min(wings.textWidth(f, short) + 2 * label_pad_x, @max(t.slot.w, 2 * label_pad_x));
         const h = o.labelHeight();
-        const pb = PixelBuffer.createChrome(@intCast(w), @intCast(h)) catch return;
+        const x = t.slot.x + @divTrunc(t.slot.w - w, 2);
+        const y = t.slot.y + t.slot.h + label_gap;
+        const chrome = buffer.chromeFor(x, y, w, h);
+        const pb = chrome.create(@intCast(w), @intCast(h)) catch return;
         defer pb.drop();
         const cv = pb.canvas();
         cv.fill(.{ .w = w, .h = h }, .{ .r = 0x20, .g = 0x20, .b = 0x24 });
         wings.drawString(cv, f, .{ .r = 0xff, .g = 0xff, .b = 0xff }, label_pad_x, label_pad_y, short);
         const node = scene.Buffer.create(tree, null) orelse return;
         pb.present(node);
-        buffer.place(node.node(), t.slot.x + @divTrunc(t.slot.w - w, 2), t.slot.y + t.slot.h + label_gap);
+        chrome.place(node.node(), x, y);
         node.node().setEnabled(false);
         t.label = node;
     }

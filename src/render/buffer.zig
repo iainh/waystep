@@ -14,8 +14,7 @@ const raster = @import("wstk").raster;
 
 const gpa = @import("../alloc.zig").gpa;
 
-/// Device pixels per logical pixel waystep draws its own chrome at: the
-/// highest output scale (Server.updateScale sets it).
+/// Highest output scale for shared assets such as cursor themes.
 pub var chrome_scale: f32 = 1;
 
 /// Whether buffers with alpha reach wlroots as ARGB8888 copies: GLES2 and
@@ -26,12 +25,48 @@ pub var argb_alpha = true;
 /// from one paint to the next.
 pub var images: raster.ImageCache = .{ .gpa = gpa };
 
-/// The device pixel grid of the output at the chrome scale, in layout
-/// coordinates: every `grid_step` logical pixels from (grid_x, grid_y) a
-/// logical pixel starts on a device pixel (Server.updateScale sets it).
-pub var grid_x: i32 = 0;
-pub var grid_y: i32 = 0;
-pub var grid_step: i32 = 1;
+const xinerama = @import("../wm/xinerama.zig");
+pub const Grid = struct { rect: xinerama.Rect, scale: f32 };
+var grids: [xinerama.max_heads]Grid = undefined;
+var count: usize = 0;
+
+pub fn setGrids(outputs: []const Grid) bool {
+    if (count == outputs.len) {
+        for (grids[0..count], outputs) |old, new| {
+            if (!std.meta.eql(old, new)) break;
+        } else return false;
+    }
+    count = outputs.len;
+    @memcpy(grids[0..count], outputs);
+    return true;
+}
+
+/// Keep a tree together on the grid covering most of it. The first
+/// output wins ties, including when the tree is entirely off screen.
+pub fn chromeFor(x: i32, y: i32, w: i32, h: i32) Chrome {
+    var best: i64 = -1;
+    var chrome: Chrome = .{};
+    for (grids[0..count]) |grid| {
+        const area = xinerama.intersectionArea(grid.rect, .{ .x = x, .y = y, .w = @max(w, 1), .h = @max(h, 1) });
+        if (area <= best) continue;
+        best = area;
+        chrome = .{ .scale = grid.scale, .x0 = grid.rect.x, .y0 = grid.rect.y };
+    }
+    return chrome;
+}
+
+test "a frame follows the largest intersection, including on offset heads" {
+    defer _ = setGrids(&.{});
+    _ = setGrids(&.{
+        .{ .rect = .{ .x = -801, .y = 1, .w = 800, .h = 600 }, .scale = 1.5 },
+        .{ .rect = .{ .x = -1, .y = 101, .w = 800, .h = 600 }, .scale = 2 },
+    });
+    const tie = chromeFor(-51, 101, 100, 80);
+    try std.testing.expectEqual(1.5, tie.scale);
+    try std.testing.expectEqual([2]i32{ -51, 103 }, tie.snap(.{ -51, 103 }, -50, 102));
+    try std.testing.expectEqual(2, chromeFor(-50, 101, 100, 80).scale);
+    try std.testing.expectEqual(1.5, chromeFor(-50, 61, 100, 80).scale);
+}
 
 /// The fewest logical pixels that are a whole number of device pixels at
 /// `scale`; 1 when that takes more than 8, where snapping would move
@@ -45,53 +80,81 @@ pub fn gridStep(scale: f32) i32 {
     return 1;
 }
 
-/// (x, y) moved onto the device pixel grid, where a tree of chrome shows
-/// each part unresampled at a fractional scale: to the nearest point, and
-/// halfway between two to the side of `from`, where the thing stands now.
-/// A thing dragged one way never steps back, as it would if snapping
-/// rounded away from where it stands.
-pub fn snap(from: [2]i32, x: i32, y: i32) [2]i32 {
-    return .{ snapAxis(x, from[0], grid_x), snapAxis(y, from[1], grid_y) };
-}
+pub const Chrome = struct {
+    scale: f32 = 1,
+    x0: i32 = 0,
+    y0: i32 = 0,
 
-/// Puts a node of chrome found by the scene's hit test, not by its
-/// position, at `snap` of (x, y).
-pub fn place(n: *scene.Node, x: i32, y: i32) void {
-    const p = snap(.{ n.x, n.y }, x, y);
-    n.setPosition(p[0], p[1]);
-}
+    pub fn create(self: Chrome, width: u32, height: u32) !*PixelBuffer {
+        return self.createAt(0, 0, width, height);
+    }
 
-fn snapAxis(v: i32, from: i32, origin: i32) i32 {
-    const k = grid_step;
+    pub fn createAlpha(self: Chrome, width: u32, height: u32) !*PixelBuffer {
+        const b = try self.create(width, height);
+        b.format = c.DRM_FORMAT_ABGR8888;
+        @memset(b.pixels, 0);
+        return b;
+    }
+
+    /// Round both edges from the tree's origin so adjacent parts meet.
+    pub fn createAt(self: Chrome, x: i32, y: i32, width: u32, height: u32) !*PixelBuffer {
+        const dw = font.Canvas.devFrom(x, @intCast(width), self.scale);
+        const dh = font.Canvas.devFrom(y, @intCast(height), self.scale);
+        const b = try PixelBuffer.create(@intCast(@max(dw, 1)), @intCast(@max(dh, 1)));
+        b.scale = self.scale;
+        b.base_x = x;
+        b.base_y = y;
+        if (self.scale != 1) {
+            b.logical_w = width;
+            b.logical_h = height;
+        }
+        return b;
+    }
+
+    /// (x, y) moved onto the device pixel grid, where a tree of chrome shows
+    /// each part unresampled at a fractional scale: to the nearest point, and
+    /// halfway between two to the side of `from`, where the thing stands now.
+    /// A thing dragged one way never steps back, as it would if snapping
+    /// rounded away from where it stands.
+    pub fn snap(self: Chrome, from: [2]i32, x: i32, y: i32) [2]i32 {
+        const k = gridStep(self.scale);
+        return .{ snapAxis(x, from[0], self.x0, k), snapAxis(y, from[1], self.y0, k) };
+    }
+
+    /// Puts a node of chrome found by the scene's hit test, not by its
+    /// position, at `snap` of (x, y).
+    pub fn place(self: Chrome, n: *scene.Node, x: i32, y: i32) void {
+        const p = self.snap(.{ n.x, n.y }, x, y);
+        n.setPosition(p[0], p[1]);
+    }
+};
+
+fn snapAxis(v: i32, from: i32, origin: i32, k: i32) i32 {
     const below = origin + @divFloor(v - origin, k) * k;
     const up = below + k - v;
     if (v - below != up) return if (v - below < up) below else below + k;
     return if (from >= v) below + k else below;
 }
 
-test snap {
-    grid_step = gridStep(1.5);
-    defer grid_step = 1;
-    grid_x = 683;
-    grid_y = 0;
-    defer grid_x = 0;
-    try std.testing.expectEqual(2, grid_step);
+test "snap to an output's grid" {
+    var grid: Chrome = .{ .scale = 1.5, .x0 = 683 };
+    try std.testing.expectEqual(2, gridStep(grid.scale));
     // On the grid, from the output's corner.
-    try std.testing.expectEqual([2]i32{ 683, 0 }, snap(.{ 0, 0 }, 683, 0));
+    try std.testing.expectEqual([2]i32{ 683, 0 }, grid.snap(.{ 0, 0 }, 683, 0));
     // Halfway between two points: the side it stands on.
-    try std.testing.expectEqual([2]i32{ 683, 0 }, snap(.{ 683, 0 }, 684, -1));
-    try std.testing.expectEqual([2]i32{ 685, -2 }, snap(.{ 685, -2 }, 684, -1));
+    try std.testing.expectEqual([2]i32{ 683, 0 }, grid.snap(.{ 683, 0 }, 684, -1));
+    try std.testing.expectEqual([2]i32{ 685, -2 }, grid.snap(.{ 685, -2 }, 684, -1));
     // Elsewhere the nearer point, whichever side it stands on.
     try std.testing.expectEqual(4, gridStep(1.75));
-    grid_step = 4;
-    try std.testing.expectEqual([2]i32{ 683, 4 }, snap(.{ 681, 5 }, 681, 5));
-    try std.testing.expectEqual([2]i32{ 687, 4 }, snap(.{ 683, 0 }, 686, 3));
+    grid.scale = 1.75;
+    try std.testing.expectEqual([2]i32{ 683, 4 }, grid.snap(.{ 681, 5 }, 681, 5));
+    try std.testing.expectEqual([2]i32{ 687, 4 }, grid.snap(.{ 683, 0 }, 686, 3));
     // Dragged right a pixel at a time, from what it showed last: it
     // never steps back.
     var at: i32 = 683;
     var x: i32 = 683;
     while (x < 700) : (x += 1) {
-        const next = snap(.{ at, 0 }, x, 0)[0];
+        const next = grid.snap(.{ at, 0 }, x, 0)[0];
         try std.testing.expect(next >= at);
         at = next;
     }
@@ -147,37 +210,6 @@ pub const PixelBuffer = struct {
         while (i < pixels.len) : (i += 4) pixels[i..][0..4].* = .{ 0, 0, 0, 0xff };
         b.* = .{ .base = .{}, .pixels = pixels, .width = width, .height = height };
         c.wlr_buffer_init(&b.base, &impl, @intCast(width), @intCast(height));
-        return b;
-    }
-
-    /// A buffer for chrome `width` x `height` logical pixels, painted
-    /// through `canvas` straight at the device pixels of the chrome
-    /// scale and shown at its logical size.
-    pub fn createChrome(width: u32, height: u32) !*PixelBuffer {
-        return createChromeAt(0, 0, width, height);
-    }
-
-    /// Like `createChrome`, for a part at (x, y) in the tree that places
-    /// it.
-    pub fn createChromeAt(x: i32, y: i32, width: u32, height: u32) !*PixelBuffer {
-        const dw = font.Canvas.devFrom(x, @intCast(width), chrome_scale);
-        const dh = font.Canvas.devFrom(y, @intCast(height), chrome_scale);
-        const b = try create(@intCast(@max(dw, 1)), @intCast(@max(dh, 1)));
-        b.scale = chrome_scale;
-        b.base_x = x;
-        b.base_y = y;
-        if (chrome_scale != 1) {
-            b.logical_w = width;
-            b.logical_h = height;
-        }
-        return b;
-    }
-
-    /// Like `createChrome`, cleared to transparent with the alpha used.
-    pub fn createChromeAlpha(width: u32, height: u32) !*PixelBuffer {
-        const b = try createChrome(width, height);
-        b.format = c.DRM_FORMAT_ABGR8888;
-        @memset(b.pixels, 0);
         return b;
     }
 

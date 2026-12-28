@@ -65,6 +65,7 @@ pub const Icon = struct {
     buf: *scene.Buffer,
     x: i32 = 0,
     y: i32 = 0,
+    painted_scale: f32 = 0,
     p: icon_paint.Paint = .{},
     /// icon->file_image (owned reference).
     image: ?*raster.Image = null,
@@ -309,7 +310,7 @@ const AppIconMove = struct {
 
 pub const Icons = struct {
     server: *Server,
-    look: icon_paint.Look,
+    looks: std.ArrayList(icon_paint.Look) = .empty,
     prefs: Prefs = .{},
     scr_width: i32 = 0,
     scr_height: i32 = 0,
@@ -351,9 +352,7 @@ pub const Icons = struct {
     open_menu_ctx: ?*anyopaque = null,
 
     pub fn init(ic: *Icons, s: *Server) !void {
-        const title_font = try s.fonts.getFont(s.theme.icon_title_font);
-        defer title_font.release();
-        ic.* = .{ .server = s, .look = try icon_paint.Look.init(gpa, &s.theme, title_font, true, buffer.chrome_scale) };
+        ic.* = .{ .server = s };
         ic.readPrefs();
         the_icons = ic;
     }
@@ -389,14 +388,25 @@ pub const Icons = struct {
         };
     }
 
-    /// The tiles again, for the theme and the chrome scale.
-    fn rebuildLook(ic: *Icons) void {
+    /// Icons on different heads share tiles only at the same scale.
+    fn lookFor(ic: *Icons, scale: f32) !*const icon_paint.Look {
+        for (ic.looks.items) |*look| if (look.scale == scale) return look;
         const s = ic.server;
-        const title_font = s.fonts.getFont(s.theme.icon_title_font) catch return;
+        const title_font = try s.fonts.getFont(s.theme.icon_title_font);
         defer title_font.release();
-        const look = icon_paint.Look.init(gpa, &s.theme, title_font, if (ic.dock) |d| d.on_right_side else true, buffer.chrome_scale) catch return;
-        ic.look.deinit();
-        ic.look = look;
+        try ic.looks.ensureUnusedCapacity(gpa, 1);
+        const right = if (ic.dock) |d| d.on_right_side else true;
+        ic.looks.appendAssumeCapacity(try icon_paint.Look.init(gpa, &s.theme, title_font, right, scale));
+        return &ic.looks.items[ic.looks.items.len - 1];
+    }
+
+    fn clearLooks(ic: *Icons) void {
+        for (ic.looks.items) |*look| look.deinit();
+        ic.looks.clearRetainingCapacity();
+    }
+
+    pub fn setDockSide(ic: *Icons, right: bool) void {
+        for (ic.looks.items) |*look| look.setDockSide(right) catch {};
     }
 
     /// The look or the icon database changed (a reload): the server drew
@@ -405,7 +415,7 @@ pub const Icons = struct {
         if (!ic.ready) return;
         const s = ic.server;
         ic.readPrefs();
-        ic.rebuildLook();
+        ic.clearLooks();
         if (ic.def_image) |i| i.release();
         ic.def_image = null;
         if (s.tiles) |*t| {
@@ -424,13 +434,21 @@ pub const Icons = struct {
                 setImage(&ai.icon, null);
                 ic.setUserImage(&ai.icon, ai.wm_instance, ai.wm_class, appIconOwner(ai));
             }
+            ic.chrome(&ai.icon).place(ai.icon.node(), ai.icon.x, ai.icon.y);
             ic.paintAppIcon(ai);
         }
         for (s.views.items) |v| if (v.iconic.mini) |m| {
             const id = instanceClass(v);
             setImage(m, null);
             ic.setUserImage(m, id[0], id[1], Owner.ofView(v));
+            ic.chrome(m).place(m.node(), m.x, m.y);
             ic.repaint(m);
+        };
+        if (ic.dock_shadow) |sh| if (sh.mapped) {
+            switch (ic.grab) {
+                inline .appicon, .dock_move => |g| ic.showShadow(g.ai, sh.x, sh.y),
+                else => {},
+            }
         };
         // Dock items get the new tile size.
         s.dock_items.syncAll();
@@ -466,7 +484,8 @@ pub const Icons = struct {
             gpa.destroy(sh);
         }
         if (ic.def_image) |i| i.release();
-        ic.look.deinit();
+        ic.clearLooks();
+        ic.looks.deinit(gpa);
         the_icons = null;
     }
 
@@ -516,15 +535,26 @@ pub const Icons = struct {
         return .{ .buf = buf };
     }
 
-    fn repaint(ic: *Icons, i: *Icon) void {
-        if (i.borrowed) return;
+    fn chrome(ic: *Icons, i: *Icon) buffer.Chrome {
+        return buffer.chromeFor(i.x, i.y, ic.iconSize(), ic.iconSize());
+    }
+
+    fn renderIcon(ic: *Icons, i: *Icon) !*PixelBuffer {
         const size: u32 = @intCast(ic.iconSize());
-        const pb = PixelBuffer.createChrome(size, size) catch return;
-        defer pb.drop();
+        const grid = ic.chrome(i);
+        const pb = try grid.create(size, size);
+        errdefer pb.drop();
         var p = i.p;
         p.image = i.image;
         p.title = i.title;
-        icon_paint.render(&ic.look, p, pb.canvas()) catch {};
+        try icon_paint.render(try ic.lookFor(grid.scale), p, pb.canvas());
+        i.painted_scale = grid.scale;
+        return pb;
+    }
+
+    fn repaint(ic: *Icons, i: *Icon) void {
+        const pb = ic.renderIcon(i) catch return;
+        defer pb.drop();
         pb.present(i.buf);
     }
 
@@ -610,7 +640,14 @@ pub const Icons = struct {
         ai.y_pos = y;
         ai.icon.x = x;
         ai.icon.y = y;
-        buffer.place(ai.icon.node(), x, y);
+        const grid = ic.chrome(&ai.icon);
+        grid.place(ai.icon.node(), x, y);
+        if (ai.icon.borrowed) {
+            if (ic.server.tiles) |*t| if (t.clip_grid.scale != grid.scale) {
+                const look = ic.lookFor(grid.scale) catch return;
+                t.rescaleClip(grid, look.clip_tile, ic.server.workspaces.clipState());
+            };
+        } else if (ai.icon.painted_scale != grid.scale) ic.paintAppIcon(ai);
         syncDockApp(ai);
         // XMoveWindow, for `anim capture DIR move`.
         ic.server.anim.captureExternal();
@@ -637,25 +674,13 @@ pub const Icons = struct {
         p.hidden_dot = if (ai.owner) |o| if (o.iconic.app) |a| a.hidden else false else if (ai.hasOwner()) ai.app.?.hidden else false;
         p.omnipresent = ai.omnipresent;
         p.launching = ai.launching;
-        if (ai.kind == .drawer_main) {
-            drawers.paint(ic, ai);
-        } else if (merged) {
-            ic.repaintMergedClip(ai);
-        } else ic.repaint(&ai.icon);
-    }
-
-    /// ClipMergedInDock: the Dock's tile is the Clip (clipIconExpose),
-    /// with the workspace and the arrows over its own icon.
-    fn repaintMergedClip(ic: *Icons, ai: *AppIcon) void {
-        const size: u32 = @intCast(ic.iconSize());
-        const pb = PixelBuffer.createChrome(size, size) catch return;
+        const pb = ic.renderIcon(&ai.icon) catch return;
         defer pb.drop();
-        var p = ai.icon.p;
-        p.image = ai.icon.image;
-        p.title = ai.icon.title;
-        icon_paint.render(&ic.look, p, pb.canvas()) catch {};
-        const s = ic.server;
-        dock_tiles.paintClipText(pb.canvas(), &s.theme, s.clip_font, s.workspaces.clipState());
+        if (ai.kind == .drawer_main) drawers.paintArrow(ic, ai, pb.canvas());
+        if (merged) {
+            const s = ic.server;
+            dock_tiles.paintClipText(pb.canvas(), &s.theme, s.clip_font, s.workspaces.clipState());
+        }
         pb.present(ai.icon.buf);
     }
 
@@ -1057,7 +1082,8 @@ pub const Icons = struct {
             ic.moveAppIcon(ai, p.x, p.y);
             wk.walk.advance();
             if (animate and (from_x != p.x or from_y != p.y)) {
-                anim.slideNodes(s, &.{ai.icon.node()}, from_x, from_y, p.x, p.y, null, null);
+                const node = ai.icon.node();
+                anim.slideNodes(s, &.{node}, from_x, from_y, node.x, node.y, null, null);
                 if (s.anim.running()) return s.anim.then(arrangeWalk, wk);
             }
         }
@@ -1076,7 +1102,8 @@ pub const Icons = struct {
                     wk.walk.advance();
                     if (wk.all) st.icon_moved = false;
                     if (animate and (from_x != p.x or from_y != p.y)) {
-                        anim.slideNodes(s, &.{st.mini.?.node()}, from_x, from_y, p.x, p.y, null, null);
+                        const node = st.mini.?.node();
+                        anim.slideNodes(s, &.{node}, from_x, from_y, node.x, node.y, null, null);
                         if (s.anim.running()) return s.anim.then(arrangeWalk, wk);
                     }
                     continue;
@@ -1635,11 +1662,16 @@ pub const Icons = struct {
     // ---- miniwindows ----
 
     fn moveMini(ic: *Icons, v: *View) void {
-        _ = ic;
         const m = v.iconic.mini orelse return;
-        m.x = v.iconic.icon_x;
-        m.y = v.iconic.icon_y;
-        buffer.place(m.node(), m.x, m.y);
+        ic.placeMini(m, v.iconic.icon_x, v.iconic.icon_y);
+    }
+
+    fn placeMini(ic: *Icons, m: *Icon, x: i32, y: i32) void {
+        m.x = x;
+        m.y = y;
+        const grid = ic.chrome(m);
+        grid.place(m.node(), x, y);
+        if (m.painted_scale != grid.scale) ic.repaint(m);
     }
 
     fn setMiniMapped(m: *Icon, on: bool) void {
@@ -1710,7 +1742,6 @@ pub const Icons = struct {
             const id = instanceClass(v);
             ic.setUserImage(m, id[0], id[1], Owner.ofView(v));
             st.mini = m;
-            ic.repaint(m);
             ic.moveMini(v);
             // Taken every time, as the option can be turned on at any time.
             v.raise();
@@ -1739,8 +1770,8 @@ pub const Icons = struct {
         if (w <= 0 or h <= 0) return null;
         const n = ic.server.ui.prefs.minipreview_size - 2 * balloon.minipreview_border;
         if (n <= 0) return null;
-        // The window at the chrome's device pixels, shrunk to the
-        // preview's.
+        // Capture once for all heads: the window is hidden by the time
+        // the miniwindow moves and its balloon needs the preview.
         const sc = buffer.chrome_scale;
         const sw = buffer.devicePixels(@intCast(w), sc);
         const sh = buffer.devicePixels(@intCast(h), sc);
@@ -2338,8 +2369,6 @@ pub const Icons = struct {
         if (ic.ready) return;
         ic.scr_width = width;
         ic.scr_height = height;
-        // The tiles were made before the outputs' scale was known.
-        if (ic.look.scale != buffer.chrome_scale) ic.rebuildLook();
         const st = session.loadState(ic.server) orelse return;
 
         // The Dock's tile is drawn here from now on.
@@ -2349,7 +2378,7 @@ pub const Icons = struct {
         };
         if (!ic.prefs.no_dock) {
             ic.dock = docks.restoreState(ic, st.getStr("Dock"), .dock) catch null;
-            if (ic.dock) |d| if (!d.on_right_side) ic.look.setDockSide(false) catch {};
+            if (ic.dock) |d| if (!d.on_right_side) ic.setDockSide(false);
         }
         if (!ic.prefs.no_clip) {
             _ = ic.mainIconCreate(undefined, .clip, null) catch null;
@@ -2867,8 +2896,11 @@ pub const Icons = struct {
         const sh = ic.dock_shadow.?;
         sh.node().reparent(ai.icon.node().parent().?);
         sh.node().placeBelow(ai.icon.node());
+        sh.x = x;
+        sh.y = y;
+        const grid = ic.chrome(sh);
         const size: u32 = @intCast(ic.iconSize());
-        const pb = PixelBuffer.createChrome(size, size) catch return;
+        const pb = grid.create(size, size) catch return;
         defer pb.drop();
         if (ic.prefs.superfluous) {
             var p = ai.icon.p;
@@ -2878,11 +2910,12 @@ pub const Icons = struct {
             p.omnipresent = false;
             p.launching = false;
             p.selected = false;
-            icon_paint.render(&ic.look, p, pb.canvas()) catch {};
+            icon_paint.render(ic.lookFor(grid.scale) catch return, p, pb.canvas()) catch return;
             ghost(pb.canvas());
         } else @memset(pb.pixels, 0xff);
         pb.present(sh.buf);
-        buffer.place(sh.node(), x, y);
+        sh.painted_scale = grid.scale;
+        grid.place(sh.node(), x, y);
         setMiniMapped(sh, true);
     }
 
@@ -2890,8 +2923,13 @@ pub const Icons = struct {
         if (ic.dock_shadow) |sh| setMiniMapped(sh, false);
     }
 
-    pub fn moveShadow(ic: *Icons, x: i32, y: i32) void {
-        if (ic.dock_shadow) |sh| buffer.place(sh.node(), x, y);
+    pub fn moveShadow(ic: *Icons, ai: *AppIcon, x: i32, y: i32) void {
+        const sh = ic.dock_shadow orelse return;
+        sh.x = x;
+        sh.y = y;
+        const grid = ic.chrome(sh);
+        if (sh.painted_scale != grid.scale) return ic.showShadow(ai, x, y);
+        grid.place(sh.node(), x, y);
     }
 
     fn ghost(cv: font.Canvas) void {
@@ -2926,9 +2964,7 @@ pub const Icons = struct {
                 }
                 g.x = p[0] - g.dx;
                 g.y = p[1] - g.dy;
-                buffer.place(m.node(), g.x, g.y);
-                m.x = g.x;
-                m.y = g.y;
+                ic.placeMini(m, g.x, g.y);
             },
             .appicon => |*g| ic.appIconMoveMotion(g, p),
             .dock_move => |*g| ic.dockMoveMotion(g, p),
@@ -2990,7 +3026,7 @@ pub const Icons = struct {
             }
             g.shad_x = nd.x_pos + g.ix * ic.iconSize();
             g.shad_y = nd.y_pos + g.iy * ic.iconSize();
-            if (!g.ondock) ic.showShadow(ai, g.shad_x, g.shad_y) else if (ic.dock_shadow) |sh| buffer.place(sh.node(), g.shad_x, g.shad_y);
+            if (!g.ondock) ic.showShadow(ai, g.shad_x, g.shad_y) else ic.moveShadow(ai, g.shad_x, g.shad_y);
             g.ondock = true;
         } else {
             g.last = null;
@@ -3064,7 +3100,8 @@ pub const Icons = struct {
     /// It slides even with DisableAnimations, as in Window Maker.
     fn slideAppIcon(ic: *Icons, ai: *AppIcon, from_x: i32, from_y: i32, to_x: i32, to_y: i32) void {
         ic.moveAppIcon(ai, to_x, to_y);
-        anim.slideNodes(ic.server, &.{ai.icon.node()}, from_x, from_y, to_x, to_y, null, null);
+        const node = ai.icon.node();
+        anim.slideNodes(ic.server, &.{node}, from_x, from_y, node.x, node.y, null, null);
     }
 
     /// wHandleAppIconMove's ButtonRelease: an icon dropped on a dock

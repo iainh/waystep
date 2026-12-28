@@ -56,14 +56,7 @@ pub const Workspace = struct {
 /// WorkspaceNameData.
 const NameData = struct {
     count: u32,
-    pic: ws.NamePicture,
     timeout: i64,
-    x: i32,
-    y: i32,
-
-    fn deinit(d: *NameData) void {
-        d.pic.deinit();
-    }
 };
 
 /// What wmsetbg and its helper know: the textures, which one shows, and
@@ -189,7 +182,6 @@ pub const Workspaces = struct {
         self.name_timer = null;
         for (self.list.items) |*w| w.deinit();
         self.list.deinit(gpa);
-        if (self.name_data) |*d| d.deinit();
         self.name_data = null;
         c.wlr_buffer_unlock(self.name_buf);
         self.name_buf = null;
@@ -567,36 +559,48 @@ pub const Workspaces = struct {
         const timer = self.name_timer orelse return;
         self.name_node.node().setEnabled(false);
         _ = c.wl_event_source_timer_update(timer, ws.WORKSPACE_NAME_DELAY);
-        if (self.name_data) |*d| d.deinit();
         self.name_data = null;
-
-        var pic = ws.renderName(gpa, self.name_font, self.name(workspace), buffer.chrome_scale) catch return self.nameError();
-        const srv = self.server;
-        const scr = self.layoutBox();
-        var head = scr;
-        const out = c.wlr_output_layout_output_at(srv.output_layout, srv.cursor.x, srv.cursor.y);
-        if (out != null) c.wlr_output_layout_get_box(srv.output_layout, out, &head);
-        const r = struct {
-            fn rect(b: c.struct_wlr_box) ws.Rect {
-                return .{ .x = b.x, .y = b.y, .width = b.width, .height = b.height };
-            }
-        }.rect;
-        const w: i32 = @intCast(pic.width);
-        const h: i32 = @intCast(pic.height);
-        const pos = ws.namePosition(self.prefs.name_display_position, r(scr), r(head), w, h);
-        buffer.place(self.name_node.node(), pos[0], pos[1]);
-        self.setNamePixels(&pic);
+        self.paintName(workspace) catch return self.nameError();
         // Painted once; the fade only lowers its opacity.
         self.name_node.setOpacity(1);
         self.name_node.node().raiseToTop();
         self.name_node.node().setEnabled(true);
         self.name_data = .{
             .count = 10,
-            .pic = pic,
             .timeout = @as(i64, c.time(null)) + 2 + (ws.WORKSPACE_NAME_DELAY + ws.WORKSPACE_NAME_FADE_DELAY * 10) / 1000,
-            .x = pos[0],
-            .y = pos[1],
         };
+    }
+
+    fn paintName(self: *Workspaces, workspace: u32) !void {
+        const srv = self.server;
+        const scr = self.layoutBox();
+        if (scr.width <= 0 or scr.height <= 0) return error.NoOutput;
+        var head = scr;
+        const out = c.wlr_output_layout_output_at(srv.output_layout, srv.cursor.x, srv.cursor.y);
+        if (out != null) c.wlr_output_layout_get_box(srv.output_layout, out, &head);
+        // namePosition works in screen-relative coordinates. Measure the
+        // logical picture first: a corner need not be on the pointer's head.
+        const text = self.name(workspace);
+        const w: i32 = @intCast(try self.name_font.widthOfString(text) + 4);
+        const h: i32 = @intCast(self.name_font.height + 4);
+        const pos = ws.namePosition(self.prefs.name_display_position, .{
+            .x = 0,
+            .y = 0,
+            .width = scr.width,
+            .height = scr.height,
+        }, .{
+            .x = head.x - scr.x,
+            .y = head.y - scr.y,
+            .width = head.width,
+            .height = head.height,
+        }, w, h);
+        const x = scr.x + pos[0];
+        const y = scr.y + pos[1];
+        const chrome = buffer.chromeFor(x, y, w, h);
+        var pic = try ws.renderName(gpa, self.name_font, text, chrome.scale);
+        defer pic.deinit();
+        try self.setNamePixels(&pic);
+        chrome.place(self.name_node.node(), x, y);
     }
 
     /// showWorkspaceName's error path: hide after the whole fade's time.
@@ -606,8 +610,8 @@ pub const Workspaces = struct {
 
     /// The name window's pixels: the text, as far as the shape covers
     /// each, premultiplied.
-    fn setNamePixels(self: *Workspaces, pic: *const ws.NamePicture) void {
-        const buf = PixelBuffer.createAlpha(pic.dw, pic.dh) catch return;
+    fn setNamePixels(self: *Workspaces, pic: *const ws.NamePicture) !void {
+        const buf = try PixelBuffer.createAlpha(pic.dw, pic.dh);
         defer buf.drop();
         if (pic.dw != pic.width or pic.dh != pic.height) {
             buf.logical_w = pic.width;
@@ -632,7 +636,6 @@ pub const Workspaces = struct {
         const d = if (self.name_data) |*d| d else null;
         if (d == null or d.?.count == 0 or @as(i64, c.time(null)) > d.?.timeout) {
             self.name_node.node().setEnabled(false);
-            if (self.name_data) |*nd| nd.deinit();
             self.name_data = null;
             return;
         }
@@ -701,7 +704,7 @@ pub const Workspaces = struct {
     /// scaled to 1/WORKSPACE_MAP_RATIO.
     pub fn mapUpdate(self: *Workspaces) void {
         const box = self.layoutBox();
-        // The miniature at the device pixels the pager paints at.
+        // Cached miniatures are shared across pager openings and layouts.
         const sc = buffer.chrome_scale;
         const lw: u32 = @intCast(@max(1, @divTrunc(box.width, ws.WORKSPACE_MAP_RATIO)));
         const lh: u32 = @intCast(@max(1, @divTrunc(box.height, ws.WORKSPACE_MAP_RATIO)));
@@ -734,6 +737,13 @@ pub const Workspaces = struct {
     /// The screen changed size or its heads moved: draws the background
     /// again.
     pub fn redrawBack(self: *Workspaces) void {
+        // The pager's slide, grab and textures belong to the old layout.
+        self.server.pager.closeNow();
+        // Repaint a visible name without restarting its fade.
+        if (self.name_data != null) self.paintName(self.current) catch {
+            self.name_node.node().setEnabled(false);
+            self.name_data = null;
+        };
         self.back.clearCache();
         if (self.back.shown) |spec| {
             self.back.shown = null;
